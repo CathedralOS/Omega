@@ -39,11 +39,11 @@ pub use slot_introspection::{FrameSlotAccess, FrameSlotAccessKind, InstructionSl
 pub use vector_metadata::{VectorMemoryRole, VectorOpMetadata, VectorWidthBits};
 
 use crate::SaturatingCarrier;
+use crate::{AccessorContractHandle, ExactFactHandle, ImageAddressHandle, SelectedInt64Immediate};
 use crate::{MachineAlternativeFamily, MachineAlternativeKey, MachineSemanticKind};
 use crate::{SelectedInstructionId, SelectedInstructionProvenance, SelectedOperand};
-use optimization_core::AcceptedObligationFactIdentity;
 use register_model::RegisterConstraintKey;
-use semantic_vocabulary::{IntegerValue, MachineId, ObligationId, OperationId, PlaceId};
+use semantic_vocabulary::{MachineId, ObligationId, OperationId, PlaceId};
 
 /// Shift direction for x86-64 BMI2 3-operand variable shifts (`shlx`/`shrx`/`sarx`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -388,7 +388,7 @@ impl SelectedCallTarget {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SelectedImageAddressReference {
     PrivateFunction {
         identity: function_identity::MachineFunctionIdentity,
@@ -543,7 +543,7 @@ pub enum SelectedInstructionKind {
     },
     AccessorScalarAccess {
         form: crate::AccessorScalarForm,
-        contract: [u8; 32],
+        contract: AccessorContractHandle,
         byte_offset: u32,
     },
     AtomicFence,
@@ -941,7 +941,7 @@ pub enum SelectedInstructionKind {
     LoadPacked { byte_offset: u32, width: PackedByteWidth },
     StorePacked { byte_offset: u32, width: PackedByteWidth },
     HostedExitProcessI32,
-    HostedWriteByteI32 { slot: crate::LocalStorageSlotId },
+    HostedWriteByteI32 { slot: crate::SelectedLocalSlot },
     Store { byte_offset: u32, byte_size: u8 },
     AddressOffset { byte_offset: u32 },
     ByteViewAddress,
@@ -981,7 +981,7 @@ pub enum SelectedInstructionKind {
     },
     CompareMemI64 { byte_offset: i32, mem_on_left: bool },
     CompareMemI64Immediate {
-        immediate: IntegerValue,
+        immediate: SelectedInt64Immediate,
         byte_offset: i32,
         byte_size: u8,
     },
@@ -992,26 +992,26 @@ pub enum SelectedInstructionKind {
     Load8 { byte_offset: u32 },
     Load16 { byte_offset: u32 },
     Load32 { byte_offset: u32 },
-    Store64 { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    Load8Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    Load16Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    Load32Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    Load64Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    Store8Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    Store16Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    Store32Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    PackedLoad256Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    PackedLoad512Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    PackedLoad128Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    PackedStore256Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    PackedStore512Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    PackedStore128Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    PackedLoad128FramePair { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    PackedStore128FramePair { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    LoadFloat64Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    StoreFloat64Frame { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    FrameAddress { slot: crate::FrameStorageSlotId, byte_offset: u32 },
-    ImageAddress { reference: SelectedImageAddressReference },
+    Store64 { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    Load8Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    Load16Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    Load32Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    Load64Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    Store8Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    Store16Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    Store32Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    PackedLoad256Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    PackedLoad512Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    PackedLoad128Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    PackedStore256Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    PackedStore512Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    PackedStore128Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    PackedLoad128FramePair { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    PackedStore128FramePair { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    LoadFloat64Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    StoreFloat64Frame { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    FrameAddress { slot: crate::SelectedFrameSlot, byte_offset: u32 },
+    ImageAddress { reference: ImageAddressHandle },
     CallUnit { target: SelectedCallTarget },
     CompareI64Zero,
     CompareI64,
@@ -1019,23 +1019,23 @@ pub enum SelectedInstructionKind {
     CompareShiftedI32 { shift_kind: ShiftDirection, shift: u8 },
     TestShiftedI64 { shift_kind: ShiftDirection, shift: u8 },
     TestShiftedI32 { shift_kind: ShiftDirection, shift: u8 },
-    CompareI64Immediate { immediate: IntegerValue },
+    CompareI64Immediate { immediate: SelectedInt64Immediate },
     ConditionalCompareI64 { condition: SelectI64Condition, nzcv: u8 },
     ConditionalCompareI64Immediate {
         immediate: u8,
         condition: SelectI64Condition,
         nzcv: u8,
     },
-    MaterializeI64 { value: IntegerValue },
-    ExactDivideU64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
-    ExactRemainderU64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
+    MaterializeI64 { value: SelectedInt64Immediate },
+    ExactDivideU64 { obligation: ObligationId, accepted_fact: ExactFactHandle },
+    ExactRemainderU64 { obligation: ObligationId, accepted_fact: ExactFactHandle },
     WrappingRemainderI64 {
         obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
+        accepted_fact: ExactFactHandle,
     },
-    WrappingDivideI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
-    ExactDivideI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
-    ExactRemainderI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
+    WrappingDivideI64 { obligation: ObligationId, accepted_fact: ExactFactHandle },
+    ExactDivideI64 { obligation: ObligationId, accepted_fact: ExactFactHandle },
+    ExactRemainderI64 { obligation: ObligationId, accepted_fact: ExactFactHandle },
     MultiplyHighU64,
     MultiplyHighI64,
     SaturatingAdd { carrier: SaturatingCarrier },
@@ -1043,12 +1043,12 @@ pub enum SelectedInstructionKind {
     SaturatingDivide {
         carrier: SaturatingCarrier,
         obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
+        accepted_fact: ExactFactHandle,
     },
     SaturatingRemainder {
         carrier: SaturatingCarrier,
         obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
+        accepted_fact: ExactFactHandle,
     },
     SaturatingMultiply { carrier: SaturatingCarrier },
     TrappingInteger { form: crate::TrappingForm },
@@ -1090,16 +1090,16 @@ pub enum SelectedInstructionKind {
     Bmi2ExactShiftI64 {
         direction: Bmi2ShiftDirection,
         obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
+        accepted_fact: ExactFactHandle,
     },
-    ExactShiftLeftI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
+    ExactShiftLeftI64 { obligation: ObligationId, accepted_fact: ExactFactHandle },
     ExactShiftRightI64 {
         obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
+        accepted_fact: ExactFactHandle,
     },
     ExactShiftRightU64 {
         obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
+        accepted_fact: ExactFactHandle,
     },
     Float32ToBits,
     Float64ToBits,
@@ -1113,27 +1113,27 @@ pub enum SelectedInstructionKind {
     SignExtendI8,
     SignExtendI16,
     SignExtendI32,
-    ExactAddI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
-    ExactSubtractI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
-    ExactMultiplyI64 { obligation: ObligationId, accepted_fact: AcceptedObligationFactIdentity },
+    ExactAddI64 { obligation: ObligationId, accepted_fact: ExactFactHandle },
+    ExactSubtractI64 { obligation: ObligationId, accepted_fact: ExactFactHandle },
+    ExactMultiplyI64 { obligation: ObligationId, accepted_fact: ExactFactHandle },
     ExactAddI64Immediate {
-        immediate: IntegerValue,
+        immediate: SelectedInt64Immediate,
         obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
+        accepted_fact: ExactFactHandle,
     },
     /// The multiplier is sign-extended to 64 bits by the instruction.
     ExactMultiplyI64Immediate {
         immediate: i32,
         obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
+        accepted_fact: ExactFactHandle,
     },
     WrappingMultiplyI64Immediate { immediate: i32 },
     ExactSubtractI64Immediate {
-        immediate: IntegerValue,
+        immediate: SelectedInt64Immediate,
         obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
+        accepted_fact: ExactFactHandle,
     },
-    WrappingSubtractI64Immediate { immediate: IntegerValue },
+    WrappingSubtractI64Immediate { immediate: SelectedInt64Immediate },
     ShiftLeftI64Immediate { shift: u8 },
     ShiftRightU64Immediate { shift: u8 },
     ShiftRightI64Immediate { shift: u8 },
@@ -1170,8 +1170,8 @@ pub enum SelectedInstructionKind {
     MaterializeBooleanI64LessOrEqual,
     SelectTransformedI64 { condition: SelectI64Condition, transform: SelectArmTransform },
     SelectI64 { condition: SelectI64Condition },
-    SaveFloatingControl { slot: crate::LocalStorageSlotId },
-    RestoreFloatingControl { slot: crate::LocalStorageSlotId },
+    SaveFloatingControl { slot: crate::SelectedLocalSlot },
+    RestoreFloatingControl { slot: crate::SelectedLocalSlot },
 }
 
 /// The exact catalog family and the addressing it selects, before register assignment.
@@ -2733,4 +2733,17 @@ mod tests {
             );
         }
     }
+}
+
+const _: () = assert!(std::mem::size_of::<SelectedInstructionKind>() <= 24);
+const _: () = assert!(std::mem::align_of::<SelectedInstructionKind>() <= 8);
+const _: () = assert!(std::mem::size_of::<SelectedInstruction>() <= 104);
+const _: () = assert!(std::mem::align_of::<SelectedInstruction>() <= 8);
+
+#[test]
+fn selected_instruction_layout() {
+    assert!(size_of::<SelectedInstructionKind>() <= 24);
+    assert!(align_of::<SelectedInstructionKind>() <= 8);
+    assert!(size_of::<SelectedInstruction>() <= 104);
+    assert!(align_of::<SelectedInstruction>() <= 8);
 }

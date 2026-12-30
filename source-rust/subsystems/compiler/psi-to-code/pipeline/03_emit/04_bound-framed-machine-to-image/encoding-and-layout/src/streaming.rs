@@ -1879,6 +1879,7 @@ fn streamed_returns_match_direct_encoding_and_reject_misplaced_exits() {
     for count in [1u32, 2, 1] {
         let function = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: Default::default(),

@@ -239,7 +239,7 @@ pub(in super::super) fn placed_scalar_score(
     let work = placed_schedule(instructions, outputs, tails, |instruction| {
         let base = model.table.simd.instruction_entry(instruction.kind);
         if let SelectedInstructionKind::MaterializeI64 { value } = instruction.kind {
-            let raw = match value {
+            let raw = match value.into_integer_value() {
                 semantic_vocabulary::IntegerValue::Unsigned(number) => number as u64,
                 semantic_vocabulary::IntegerValue::Signed(number) => number as i64 as u64,
             };

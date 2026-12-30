@@ -22,8 +22,8 @@ pub(crate) fn fuse_compare_zero_branches(
             last.kind,
             SelectedInstructionKind::CompareI64Zero
                 | SelectedInstructionKind::CompareI64Immediate {
-                    immediate: semantic_vocabulary::IntegerValue::Unsigned(0)
-                        | semantic_vocabulary::IntegerValue::Signed(0),
+                    immediate: selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO
+                        | selected_instructions::SelectedInt64Immediate::SIGNED_ZERO,
                 }
         ) && match &block.terminator {
             SelectedTerminator::ConditionalBranch { instruction, .. } => {
@@ -94,8 +94,8 @@ pub(crate) fn fuse_compare_zero_branches(
             last.kind,
             SelectedInstructionKind::CompareI64Zero
                 | SelectedInstructionKind::CompareI64Immediate {
-                    immediate: semantic_vocabulary::IntegerValue::Unsigned(0)
-                        | semantic_vocabulary::IntegerValue::Signed(0),
+                    immediate: selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO
+                        | selected_instructions::SelectedInt64Immediate::SIGNED_ZERO,
                 }
         ) || last.operands.len() != 1
             || last.operands[0].access != register_model::RegisterOperandAccess::Use
@@ -924,7 +924,7 @@ fn compute_rotate_u32_clean(
                             && inst.operands[0].access
                                 == register_model::RegisterOperandAccess::Def =>
                     {
-                        let fits = match value {
+                        let fits = match value.into_integer_value() {
                             semantic_vocabulary::IntegerValue::Unsigned(unsigned_value) => {
                                 unsigned_value <= u128::from(u32::MAX)
                             }
@@ -1185,36 +1185,15 @@ pub(crate) fn fuse_rotate_right(
                 continue;
             }
 
-            let is_const_u32_mask = |vreg: selected_instructions::VirtualRegisterId,
-                                     before: usize|
-             -> bool {
-                let vreg_idx = vreg.0 as usize;
-                if vreg_idx < vreg_count && defs[vreg_idx] == 1 {
-                    let def_position = single_def_pos[vreg_idx];
-                    if def_position >= before || deleted[def_position] {
-                        return false;
-                    }
-                    let inst = &block.instructions[def_position];
-                    return inst.operands.len() == 1
-                        && inst.operands[0].access == register_model::RegisterOperandAccess::Def
-                        && inst.operands[0].virtual_register == vreg
-                        && matches!(
-                            inst.kind,
-                            SelectedInstructionKind::MaterializeI64 {
-                                value: semantic_vocabulary::IntegerValue::Unsigned(0xffff_ffff),
-                            }
-                        );
-                }
-                for def_position in (0..before).rev() {
-                    if deleted[def_position] {
-                        continue;
-                    }
-                    let inst = &block.instructions[def_position];
-                    if inst
-                        .operands
-                        .iter()
-                        .any(|operand| operand.access.writes() && operand.virtual_register == vreg)
-                    {
+            let is_const_u32_mask =
+                |vreg: selected_instructions::VirtualRegisterId, before: usize| -> bool {
+                    let vreg_idx = vreg.0 as usize;
+                    if vreg_idx < vreg_count && defs[vreg_idx] == 1 {
+                        let def_position = single_def_pos[vreg_idx];
+                        if def_position >= before || deleted[def_position] {
+                            return false;
+                        }
+                        let inst = &block.instructions[def_position];
                         return inst.operands.len() == 1
                             && inst.operands[0].access
                                 == register_model::RegisterOperandAccess::Def
@@ -1222,13 +1201,32 @@ pub(crate) fn fuse_rotate_right(
                             && matches!(
                                 inst.kind,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: semantic_vocabulary::IntegerValue::Unsigned(0xffff_ffff),
+                                    value: IMMEDIATE_0XFFFF_FFFF,
                                 }
                             );
                     }
-                }
-                false
-            };
+                    for def_position in (0..before).rev() {
+                        if deleted[def_position] {
+                            continue;
+                        }
+                        let inst = &block.instructions[def_position];
+                        if inst.operands.iter().any(|operand| {
+                            operand.access.writes() && operand.virtual_register == vreg
+                        }) {
+                            return inst.operands.len() == 1
+                                && inst.operands[0].access
+                                    == register_model::RegisterOperandAccess::Def
+                                && inst.operands[0].virtual_register == vreg
+                                && matches!(
+                                    inst.kind,
+                                    SelectedInstructionKind::MaterializeI64 {
+                                        value: IMMEDIATE_0XFFFF_FFFF,
+                                    }
+                                );
+                        }
+                    }
+                    false
+                };
 
             let inspect_raw_shift = |inst_index: usize| -> Option<(
                 bool,
@@ -1932,3 +1930,6 @@ pub(crate) fn fuse_rotate_right(
     }
     Ok(())
 }
+
+const IMMEDIATE_0XFFFF_FFFF: selected_instructions::SelectedInt64Immediate =
+    selected_instructions::SelectedInt64Immediate::unsigned(0xffff_ffff);

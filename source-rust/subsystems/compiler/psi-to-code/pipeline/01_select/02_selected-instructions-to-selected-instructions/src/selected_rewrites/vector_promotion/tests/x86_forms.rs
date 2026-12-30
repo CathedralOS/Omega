@@ -16,6 +16,7 @@ fn second_diamond_round_still_has_the_remapped_header_count() {
 }
 
 fn check_streamed_shift(nested_return: bool) {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use super::super::fixtures::{
         block_from_raw_ids, entry_origin, plain_virtual_register, result_origin, return_terminator,
         scratch_origin, successor_from_raw_ids,
@@ -55,7 +56,9 @@ fn check_streamed_shift(nested_return: bool) {
         7,
         Kind::ExactShiftRightU64 {
             obligation,
-            accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+            accepted_fact: facts
+                .exact_facts
+                .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32])),
         },
         keys.shift_i64,
         &[input, count, shifted],
@@ -82,7 +85,7 @@ fn check_streamed_shift(nested_return: bool) {
             row(
                 0,
                 Kind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 keys.frame_address.unwrap(),
@@ -91,7 +94,7 @@ fn check_streamed_shift(nested_return: bool) {
             row(
                 1,
                 Kind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(0),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                 },
                 keys.materialize_i64,
                 &[zero],
@@ -1100,7 +1103,7 @@ fn x86_streaming_store_hoists_sfence_out_of_loops_and_ignores_prefetch() {
             row(
                 0,
                 Kind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(0),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                 },
                 keys.materialize_i64,
                 &[pointer],
@@ -1114,7 +1117,7 @@ fn x86_streaming_store_hoists_sfence_out_of_loops_and_ignores_prefetch() {
             row(
                 2,
                 Kind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(4),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(4),
                 },
                 keys.materialize_i64,
                 &[counter],

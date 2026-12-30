@@ -393,11 +393,11 @@ fn packed_128_forms() {
     check(
         &[
             PackedLoad128Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             PackedLoad128FramePair {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
         ],
@@ -408,11 +408,11 @@ fn packed_128_forms() {
     check(
         &[
             PackedStore128Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             PackedStore128FramePair {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
         ],
@@ -570,7 +570,7 @@ fn packed_256_forms() {
     );
     check(
         &[PackedLoad256Frame {
-            slot,
+            slot: slot.into(),
             byte_offset: 0,
         }],
         VectorWidthBits::Bits256,
@@ -579,7 +579,7 @@ fn packed_256_forms() {
     );
     check(
         &[PackedStore256Frame {
-            slot,
+            slot: slot.into(),
             byte_offset: 0,
         }],
         VectorWidthBits::Bits256,
@@ -656,7 +656,7 @@ fn packed_512_forms() {
     );
     check(
         &[PackedLoad512Frame {
-            slot,
+            slot: slot.into(),
             byte_offset: 0,
         }],
         VectorWidthBits::Bits512,
@@ -665,7 +665,7 @@ fn packed_512_forms() {
     );
     check(
         &[PackedStore512Frame {
-            slot,
+            slot: slot.into(),
             byte_offset: 0,
         }],
         VectorWidthBits::Bits512,

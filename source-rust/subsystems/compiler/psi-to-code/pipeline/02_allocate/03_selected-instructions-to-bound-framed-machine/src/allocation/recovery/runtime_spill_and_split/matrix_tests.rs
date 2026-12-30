@@ -18,8 +18,8 @@ use selected_instructions::{
     SelectedValueTransport, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
 };
 use semantic_vocabulary::{
-    BlockId, EdgeId, IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, MachineId,
-    ScalarType, ValueId, WorkScheduleIdentity,
+    BlockId, EdgeId, IeeeFloatFormat, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+    WorkScheduleIdentity,
 };
 use target::{Architecture, NativeTarget};
 use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
@@ -230,6 +230,7 @@ fn wrap_program(
     let entry_block = blocks[0].id;
     let function = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             structural_block_parameters: Vec::new(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
@@ -794,7 +795,7 @@ fn push_frame_address(
         environment,
         id.0,
         SelectedInstructionKind::FrameAddress {
-            slot: slot_of(slot),
+            slot: slot_of(slot).into(),
             byte_offset: 0,
         },
         frame_address,
@@ -1058,7 +1059,7 @@ fn build_diamond_edge_program(
             environment,
             i_mat.0,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(42),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(42),
             },
             keys.materialize_i64,
             &[r],
@@ -1095,7 +1096,7 @@ fn build_diamond_edge_program(
         environment,
         i_cond.0,
         SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(1),
+            value: selected_instructions::SelectedInt64Immediate::unsigned(1),
         },
         keys.materialize_i64,
         &[r_cond_v],
@@ -1364,7 +1365,7 @@ fn cyclic_back_edge_swap_with_spilled_and_resident_parameters_all_six_targets() 
                     &environment,
                     0,
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(10),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(10),
                     },
                     keys.materialize_i64,
                     &[0],
@@ -1373,7 +1374,7 @@ fn cyclic_back_edge_swap_with_spilled_and_resident_parameters_all_six_targets() 
                     &environment,
                     1,
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(20),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(20),
                     },
                     keys.materialize_i64,
                     &[1],
@@ -1458,7 +1459,7 @@ fn cyclic_back_edge_swap_with_spilled_and_resident_parameters_all_six_targets() 
                     &environment,
                     8,
                     SelectedInstructionKind::FrameAddress {
-                        slot: slot_of(slot_out),
+                        slot: slot_of(slot_out).into(),
                         byte_offset: 0,
                     },
                     keys.frame_address.unwrap(),
@@ -1653,7 +1654,7 @@ fn pure_float_and_packed_zero_constants_rematerialize_across_all_six_targets() {
                     &environment,
                     1,
                     SelectedInstructionKind::FrameAddress {
-                        slot: slot_of(slot_out),
+                        slot: slot_of(slot_out).into(),
                         byte_offset: 0,
                     },
                     frame_address,
@@ -1742,7 +1743,7 @@ fn pure_float_and_packed_zero_constants_rematerialize_across_all_six_targets() {
                     &environment,
                     2,
                     SelectedInstructionKind::FrameAddress {
-                        slot: slot_of(slot_out),
+                        slot: slot_of(slot_out).into(),
                         byte_offset: 0,
                     },
                     frame_address,

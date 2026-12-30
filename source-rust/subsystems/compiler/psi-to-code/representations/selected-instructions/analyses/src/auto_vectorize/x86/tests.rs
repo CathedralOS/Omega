@@ -24,7 +24,10 @@ fn set_fixed_end(
     *compare = build_inst(
         compare.id,
         Kind::CompareI64Immediate {
-            immediate: IntegerValue::Unsigned(end.into()),
+            immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                IntegerValue::Unsigned(end.into()),
+            )
+            .expect("selected immediate fits 64 bits"),
         },
         constraints.compare_i64_immediate,
         &[compare.operands[0].virtual_register],
@@ -501,14 +504,24 @@ fn runtime_maps_share_one_splat_and_use_element_indices_through_cleanup() {
                     }
                     counts.sort_unstable();
                     assert_eq!(counts, [1, 4], "{profile:?}, {feature:?}, lanes={lanes}");
-                    assert!(function.instructions().any(|inst| inst.kind
-                        == Kind::CompareI64Immediate {
-                            immediate: IntegerValue::Unsigned(lanes.into()),
-                        }));
-                    assert!(function.instructions().any(|inst| inst.kind
-                        == Kind::WrappingSubtractI64Immediate {
-                            immediate: IntegerValue::Unsigned((lanes - 1).into()),
-                        }));
+                    assert!(function.instructions().any(|inst| {
+                        inst.kind == Kind::CompareI64Immediate {
+                            immediate:
+                                selected_instructions::SelectedInt64Immediate::from_integer_value(
+                                    IntegerValue::Unsigned(lanes.into()),
+                                )
+                                .expect("selected immediate fits 64 bits"),
+                        }
+                    }));
+                    assert!(function.instructions().any(|inst| {
+                        inst.kind == Kind::WrappingSubtractI64Immediate {
+                            immediate:
+                                selected_instructions::SelectedInt64Immediate::from_integer_value(
+                                    IntegerValue::Unsigned((lanes - 1).into()),
+                                )
+                                .expect("selected immediate fits 64 bits"),
+                        }
+                    }));
                 }
             }
         }
@@ -541,12 +554,22 @@ fn group_cutoffs_count_elements_even_with_nonzero_starts_and_partial_tails() {
                 let immediate = IntegerValue::Unsigned(u128::from(end - lanes * vectors + 1));
                 assert_eq!(
                     group.instructions.last().unwrap().kind,
-                    Kind::CompareI64Immediate { immediate }
+                    Kind::CompareI64Immediate {
+                        immediate:
+                            selected_instructions::SelectedInt64Immediate::from_integer_value(
+                                immediate
+                            )
+                            .expect("selected immediate fits 64 bits")
+                    }
                 );
                 assert_eq!(
                     function.blocks[0].instructions.last().unwrap().kind,
                     Kind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(u128::from(end - lanes + 1))
+                        immediate:
+                            selected_instructions::SelectedInt64Immediate::from_integer_value(
+                                IntegerValue::Unsigned(u128::from(end - lanes + 1))
+                            )
+                            .expect("selected immediate fits 64 bits")
                     }
                 );
                 check_transfers(&function, group, 4, (lanes * 4) as u32, vectors as u32);

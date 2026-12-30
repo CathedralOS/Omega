@@ -130,6 +130,7 @@ fn pressure_program(
     );
     let function = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine,
             attachment: None,
             provenance: Default::default(),
@@ -262,7 +263,7 @@ fn x86_rebuilding_scalar_values_avoids_spills_and_preserves_live_flags() {
         ),
         (
             Kind::WrappingSubtractI64Immediate {
-                immediate: IntegerValue::Unsigned(8),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(8),
             },
             keys.subtract_i64_immediate,
         ),
@@ -570,7 +571,10 @@ fn x86_scalar_rebuild_rejects_bad_encodings_and_flag_clobbers() {
         ),
         (
             Kind::WrappingSubtractI64Immediate {
-                immediate: IntegerValue::Unsigned(1 << 32),
+                immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    IntegerValue::Unsigned(1 << 32),
+                )
+                .expect("selected immediate fits 64 bits"),
             },
             keys.subtract_i64_immediate,
         ),

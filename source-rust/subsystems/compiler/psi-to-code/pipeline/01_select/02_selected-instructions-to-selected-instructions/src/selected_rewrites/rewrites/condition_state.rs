@@ -154,7 +154,7 @@ pub(crate) fn materialized_literal(
     {
         return Err(ConditionStateError::Producer);
     }
-    literal_bits(value).ok_or(ConditionStateError::Literal)
+    literal_bits(value.into_integer_value()).ok_or(ConditionStateError::Literal)
 }
 
 fn plain_use(
@@ -206,7 +206,8 @@ pub(crate) fn constant_operands(
                 return Err(ConditionStateError::Use);
             }
             let left = plain_use(compare, 0)?;
-            let immediate = immediate_bits(immediate).ok_or(ConditionStateError::Literal)?;
+            let immediate = immediate_bits(immediate.into_integer_value())
+                .ok_or(ConditionStateError::Literal)?;
             Ok((materialized_bits(function, left, work)?, immediate))
         }
         SelectedInstructionKind::CompareI64Zero => {
@@ -679,7 +680,7 @@ mod tests {
         base_fn.blocks[0].instructions = vec![instruction(
             mat_id,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(42),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(42),
             },
             environment.constraint(keys.materialize_i64).unwrap(),
             &[value],

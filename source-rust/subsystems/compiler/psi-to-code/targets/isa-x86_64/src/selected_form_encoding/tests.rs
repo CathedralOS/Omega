@@ -147,7 +147,7 @@ impl Form {
         operation: SaturatingOperation,
         carrier: SaturatingCarrier,
         obligation: ObligationId,
-        accepted_fact: AcceptedObligationFactIdentity,
+        accepted_fact: selected_instructions::ExactFactHandle,
     ) -> Self {
         match operation {
             SaturatingOperation::Add => Self(
@@ -195,12 +195,14 @@ impl Form {
         )
     }
 
-    const fn accessor(form: AccessorScalarForm, byte_offset: u32) -> Self {
+    fn accessor(form: AccessorScalarForm, byte_offset: u32) -> Self {
         Self(
             Kind::AccessorScalarAccess {
                 form,
                 byte_offset,
-                contract: [7; 32],
+                contract: selected_instructions::SelectedPayloads::default()
+                    .accessor_contracts
+                    .push([7; 32]),
             },
             Family::AccessorScalarAccess(form),
         )
@@ -460,7 +462,11 @@ fn sign_extended_moves_match_assembler_and_preserve_all_immediate_bits() {
                 IntegerValue::Signed(i128::from(signed)),
                 IntegerValue::Unsigned(u128::from(signed as u64)),
             ] {
-                form!(MaterializeI64 { value }).check_bits(&[register], &expected);
+                form!(MaterializeI64 {
+                    value: selected_instructions::SelectedInt64Immediate::from_integer_value(value)
+                        .expect("selected immediate fits 64 bits")
+                })
+                .check_bits(&[register], &expected);
             }
         }
         assert!(fields.next().is_none());
@@ -534,7 +540,9 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
     let operation_id = OperationId::new(1).unwrap();
     let place = PlaceId::new(2).unwrap();
     let obligation = ObligationId::new(1).unwrap();
-    let accepted_fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
+    let accepted_fact = selected_instructions::SelectedPayloads::default()
+        .exact_facts
+        .push(AcceptedObligationFactIdentity::from_bytes([1; 32]));
     let service = ServiceId::new(1).unwrap();
     macro_rules! vector {
         ($id:ident, [$($reg:expr),*] => [$($byte:expr),*]) => {
@@ -559,11 +567,11 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
         vector!(ReturnScalar, ["xmm0"] => [0xc3]),
         vector!(form!(ReturnAggregate { fragment_count: 2 }), ["rax", "rdx"] => [0xc3]),
         vector!(form!(PortWrite { service, port: 0x20, value: 0x20 }), [] => [0x49, 0xba, 0x20, 0, 0, 0, 0, 0, 0, 0, 0x44, 0x89, 0xd2, 0x49, 0xbb, 0x20, 0, 0, 0, 0, 0, 0, 0, 0x44, 0x89, 0xd8, 0xee]),
-        vector!(form!(MaterializeI64 { value: IntegerValue::Signed(0) }), 1, ["rax"] => [0x31, 0xc0]),
-        vector!(form!(MaterializeI64 { value: IntegerValue::Signed(-1) }), 0, ["r12"] => [0x49, 0xc7, 0xc4, 0xff, 0xff, 0xff, 0xff]),
-        vector!(form!(MaterializeI64 { value: IntegerValue::Signed(-2_147_483_649) }), 0, ["r12"] => [0x49, 0xbc, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff, 0xff]),
-        vector!(form!(MaterializeI64 { value: IntegerValue::Unsigned(0x8000_0000) }), 0, ["r12"] => [0x41, 0xbc, 0, 0, 0, 0x80]),
-        vector!(form!(ImageAddress { reference: SelectedImageAddressReference::ByteLiteral { operation: operation_id, place } }), ["r9"] => [0x4c, 0x8d, 0x0d, 0, 0, 0, 0]),
+        vector!(form!(MaterializeI64 { value: selected_instructions::SelectedInt64Immediate::signed(0) }), 1, ["rax"] => [0x31, 0xc0]),
+        vector!(form!(MaterializeI64 { value: selected_instructions::SelectedInt64Immediate::signed(-1) }), 0, ["r12"] => [0x49, 0xc7, 0xc4, 0xff, 0xff, 0xff, 0xff]),
+        vector!(form!(MaterializeI64 { value: selected_instructions::SelectedInt64Immediate::signed(-2_147_483_649) }), 0, ["r12"] => [0x49, 0xbc, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff, 0xff]),
+        vector!(form!(MaterializeI64 { value: selected_instructions::SelectedInt64Immediate::unsigned(0x8000_0000) }), 0, ["r12"] => [0x41, 0xbc, 0, 0, 0, 0x80]),
+        vector!(form!(ImageAddress { reference: selected_instructions::SelectedPayloads::default().push_image(SelectedImageAddressReference::ByteLiteral { operation: operation_id, place }) }), ["r9"] => [0x4c, 0x8d, 0x0d, 0, 0, 0, 0]),
         vector!(MaterializeBooleanEqual, ["rax"] => [0x0f, 0x94, 0xc0, 0x0f, 0xb6, 0xc0]),
         vector!(MaterializeBooleanNotEqual, ["rax"] => [0x0f, 0x95, 0xc0, 0x0f, 0xb6, 0xc0]),
         vector!(MaterializeBooleanEqual, ["rsi"] => [0x40, 0x0f, 0x94, 0xc6, 0x40, 0x0f, 0xb6, 0xf6]),
@@ -579,11 +587,11 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
         vector!(CopyI64, ["r8", "r15"] => [0x4d, 0x89, 0xc7]),
         vector!(CompareI64Zero, ["r12"] => [0x4d, 0x85, 0xe4]),
         vector!(CompareI64, ["rax", "rcx"] => [0x48, 0x39, 0xc8]),
-        vector!(form!(CompareI64Immediate { immediate: IntegerValue::Unsigned(4095) }), ["rax"] => [0x48, 0x81, 0xf8, 0xff, 0x0f, 0, 0]),
+        vector!(form!(CompareI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::unsigned(4095) }), ["rax"] => [0x48, 0x81, 0xf8, 0xff, 0x0f, 0, 0]),
         vector!(WrappingAddI64, ["rbp", "r13", "r12"] => [0x4e, 0x8d, 0x64, 0x2d, 0]),
-        vector!(form!(ExactAddI64Immediate { immediate: IntegerValue::Unsigned(128), obligation, accepted_fact }), ["r12", "r15"] => [0x4d, 0x8d, 0xbc, 0x24, 0x80, 0, 0, 0]),
-        vector!(form!(ExactSubtractI64Immediate { immediate: IntegerValue::Unsigned(128), obligation, accepted_fact }), ["rax", "rcx"] => [0x48, 0x8d, 0x48, 0x80]),
-        vector!(form!(WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(128) }), ["rax", "rcx"] => [0x48, 0x8d, 0x48, 0x80]),
+        vector!(form!(ExactAddI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::unsigned(128), obligation, accepted_fact }), ["r12", "r15"] => [0x4d, 0x8d, 0xbc, 0x24, 0x80, 0, 0, 0]),
+        vector!(form!(ExactSubtractI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::unsigned(128), obligation, accepted_fact }), ["rax", "rcx"] => [0x48, 0x8d, 0x48, 0x80]),
+        vector!(form!(WrappingSubtractI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::unsigned(128) }), ["rax", "rcx"] => [0x48, 0x8d, 0x48, 0x80]),
         vector!(WrappingSubtractI64, 0, ["rax", "rax", "rax"] => [0x31, 0xc0]),
         vector!(WrappingSubtractI64, 1, ["r8", "r9", "r8"] => [0x4d, 0x29, 0xc8]),
         vector!(WrappingSubtractI64, 2, ["r8", "r9", "r9"] => [0x49, 0xf7, 0xd9, 0x4d, 0x01, 0xc1]),
@@ -672,7 +680,10 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
         X86_64SelectedFormEncodingError::EncodedFormMismatch,
     );
     form!(CompareI64Immediate {
-        immediate: IntegerValue::Unsigned(i32::MAX as u128 + 1),
+        immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+            IntegerValue::Unsigned(i32::MAX as u128 + 1)
+        )
+        .expect("selected immediate fits 64 bits"),
     })
     .assert_encode_error(
         &["rax"],
@@ -711,7 +722,7 @@ fn packed_encoder_distinguishes_upper_state_from_layout_dependent_forms() {
 
     for form in [
         form!(PackedLoad128Frame {
-            slot: FrameStorageSlotId::ActivationBase,
+            slot: FrameStorageSlotId::ActivationBase.into(),
             byte_offset: 0,
         }),
         form!(Float64ToVector128),
@@ -750,7 +761,9 @@ fn variable_shift_rejects_wrong_count_or_an_early_destination_alias() {
 #[test]
 fn exhaustive_families_encode_validate_and_reject_corruptions() {
     let obligation = ObligationId::new(1).unwrap();
-    let accepted_fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
+    let accepted_fact = selected_instructions::SelectedPayloads::default()
+        .exact_facts
+        .push(AcceptedObligationFactIdentity::from_bytes([1; 32]));
 
     for operation in [
         SaturatingOperation::Add,
@@ -956,7 +969,7 @@ fn branches_memory_installed_and_hosted_forms_round_trip() {
         (form!(Load64Indexed), &["r13", "rcx", "r15"], 0),
         (Form(Kind::LoadPacked { byte_offset: 8, width: PackedByteWidth::Five }, Family::LoadPacked5), &["r12", "r13", "r15"], 8),
         (form!(StorePacked { byte_offset: 8, width: PackedByteWidth::Three }), &["r12", "r13", "r15"], 8),
-        (form!(SaveFloatingControl { slot: boundary }), &[], 16),
+        (form!(SaveFloatingControl { slot: boundary.into() }), &[], 16),
     ];
     for &(form, names, displacement) in memory_forms {
         form.check_mem(names, displacement, None);
@@ -966,14 +979,16 @@ fn branches_memory_installed_and_hosted_forms_round_trip() {
     }
 
     form!(FrameAddress {
-        slot: local,
+        slot: local.into(),
         byte_offset: 24,
     })
     .check_frame(&["r12"], 48, 64, None);
 
     let hosted_operands = register_view_ids(register_model, &["r11"]);
     let exit_key = machine_alternative_key(Family::HostedExitProcessI32);
-    let write_kind = Kind::HostedWriteByteI32 { slot: boundary };
+    let write_kind = Kind::HostedWriteByteI32 {
+        slot: boundary.into(),
+    };
     let write_key = machine_alternative_key(Family::HostedWriteByteI32);
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_x64()] {
         let exit = hosted_exit_process::encode_x86_64_selected_hosted_exit_process_form(
@@ -1364,7 +1379,9 @@ fn immediate_products_use_the_shortest_signed_width_and_preserve_the_binding() {
         .view_named("condition_flags")
         .unwrap();
     let obligation = ObligationId::new(1).unwrap();
-    let accepted_fact = AcceptedObligationFactIdentity::from_bytes([19; 32]);
+    let accepted_fact = selected_instructions::SelectedPayloads::default()
+        .exact_facts
+        .push(AcceptedObligationFactIdentity::from_bytes([19; 32]));
     for (immediate, registers, expected) in [
         (
             i32::MIN,
@@ -1424,12 +1441,15 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
         (128, "rax", &[0x48, 0x81, 0xf8, 0x80, 0x00, 0x00, 0x00]),
     ] {
         form!(CompareI64Immediate {
-            immediate: IntegerValue::Unsigned(immediate),
+            immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                IntegerValue::Unsigned(immediate)
+            )
+            .expect("selected immediate fits 64 bits"),
         })
         .check_bytes(&[register], expected);
     }
     let zero_compare = form!(CompareI64Immediate {
-        immediate: IntegerValue::Signed(0),
+        immediate: selected_instructions::SelectedInt64Immediate::signed(0),
     });
     for invalid in [
         &[0x49, 0x83, 0xfb, 0][..],
@@ -1441,7 +1461,7 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
     // Overlong imm32 encoding for immediate=127 must be rejected.
     assert!(
         form!(CompareI64Immediate {
-            immediate: IntegerValue::Unsigned(127),
+            immediate: selected_instructions::SelectedInt64Immediate::unsigned(127),
         })
         .validate(&["rax"], &[0x48, 0x81, 0xf8, 0x7f, 0, 0, 0])
         .is_err()
@@ -1519,7 +1539,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
     macro_rules! frame_case {
         ($id:ident, $offset:expr, [$($register:expr),*], $displacement:expr => [$($byte:expr),*]) => {
             (
-                form!($id { slot: local, byte_offset: $offset }),
+                form!($id { slot: local.into(), byte_offset: $offset }),
                 &[$($register),*][..],
                 $displacement,
                 &[$($byte),*][..],
@@ -1559,7 +1579,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
     }
 
     let wide = form!(PackedLoad512Frame {
-        slot: local,
+        slot: local.into(),
         byte_offset: 0,
     });
     for (names, offset, alignment) in [
@@ -1601,7 +1621,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
     // Negative controls: reject overlong disp32, ActivationBase, and Incoming stores.
     assert!(
         form!(Load64Frame {
-            slot: local,
+            slot: local.into(),
             byte_offset: 0
         })
         .validate_frame(&["rax"], 0, 1, &[0x48, 0x8b, 0x84, 0x24, 0, 0, 0, 0])
@@ -1609,7 +1629,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
     );
     assert!(
         form!(Load64Frame {
-            slot: activation,
+            slot: activation.into(),
             byte_offset: 0
         })
         .encode_frame(&["rax"], 0, 1)
@@ -1617,7 +1637,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
     );
     assert!(
         form!(Store64 {
-            slot: incoming,
+            slot: incoming.into(),
             byte_offset: 0
         })
         .encode_frame(&["rax", "rcx"], 16, 1)
@@ -1922,8 +1942,8 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
         StoreIndexed { byte_offset: 256, byte_size: 8, scale: 8 } ["rdx", "rax", "rdi"] @ 256 => [0x48, 0x89, 0xbc, 0xc2, 0x00, 0x01, 0x00, 0x00];
         CompareMemI64 { byte_offset: 16, mem_on_left: false } ["rax", "rcx"] @ 16 => [0x48, 0x3b, 0x41, 0x10];
         CompareMemI64 { byte_offset: 16, mem_on_left: true } ["rax", "rcx"] @ 16 => [0x48, 0x39, 0x41, 0x10];
-        CompareMemI64Immediate { immediate: IntegerValue::Unsigned(0x41), byte_offset: 4, byte_size: 1 } as CompareMemByteImmediate ["rsi"] @ 4 => [0x80, 0x7e, 0x04, 0x41];
-        CompareMemI64Immediate { immediate: IntegerValue::Signed(-1), byte_offset: 8, byte_size: 8 } ["rsi"] @ 8 => [0x48, 0x83, 0x7e, 0x08, 0xff];
+        CompareMemI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::unsigned(0x41), byte_offset: 4, byte_size: 1 } as CompareMemByteImmediate ["rsi"] @ 4 => [0x80, 0x7e, 0x04, 0x41];
+        CompareMemI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::signed(-1), byte_offset: 8, byte_size: 8 } ["rsi"] @ 8 => [0x48, 0x83, 0x7e, 0x08, 0xff];
         AddMemI64 { byte_offset: 16 } ["rax", "rcx", "rax"] @ 16 => [0x48, 0x03, 0x41, 0x10];
         AddMemI64 { byte_offset: 16 } ["rax", "rcx", "rdx"] @ 16 => [0x48, 0x89, 0xc2, 0x48, 0x03, 0x51, 0x10];
         AddMemI64 { byte_offset: 16 } ["rax", "rcx", "rcx"] @ 16 => [0x48, 0x8b, 0x49, 0x10, 0x48, 0x01, 0xc1];
@@ -1935,7 +1955,7 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
     assert!(
         Form(
             Kind::CompareMemI64Immediate {
-                immediate: IntegerValue::Unsigned(256),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(256),
                 byte_offset: 0,
                 byte_size: 1,
             },
@@ -2129,7 +2149,7 @@ fn x86_64_immediate_alu_and_packed_indexed_forms_encode_and_validate() {
         (form!(BitwiseXorI64Immediate { mask: 0x80 }), &["rdx", "rdx"]),
         (form!(BitwiseOrI64Immediate { mask: 1 }), &["rax", "rax"]),
         (form!(BitwiseOrI64Immediate { mask: 0x00ff_0000 }), &["r9", "rcx"]),
-        (form!(CompareI64Immediate { immediate: IntegerValue::Signed(-32768) }), &["r8"]),
+        (form!(CompareI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::signed(-32768) }), &["r8"]),
         (form!(PackedSanitizeTblIndicesU8x16Reg), &["xmm1", "xmm2"]),
         (form!(PackedTblU8x16RawReg), &["xmm0", "xmm2", "xmm4"]),
         (form!(PackedLoad32ZeroExtendIndexed), &["rdi", "rax", "xmm3"]),

@@ -241,9 +241,10 @@ impl<'a> BlockDisjointInfo<'a> {
                 // Outgoing-slot pointer collection tracks only FrameAddress/CopyI64/AddressOffset.
                 match instruction.kind {
                     SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Outgoing(out),
-                        ..
-                    } if instruction.operands.len() == 1 => {
+                        slot: packed_slot, ..
+                    } if let FrameStorageSlotId::Outgoing(out) = packed_slot.expand()
+                        && instruction.operands.len() == 1 =>
+                    {
                         if let Some(&prev_b) = slot_block.get(&out) {
                             if prev_b != b_idx {
                                 escaped.push(out);
@@ -378,9 +379,10 @@ impl<'a> BlockDisjointInfo<'a> {
                 // Local-slot pointer collection tracks only FrameAddress/CopyI64/AddressOffset.
                 match inst.kind {
                     SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(local),
-                        ..
-                    } if inst.operands.len() == 1 => {
+                        slot: packed_slot, ..
+                    } if let FrameStorageSlotId::Local(local) = packed_slot.expand()
+                        && inst.operands.len() == 1 =>
+                    {
                         let destination = inst.operands[0].virtual_register;
                         if multi_def.contains(destination.0) {
                             mark_escaped(&mut escaped, local);
@@ -532,18 +534,18 @@ impl<'a> BlockDisjointInfo<'a> {
                 {
                     let destination = instruction.operands[0].virtual_register;
                     if !multi_def.contains(destination.0) {
-                        match slot {
+                        match slot.expand() {
                             FrameStorageSlotId::Local(local)
                                 if self.is_non_escaping_local(local) =>
                             {
                                 self.vreg_slot
-                                    .insert(destination.0, (slot, u64::from(byte_offset)));
+                                    .insert(destination.0, (slot.expand(), u64::from(byte_offset)));
                             }
                             FrameStorageSlotId::Outgoing(out)
                                 if !self.is_globally_escaped_outgoing(out) =>
                             {
                                 self.vreg_slot
-                                    .insert(destination.0, (slot, u64::from(byte_offset)));
+                                    .insert(destination.0, (slot.expand(), u64::from(byte_offset)));
                                 self.outgoing_escape_idx.entry(out).or_insert(usize::MAX);
                             }
                             FrameStorageSlotId::Outgoing(out) => {
@@ -553,7 +555,7 @@ impl<'a> BlockDisjointInfo<'a> {
                             | FrameStorageSlotId::ActivationBase
                             | FrameStorageSlotId::Incoming { .. } => {}
                         }
-                    } else if let FrameStorageSlotId::Outgoing(out) = slot {
+                    } else if let FrameStorageSlotId::Outgoing(out) = slot.expand() {
                         self.outgoing_escape_idx.insert(out, 0);
                     }
                 }
@@ -876,9 +878,10 @@ fn collect_global_non_escaping_local_ptrs(
             // Global local-pointer collection tracks only FrameAddress/CopyI64/AddressOffset.
             match inst.kind {
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(local),
+                    slot: packed_slot,
                     byte_offset,
-                } if inst.operands.len() == 1
+                } if let FrameStorageSlotId::Local(local) = packed_slot.expand()
+                    && inst.operands.len() == 1
                     && non_escaping_locals.binary_search(&local).is_ok() =>
                 {
                     let destination = inst.operands[0].virtual_register;
@@ -1590,6 +1593,7 @@ mod local_ptr_worklist_tests {
         };
         let build_func = |insts, vregs, outgoing| SelectedFunction {
             contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: semantic_vocabulary::MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance::default(),
@@ -1779,7 +1783,7 @@ mod local_ptr_worklist_tests {
                     mk_inst(
                         1,
                         SelectedInstructionKind::FrameAddress {
-                            slot: FrameStorageSlotId::Outgoing(out_slot),
+                            slot: FrameStorageSlotId::Outgoing(out_slot).into(),
                             byte_offset: 0,
                         },
                         frame_key,
@@ -1881,6 +1885,7 @@ mod local_ptr_worklist_tests {
             };
             let mut func = SelectedFunction {
                 contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                    payloads: Default::default(),
                     machine: semantic_vocabulary::MachineId::new(1).unwrap(),
                     attachment: None,
                     provenance: target_vocabulary::TerminalPsiProvenance::default(),
@@ -1915,7 +1920,7 @@ mod local_ptr_worklist_tests {
                         instructions: vec![mk_inst(
                             1,
                             SelectedInstructionKind::FrameAddress {
-                                slot: FrameStorageSlotId::Outgoing(out_slot),
+                                slot: FrameStorageSlotId::Outgoing(out_slot).into(),
                                 byte_offset: 0,
                             },
                             frame_key,
@@ -1951,7 +1956,7 @@ mod local_ptr_worklist_tests {
                             mk_inst(
                                 2,
                                 SelectedInstructionKind::FrameAddress {
-                                    slot: FrameStorageSlotId::Outgoing(out_slot),
+                                    slot: FrameStorageSlotId::Outgoing(out_slot).into(),
                                     byte_offset: 0,
                                 },
                                 frame_key,

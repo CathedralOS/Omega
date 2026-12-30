@@ -8,7 +8,7 @@ use selected_instructions::{
     SelectedInstructionId, SelectedInstructionKind as Kind, VirtualRegisterId,
     VirtualRegisterOrigin,
 };
-use semantic_vocabulary::{IntegerValue, PlaceId, ValueId};
+use semantic_vocabulary::{PlaceId, ValueId};
 use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct Expr(Arc<Word>);
@@ -416,18 +416,11 @@ impl<'a> Expressions<'a> {
         // Fail-closed refusal of all unsupported SelectedInstructionKind variants.
         #[allow(clippy::wildcard_enum_match_arm)]
         Ok(match &row.kind {
-            Kind::MaterializeI64 { value } => Expr::constant(match value {
-                IntegerValue::Unsigned(value) => u64::try_from(*value)
-                    .map_err(|_| Error::Mismatch("installation constant exceeds machine word"))?,
-                IntegerValue::Signed(value) => i64::try_from(*value).map_err(|_| {
-                    Error::Mismatch("installation signed constant exceeds machine word")
-                })? as u64,
-            }),
+            Kind::MaterializeI64 { value } => Expr::constant(value.to_bits()),
             Kind::CopyI64 => self.input(row, 0)?,
-            Kind::FrameAddress {
-                slot: FrameStorageSlotId::ActivationBase,
-                byte_offset,
-            } => {
+            Kind::FrameAddress { slot, byte_offset }
+                if slot.expand() == FrameStorageSlotId::ActivationBase =>
+            {
                 if *byte_offset != 0 {
                     return Err(Error::Mismatch(
                         "activation base observation has a displacement",
@@ -438,16 +431,24 @@ impl<'a> Expressions<'a> {
                     instruction: Some(row.id),
                 })
             }
-            Kind::ImageAddress {
-                reference: SelectedImageAddressReference::RetainedEntryStorageStart,
-            } => Expr::new(Word::RootBoundary {
-                kind: RootBoundary::RetainedStart,
-                instruction: Some(row.id),
-            }),
-            Kind::FrameAddress { slot, byte_offset } => {
-                Expr::new(Word::Frame(*slot)).offset(*byte_offset)
+            Kind::ImageAddress { reference }
+                if self.function.payloads.image(*reference)
+                    == Some(SelectedImageAddressReference::RetainedEntryStorageStart) =>
+            {
+                Expr::new(Word::RootBoundary {
+                    kind: RootBoundary::RetainedStart,
+                    instruction: Some(row.id),
+                })
             }
-            Kind::ImageAddress { reference } => Expr::new(Word::Image(*reference)),
+            Kind::FrameAddress { slot, byte_offset } => {
+                Expr::new(Word::Frame(slot.expand())).offset(*byte_offset)
+            }
+            Kind::ImageAddress { reference } => Expr::new(Word::Image(
+                self.function
+                    .payloads
+                    .image(*reference)
+                    .ok_or(Error::Mismatch("invalid image handle"))?,
+            )),
             Kind::AddressOffset { byte_offset } => self.input(row, 0)?.offset(*byte_offset),
             Kind::Load8 { byte_offset } => self.loaded(row, *byte_offset, 1)?,
             Kind::Load16 { byte_offset } => self.loaded(row, *byte_offset, 2)?,
@@ -465,14 +466,7 @@ impl<'a> Expressions<'a> {
             ),
             Kind::WrappingSubtractI64 => self.binary(row, Binary::Subtract)?,
             Kind::WrappingSubtractI64Immediate { immediate } => {
-                let imm = match immediate {
-                    IntegerValue::Unsigned(value) => u64::try_from(*value).map_err(|_| {
-                        Error::Mismatch("installation immediate exceeds machine word")
-                    })?,
-                    IntegerValue::Signed(value) => i64::try_from(*value).map_err(|_| {
-                        Error::Mismatch("installation signed immediate exceeds machine word")
-                    })? as u64,
-                };
+                let imm = immediate.to_bits();
                 Expr::binary(Binary::Subtract, self.input(row, 0)?, Expr::constant(imm))
             }
             Kind::WrappingMultiplyI64 => self.binary(row, Binary::Multiply)?,
@@ -657,18 +651,7 @@ impl<'a> Expressions<'a> {
                         Expr::binary(kind, self.input(compare, 0)?, Expr::constant(0))
                     }
                     Kind::CompareI64Immediate { immediate } => {
-                        let imm = match immediate {
-                            IntegerValue::Unsigned(value) => {
-                                u64::try_from(*value).map_err(|_| {
-                                    Error::Mismatch("installation immediate exceeds machine word")
-                                })?
-                            }
-                            IntegerValue::Signed(value) => i64::try_from(*value).map_err(|_| {
-                                Error::Mismatch(
-                                    "installation signed immediate exceeds machine word",
-                                )
-                            })? as u64,
-                        };
+                        let imm = immediate.to_bits();
                         Expr::binary(kind, self.input(compare, 0)?, Expr::constant(imm))
                     }
                     _ => {

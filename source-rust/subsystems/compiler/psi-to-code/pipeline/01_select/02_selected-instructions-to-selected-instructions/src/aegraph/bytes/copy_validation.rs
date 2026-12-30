@@ -137,7 +137,7 @@ fn decode(instruction: &SelectedInstruction, rows: &EmitRows<'_>) -> Option<(u32
         (SelectedInstructionKind::MaterializeI64 { value }, [_]) => (
             rows.mat_key,
             rows.mat_row,
-            Source::Literal(integer_value_to_u64(*value)?),
+            Source::Literal(integer_value_to_u64(value.into_integer_value())?),
         ),
         _ => return None,
     };
@@ -328,10 +328,12 @@ mod tests {
                 ),
                 (
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(word),
+                        value: packed_value,
                     },
                     [output],
-                ) => format!("⟨{},.literal {word}⟩", output.virtual_register.0),
+                ) if let IntegerValue::Unsigned(word) = packed_value.into_integer_value() => {
+                    format!("⟨{},.literal {word}⟩", output.virtual_register.0)
+                }
                 _ => panic!("unexpected copy program"),
             };
             terms.push(term);

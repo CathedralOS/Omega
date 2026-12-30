@@ -2414,7 +2414,7 @@ mod tests {
         FrameStorageSlotId, LocalStorageSlotId, MachineAlternativeFamily as Family,
         MachineAlternativeKey, SelectedImageAddressReference, SelectedInstructionKind as Kind,
     };
-    use semantic_vocabulary::{IntegerValue, OperationId, PlaceId};
+    use semantic_vocabulary::{OperationId, PlaceId};
 
     const GPR_NAMES: [&str; 15] = [
         "rax", "rcx", "rdx", "rbx", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13",
@@ -2605,7 +2605,7 @@ mod tests {
             (
                 0x8du8,
                 Kind::FrameAddress {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 Family::FrameAddress,
@@ -2615,7 +2615,7 @@ mod tests {
             (
                 0x8bu8,
                 Kind::Load64Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 Family::Load64Frame,
@@ -2625,7 +2625,7 @@ mod tests {
             (
                 0x89u8,
                 Kind::Store64 {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 Family::Store64,
@@ -2642,7 +2642,7 @@ mod tests {
             (
                 FrameNarrowForm::Load32,
                 Kind::Load32Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 Family::Load32Frame,
@@ -2652,7 +2652,7 @@ mod tests {
             (
                 FrameNarrowForm::Load16,
                 Kind::Load16Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 Family::Load16Frame,
@@ -2662,7 +2662,7 @@ mod tests {
             (
                 FrameNarrowForm::Load8,
                 Kind::Load8Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 Family::Load8Frame,
@@ -2672,7 +2672,7 @@ mod tests {
             (
                 FrameNarrowForm::Store32,
                 Kind::Store32Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 Family::Store32Frame,
@@ -2682,7 +2682,7 @@ mod tests {
             (
                 FrameNarrowForm::Store16,
                 Kind::Store16Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 Family::Store16Frame,
@@ -2692,7 +2692,7 @@ mod tests {
             (
                 FrameNarrowForm::Store8,
                 Kind::Store8Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 Family::Store8Frame,
@@ -2718,7 +2718,7 @@ mod tests {
             (
                 true,
                 Kind::PackedLoad128Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 Family::PackedLoad128Frame,
@@ -2727,7 +2727,7 @@ mod tests {
             (
                 false,
                 Kind::PackedStore128Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 Family::PackedStore128Frame,
@@ -2776,7 +2776,7 @@ mod tests {
                 mat_imms.push(bits);
                 mat_expected.push(scalar_bytes(
                     Kind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(u128::from(bits)),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(bits),
                     },
                     Family::MaterializeI64,
                     0,
@@ -2795,7 +2795,7 @@ mod tests {
             .map(|&(reg_id, _)| {
                 scalar_bytes(
                     Kind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(0),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                     },
                     Family::MaterializeI64,
                     1,
@@ -2815,7 +2815,9 @@ mod tests {
                 cmp_vals.push(imm);
                 cmp_expected.push(scalar_bytes(
                     Kind::CompareI64Immediate {
-                        immediate: IntegerValue::Signed(i128::from(imm)),
+                        immediate: selected_instructions::SelectedInt64Immediate::signed(
+                            imm.into(),
+                        ),
                     },
                     Family::CompareI64Immediate,
                     0,
@@ -2853,7 +2855,8 @@ mod tests {
             .map(|&(reg_id, _)| {
                 scalar_bytes(
                     Kind::ImageAddress {
-                        reference: literal_reference,
+                        reference: selected_instructions::SelectedPayloads::default()
+                            .push_image(literal_reference),
                     },
                     Family::ImageAddress,
                     0,

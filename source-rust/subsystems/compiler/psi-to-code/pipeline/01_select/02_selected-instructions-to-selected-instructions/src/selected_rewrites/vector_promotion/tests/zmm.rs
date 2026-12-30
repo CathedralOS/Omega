@@ -56,7 +56,7 @@ fn halves(bytes: u32, projection: Option<bool>) -> SelectedFunction {
         let (kind, key) = if bytes == 1 {
             (
                 Kind::Load8Frame {
-                    slot: source,
+                    slot: source.into(),
                     byte_offset,
                 },
                 keys.load8_frame,
@@ -64,7 +64,7 @@ fn halves(bytes: u32, projection: Option<bool>) -> SelectedFunction {
         } else {
             (
                 Kind::Load16Frame {
-                    slot: source,
+                    slot: source.into(),
                     byte_offset,
                 },
                 keys.load16_frame,
@@ -91,7 +91,7 @@ fn halves(bytes: u32, projection: Option<bool>) -> SelectedFunction {
         let (kind, key) = if bytes == 1 {
             (
                 Kind::Store8Frame {
-                    slot: destination,
+                    slot: destination.into(),
                     byte_offset,
                 },
                 keys.store8_frame,
@@ -99,7 +99,7 @@ fn halves(bytes: u32, projection: Option<bool>) -> SelectedFunction {
         } else {
             (
                 Kind::Store16Frame {
-                    slot: destination,
+                    slot: destination.into(),
                     byte_offset,
                 },
                 keys.store16_frame,
@@ -198,7 +198,7 @@ fn binary_pair(kind: Kind, wide: bool) -> SelectedFunction {
     };
     let pointer = emit(
         Kind::FrameAddress {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: FrameStorageSlotId::Local(slot).into(),
             byte_offset: 0,
         },
         keys.frame_address,

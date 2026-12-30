@@ -563,7 +563,12 @@ pub(crate) fn emit_function_from_selected(
                             reference,
                         } = instruction.kind
                         {
-                            Some(reference)
+                            Some(
+                                selected
+                                    .payloads
+                                    .image(reference)
+                                    .ok_or(ResolvedFragmentEmissionError::RootMismatch)?,
+                            )
                         } else {
                             None
                         };

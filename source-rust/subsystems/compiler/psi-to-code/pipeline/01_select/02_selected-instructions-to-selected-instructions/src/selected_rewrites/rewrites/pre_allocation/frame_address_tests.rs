@@ -38,7 +38,7 @@ fn packed_pointer_read_requires_a_private_frame_base() {
         instruction(
             address,
             Kind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 0,
             },
             environment.constraint(keys.frame_address.unwrap()).unwrap(),

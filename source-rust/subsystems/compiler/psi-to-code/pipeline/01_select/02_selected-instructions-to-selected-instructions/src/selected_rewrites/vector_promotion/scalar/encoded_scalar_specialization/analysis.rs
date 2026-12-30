@@ -295,7 +295,7 @@ pub(super) fn analyze_function_with_scratch(
                 SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
                     let destination = inst.operands[0].virtual_register;
                     if is_ssa(destination)
-                        && let Some(bits) = integer_value_to_u64(value)
+                        && let Some(bits) = integer_value_to_u64(value.into_integer_value())
                     {
                         const_gpr.insert(destination, bits);
                     }
@@ -304,7 +304,7 @@ pub(super) fn analyze_function_with_scratch(
                     if inst.operands.len() == 1 =>
                 {
                     let destination = inst.operands[0].virtual_register;
-                    match slot {
+                    match slot.expand() {
                         FrameStorageSlotId::Local(local) if is_ssa(destination) => {
                             ptr_origin.insert(
                                 destination,
@@ -536,21 +536,24 @@ pub(super) fn analyze_function_with_scratch(
                     }
                 }
                 SelectedInstructionKind::Load64Frame {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     byte_offset,
-                } if !inst.operands.is_empty() => {
+                } if let FrameStorageSlotId::Local(slot) = packed_slot.expand()
+                    && !inst.operands.is_empty() =>
+                {
                     let destination = inst.operands[0].virtual_register;
                     if is_ssa(destination) {
                         vreg_qword.insert(destination, QwordSource::LocalSlot(slot, byte_offset));
                     }
                 }
                 SelectedInstructionKind::Load64Frame {
-                    slot:
-                        FrameStorageSlotId::Incoming {
-                            parameter_index, ..
-                        },
+                    slot: packed_slot,
                     byte_offset,
-                } if !inst.operands.is_empty() => {
+                } if let FrameStorageSlotId::Incoming {
+                    parameter_index, ..
+                } = packed_slot.expand()
+                    && !inst.operands.is_empty() =>
+                {
                     let destination = inst.operands[0].virtual_register;
                     if is_ssa(destination) {
                         if byte_offset == 8 {
@@ -930,7 +933,7 @@ pub(super) fn analyze_function_with_scratch(
                     if !inst.operands.is_empty() =>
                 {
                     let value_register = inst.operands[0].virtual_register;
-                    match slot {
+                    match slot.expand() {
                         FrameStorageSlotId::Local(local) => {
                             record_local_store(
                                 local,
@@ -1020,7 +1023,7 @@ pub(super) fn analyze_function_with_scratch(
                         }
                     }
                     // If the stored value is a pointer stored into non-Outgoing frame storage, mark it escaped.
-                    if !matches!(slot, FrameStorageSlotId::Outgoing(_))
+                    if !matches!(slot.expand(), FrameStorageSlotId::Outgoing(_))
                         && let Some(&orig) = ptr_origin.get(&value_register)
                     {
                         mark_ptr_escaped(orig, &mut local_escaped_mutably, &mut param_mutated_at_8);
@@ -1129,12 +1132,13 @@ pub(super) fn analyze_function_with_scratch(
                     }
                 }
                 SelectedInstructionKind::Load64Frame {
-                    slot:
-                        FrameStorageSlotId::Incoming {
-                            parameter_index, ..
-                        },
+                    slot: packed_slot,
                     byte_offset: 0,
-                } if !inst.operands.is_empty() => {
+                } if let FrameStorageSlotId::Incoming {
+                    parameter_index, ..
+                } = packed_slot.expand()
+                    && !inst.operands.is_empty() =>
+                {
                     let destination = inst.operands[0].virtual_register;
                     if !ptr_origin.contains_key(&destination) {
                         param_mutated_at_8.insert(ParamPtrNode::IncomingDeref(parameter_index));
@@ -1144,7 +1148,7 @@ pub(super) fn analyze_function_with_scratch(
                     if let Some(op0) = inst.operands.first()
                         && !ptr_origin.contains_key(&op0.virtual_register)
                     {
-                        match slot {
+                        match slot.expand() {
                             FrameStorageSlotId::Local(local) => {
                                 local_escaped_mutably.insert(local);
                             }

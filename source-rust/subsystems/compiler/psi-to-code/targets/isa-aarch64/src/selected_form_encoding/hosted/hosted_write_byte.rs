@@ -33,8 +33,7 @@ pub fn encode_aarch64_selected_hosted_write_byte_form(
         || !matches!(
             kind,
             Kind::HostedWriteByteI32 {
-                slot: LocalStorageSlotId::Boundary { .. }
-            }
+                slot } if matches!(slot.expand(),LocalStorageSlotId::Boundary { .. })
         )
         || alternative
             != (MachineAlternativeKey {

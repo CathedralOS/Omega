@@ -3,7 +3,6 @@
 use super::RuntimeSpillError;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{SelectedBlock, SelectedInstructionKind, VirtualRegisterId};
-use semantic_vocabulary::IntegerValue;
 
 fn definition(
     block: &SelectedBlock,
@@ -86,7 +85,7 @@ pub(crate) fn source_use(
     let materialize = &block.instructions[index];
     if materialize.kind
         != (SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(u128::from(byte_size)),
+            value: selected_instructions::SelectedInt64Immediate::unsigned(byte_size.into()),
         })
         || !matches!(materialize.operands.as_slice(), [output]
         if output.virtual_register == count.virtual_register && output.access == RegisterOperandAccess::Def)

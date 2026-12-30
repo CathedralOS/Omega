@@ -1398,9 +1398,9 @@ impl PreparedAllocationSession {
                 {
                     has_aarch64_cpu_probe = true;
                 }
-                if let SelectedInstructionKind::ImageAddress {
-                    reference: SelectedImageAddressReference::PrivateFunction { identity },
-                } = sel_inst.kind
+                if let SelectedInstructionKind::ImageAddress { reference } = sel_inst.kind
+                    && let Some(SelectedImageAddressReference::PrivateFunction { identity }) =
+                        final_fn.payloads.image(reference)
                 {
                     private_references.push(identity);
                 }
@@ -2134,6 +2134,7 @@ impl PreparedAllocationSession {
         } else {
             let empty_fn = Arc::new(SelectedFunction {
                 contracts: Arc::new(SelectedFunctionContracts {
+                    payloads: Default::default(),
                     structural_block_parameters: Vec::new(),
                     machine: self.entry,
                     attachment: None,
@@ -3281,9 +3282,9 @@ fn collect_function_imports(
         {
             has_aarch64_cpu_probe = true;
         }
-        if let SelectedInstructionKind::ImageAddress {
-            reference: SelectedImageAddressReference::PrivateFunction { identity },
-        } = instruction.kind
+        if let SelectedInstructionKind::ImageAddress { reference } = instruction.kind
+            && let Some(SelectedImageAddressReference::PrivateFunction { identity }) =
+                function.payloads.image(reference)
         {
             private_references.push(identity);
         }
@@ -3556,7 +3557,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
     };
     use semantic_vocabulary::{
-        BlockId, EdgeId, IntegerValue, OperationId, ScalarType, ValueId, WorkScheduleIdentity,
+        BlockId, EdgeId, OperationId, ScalarType, ValueId, WorkScheduleIdentity,
     };
     use terminal_psi::{SemanticFingerprint, VocabularyMarker};
 
@@ -3726,12 +3727,13 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
     prov_img.push_operation(OperationId::new(12).unwrap());
 
     use selected_instructions::MachineSemanticKind as Sem;
+    let mut payloads = selected_instructions::SelectedPayloads::default();
     let insts = vec![
         // 0: MaterializeI64 into callee-saved rbx (tests callee-saved write walk + IPRA).
         make_inst(
             0,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(42),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(42),
             },
             Sem::MaterializeI64,
             &[0],
@@ -3749,7 +3751,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         make_inst(
             2,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(local_slot),
+                slot: FrameStorageSlotId::Local(local_slot).into(),
                 byte_offset: 0,
             },
             Sem::FrameAddress,
@@ -3760,7 +3762,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         make_inst(
             3,
             SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(spill_slot),
+                slot: FrameStorageSlotId::Local(spill_slot).into(),
                 byte_offset: 0,
             },
             Sem::Store64,
@@ -3771,7 +3773,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         make_inst(
             4,
             SelectedInstructionKind::Load64Frame {
-                slot: FrameStorageSlotId::Local(spill_slot),
+                slot: FrameStorageSlotId::Local(spill_slot).into(),
                 byte_offset: 0,
             },
             Sem::Load64Frame,
@@ -3790,10 +3792,10 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         make_inst(
             6,
             SelectedInstructionKind::ImageAddress {
-                reference: SelectedImageAddressReference::PrivateFunction {
+                reference: payloads.push_image(SelectedImageAddressReference::PrivateFunction {
                     identity: function_identity::MachineFunctionIdentity::callback_thunk(psi, 0)
                         .unwrap(),
-                },
+                }),
             },
             Sem::ImageAddress,
             &[2],
@@ -3821,6 +3823,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
     );
     let final_fn = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads,
             structural_block_parameters: Vec::new(),
             machine,
             attachment: None,

@@ -504,25 +504,25 @@ fn emit_cold_transfer(
     let direct_kind = match (is_store, constraints.transfer_kind) {
         (true, SpillTransferKind::GprWordDirectFrame | SpillTransferKind::GprWordIndirectLoad) => {
             Some(SelectedInstructionKind::Store64 {
-                slot: frame_slot,
+                slot: frame_slot.into(),
                 byte_offset: 0,
             })
         }
         (false, SpillTransferKind::GprWordDirectFrame) => {
             Some(SelectedInstructionKind::Load64Frame {
-                slot: frame_slot,
+                slot: frame_slot.into(),
                 byte_offset: 0,
             })
         }
         (true, SpillTransferKind::FloatWordDirectFrame) => {
             Some(SelectedInstructionKind::StoreFloat64Frame {
-                slot: frame_slot,
+                slot: frame_slot.into(),
                 byte_offset: 0,
             })
         }
         (false, SpillTransferKind::FloatWordDirectFrame) => {
             Some(SelectedInstructionKind::LoadFloat64Frame {
-                slot: frame_slot,
+                slot: frame_slot.into(),
                 byte_offset: 0,
             })
         }
@@ -577,7 +577,7 @@ fn emit_cold_transfer(
     out_insts.push(crate::allocation::rewrites::instruction(
         address_instruction_id,
         SelectedInstructionKind::FrameAddress {
-            slot: frame_slot,
+            slot: frame_slot.into(),
             byte_offset: 0,
         },
         constraints.address,
@@ -1908,6 +1908,7 @@ mod tests {
         let machine = MachineId::new(1).unwrap();
         let function = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 structural_block_parameters: Vec::new(),
                 machine,
                 attachment: None,

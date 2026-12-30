@@ -86,7 +86,10 @@ pub(crate) fn derive(
         },
     )?;
     if original.kind
-        != (selected_instructions::SelectedInstructionKind::MaterializeI64 { value: *value })
+        != (selected_instructions::SelectedInstructionKind::MaterializeI64 {
+            value: selected_instructions::SelectedInt64Immediate::from_integer_value(*value)
+                .expect("selected immediate fits 64 bits"),
+        })
         || original.constraint != row.key
         || original.provenance != *provenance
         || original.operands.as_slice()

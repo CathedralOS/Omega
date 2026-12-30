@@ -907,7 +907,10 @@ fn emit_scalar_loop_inner(
             let mat_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: reduction.op.identity_value(),
+                    value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        reduction.op.identity_value(),
+                    )
+                    .expect("selected immediate fits 64 bits"),
                 },
                 keys.materialize_i64,
                 &[odd_acc],
@@ -1105,7 +1108,9 @@ fn emit_scalar_loop_inner(
             let compare_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(u128::from(exclusive_cutoff)),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(
+                        exclusive_cutoff,
+                    ),
                 },
                 keys.compare_i64_immediate,
                 &[candidate.induction_variable],
@@ -1176,7 +1181,7 @@ fn emit_scalar_loop_inner(
             let cmp_rem = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(u128::from(wide_step)),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(wide_step),
                 },
                 keys.compare_i64_immediate,
                 &[remaining_register],
@@ -1286,8 +1291,8 @@ mod tests {
         VirtualRegisterId, VirtualRegisterOrigin, verify_selected_function_invariants_with_scratch,
     };
     use semantic_vocabulary::{
-        BlockId, EdgeId, IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, MachineId,
-        PlaceId, ScalarType, StructuralTypeId, ValueId,
+        BlockId, EdgeId, IeeeFloatFormat, IntegerSign, IntegerType, MachineId, PlaceId, ScalarType,
+        StructuralTypeId, ValueId,
     };
     use target::NativeTarget;
     use target_vocabulary::{
@@ -1464,7 +1469,7 @@ mod tests {
                 inst(
                     0,
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(0),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                     },
                     keys.materialize_i64,
                     &[iv_reg],
@@ -1473,7 +1478,7 @@ mod tests {
                 inst(
                     1,
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(0),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                     },
                     keys.materialize_i64,
                     &[acc_register],
@@ -1573,6 +1578,7 @@ mod tests {
 
         let mut function = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance::default(),
@@ -1724,7 +1730,7 @@ mod tests {
             instructions: vec![inst(
                 0,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(0),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                 },
                 keys.materialize_i64,
                 &[iv_reg],
@@ -1811,6 +1817,7 @@ mod tests {
 
         let mut function = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance::default(),
@@ -1921,6 +1928,7 @@ mod tests {
 
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance::default(),
@@ -1942,7 +1950,7 @@ mod tests {
                     instructions: vec![inst(
                         0,
                         SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(0),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                         },
                         keys.materialize_i64,
                         &[iv_reg],
@@ -2147,6 +2155,7 @@ mod tests {
 
         let make_fn = |body_insts: Vec<SelectedInstruction>| SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance::default(),

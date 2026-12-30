@@ -358,13 +358,7 @@ fn constant_count_equals(
             return matches!(
                 earlier.kind,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(bytes),
-                } if bytes == u128::from(expected_bytes)
-            ) || matches!(
-                earlier.kind,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Signed(bytes),
-                } if bytes == i128::from(expected_bytes)
+                    value, } if value.to_bits() == u64::from(expected_bytes)
             );
         }
     }
@@ -1254,6 +1248,7 @@ mod tests {
         };
         let selected = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine,
                 attachment: None,
                 provenance: Default::default(),
@@ -1300,7 +1295,7 @@ mod tests {
                     instructions: vec![mk_sel_inst(
                         0,
                         SelectedInstructionKind::FrameAddress {
-                            slot: selected_instructions::FrameStorageSlotId::Local(slot_x),
+                            slot: selected_instructions::FrameStorageSlotId::Local(slot_x).into(),
                             byte_offset: 0,
                         },
                         vec![sel_op(0, ptr_r0, RegisterOperandAccess::Def)],
@@ -1641,6 +1636,7 @@ mod tests {
         // must keep `slot_alpha` and `slot_beta` disjoint.
         let selected_ipra = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: caller_machine,
                 attachment: None,
                 provenance: Default::default(),
@@ -1662,7 +1658,8 @@ mod tests {
                     make_selected_inst(
                         0,
                         SelectedInstructionKind::FrameAddress {
-                            slot: selected_instructions::FrameStorageSlotId::Local(slot_alpha),
+                            slot: selected_instructions::FrameStorageSlotId::Local(slot_alpha)
+                                .into(),
                             byte_offset: 0,
                         },
                         vec![make_selected_operand(
@@ -1696,7 +1693,8 @@ mod tests {
                     make_selected_inst(
                         3,
                         SelectedInstructionKind::FrameAddress {
-                            slot: selected_instructions::FrameStorageSlotId::Local(slot_beta),
+                            slot: selected_instructions::FrameStorageSlotId::Local(slot_beta)
+                                .into(),
                             byte_offset: 0,
                         },
                         vec![make_selected_operand(
@@ -1922,6 +1920,7 @@ mod tests {
         // disjoint `slot_beta` to overlay `slot_alpha`.
         let selected_opaque = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: caller_machine,
                 attachment: None,
                 provenance: Default::default(),
@@ -1943,7 +1942,8 @@ mod tests {
                     make_selected_inst(
                         0,
                         SelectedInstructionKind::FrameAddress {
-                            slot: selected_instructions::FrameStorageSlotId::Local(slot_alpha),
+                            slot: selected_instructions::FrameStorageSlotId::Local(slot_alpha)
+                                .into(),
                             byte_offset: 0,
                         },
                         vec![make_selected_operand(
@@ -1978,7 +1978,8 @@ mod tests {
                     make_selected_inst(
                         3,
                         SelectedInstructionKind::FrameAddress {
-                            slot: selected_instructions::FrameStorageSlotId::Local(slot_beta),
+                            slot: selected_instructions::FrameStorageSlotId::Local(slot_beta)
+                                .into(),
                             byte_offset: 0,
                         },
                         vec![make_selected_operand(

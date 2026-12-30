@@ -533,7 +533,8 @@ mod tests {
             kind: SelectedInstructionKind::FrameAddress {
                 slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
                     register: VirtualRegisterId(2),
-                }),
+                })
+                .into(),
                 byte_offset: 0,
             },
             constraint: environment.selected_keys().copy_i64,
@@ -577,7 +578,8 @@ mod tests {
             SelectedInstructionKind::FrameAddress {
                 slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
                     register: VirtualRegisterId(1),
-                }),
+                })
+                .into(),
                 byte_offset: 0,
             }
         );
@@ -589,7 +591,7 @@ mod tests {
         use selected_instructions::{
             SelectedBlockId, SelectedInstructionProvenanceData, SelectedOperand,
         };
-        use semantic_vocabulary::{IntegerValue, OperationId, ValueId};
+        use semantic_vocabulary::{OperationId, ValueId};
 
         let environment =
             baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
@@ -625,7 +627,7 @@ mod tests {
         let literal = SelectedInstruction {
             id: SelectedInstructionId(0),
             kind: SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(0),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(0),
             },
             constraint: environment.selected_keys().materialize_i64,
             operands: (vec![SelectedOperand {

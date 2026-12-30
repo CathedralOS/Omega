@@ -35,6 +35,7 @@ fn fixture() -> SelectedFunction {
     };
     SelectedFunction {
         contracts: std::sync::Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance {
@@ -83,7 +84,7 @@ fn fixture() -> SelectedFunction {
             instructions: vec![instruction(
                 10,
                 SelectedInstructionKind::HostedWriteByteI32 {
-                    slot: LocalStorageSlotId::Boundary { operation },
+                    slot: LocalStorageSlotId::Boundary { operation }.into(),
                 },
                 SelectedInstructionProvenance::from_data(
                     selected_instructions::SelectedInstructionProvenanceData {
@@ -150,7 +151,8 @@ fn boundary_sources_and_scratch_slots_cannot_be_substituted() {
     changed.blocks[0].instructions[0].kind = SelectedInstructionKind::HostedWriteByteI32 {
         slot: LocalStorageSlotId::Boundary {
             operation: OperationId::new(7).unwrap(),
-        },
+        }
+        .into(),
     };
     assert_eq!(
         capture_function(&changed),

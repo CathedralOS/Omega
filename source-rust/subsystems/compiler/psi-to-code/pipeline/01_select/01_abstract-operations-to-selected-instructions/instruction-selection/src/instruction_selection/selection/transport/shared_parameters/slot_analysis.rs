@@ -210,9 +210,10 @@ pub(super) fn analyze_slots(
                 }
                 match inst.kind {
                     SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot),
+                        slot: packed_slot,
                         byte_offset: 0,
-                    } if inst.operands.len() == 1
+                    } if let FrameStorageSlotId::Local(slot) = packed_slot.expand()
+                        && inst.operands.len() == 1
                         && inst.operands[0].access == RegisterOperandAccess::Def
                         && matches!(slot, LocalStorageSlotId::StructuralBlockParameter { .. }) =>
                     {
@@ -813,9 +814,10 @@ pub(super) fn apply_address_promotions(
     let mut entry_local_address_register = LocalSlotAddressTable::default();
     for inst in &function.blocks[analysis.entry_idx].instructions {
         if let SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset: 0,
         } = inst.kind
+            && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
             && inst.operands.len() == 1
             && inst.operands[0].access == RegisterOperandAccess::Def
         {
@@ -927,7 +929,7 @@ pub(super) fn apply_address_promotions(
                         crate::instruction_selection::selection::constraints::instruction(
                             addr_id,
                             SelectedInstructionKind::FrameAddress {
-                                slot: FrameStorageSlotId::Local(local_slot),
+                                slot: FrameStorageSlotId::Local(local_slot).into(),
                                 byte_offset: 0,
                             },
                             frame_addr_key,

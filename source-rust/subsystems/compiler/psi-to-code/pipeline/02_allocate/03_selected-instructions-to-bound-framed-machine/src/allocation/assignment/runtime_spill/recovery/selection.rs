@@ -1977,7 +1977,7 @@ fn rematerializable_kind(
             let Kind::MaterializeI64 { value } = defined.kind else {
                 return None;
             };
-            let bits = match value {
+            let bits = match value.into_integer_value() {
                 semantic_vocabulary::IntegerValue::Signed(signed_value) => {
                     signed_value as i64 as u64
                 }
@@ -2001,9 +2001,12 @@ fn rematerializable_kind(
         }
         Class::LocalFrameAddress => {
             let Kind::FrameAddress {
-                slot: selected_instructions::FrameStorageSlotId::Local(slot),
-                ..
+                slot: packed_slot, ..
             } = defined.kind
+            else {
+                return None;
+            };
+            let selected_instructions::FrameStorageSlotId::Local(slot) = packed_slot.expand()
             else {
                 return None;
             };
@@ -2145,6 +2148,7 @@ mod scalar_float_pressure {
         let mut plan = Arc::unwrap_or_clone(placeholder_plan(1));
         plan.functions = vec![SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: plan.entry,
                 attachment: None,
                 provenance: Default::default(),

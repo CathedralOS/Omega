@@ -48,7 +48,7 @@ fn extract_live_compare(instruction: &SelectedInstruction) -> Option<LiveCompare
         {
             Some(LiveCompare::Immediate(
                 instruction.operands[0].virtual_register,
-                immediate,
+                immediate.into_integer_value(),
             ))
         }
         SelectedInstructionKind::CompareI64Zero if instruction.operands.len() == 1 => {
@@ -467,7 +467,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                 && inst.operands[0].access == RegisterOperandAccess::Def
                 && !vreg_accounting.is_multi_def(inst.operands[0].virtual_register)
             {
-                match value {
+                match value.into_integer_value() {
                     IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => {
                         global_const_01.insert(inst.operands[0].virtual_register.0, 0);
                     }
@@ -1176,7 +1176,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                     && inst.operands.len() == 1
                     && inst.operands[0].access == RegisterOperandAccess::Def
                 {
-                    match value {
+                    match value.into_integer_value() {
                         IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => {
                             const_01.insert(inst.operands[0].virtual_register.0, 0);
                         }
@@ -2064,7 +2064,7 @@ mod tests {
                     instructions.push(instruction_from_constraint_row(
                         SelectedInstructionId(1),
                         SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(u128::from(val)),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(val),
                         },
                         keys.materialize_i64,
                         (cleanup::make_operands(mat_row, &[VirtualRegisterId(2)])).into(),
@@ -2078,7 +2078,7 @@ mod tests {
                     instructions.push(instruction_from_constraint_row(
                         SelectedInstructionId(2),
                         SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(u128::from(val)),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(val),
                         },
                         keys.materialize_i64,
                         (cleanup::make_operands(mat_row, &[VirtualRegisterId(3)])).into(),
@@ -2092,7 +2092,7 @@ mod tests {
                     instructions.push(instruction_from_constraint_row(
                         SelectedInstructionId(3),
                         SelectedInstructionKind::CompareI64Immediate {
-                            immediate: IntegerValue::Unsigned(5),
+                            immediate: selected_instructions::SelectedInt64Immediate::unsigned(5),
                         },
                         keys.compare_i64_immediate,
                         (cleanup::make_operands(cmp_imm_row, &[VirtualRegisterId(0)])).into(),

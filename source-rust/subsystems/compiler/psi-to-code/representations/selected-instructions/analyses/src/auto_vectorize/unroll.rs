@@ -335,7 +335,10 @@ pub(super) fn finish_map(
     });
     let subtract = emit.instruction(
         SelectedInstructionKind::WrappingSubtractI64Immediate {
-            immediate: IntegerValue::Unsigned(width.into()),
+            immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                IntegerValue::Unsigned(width.into()),
+            )
+            .expect("selected immediate fits 64 bits"),
         },
         keys.subtract_i64_immediate,
         &[end, candidate.iv],
@@ -579,7 +582,10 @@ impl Emitter<'_> {
             ),
             LoopLimit::Constant(value) => self.instruction(
                 SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(value.into()),
+                    immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        IntegerValue::Unsigned(value.into()),
+                    )
+                    .expect("selected immediate fits 64 bits"),
                 },
                 self.constraints.compare_i64_immediate,
                 &[index],
@@ -730,13 +736,19 @@ impl GroupLoop<'_> {
             }
             LoopLimit::Register(bound) => {
                 let cutoff = emit.scratch(bound, 1)?;
-                instructions.push(emit.instruction(
-                    SelectedInstructionKind::WrappingSubtractI64Immediate {
-                        immediate: IntegerValue::Unsigned(extra.into()),
-                    },
-                    keys.subtract_i64_immediate,
-                    &[bound, cutoff],
-                )?);
+                instructions.push(
+                    emit.instruction(
+                        SelectedInstructionKind::WrappingSubtractI64Immediate {
+                            immediate:
+                                selected_instructions::SelectedInt64Immediate::from_integer_value(
+                                    IntegerValue::Unsigned(extra.into()),
+                                )
+                                .expect("selected immediate fits 64 bits"),
+                        },
+                        keys.subtract_i64_immediate,
+                        &[bound, cutoff],
+                    )?,
+                );
                 let remaining = if !self.memory.x86 && self.candidate.widening {
                     // The preheader biases every base by start and initializes
                     // the vector counter to zero. The bound is already a distance.

@@ -694,9 +694,10 @@ impl WholeSlotAddresses {
                 continue;
             }
             if let SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: packed_slot,
                 byte_offset: 0,
             } = row.kind
+                && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
             {
                 slots[row.id.0 as usize] = Some(slot);
                 has_any = true;
@@ -789,9 +790,9 @@ impl SlotWriteSummary {
         let mut written_places: Vec<PlaceId> = Vec::new();
         for row in function.instructions_and_terminators() {
             if let SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(local),
-                ..
+                slot: packed_slot, ..
             } = row.kind
+                && let FrameStorageSlotId::Local(local) = packed_slot.expand()
             {
                 disallowed_slots.push(local);
             }

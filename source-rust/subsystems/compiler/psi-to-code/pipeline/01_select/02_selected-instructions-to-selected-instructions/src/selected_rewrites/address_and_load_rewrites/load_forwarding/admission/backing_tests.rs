@@ -87,6 +87,7 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
     };
     let function = SelectedFunction {
         contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+            payloads: Default::default(),
             structural_block_parameters: Vec::new(),
             machine: semantic_vocabulary::MachineId::new(1).unwrap(),
             attachment: None,
@@ -268,6 +269,7 @@ fn inlined_callee_access_with_colliding_place_id_never_reuses_or_skips_write_int
     };
     let function = SelectedFunction {
         contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+            payloads: Default::default(),
             structural_block_parameters: Vec::new(),
             machine: caller_machine,
             attachment: None,

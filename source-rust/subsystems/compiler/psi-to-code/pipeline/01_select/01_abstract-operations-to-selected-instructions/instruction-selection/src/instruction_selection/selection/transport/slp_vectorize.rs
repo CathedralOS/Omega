@@ -1503,6 +1503,7 @@ mod tests {
         .unwrap();
         let function = SelectedFunction {
             contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: Default::default(),
@@ -1841,8 +1842,13 @@ mod tests {
                 4 => {
                     function.blocks[0].instructions[2].kind = Kind::ExactAddI64 {
                         obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
-                        accepted_fact:
-                            optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                        accepted_fact: selected_instructions::SelectedPayloads::default()
+                            .exact_facts
+                            .push(
+                                optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                                    [1; 32],
+                                ),
+                            ),
                     }
                 }
                 _ => unreachable!(),

@@ -63,9 +63,10 @@ fn division_rejects_every_single_bit_change_to_selected_or_retained_facts() {
     };
     let audit = |selected: Option<AcceptedObligationFactIdentity>, retained| {
         let selected = selected.map(|accepted_fact| {
+            let mut payloads = selected_instructions::SelectedPayloads::default();
             let instruction = SelectedInstructionKind::ExactDivideU64 {
                 obligation: original.obligation,
-                accepted_fact,
+                accepted_fact: payloads.exact_facts.push(accepted_fact),
             };
             let (operator, obligation, accepted_fact, _, _) =
                 extract_selected_exact_instruction(instruction).unwrap();
@@ -73,7 +74,7 @@ fn division_rejects_every_single_bit_change_to_selected_or_retained_facts() {
                 record: ExactOperationTokenRecord {
                     operator,
                     obligation,
-                    accepted_fact,
+                    accepted_fact: *payloads.exact_facts.get(accepted_fact).unwrap(),
                     ..original
                 },
                 literals: [None; 2],
@@ -125,38 +126,40 @@ fn exact_word_operations_preserve_signedness_when_recovering_results() {
     let machine = MachineId::new(1).unwrap();
     let obligation = ObligationId::new(2).unwrap();
     let accepted_fact = AcceptedObligationFactIdentity::from_bytes([17; 32]);
+    let mut payloads = selected_instructions::SelectedPayloads::default();
+    let handle = payloads.exact_facts.push(accepted_fact);
     for (operator, signed, unsigned) in [
         (
             ExactArithmeticKind::Divide,
             ExactDivideI64 {
                 obligation,
-                accepted_fact,
+                accepted_fact: handle,
             },
             ExactDivideU64 {
                 obligation,
-                accepted_fact,
+                accepted_fact: handle,
             },
         ),
         (
             ExactArithmeticKind::Remainder,
             ExactRemainderI64 {
                 obligation,
-                accepted_fact,
+                accepted_fact: handle,
             },
             ExactRemainderU64 {
                 obligation,
-                accepted_fact,
+                accepted_fact: handle,
             },
         ),
         (
             ExactArithmeticKind::ShiftRight,
             ExactShiftRightI64 {
                 obligation,
-                accepted_fact,
+                accepted_fact: handle,
             },
             ExactShiftRightU64 {
                 obligation,
-                accepted_fact,
+                accepted_fact: handle,
             },
         ),
     ] {
@@ -175,6 +178,7 @@ fn exact_word_operations_preserve_signedness_when_recovering_results() {
                 },
             };
             let recovered = temporary_exact_result(
+                &payloads,
                 &[&definition],
                 machine,
                 kind,
@@ -563,9 +567,10 @@ fn audit_selected_word_accepts_duplicate_inlined_definitions_with_same_type_and_
     let machine = MachineId::new(1).unwrap();
     let obligation = ObligationId::new(1).unwrap();
     let accepted_fact = AcceptedObligationFactIdentity::from_bytes([0x55; 32]);
+    let mut payloads = selected_instructions::SelectedPayloads::default();
     let kind = SelectedInstructionKind::ExactDivideI64 {
         obligation,
-        accepted_fact,
+        accepted_fact: payloads.exact_facts.push(accepted_fact),
     };
     let signed_i8 =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 8).unwrap());
@@ -603,7 +608,13 @@ fn audit_selected_word_accepts_duplicate_inlined_definitions_with_same_type_and_
     assert!(ok_report.is_clean(true));
     // Recovering a single temporary ValueId still requires a unique definition.
     assert_eq!(
-        temporary_exact_result(&[&copy_a, &copy_b], machine, kind, signed_i8.as_checking(),),
+        temporary_exact_result(
+            &payloads,
+            &[&copy_a, &copy_b],
+            machine,
+            kind,
+            signed_i8.as_checking(),
+        ),
         None
     );
 

@@ -2367,14 +2367,14 @@ mod op_mask_tests {
                 byte_offset: 0,
             },
             SelectedInstructionKind::Store32Frame {
-                slot: local_slot,
+                slot: local_slot.into(),
                 byte_offset: 0,
             },
             SelectedInstructionKind::PackedStore32 { byte_offset: 0 },
             SelectedInstructionKind::PackedStore64 { byte_offset: 0 },
             SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
             SelectedInstructionKind::PackedStore128Frame {
-                slot: local_slot,
+                slot: local_slot.into(),
                 byte_offset: 0,
             },
         ];
@@ -2390,12 +2390,12 @@ mod op_mask_tests {
         let split_loads = [
             SelectedInstructionKind::Load32 { byte_offset: 0 },
             SelectedInstructionKind::Load32Frame {
-                slot: local_slot,
+                slot: local_slot.into(),
                 byte_offset: 0,
             },
             SelectedInstructionKind::Load64 { byte_offset: 0 },
             SelectedInstructionKind::Load64Frame {
-                slot: local_slot,
+                slot: local_slot.into(),
                 byte_offset: 0,
             },
             SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset: 0 },

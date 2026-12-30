@@ -1588,6 +1588,7 @@ fn layout_selected_streamed_into(
                 normalized_foreign_call_fixup,
                 image_address_fixup,
             ) = resolve_selected_row(
+                &selected.payloads,
                 architecture,
                 sel_block,
                 sel_inst,
@@ -2095,6 +2096,7 @@ fn layout_selected_streamed_into(
                 normalized_foreign_call_fixup,
                 image_address_fixup,
             ) = resolve_selected_row(
+                &selected.payloads,
                 architecture,
                 sel_block,
                 sel_inst,
@@ -2153,6 +2155,7 @@ fn layout_selected_streamed_into(
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn resolve_selected_row(
+    payloads: &selected_instructions::SelectedPayloads,
     architecture: Architecture,
     block: &selected_instructions::SelectedBlock,
     instruction: &selected_instructions::SelectedInstruction,
@@ -2258,7 +2261,7 @@ fn resolve_selected_row(
                 None,
                 Some(std::sync::Arc::new(validate_image_address_fixup_fields(
                     instruction.id,
-                    reference,
+                    payloads.image(reference).ok_or(Error::ArtifactMismatch)?,
                     bytes,
                     **fixup,
                 )?)),

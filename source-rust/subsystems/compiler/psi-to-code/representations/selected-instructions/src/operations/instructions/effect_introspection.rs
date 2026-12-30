@@ -520,7 +520,7 @@ impl SelectedInstructionKind {
     /// Matched exhaustively with no wildcard arm so adding a new instruction kind
     /// requires classifying its effects at compile time.
     pub const fn effect(&self) -> InstructionEffect {
-        use crate::{FrameStorageSlotId, LocalStorageSlotId, SelectedImageAddressReference};
+        use crate::{FrameStorageSlotId, LocalStorageSlotId};
         match_plain_effect! {
             *self;
             // Software prefetch hints do not modify memory, never trap, and never
@@ -551,29 +551,22 @@ impl SelectedInstructionKind {
             }
             Self::FloatResultPolicy { form } if !form.can_trap() => PURE_PACKED_FLAGS,
             // x86 can lower a zero immediate to a flag-clobbering XOR.
-            Self::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Signed(0)
-                    | semantic_vocabulary::IntegerValue::Unsigned(0),
-            } => InstructionEffect { touches_flags: true, ..PURE_I64_IMM },
+            Self::MaterializeI64 { value } if value.to_bits() == 0 => InstructionEffect { touches_flags: true, ..PURE_I64_IMM },
             Self::PackedIntegerBinary512 { .. }
             | Self::PackedIntegerUnary512 { .. }
             | Self::PackedSseBinary128Reg { .. }
             | Self::PackedSseUnary128Reg { .. } => PURE_PACKED,
-            Self::ImageAddress {
-                reference:
-                    SelectedImageAddressReference::ByteLiteral { .. }
-                    | SelectedImageAddressReference::InlinedByteLiteral { .. },
-            } => PURE_IMAGE_ADDR,
+            Self::ImageAddress { reference } if reference.is_byte_literal() => PURE_IMAGE_ADDR,
             Self::ImageAddress { .. } => NONE,
             // Slot-bearing variants (22).
             Self::HostedWriteByteI32 { .. }
             | Self::SaveFloatingControl { .. }
             | Self::RestoreFloatingControl { .. } => CALL_BARRIER,
-            Self::Load8Frame { slot: FrameStorageSlotId::Incoming { .. }, .. }
-            | Self::Load16Frame { slot: FrameStorageSlotId::Incoming { .. }, .. }
-            | Self::Load32Frame { slot: FrameStorageSlotId::Incoming { .. }, .. }
-            | Self::Load64Frame { slot: FrameStorageSlotId::Incoming { .. }, .. }
-            | Self::LoadFloat64Frame { slot: FrameStorageSlotId::Incoming { .. }, .. } => {
+            Self::Load8Frame { slot, .. }
+            | Self::Load16Frame { slot, .. }
+            | Self::Load32Frame { slot, .. }
+            | Self::Load64Frame { slot, .. }
+            | Self::LoadFloat64Frame { slot, .. } if matches!(slot.expand(), FrameStorageSlotId::Incoming { .. }) => {
                 READ_INCOMING_FRAME
             }
             Self::Load8Frame { .. }
@@ -594,9 +587,8 @@ impl SelectedInstructionKind {
             | Self::PackedStore128Frame { .. }
             | Self::PackedStore128FramePair { .. }
             | Self::StoreFloat64Frame { .. } => WRITE_MEM,
-            Self::FrameAddress { slot: FrameStorageSlotId::Local(slot), .. }
-                if !matches!(slot, LocalStorageSlotId::Spill { .. }) => PURE_LOCAL_ADDR,
-            Self::FrameAddress { slot: FrameStorageSlotId::Incoming { .. }, .. } => PURE_INCOMING_ADDR,
+            Self::FrameAddress { slot, .. } if matches!(slot.expand(), FrameStorageSlotId::Local(local) if !matches!(local,LocalStorageSlotId::Spill { .. })) => PURE_LOCAL_ADDR,
+            Self::FrameAddress { slot, .. } if matches!(slot.expand(), FrameStorageSlotId::Incoming { .. }) => PURE_INCOMING_ADDR,
             Self::FrameAddress { .. } => PURE_SCALAR_LICM,
             // Pointer-access variants (24).
             Self::PackedLoad128 { .. }
@@ -808,11 +800,11 @@ mod tests {
                 byte_size: 8,
             },
             SelectedInstructionKind::Store64 {
-                slot: spill,
+                slot: spill.into(),
                 byte_offset: 0,
             },
             SelectedInstructionKind::PackedStore128Frame {
-                slot: spill,
+                slot: spill.into(),
                 byte_offset: 0,
             },
             SelectedInstructionKind::CopyBytes,
@@ -842,7 +834,7 @@ mod tests {
         assert!(!SelectedInstructionKind::CopyI64.clobbers_flags());
 
         let load_frame = SelectedInstructionKind::Load64Frame {
-            slot: spill,
+            slot: spill.into(),
             byte_offset: 0,
         };
         assert_eq!(load_frame.memory_effect(), MemoryEffect::Read);
@@ -957,7 +949,9 @@ mod tests {
                 write: false,
                 bytes: 4,
             },
-            contract: [0; 32],
+            contract: crate::SelectedPayloads::default()
+                .accessor_contracts
+                .push([0; 32]),
             byte_offset: 0,
         };
         let mmio_write = SelectedInstructionKind::AccessorScalarAccess {
@@ -965,7 +959,9 @@ mod tests {
                 write: true,
                 bytes: 4,
             },
-            contract: [0; 32],
+            contract: crate::SelectedPayloads::default()
+                .accessor_contracts
+                .push([0; 32]),
             byte_offset: 4,
         };
         let port_write = SelectedInstructionKind::PortWrite {

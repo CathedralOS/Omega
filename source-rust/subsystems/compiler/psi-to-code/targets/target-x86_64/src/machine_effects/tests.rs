@@ -1043,7 +1043,9 @@ fn accessor_scalar_access_size_bounds_cover_all_encoded_widths_and_registers() {
                 let kind = SelectedInstructionKind::AccessorScalarAccess {
                     form,
                     byte_offset,
-                    contract: [7; 32],
+                    contract: selected_instructions::SelectedPayloads::default()
+                        .accessor_contracts
+                        .push([7; 32]),
                 };
                 let encoded = encode_x86_64_selected_memory_form(
                     physical,

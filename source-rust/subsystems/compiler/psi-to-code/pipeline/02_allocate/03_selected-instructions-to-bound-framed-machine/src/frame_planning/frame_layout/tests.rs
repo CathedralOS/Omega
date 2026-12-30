@@ -1458,6 +1458,7 @@ fn allocation_binds_spill_escapes_and_scan_homes_to_the_final_rows() {
     let block = SelectedBlockId(1);
     let selected = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: layout.machine,
             attachment: None,
             provenance: Default::default(),

@@ -596,10 +596,11 @@ pub(super) fn collect_block_local_ptrs(
     for instruction in instructions {
         // Local-pointer tracking recognizes only FrameAddress/CopyI64/AddressOffset.
         if let SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
         } = &instruction.kind
-            && is_local_slot(*slot)
+            && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
+            && is_local_slot(slot)
         {
             if let Some(destination) = instruction
                 .operands
@@ -610,7 +611,7 @@ pub(super) fn collect_block_local_ptrs(
                 ptrs.insert(
                     destination.0,
                     PtrOrigin::Local {
-                        slot: *slot,
+                        slot,
                         offset: *byte_offset,
                     },
                 );

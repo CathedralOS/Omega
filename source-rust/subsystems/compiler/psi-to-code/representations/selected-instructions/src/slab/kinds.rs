@@ -3,6 +3,31 @@
 use super::*;
 use SelectedInstructionKind as Kind;
 
+// Use the exhaustive slab catalog to identify all function-local indices.
+macro_rules! import_payload {
+    ($kind:ident, $source:ident, $destination:ident, cold_exact, $variant:ident) => {
+        if let Kind::$variant { accepted_fact, .. } = &mut $kind {
+            *accepted_fact = $destination
+                .exact_facts
+                .push(*$source.exact_facts.get(*accepted_fact)?);
+        }
+    };
+    ($kind:ident, $source:ident, $destination:ident, cold_symbols, ImageAddress) => {
+        if let Kind::ImageAddress { reference } = &mut $kind {
+            *reference = $destination.push_image($source.image(*reference)?);
+        }
+    };
+    ($kind:ident, $source:ident, $destination:ident, cold_accessors, AccessorScalarAccess) => {
+        if let Kind::AccessorScalarAccess { contract, .. } = &mut $kind {
+            *contract = $destination
+                .accessor_contracts
+                .push(*$source.accessor_contracts.get(*contract)?);
+        }
+    };
+    ($kind:ident, $source:ident, $destination:ident, cold_forms, $variant:ident) => {};
+    ($kind:ident, $source:ident, $destination:ident, cold_symbols, $variant:ident) => {};
+}
+
 macro_rules! opcodes {
     (
         plain { $($plain:ident,)* }
@@ -12,6 +37,19 @@ macro_rules! opcodes {
     ) => {
         #[repr(u16)]
         enum Tag { $($plain,)* $($scalar,)* $($bytes,)* $($cold,)* }
+
+        impl SelectedPayloads {
+            /// Copy a kind across functions, rejecting dangling source indices.
+            pub fn import_kind(&mut self, source: &Self, mut kind: Kind) -> Option<Kind> {
+                match kind {
+                    $(Kind::$plain |)* $(Kind::$scalar { .. } |)* $(Kind::$bytes { .. })|* => (),
+                    $(Kind::$cold $pattern => {
+                        import_payload!(kind, source, self, $pool, $cold);
+                    },)*
+                }
+                Some(kind)
+            }
+        }
 
         impl SelSlab {
             pub(super) fn encode_kind(&mut self, kind: Kind) -> (u16, u64) {

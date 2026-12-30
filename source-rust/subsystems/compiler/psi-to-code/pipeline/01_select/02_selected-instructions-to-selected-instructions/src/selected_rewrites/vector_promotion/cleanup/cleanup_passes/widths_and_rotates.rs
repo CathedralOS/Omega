@@ -114,7 +114,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
         match inst.kind {
             SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
                 let destination = inst.operands[0].virtual_register;
-                let value = integer_value_to_u64(value)?;
+                let value = integer_value_to_u64(value.into_integer_value())?;
                 let cb = (64 - value.leading_zeros()) as u8;
                 let sb = signed_bits_of_i64(value as i64);
                 Some((destination, Some(cb), Some(sb)))
@@ -386,7 +386,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
             {
                 let source = inst.operands[0].virtual_register;
                 let destination = inst.operands[1].virtual_register;
-                let imm = i64::try_from(match immediate {
+                let imm = i64::try_from(match immediate.into_integer_value() {
                     IntegerValue::Unsigned(unsigned_value) => {
                         i128::try_from(unsigned_value).ok()?
                     }
@@ -416,7 +416,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
                 let source = inst.operands[0].virtual_register;
                 let destination = inst.operands[1].virtual_register;
                 let sb = get_sb(source)?;
-                let imm = i64::try_from(match immediate {
+                let imm = i64::try_from(match immediate.into_integer_value() {
                     IntegerValue::Unsigned(unsigned_value) => {
                         i128::try_from(unsigned_value).ok()?
                     }
@@ -1013,7 +1013,7 @@ fn compute_proved_u32_clean(
                         if inst.operands.len() == 1
                             && inst.operands[0].access == RegisterOperandAccess::Def =>
                     {
-                        let fits = match value {
+                        let fits = match value.into_integer_value() {
                             IntegerValue::Unsigned(unsigned_value) => {
                                 unsigned_value <= u128::from(u32::MAX)
                             }
@@ -2424,6 +2424,7 @@ mod rotate_fusion_tests {
         ];
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 structural_block_parameters: Vec::new(),
                 machine: semantic_vocabulary::MachineId::new(1).unwrap(),
                 attachment: None,
@@ -2664,6 +2665,7 @@ mod rotate_fusion_tests {
         );
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 structural_block_parameters: Vec::new(),
                 machine: semantic_vocabulary::MachineId::new(1).unwrap(),
                 attachment: None,

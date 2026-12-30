@@ -79,8 +79,8 @@ mod tests {
             encoding_admission::layout::geometry::BlockTable::from_entries(offsets.iter().copied());
         super::validate_row(
             architecture,
-            &prepare_block_control(block),
-            &prepare_row_control(instruction),
+            &prepare_block_control(&Default::default(), block),
+            &prepare_row_control(&Default::default(), instruction),
             &prepare_alternative(machine),
             pre,
             physical,

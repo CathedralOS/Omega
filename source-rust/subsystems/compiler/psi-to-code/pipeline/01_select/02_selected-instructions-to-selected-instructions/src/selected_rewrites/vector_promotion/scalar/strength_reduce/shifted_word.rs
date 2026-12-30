@@ -360,6 +360,7 @@ mod tests {
 
     #[test]
     fn word_folder_guards_inlined_obligations_traps_unclaimed_work_and_fixed_test() {
+        let mut facts = selected_instructions::SelectedPayloads::default();
         let gpr = RegisterClassId(0);
         let key = RegisterConstraintKey::instruction(1);
         let mk_op = |operand, reg, access, fixed_view| SelectedOperand {
@@ -471,9 +472,9 @@ mod tests {
             SelectedInstructionProvenance::default(),
             SelectedInstructionKind::ExactRemainderI64 {
                 obligation: ObligationId::new(1).unwrap(),
-                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
-                    [1; 32],
-                ),
+                accepted_fact: facts
+                    .exact_facts
+                    .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32])),
             },
             inlined_obl_prov,
             false,

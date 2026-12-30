@@ -140,7 +140,10 @@ impl JumpTestFixture {
         destination: u32,
     ) -> SelectedInstruction {
         let kind = Kind::MaterializeI64 {
-            value: IntegerValue::Unsigned(value),
+            value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                IntegerValue::Unsigned(value),
+            )
+            .expect("selected immediate fits 64 bits"),
         };
         self.instruction(
             instruction_id,
@@ -166,7 +169,10 @@ impl JumpTestFixture {
         immediate: u128,
     ) -> SelectedInstruction {
         let kind = Kind::CompareI64Immediate {
-            immediate: IntegerValue::Unsigned(immediate),
+            immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                IntegerValue::Unsigned(immediate),
+            )
+            .expect("selected immediate fits 64 bits"),
         };
         self.instruction(
             instruction_id,
@@ -575,6 +581,7 @@ fn function_contracts(
     virtual_registers: Vec<VirtualRegister>,
 ) -> SelectedFunctionContracts {
     SelectedFunctionContracts {
+        payloads: Default::default(),
         machine: MachineId::new(machine_id).expect("nonzero machine id"),
         attachment: None,
         provenance: Default::default(),
@@ -767,11 +774,11 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
     // arm2 fused away MaterializeBooleanEqual + CopyI64 + CompareI64Zero into ConditionalBranchZero.
     assert_eq!(function.blocks[1].instructions.len(), 1);
     assert!(matches!(
-        function.blocks[1].instructions[0].kind,
-        Kind::CompareI64Immediate {
-            immediate: IntegerValue::Unsigned(13)
-        }
-    ));
+            function.blocks[1].instructions[0].kind,
+            Kind::CompareI64Immediate {
+    immediate
+            } if immediate.into_integer_value() == IntegerValue::Unsigned(13)
+        ));
     let SelectedTerminator::ConditionalBranchZero {
         when_zero: second_arm_taken,
         when_nonzero: second_arm_fallthrough,
@@ -835,11 +842,11 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
     assert!(function.ids_are_positions());
     assert_eq!(function.blocks[0].instructions.len(), 1);
     assert!(matches!(
-        function.blocks[0].instructions[0].kind,
-        Kind::CompareI64Immediate {
-            immediate: IntegerValue::Unsigned(6)
-        }
-    ));
+            function.blocks[0].instructions[0].kind,
+            Kind::CompareI64Immediate {
+    immediate
+            } if immediate.into_integer_value() == IntegerValue::Unsigned(6)
+        ));
     let SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
         when_not_less: taken_false,
         when_less: fallthrough_true,
@@ -1343,45 +1350,49 @@ fn tail_duplicates_empty_return_in_leaf_function_and_skips_framed_function() {
 
 #[test]
 fn fuse_compare_zero_branches_fuses_on_aarch64_and_skips_nonzero_or_x86_64() {
-    let build_case =
-        |target: NativeTarget, compare_immediate: Option<u128>, branch_on_zero: bool| {
-            let fixture = JumpTestFixture::for_target(target);
-            let (compare_kind, compare_key) = match compare_immediate {
-                None => (Kind::CompareI64Zero, fixture.keys.compare_i64_zero),
-                Some(immediate) => (
-                    Kind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(immediate),
-                    },
-                    fixture.keys.compare_i64_immediate,
-                ),
-            };
-            let compare_instruction = fixture.instruction_with_provenance(
-                0,
-                compare_kind,
-                compare_key,
-                &[0],
-                SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
-                    values: vec![ValueId::new(1).unwrap()],
-                    ..Default::default()
-                }),
-            );
-            let first_successor = semantic_edge(1, 2, 10);
-            let second_successor = semantic_edge(2, 3, 11);
-            let terminator = if branch_on_zero {
-                fixture.branch_zero_terminator(1, first_successor, second_successor)
-            } else {
-                fixture.branch_nonzero_terminator(1, first_successor, second_successor)
-            };
-            let function = build_function(
-                fixture.u64_registers(&[(0, entry_origin(0, 1))]),
-                vec![
-                    source_block(0, 1, vec![compare_instruction], terminator),
-                    fixture.row_return_unit_block(1, 2, 2, 12),
-                    fixture.row_return_unit_block(2, 3, 3, 13),
-                ],
-            );
-            (function, fixture)
+    let build_case = |target: NativeTarget,
+                      compare_immediate: Option<u128>,
+                      branch_on_zero: bool| {
+        let fixture = JumpTestFixture::for_target(target);
+        let (compare_kind, compare_key) = match compare_immediate {
+            None => (Kind::CompareI64Zero, fixture.keys.compare_i64_zero),
+            Some(immediate) => (
+                Kind::CompareI64Immediate {
+                    immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        IntegerValue::Unsigned(immediate),
+                    )
+                    .expect("selected immediate fits 64 bits"),
+                },
+                fixture.keys.compare_i64_immediate,
+            ),
         };
+        let compare_instruction = fixture.instruction_with_provenance(
+            0,
+            compare_kind,
+            compare_key,
+            &[0],
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                values: vec![ValueId::new(1).unwrap()],
+                ..Default::default()
+            }),
+        );
+        let first_successor = semantic_edge(1, 2, 10);
+        let second_successor = semantic_edge(2, 3, 11);
+        let terminator = if branch_on_zero {
+            fixture.branch_zero_terminator(1, first_successor, second_successor)
+        } else {
+            fixture.branch_nonzero_terminator(1, first_successor, second_successor)
+        };
+        let function = build_function(
+            fixture.u64_registers(&[(0, entry_origin(0, 1))]),
+            vec![
+                source_block(0, 1, vec![compare_instruction], terminator),
+                fixture.row_return_unit_block(1, 2, 2, 12),
+                fixture.row_return_unit_block(2, 3, 3, 13),
+            ],
+        );
+        (function, fixture)
+    };
 
     // Positive 1: AArch64 CompareI64Zero + ConditionalBranchZero -> BranchIfZeroI64 (cbz).
     let (mut branch_zero_fn, fixture) = build_case(NativeTarget::macos_arm64(), None, true);
@@ -2021,7 +2032,9 @@ fn fuse_multiply_add_guards_inlined_obligations_traps_work_and_settlements() {
         id: SelectedInstructionId(99),
         kind: Kind::ExactRemainderI64 {
             obligation: ObligationId::new(1).unwrap(),
-            accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+            accepted_fact: selected_instructions::SelectedPayloads::default()
+                .exact_facts
+                .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32])),
         },
         constraint: fixture.keys.add_i64,
         operands: vec![

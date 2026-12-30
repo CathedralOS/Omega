@@ -392,7 +392,7 @@ fn build_loop_function(
         build_inst(
             SelectedInstructionId(0),
             SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(0),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(0),
             },
             mat_row,
             &[c0],
@@ -400,7 +400,7 @@ fn build_loop_function(
         build_inst(
             SelectedInstructionId(1),
             SelectedInstructionKind::FrameAddress {
-                slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                slot: selected_instructions::FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 0,
             },
             fa_row,
@@ -425,7 +425,7 @@ fn build_loop_function(
             b0_insts.push(build_inst(
                 store_id,
                 SelectedInstructionKind::Store64 {
-                    slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                    slot: selected_instructions::FrameStorageSlotId::Local(slot).into(),
                     byte_offset: w * 8,
                 },
                 store64_row,
@@ -435,7 +435,7 @@ fn build_loop_function(
             b0_insts.push(build_inst(
                 store_id,
                 SelectedInstructionKind::Store64 {
-                    slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                    slot: selected_instructions::FrameStorageSlotId::Local(slot).into(),
                     byte_offset: w * 8,
                 },
                 store64_row,
@@ -486,7 +486,7 @@ fn build_loop_function(
         b2_insts.push(build_inst(
             fa_hi_id,
             SelectedInstructionKind::FrameAddress {
-                slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                slot: selected_instructions::FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 16,
             },
             fa_row,
@@ -578,7 +578,7 @@ fn build_loop_function(
         build_inst(
             fa1_id,
             SelectedInstructionKind::FrameAddress {
-                slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                slot: selected_instructions::FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 0,
             },
             fa_row,
@@ -627,6 +627,7 @@ fn build_loop_function(
 
     SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance {

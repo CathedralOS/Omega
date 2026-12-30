@@ -182,7 +182,7 @@ fn ccmp_form_for(
             if instruction.operands.len() == 1
                 && instruction.operands[0].access == RegisterOperandAccess::Use =>
         {
-            let imm5 = match immediate {
+            let imm5 = match immediate.into_integer_value() {
                 IntegerValue::Unsigned(value) if value <= 31 => Some(value as u8),
                 IntegerValue::Signed(value) if (0..=31).contains(&value) => Some(value as u8),
                 IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => None,
@@ -890,7 +890,7 @@ fn fold_one_select_in_block(
                     if inst.operands.len() == 1
                         && inst.operands[0].access == RegisterOperandAccess::Def =>
                 {
-                    match value {
+                    match value.into_integer_value() {
                         IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => {
                             const_01.insert(inst.operands[0].virtual_register.0, 0);
                         }
@@ -1103,7 +1103,7 @@ mod tests {
         let mut compare = plain_instruction(
             SelectedInstructionId(1),
             SelectedInstructionKind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(3),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(3),
             },
             RegisterConstraintKey::instruction(1),
             (vec![plain_register_operand(
@@ -1238,7 +1238,7 @@ mod tests {
                 vec![plain_instruction(
                     SelectedInstructionId(6),
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Signed(0),
+                        value: selected_instructions::SelectedInt64Immediate::signed(0),
                     },
                     RegisterConstraintKey::instruction(1),
                     (vec![plain_register_operand(
@@ -1313,7 +1313,7 @@ mod tests {
                     keys.materialize_i64,
                     mat_i64_row,
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(0),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                     },
                     &[VirtualRegisterId(2)],
                     SelectedInstructionProvenance::default(),
@@ -1323,7 +1323,7 @@ mod tests {
                     keys.compare_i64_immediate,
                     cmp_row,
                     SelectedInstructionKind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(10),
+                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(10),
                     },
                     &[VirtualRegisterId(0)],
                     SelectedInstructionProvenance::default(),
@@ -1351,7 +1351,7 @@ mod tests {
                     keys.materialize_i64,
                     mat_i64_row,
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(7),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(7),
                     },
                     &[VirtualRegisterId(5)],
                     SelectedInstructionProvenance::default(),
@@ -1362,7 +1362,7 @@ mod tests {
                 keys.compare_i64_immediate,
                 cmp_row,
                 SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(5),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(5),
                 },
                 &[VirtualRegisterId(1)],
                 SelectedInstructionProvenance::default(),

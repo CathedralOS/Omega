@@ -7,7 +7,6 @@ use super::{
     FactTransportViolation, sort_by_key_if_needed,
 };
 use legalized_operations::LegalizedOperationPlan;
-use optimization_core::AcceptedObligationFactIdentity;
 use selected_instructions::{
     SelectedFunction, SelectedInstructionKind, SelectedInstructionPlan, VirtualRegisterOrigin,
 };
@@ -74,7 +73,7 @@ pub(super) fn extract_selected_exact_instruction_details(
 ) -> Option<(
     ExactArithmeticKind,
     ObligationId,
-    AcceptedObligationFactIdentity,
+    selected_instructions::ExactFactHandle,
     bool,
     Option<i128>,
     Option<IntegerSign>,
@@ -125,7 +124,7 @@ pub(super) fn extract_selected_exact_instruction_details(
             obligation,
             accepted_fact,
             true,
-            integer_value_to_i128(immediate),
+            integer_value_to_i128(immediate.into_integer_value()),
             None,
         )),
         SelectedInstructionKind::ExactSubtractI64Immediate {
@@ -137,7 +136,7 @@ pub(super) fn extract_selected_exact_instruction_details(
             obligation,
             accepted_fact,
             true,
-            integer_value_to_i128(immediate),
+            integer_value_to_i128(immediate.into_integer_value()),
             None,
         )),
         SelectedInstructionKind::ExactMultiplyI64Immediate {
@@ -256,7 +255,7 @@ pub(super) fn extract_selected_exact_instruction(
 ) -> Option<(
     ExactArithmeticKind,
     ObligationId,
-    AcceptedObligationFactIdentity,
+    selected_instructions::ExactFactHandle,
     bool,
     Option<i128>,
 )> {
@@ -349,13 +348,18 @@ fn checked_exact_definitions_word<'a, 'source>(
 }
 
 pub(super) fn temporary_exact_result(
+    payloads: &selected_instructions::SelectedPayloads,
     definitions: &[&ExactDefinition],
     machine: MachineId,
     kind: SelectedInstructionKind,
     scalar: ScalarType,
 ) -> Option<ValueId> {
     let (operator, obligation, accepted, _, _) = extract_selected_exact_instruction(kind)?;
-    let key = (machine, obligation, accepted.bytes());
+    let key = (
+        machine,
+        obligation,
+        payloads.exact_facts.get(accepted)?.bytes(),
+    );
     let matches = checked_exact_definitions_word(definitions, key, kind).ok()?;
     let &[definition] = matches else {
         return None;
@@ -467,6 +471,19 @@ pub(super) fn collect_selected_exact_tokens(
                         .provenance
                         .inlined_machine()
                         .unwrap_or(source_machine);
+                    let Some(&accepted_fact) = function.payloads.exact_facts.get(accepted_fact)
+                    else {
+                        report.exact_tokens_in += 1;
+                        report.exact_tokens_substituted += 1;
+                        report
+                            .violations
+                            .push(FactTransportViolation::SilentSubstitution {
+                                stage_boundary: "stage04_to_stage06",
+                                machine: owner_machine,
+                                detail: "invalid selected fact handle".into(),
+                            });
+                        continue;
+                    };
                     if audit_selected_word(
                         &exact,
                         (owner_machine, obligation, accepted_fact.bytes()),
@@ -488,7 +505,7 @@ pub(super) fn collect_selected_exact_tokens(
                         {
                             if let SelectedInstructionKind::MaterializeI64 { value } = producer.kind
                             {
-                                literals[slot] = integer_value_to_i128(value);
+                                literals[slot] = integer_value_to_i128(value.into_integer_value());
                             } else if let SelectedInstructionKind::AddShiftedLeftI64 { shift } =
                                 producer.kind
                             {
@@ -511,6 +528,7 @@ pub(super) fn collect_selected_exact_tokens(
                                 }
                             } else {
                                 read_values[slot] = temporary_exact_result(
+                                    &function.payloads,
                                     &exact,
                                     owner_machine,
                                     producer.kind,

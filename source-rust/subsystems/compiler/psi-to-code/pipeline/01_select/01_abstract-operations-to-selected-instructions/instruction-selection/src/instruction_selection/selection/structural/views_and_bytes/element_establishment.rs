@@ -553,10 +553,11 @@ pub(crate) fn establish(
                 region_provenance.clone(),
             )?;
             let bytes = transport_register(builder, *destination, 8)?;
+            let handle = builder.payloads.exact_facts.push(fact);
             builder.emit(
                 SelectedInstructionKind::ExactSubtractI64 {
                     obligation: *obligation,
-                    accepted_fact: fact,
+                    accepted_fact: handle,
                 },
                 builder.constraints.subtract_i64,
                 &[end_register, start_register, bytes],
@@ -582,10 +583,11 @@ pub(crate) fn establish(
                 let mut operands = vec![bytes, stride, length];
                 crate::instruction_selection::selection::scalar_graph::integer_arithmetic::BinaryScratch::ZeroHighHalf
                     .on_x86(builder).append(builder, &mut operands)?;
+                let handle = builder.payloads.exact_facts.push(fact);
                 builder.emit(
                     SelectedInstructionKind::ExactDivideU64 {
                         obligation: *obligation,
-                        accepted_fact: fact,
+                        accepted_fact: handle,
                     },
                     builder.constraints.divide_u64,
                     &operands,

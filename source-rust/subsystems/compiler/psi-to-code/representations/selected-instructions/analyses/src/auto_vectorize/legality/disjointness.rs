@@ -59,7 +59,7 @@ pub(in crate::auto_vectorize) fn match_header_branch(
                     let SelectedInstructionKind::MaterializeI64 { value } = constant.kind else {
                         return None;
                     };
-                    LoopLimit::unsigned(value)?
+                    LoopLimit::unsigned(value.into_integer_value())?
                 }
                 _ => return None,
             };
@@ -68,7 +68,10 @@ pub(in crate::auto_vectorize) fn match_header_branch(
         (SelectedInstructionKind::CompareI64Immediate { immediate }, [index])
             if !reversed && setup.is_empty() =>
         {
-            (index.virtual_register, LoopLimit::unsigned(immediate)?)
+            (
+                index.virtual_register,
+                LoopLimit::unsigned(immediate.into_integer_value())?,
+            )
         }
         _ => return None,
     };
@@ -549,10 +552,8 @@ fn resolve_canonical_register_root(
                 accumulated_offset,
             ));
         };
-        if let SelectedInstructionKind::FrameAddress {
-            slot: selected_instructions::FrameStorageSlotId::Local(local_slot),
-            byte_offset,
-        } = def_inst.kind
+        if let SelectedInstructionKind::FrameAddress { slot, byte_offset } = def_inst.kind
+            && let selected_instructions::FrameStorageSlotId::Local(local_slot) = slot.expand()
         {
             let total = accumulated_offset.checked_add(u64::from(byte_offset))?;
             return Some((CanonicalAddressRoot::Local(local_slot), total));
@@ -1144,7 +1145,7 @@ mod tests {
             SelectedInstruction {
                 id: SelectedInstructionId(42),
                 kind: SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(source_slot),
+                    slot: FrameStorageSlotId::Local(source_slot).into(),
                     byte_offset: 0,
                 },
                 constraint: RegisterConstraintKey::instruction(0),
@@ -1172,7 +1173,7 @@ mod tests {
             SelectedInstruction {
                 id: SelectedInstructionId(44),
                 kind: SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(destination_slot),
+                    slot: FrameStorageSlotId::Local(destination_slot).into(),
                     byte_offset: 0,
                 },
                 constraint: RegisterConstraintKey::instruction(0),
@@ -1458,7 +1459,7 @@ mod tests {
             SelectedInstruction {
                 id: SelectedInstructionId(44),
                 kind: SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(dst_slot),
+                    slot: FrameStorageSlotId::Local(dst_slot).into(),
                     byte_offset: 0,
                 },
                 constraint: RegisterConstraintKey::instruction(0),
@@ -1502,7 +1503,7 @@ mod tests {
                 SelectedInstruction {
                     id: SelectedInstructionId(10),
                     kind: SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(src_slot),
+                        slot: FrameStorageSlotId::Local(src_slot).into(),
                         byte_offset: src_frame_offset,
                     },
                     constraint: RegisterConstraintKey::instruction(0),
@@ -1705,7 +1706,7 @@ mod tests {
             |id: u32, slot: LocalStorageSlotId, reg: VirtualRegisterId| SelectedInstruction {
                 id: SelectedInstructionId(id),
                 kind: SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 constraint: RegisterConstraintKey::instruction(0),
@@ -1850,7 +1851,7 @@ mod tests {
             |id: u32, slot: LocalStorageSlotId, reg: VirtualRegisterId| SelectedInstruction {
                 id: SelectedInstructionId(id),
                 kind: SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 constraint: RegisterConstraintKey::instruction(0),

@@ -564,6 +564,18 @@ impl LoweringContext<'_> {
         for (block_index, block) in function.blocks.iter().enumerate() {
             rows.begin_block(block.id)?;
             for (instruction_index, instruction) in selected_instructions(block).enumerate() {
+                if let selected_instructions::SelectedInstructionKind::AccessorScalarAccess {
+                    contract,
+                    ..
+                } = instruction.kind
+                {
+                    function.payloads.accessor_contracts.get(contract).ok_or(
+                        PostAllocationMachineError::InstructionMismatch {
+                            function: function_index,
+                            instruction: instruction.id.0,
+                        },
+                    )?;
+                }
                 for_instruction_preverified(
                     prepared_effects,
                     preverified,

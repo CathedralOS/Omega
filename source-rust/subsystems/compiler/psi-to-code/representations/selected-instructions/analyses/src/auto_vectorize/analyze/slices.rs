@@ -236,7 +236,8 @@ pub(super) fn descriptor_place(
         .find(|row| row.id == instruction)?;
     if address.kind
         != (Kind::FrameAddress {
-            slot: FrameStorageSlotId::Local(LocalStorageSlotId::StructuralParameter { place }),
+            slot: FrameStorageSlotId::Local(LocalStorageSlotId::StructuralParameter { place })
+                .into(),
             byte_offset: 0,
         })
         || !address.vreg_defs().eq([descriptor])
@@ -278,8 +279,8 @@ mod tests {
                 SelectedInstructionId(91),
                 Kind::ExactSubtractI64 {
                     obligation,
-                    accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
-                        [2; 32],
+                    accepted_fact: function.payloads.exact_facts.push(
+                        optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]),
                     ),
                 },
                 keys.subtract_i64,

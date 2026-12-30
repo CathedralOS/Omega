@@ -613,7 +613,7 @@ pub(super) fn thread_boolean_joins(
             ) {
                 continue;
             }
-            match value {
+            match value.into_integer_value() {
                 semantic_vocabulary::IntegerValue::Unsigned(unsigned_value) => unsigned_value != 0,
                 semantic_vocabulary::IntegerValue::Signed(signed_value) => signed_value != 0,
             }
@@ -1177,8 +1177,10 @@ pub(super) fn fuse_materialized_boolean_branches(
                         })
                     }
                     SelectedInstructionKind::CompareI64Immediate {
-                        immediate: semantic_vocabulary::IntegerValue::Unsigned(unsigned_value),
-                    } if unsigned_value < 4095
+                        immediate: packed_immediate,
+                    } if let semantic_vocabulary::IntegerValue::Unsigned(unsigned_value) =
+                        packed_immediate.into_integer_value()
+                        && unsigned_value < 4095
                         && cmp.operands.len() == 1
                         && cmp.operands[0].access == RegisterOperandAccess::Use
                         && cmp.operands[0].fixed_view.is_none()
@@ -1309,7 +1311,11 @@ pub(super) fn fuse_materialized_boolean_branches(
             RewritePlan::BumpImmediateAndBranch(next_imm, kind) => {
                 block.instructions[mat_idx - 1].kind =
                     SelectedInstructionKind::CompareI64Immediate {
-                        immediate: semantic_vocabulary::IntegerValue::Unsigned(next_imm),
+                        immediate:
+                            selected_instructions::SelectedInt64Immediate::from_integer_value(
+                                semantic_vocabulary::IntegerValue::Unsigned(next_imm),
+                            )
+                            .expect("selected immediate fits 64 bits"),
                     };
                 kind
             }

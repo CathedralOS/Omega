@@ -15,7 +15,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn collect_const_u64
                 && inst.operands.len() == 1
                 && let register = inst.operands[0].virtual_register
                 && !is_multi_def(register)
-                && let Some(constant_value) = integer_value_to_u64(value)
+                && let Some(constant_value) = integer_value_to_u64(value.into_integer_value())
                 && let Ok(len) = usize::try_from(constant_value)
             {
                 table.insert(register.0, len);
@@ -921,9 +921,9 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
     for block in &function.blocks {
         for inst in &block.instructions {
             if let SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                ..
+                slot: packed_slot, ..
             } = inst.kind
+                && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
                 && (inst.operands.len() != 1
                     || is_multi_def(inst.operands[0].virtual_register)
                     || slot_ptr(inst.operands[0].virtual_register).is_none())
@@ -979,9 +979,9 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
         let mut is_recognized_entry_access = matches!(
             inst.kind,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(_),
+                slot,
                 ..
-            }
+            } if matches!(slot.expand(),FrameStorageSlotId::Local(_))
         );
         if let Some((FrameStorageSlotId::Local(slot), _, byte_offset, width)) =
             direct_frame_access(&inst.kind)
@@ -1597,7 +1597,7 @@ mod dead_store_tests {
                     instruction_from_constraint_row(
                         SelectedInstructionId(0),
                         SelectedInstructionKind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(slot),
+                            slot: FrameStorageSlotId::Local(slot).into(),
                             byte_offset: 0,
                         },
                         frame_key,

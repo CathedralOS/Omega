@@ -2,8 +2,7 @@
 
 use super::super::local_storage::{address, store};
 use super::super::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
-    VirtualRegisterId,
+    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, VirtualRegisterId,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
@@ -41,12 +40,10 @@ pub(crate) fn establish(
         .transport
         .push_structural_local_slot(row.operation, destination.id, 16, 8);
     let backing = transport_register(builder, destination.id, 16)?;
-    builder.emit(
-        SelectedInstructionKind::ImageAddress {
-            reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
-                operation: row.operation,
-                place: destination.id,
-            },
+    builder.emit_image(
+        selected_instructions::SelectedImageAddressReference::ByteLiteral {
+            operation: row.operation,
+            place: destination.id,
         },
         builder
             .constraints

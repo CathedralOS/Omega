@@ -906,7 +906,7 @@ fn exact_control_hardware_entry_binds_activation_base_frame_and_skips_unused_lin
             assert_eq!(
                 builder.instructions[0].kind,
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::ActivationBase,
+                    slot: FrameStorageSlotId::ActivationBase.into(),
                     byte_offset: 0,
                 }
             );
@@ -1314,11 +1314,11 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
             .unwrap();
             assert!(
                 builder.instructions.iter().any(|inst| matches!(
-                    inst.kind,
-                    SelectedInstructionKind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(2)
-                    }
-                )),
+                                    inst.kind,
+                                    SelectedInstructionKind::CompareI64Immediate {
+                immediate
+                                    } if immediate.into_integer_value() == IntegerValue::Unsigned(2)
+                                )),
                 "{target:?}: expected CompareI64Immediate(2), got {:?}",
                 builder.instructions
             );

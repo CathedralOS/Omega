@@ -32,7 +32,7 @@ fn compare_sides_with_operands(
         SelectedInstructionKind::CompareI64 => (operands[0], CompareRight::Register(operands[1])),
         SelectedInstructionKind::CompareI64Immediate { immediate } => (
             operands[0],
-            CompareRight::Literal(immediate_bits(immediate)?),
+            CompareRight::Literal(immediate_bits(immediate.into_integer_value())?),
         ),
         SelectedInstructionKind::CompareI64Zero => (operands[0], CompareRight::Literal(0)),
         _ => return None,

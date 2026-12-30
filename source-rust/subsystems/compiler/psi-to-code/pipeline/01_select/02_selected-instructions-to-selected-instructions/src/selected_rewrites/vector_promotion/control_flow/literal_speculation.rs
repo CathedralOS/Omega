@@ -173,7 +173,7 @@ impl LiteralSpeculationSite<'_, '_> {
                 let literal = super::cleanup_passes::published_byte_literal(
                     self.policy.facts,
                     self.function.machine,
-                    reference,
+                    self.function.payloads.image(reference)?,
                 )?;
                 Some((literal, 0))
             }
@@ -247,7 +247,7 @@ impl LiteralSpeculationSite<'_, '_> {
                 Some((0, i128::from(u64::MAX >> shift)))
             }
             SelectedInstructionKind::MaterializeI64 { value } if def.operands.len() == 1 => {
-                let bits = match value {
+                let bits = match value.into_integer_value() {
                     IntegerValue::Unsigned(value) => i128::try_from(value).ok()?,
                     IntegerValue::Signed(value) => value,
                 };
@@ -724,10 +724,11 @@ mod tests {
         let mask_kind = |mask: u64| SelectedInstructionKind::BitwiseAndI64Immediate { mask };
         let mask_key = keys.extend_integer_word;
 
+        let mut images = selected_instructions::SelectedPayloads::default();
         let mut header = vec![mk_inst(
             1,
             SelectedInstructionKind::ImageAddress {
-                reference: spec.reference,
+                reference: images.push_image(spec.reference),
             },
             keys.byte_literal_image_address.unwrap(),
             &[4],
@@ -859,6 +860,7 @@ mod tests {
         };
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: images,
                 structural_block_parameters: Vec::new(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,

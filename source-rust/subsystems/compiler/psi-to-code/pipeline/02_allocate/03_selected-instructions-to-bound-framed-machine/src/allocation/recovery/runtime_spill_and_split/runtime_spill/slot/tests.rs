@@ -99,6 +99,7 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
     // placed FIRST in `virtual_registers` so naive scanning would pick non-dominating r2!
     let function = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine,
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance::default(),
@@ -176,7 +177,7 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
                 instructions: vec![mk_inst(
                     1,
                     SelectedInstructionKind::Load64Frame {
-                        slot: FrameStorageSlotId::Local(shared_slot),
+                        slot: FrameStorageSlotId::Local(shared_slot).into(),
                         byte_offset: 0,
                     },
                     vec![op(0, 1, RegisterOperandAccess::Def)],
@@ -206,7 +207,7 @@ fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_de
                 instructions: vec![mk_inst(
                     2,
                     SelectedInstructionKind::Load64Frame {
-                        slot: FrameStorageSlotId::Local(shared_slot),
+                        slot: FrameStorageSlotId::Local(shared_slot).into(),
                         byte_offset: 0,
                     },
                     vec![op(0, 2, RegisterOperandAccess::Def)],
@@ -349,7 +350,7 @@ fn compiler_spill_and_pure_copy_recognizers_reject_inlined_obligations() {
     let mut store = SelectedInstruction {
         id: SelectedInstructionId(0),
         kind: SelectedInstructionKind::Store64 {
-            slot: selected_instructions::FrameStorageSlotId::Local(slot),
+            slot: selected_instructions::FrameStorageSlotId::Local(slot).into(),
             byte_offset: 0,
         },
         constraint: register_model::RegisterConstraintKey::instruction(0),
@@ -381,7 +382,7 @@ fn compiler_spill_and_pure_copy_recognizers_reject_inlined_obligations() {
     let mut load = SelectedInstruction {
         id: SelectedInstructionId(1),
         kind: SelectedInstructionKind::Load64Frame {
-            slot: selected_instructions::FrameStorageSlotId::Local(slot),
+            slot: selected_instructions::FrameStorageSlotId::Local(slot).into(),
             byte_offset: 0,
         },
         constraint: register_model::RegisterConstraintKey::instruction(0),
@@ -472,6 +473,7 @@ fn binding_replacement_uses_actual_entry_block_and_rejects_same_block_terminator
     };
     let function = SelectedFunction {
         contracts: std::sync::Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance::default(),

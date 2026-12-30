@@ -92,8 +92,10 @@ fn test_obligation_id() -> ObligationId {
     ObligationId::new(1).unwrap()
 }
 
-fn accepted_obligation_fact() -> AcceptedObligationFactIdentity {
-    AcceptedObligationFactIdentity::from_bytes([3; 32])
+fn accepted_obligation_fact() -> selected_instructions::ExactFactHandle {
+    selected_instructions::SelectedPayloads::default()
+        .exact_facts
+        .push(AcceptedObligationFactIdentity::from_bytes([3; 32]))
 }
 
 fn structural_frame_slot() -> FrameStorageSlotId {
@@ -638,12 +640,13 @@ fn check_vector_to_gpr(form: Form, cases: &[([&str; 2], u32)]) {
 // shifted value. The optional .text section enables a byte-for-byte replay.
 #[test]
 fn add_sub_compare_match_gnu_as_for_both_immediate_ranges() {
+    use selected_instructions::SelectedInt64Immediate;
     let register_model = physical_register_model();
     let arithmetic = register_view_ids(register_model, &["x1", "x2"]);
     let comparison = register_view_ids(register_model, &["x0"]);
     let mut actual = Vec::with_capacity(8191 * 12);
-    for value in (0..=4095_u128).chain((1..=4095_u128).map(|field| field << 12)) {
-        let immediate = IntegerValue::Unsigned(value);
+    for value in (0..=4095_u64).chain((1..=4095_u64).map(|field| field << 12)) {
+        let immediate = SelectedInt64Immediate::unsigned(value);
         for (form, registers) in [
             (
                 form!(ExactAddI64Immediate {
@@ -675,8 +678,11 @@ fn add_sub_compare_match_gnu_as_for_both_immediate_ranges() {
         &actual,
         0x8b5c_934b_0eb5_78c9,
     );
-    for value in [4097, 8191, 4096 << 12, u128::MAX] {
-        let immediate = IntegerValue::Unsigned(value);
+    assert!(
+        SelectedInt64Immediate::from_integer_value(IntegerValue::Unsigned(u128::MAX)).is_none()
+    );
+    for value in [4097, 8191, 4096 << 12, 1_u64 << 63] {
+        let immediate = SelectedInt64Immediate::unsigned(value);
         form!(WrappingSubtractI64Immediate { immediate }).assert_encode_err(&["x1", "x2"]);
     }
     for offset in [4097, -4097, i32::MIN] {
@@ -726,8 +732,8 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         MaterializeBooleanI64LessThan ["x2"] => [0x9a9f_a7e2];
         MaterializeBooleanU64LessOrEqual ["x2"] => [0x9a9f_87e2];
         MaterializeBooleanI64LessOrEqual ["x2"] => [0x9a9f_c7e2];
-        MaterializeI64 { value: IntegerValue::Unsigned(0x1234_0000_5678_9abc) } ["x5"] => [0xd293_5785, 0xf2aa_cf05, 0xf2e2_4685];
-        ImageAddress { reference: SelectedImageAddressReference::RetainedEntryStorageStart } ["x3"] => [0x9000_0003, 0x9100_0063];
+        MaterializeI64 { value: selected_instructions::SelectedInt64Immediate::unsigned(0x1234_0000_5678_9abc) } ["x5"] => [0xd293_5785, 0xf2aa_cf05, 0xf2e2_4685];
+        ImageAddress { reference: selected_instructions::SelectedPayloads::default().push_image(SelectedImageAddressReference::RetainedEntryStorageStart) } ["x3"] => [0x9000_0003, 0x9100_0063];
         CopyI64 ["x1", "x2"] => [0xaa01_03e2];
         BitwiseNotI64 ["x1", "x2"] => [0xaa21_03e2];
         TrailingZerosU64 ["x1", "x2"] => [0xdac0_0022, 0xdac0_1042];
@@ -745,7 +751,7 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         SignExtendI16 ["x1", "x2"] => [0x9340_3c22];
         SignExtendI32 ["x1", "x2"] => [0x9340_7c22];
         CompareI64Zero ["x3"] => [0xf100_007f], nzcv;
-        CompareI64Immediate { immediate: IntegerValue::Unsigned(42) } ["x3"] => [0xf100_a87f], nzcv;
+        CompareI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::unsigned(42) } ["x3"] => [0xf100_a87f], nzcv;
         CompareI64 ["x1", "x2"] => [0xeb02_003f], nzcv;
         ConditionalCompareI64Immediate { immediate: 10, condition: NotEqual, nzcv: 4 } ["x0"] => [0xfa4a_1804], nzcv;
         ConditionalCompareI64 { condition: Equal, nzcv: 0 } ["x3", "x5"] => [0xfa45_0060], nzcv;
@@ -759,15 +765,15 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         BitwiseAndI64 ["x1", "x2", "x3"] => [0x8a02_0023];
         BitwiseOrI64 ["x1", "x2", "x3"] => [0xaa02_0023];
         BitwiseXorI64 ["x1", "x2", "x3"] => [0xca02_0023];
-        ExactAddI64Immediate { immediate: IntegerValue::Unsigned(16), obligation, accepted_fact } ["x1", "x2"] => [0x9100_4022];
-        ExactSubtractI64Immediate { immediate: IntegerValue::Unsigned(16), obligation, accepted_fact } ["x1", "x2"] => [0xd100_4022];
-        WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(55) } ["x1", "x2"] => [0xd100_dc22];
-        ExactAddI64Immediate { immediate: IntegerValue::Unsigned(4096), obligation, accepted_fact } ["x1", "x2"] => [0x9140_0422];
-        ExactSubtractI64Immediate { immediate: IntegerValue::Unsigned(4095 << 12), obligation, accepted_fact } ["x1", "x2"] => [0xd17f_fc22];
+        ExactAddI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::unsigned(16), obligation, accepted_fact } ["x1", "x2"] => [0x9100_4022];
+        ExactSubtractI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::unsigned(16), obligation, accepted_fact } ["x1", "x2"] => [0xd100_4022];
+        WrappingSubtractI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::unsigned(55) } ["x1", "x2"] => [0xd100_dc22];
+        ExactAddI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::unsigned(4096), obligation, accepted_fact } ["x1", "x2"] => [0x9140_0422];
+        ExactSubtractI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(IntegerValue::Unsigned(4095 << 12)).expect("selected immediate fits 64 bits"), obligation, accepted_fact } ["x1", "x2"] => [0xd17f_fc22];
         WrappingAddI64Immediate { offset: 42 << 12 } ["x30", "x30"] => [0x9140_abde];
         WrappingAddI64Immediate { offset: -(42 << 12) } ["x1", "x2"] => [0xd140_a822];
-        WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(4096) } ["x1", "x2"] => [0xd140_0422];
-        CompareI64Immediate { immediate: IntegerValue::Unsigned(4095 << 12) } ["x0"] => [0xf17f_fc1f], nzcv;
+        WrappingSubtractI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::unsigned(4096) } ["x1", "x2"] => [0xd140_0422];
+        CompareI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::unsigned(4095 << 12) } ["x0"] => [0xf17f_fc1f], nzcv;
         ExactDivideU64 { obligation, accepted_fact } ["x9", "x10", "x11"] => [0x9aca_092b];
         MultiplyHighU64 ["x9", "x10", "x11"] => [0x9bca_7d2b];
         MultiplyHighI64 ["x9", "x10", "x11"] => [0x9b4a_7d2b];
@@ -798,7 +804,7 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
     for (rejected_form, register_names, expected_error) in [
         (
             form!(CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(4097)
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(4097)
             }),
             &["x0"][..],
             Aarch64SelectedFormEncodingError::ImmediateOutsideU12,
@@ -1321,7 +1327,7 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
         0xf900_0822_u32.to_le_bytes()
     );
     form!(Store64 {
-        slot: structural_frame_slot(),
+        slot: structural_frame_slot().into(),
         byte_offset: 8,
     })
     .check_frame_bits(&["x9", "x10"], 64, 32, None);
@@ -1330,7 +1336,7 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
         operation: OperationId::new(1).unwrap(),
     };
     let save_kind = SelectedInstructionKind::SaveFloatingControl {
-        slot: boundary_slot,
+        slot: boundary_slot.into(),
     };
     let save_key = machine_alternative_key(Family::SaveFloatingControl);
     let save_floating_control =
@@ -1350,7 +1356,7 @@ fn control_memory_frame_and_hosted_forms_match_golden_bytes_and_reject_mutations
     let hosted_operands = register_view_ids(register_model, &["x1"]);
     let exit_key = machine_alternative_key(Family::HostedExitProcessI32);
     let write_kind = SelectedInstructionKind::HostedWriteByteI32 {
-        slot: boundary_slot,
+        slot: boundary_slot.into(),
     };
     let write_key = machine_alternative_key(Family::HostedWriteByteI32);
     for target in [NativeTarget::linux_arm64(), NativeTarget::macos_arm64()] {
@@ -2322,7 +2328,7 @@ fn materialize_i64_uses_minimal_movz_and_movn_sequences() {
         (0x0123_4567_89ab_cdef_u64, 4), // full 4-chunk constant
     ] {
         let encoded = form!(MaterializeI64 {
-            value: IntegerValue::Unsigned(u128::from(expected)),
+            value: selected_instructions::SelectedInt64Immediate::unsigned(expected),
         })
         .check_variant_roundtrip(0, &["x5"]);
         assert_eq!(
@@ -2339,11 +2345,11 @@ fn materialize_i64_uses_minimal_movz_and_movn_sequences() {
 
     // Exact bit checks for shifted movz (`-0.0625`) and movn (`-1`).
     form!(MaterializeI64 {
-        value: IntegerValue::Unsigned(0xbfb0_0000_0000_0000),
+        value: selected_instructions::SelectedInt64Immediate::unsigned(0xbfb0_0000_0000_0000),
     })
     .check_words(&["x5"], &[0xd2f7_f605]); // movz x5, #0xbfb0, lsl #48
     form!(MaterializeI64 {
-        value: IntegerValue::Signed(-1),
+        value: selected_instructions::SelectedInt64Immediate::signed(-1),
     })
     .check_words(&["x5"], &[0x9280_0005]); // movn x5, #0
 }
@@ -2600,7 +2606,7 @@ fn vfmaddpd_and_vpabsb_vpabsd_neon_words_match_golden() {
 #[test]
 fn store64_uses_direct_sp_offset_through_32760_and_page_steps_above() {
     let store = form!(Store64 {
-        slot: structural_frame_slot(),
+        slot: structural_frame_slot().into(),
         byte_offset: 0,
     });
     // Direct 4-byte `str xReg, [sp, #disp]` at 0, 0x90, and max scaled offset 32760 (4095 * 8).
@@ -2712,7 +2718,7 @@ fn frame_loads_and_stores_encode_single_sp_offset_word_for_8_16_32_64_128_bits()
     let slot = structural_frame_slot();
     macro_rules! frame_cases {
         ($( $kind:ident @ $offset:expr, [$($reg:literal),+] => $word:expr; )+) => {
-            &[$((form!($kind { slot, byte_offset: $offset }), $offset, &[$($reg),+][..], $word),)+]
+            &[$((form!($kind { slot: slot.into(), byte_offset: $offset }), $offset, &[$($reg),+][..], $word),)+]
         };
     }
     // Scaled unsigned offsets use Rn = 31 (sp); unaligned Load64Frame uses ldur.
@@ -2735,9 +2741,12 @@ fn frame_loads_and_stores_encode_single_sp_offset_word_for_8_16_32_64_128_bits()
 
     // Above 4095 * 8 the load needs a separate page step.
     let byte_offset = 4096 * 8;
-    let large = form!(Load64Frame { slot, byte_offset })
-        .encode_frame(&["x0"], byte_offset, 1)
-        .expect("large displacement");
+    let large = form!(Load64Frame {
+        slot: slot.into(),
+        byte_offset
+    })
+    .encode_frame(&["x0"], byte_offset, 1)
+    .expect("large displacement");
     assert_eq!(large.bytes().len(), 8);
 }
 
@@ -3260,7 +3269,7 @@ fn aarch64_paired_128_loads_stores_and_dot_add_encode_validate_and_reject_invali
     // Frame-relative pairs use a single instruction when the displacement fits.
     let slot = structural_frame_slot();
     let frame_load_form = form!(PackedLoad128FramePair {
-        slot,
+        slot: slot.into(),
         byte_offset: 0
     });
     let frame_load_pair = frame_load_form
@@ -3276,7 +3285,7 @@ fn aarch64_paired_128_loads_stores_and_dot_add_encode_validate_and_reject_invali
             > 4
     );
     let frame_store_pair = form!(PackedStore128FramePair {
-        slot,
+        slot: slot.into(),
         byte_offset: 0
     })
     .encode_frame(&["q0", "q0", "x9"], 32, 1)

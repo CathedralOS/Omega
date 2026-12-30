@@ -38,7 +38,8 @@ pub(crate) fn apply(
     let new_instruction = SelectedInstruction {
         id: action.fresh_materialize,
         kind: SelectedInstructionKind::MaterializeI64 {
-            value: action.value,
+            value: selected_instructions::SelectedInt64Immediate::from_integer_value(action.value)
+                .expect("selected immediate fits 64 bits"),
         },
         constraint: action.materialize_constraint,
         operands: (vec![selected_structure::operand(

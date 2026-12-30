@@ -1115,6 +1115,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
                 && let [destination] = inst.operands.as_slice()
                 && !is_multi_def(destination.virtual_register)
                 && let Some(facts) = publication
+                && let Some(reference) = function.payloads.image(reference)
                 && let Some(bytes) = published_literal(facts, function.machine, reference)
             {
                 literals.insert(destination.virtual_register.0, bytes);
@@ -1124,7 +1125,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
             {
                 let destination = inst.operands[0].virtual_register;
                 if !is_multi_def(destination) {
-                    let bits = match value {
+                    let bits = match value.into_integer_value() {
                         IntegerValue::Unsigned(unsigned_value) => unsigned_value as u64,
                         IntegerValue::Signed(signed_value) => signed_value as u64,
                     };
@@ -1608,6 +1609,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                     let destination = inst.operands[0].virtual_register;
                     if !is_multi_def(destination)
                         && let Some(facts) = publication
+                        && let Some(reference) = function.payloads.image(reference)
                         && let Some(bytes) = published_literal(facts, function.machine, reference)
                     {
                         literal_ptrs.insert(destination.0, (bytes, 0));
@@ -1616,7 +1618,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                 SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
                     let destination = inst.operands[0].virtual_register;
                     if !is_multi_def(destination) {
-                        let bits = match value {
+                        let bits = match value.into_integer_value() {
                             semantic_vocabulary::IntegerValue::Signed(signed_value) => {
                                 signed_value as u64
                             }
@@ -1646,7 +1648,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                 {
                     let source = inst.operands[0].virtual_register;
                     let destination = inst.operands[1].virtual_register;
-                    let delta = match immediate {
+                    let delta = match immediate.into_integer_value() {
                         semantic_vocabulary::IntegerValue::Signed(value) => {
                             usize::try_from(value).ok()
                         }
@@ -2064,7 +2066,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
                 SelectedInstructionKind::PackedLoad128Frame {
                     slot: slot0,
                     byte_offset: o0,
-                } if !matches!(slot0, FrameStorageSlotId::ActivationBase) => {
+                } if !matches!(slot0.expand(), FrameStorageSlotId::ActivationBase) => {
                     let (Some(key), Some(row)) = (load_frame_pair_key, load_frame_pair_row) else {
                         continue;
                     };
@@ -2173,7 +2175,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
                     slot: slot0,
                     byte_offset: o0,
                 } if !matches!(
-                    slot0,
+                    slot0.expand(),
                     FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Incoming { .. }
                 ) =>
                 {

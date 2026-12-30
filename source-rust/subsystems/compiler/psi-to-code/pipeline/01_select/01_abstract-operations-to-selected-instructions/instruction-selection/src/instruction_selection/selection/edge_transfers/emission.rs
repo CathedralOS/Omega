@@ -149,7 +149,7 @@ impl Emission<'_> {
             crate::instruction_selection::selection::constraints::instruction_from_row_with_units(
                 instruction_id,
                 SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset,
                 },
                 operands.as_slice(),

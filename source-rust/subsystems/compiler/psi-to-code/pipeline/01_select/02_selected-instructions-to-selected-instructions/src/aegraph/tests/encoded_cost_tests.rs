@@ -121,6 +121,7 @@ fn arm64_products_by_one_minus_a_power_of_two_emit_one_word() {
 
 #[test]
 fn equal_addends_after_rebuild_preserve_both_exact_actions() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use optimization_core::AcceptedObligationFactIdentity;
     use semantic_vocabulary::ObligationId;
     let target = NativeTarget::windows_x64();
@@ -144,9 +145,13 @@ fn equal_addends_after_rebuild_preserve_both_exact_actions() {
     let mut immediate = build(ENode::AddImm(EClassId(1), 65536), 2);
     let mut addition = build(ENode::Add(EClassId(0), EClassId(1)), 3);
     let obligations = [1, 2].map(|id| ObligationId::new(id).unwrap());
-    let facts = [31, 53].map(|seed| AcceptedObligationFactIdentity::from_bytes([seed; 32]));
+    let facts = [31, 53].map(|seed| {
+        facts
+            .exact_facts
+            .push(AcceptedObligationFactIdentity::from_bytes([seed; 32]))
+    });
     immediate.kind = SelectedInstructionKind::ExactAddI64Immediate {
-        immediate: IntegerValue::Unsigned(65536),
+        immediate: selected_instructions::SelectedInt64Immediate::unsigned(65536),
         obligation: obligations[0],
         accepted_fact: facts[0],
     };
@@ -228,6 +233,7 @@ fn equal_addends_after_rebuild_preserve_both_exact_actions() {
 
 #[test]
 fn exact_product_keeps_the_original_operation_values_and_obligation_after_fusion() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use selected_instructions::{SelectedInstructionProvenanceData, ShiftDirection, ShiftedAluOp};
     use semantic_vocabulary::{ObligationId, OperationId, ValueId};
 
@@ -258,11 +264,14 @@ fn exact_product_keeps_the_original_operation_values_and_obligation_after_fusion
     let mut product = build(ENode::Mul(EClassId(0), EClassId(1)), 2);
     product.kind = SelectedInstructionKind::ExactMultiplyI64 {
         obligation,
-        accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([39; 32]),
+        accepted_fact: facts
+            .exact_facts
+            .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([39; 32])),
     };
     product.provenance = provenance.clone();
     let (mut function, environment, keys, class) =
         tests::build_single_block_fn(target, 1, 2, vec![literal, product], VirtualRegisterId(2));
+    function.payloads = facts;
     assert!(optimize_function_aegraph(
         &mut function,
         &environment,
@@ -416,8 +425,8 @@ fn a_scaled_index_must_fit_the_target_displacement_or_scale() {
                 matches!(kind, SelectedInstructionKind::WrappingAddI64Immediate { offset }
                     if offset as u64 == displacement)
                     || matches!(kind, SelectedInstructionKind::WrappingSubtractI64Immediate {
-                    immediate: IntegerValue::Unsigned(magnitude),
-                } if magnitude == u128::from(displacement.wrapping_neg())),
+immediate,
+} if immediate.into_integer_value()==IntegerValue::Unsigned(u128::from(displacement.wrapping_neg()))),
                 "unexpected displacement in {kind:?}"
             );
             assert_eq!(rows[0].operands[0].virtual_register, VirtualRegisterId(0));

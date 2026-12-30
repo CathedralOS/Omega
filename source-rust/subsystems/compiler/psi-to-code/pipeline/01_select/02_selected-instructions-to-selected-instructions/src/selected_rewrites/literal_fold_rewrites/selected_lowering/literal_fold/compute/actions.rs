@@ -197,9 +197,12 @@ pub(crate) fn derive_actions(
     for (block_index, block) in function.blocks.iter().enumerate() {
         for (literal_index, literal) in block.instructions.iter().enumerate() {
             let SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(value),
+                value: packed_value,
             } = literal.kind
             else {
+                continue;
+            };
+            let IntegerValue::Unsigned(value) = packed_value.into_integer_value() else {
                 continue;
             };
             let Some(victim) = producer_victim(literal) else {
@@ -499,6 +502,7 @@ mod tests {
 
     #[test]
     fn literal_fold_guards_inlined_obligations_intervening_barriers_and_settlements() {
+        let mut facts = selected_instructions::SelectedPayloads::default();
         let gpr = RegisterClassId(0);
         let key = RegisterConstraintKey::instruction(1);
         let op_id = OperationId::new(1).unwrap();
@@ -533,7 +537,7 @@ mod tests {
         let mut literal = mk_inst(
             1,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(5),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(5),
             },
             vec![mk_op(0, 1, RegisterOperandAccess::Def)].into(),
             lit_prov.clone(),
@@ -550,6 +554,7 @@ mod tests {
         let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let build_func = |mid: SelectedInstruction, settlement_idx: Option<u32>| SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 structural_block_parameters: Vec::new(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
@@ -595,7 +600,7 @@ mod tests {
                     mk_inst(
                         1,
                         SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(5),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(5),
                         },
                         vec![mk_op(0, 1, RegisterOperandAccess::Def)].into(),
                         lit_prov.clone(),
@@ -655,9 +660,9 @@ mod tests {
             2,
             SelectedInstructionKind::ExactRemainderI64 {
                 obligation: ObligationId::new(3).unwrap(),
-                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
-                    [1; 32],
-                ),
+                accepted_fact: facts
+                    .exact_facts
+                    .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32])),
             },
             vec![
                 mk_op(0, 0, RegisterOperandAccess::Use),

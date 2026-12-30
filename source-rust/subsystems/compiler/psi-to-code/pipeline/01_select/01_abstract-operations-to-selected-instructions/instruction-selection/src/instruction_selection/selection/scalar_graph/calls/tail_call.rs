@@ -929,9 +929,9 @@ mod tests {
         let trapping = make_inst(
             super::SelectedInstructionKind::ExactDivideI64 {
                 obligation: semantic_vocabulary::ObligationId::new(1).expect("nonzero obligation"),
-                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
-                    [1; 32],
-                ),
+                accepted_fact: selected_instructions::SelectedPayloads::default()
+                    .exact_facts
+                    .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32])),
             },
             SelectedInstructionProvenance::default(),
         );

@@ -113,6 +113,7 @@ pub(super) fn build_single_block_fn(
     };
 
     let contracts = SelectedFunctionContracts {
+        payloads: Default::default(),
         structural_block_parameters: Vec::new(),
         machine: MachineId::new(1).unwrap(),
         attachment: None,
@@ -139,12 +140,15 @@ pub(super) fn build_single_block_fn(
 
 #[test]
 fn immediate_products_preserve_the_original_checked_operands() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let target = NativeTarget::linux_x64();
     let environment = baseline_target_register_environment(target).unwrap();
     let keys = environment.selected_keys();
     let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
     let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
-    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([39; 32]);
+    let accepted_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([39; 32]));
     for factor in [
         i64::from(i32::MIN) - 1,
         i64::from(i32::MIN),
@@ -185,6 +189,7 @@ fn immediate_products_preserve_the_original_checked_operands() {
                     vec![literal, product],
                     VirtualRegisterId(2),
                 );
+                function.payloads = facts.clone();
                 optimize_function_aegraph(&mut function, &env, &keys, class, None);
                 selected_instructions::verify_selected_function_invariants(&function).unwrap();
                 let selected = &function.blocks[0].instructions;
@@ -222,14 +227,19 @@ fn immediate_products_preserve_the_original_checked_operands() {
 
 #[test]
 fn external_identity_copy_preserves_original_operand_for_checked_add() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let target = NativeTarget::linux_x64();
     let environment = baseline_target_register_environment(target).unwrap();
     let keys = environment.selected_keys();
     let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
     let obligation_zero = semantic_vocabulary::ObligationId::new(1).unwrap();
     let obligation_one = semantic_vocabulary::ObligationId::new(2).unwrap();
-    let accepted_zero = optimization_core::AcceptedObligationFactIdentity::from_bytes([11; 32]);
-    let accepted_one = optimization_core::AcceptedObligationFactIdentity::from_bytes([12; 32]);
+    let accepted_zero = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([11; 32]));
+    let accepted_one = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([12; 32]));
     let build = |node, destination, id| {
         rows.build_instruction(
             node,
@@ -262,6 +272,7 @@ fn external_identity_copy_preserves_original_operand_for_checked_add() {
         VirtualRegisterId(6),
     );
 
+    function.payloads = facts;
     optimize_function_aegraph(&mut function, &env, &keys, class, None);
     selected_instructions::verify_selected_function_invariants(&function).unwrap();
     let checked_add_one = function.blocks[0]
@@ -296,7 +307,7 @@ fn aegraph_dp_prefers_add_shifted_left_over_mul_by_3_5_9_on_both_isas() {
                 instruction(
                     0,
                     Kind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(u128::from(multiplier)),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(multiplier),
                     },
                     mat_row,
                     [1],
@@ -572,7 +583,7 @@ fn aegraph_respects_memory_and_flag_barriers_without_reordering() {
         instruction(
             1,
             Kind::MaterializeI64 {
-                value: IntegerValue::Unsigned(4),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(4),
             },
             mat_row,
             [2],
@@ -840,7 +851,10 @@ fn arithmetic_select_folds_only_encodable_arms_on_aarch64() {
                 push(K::CompareI64, keys.compare_i64, &[0, 1]);
                 push(
                     K::MaterializeI64 {
-                        value: IntegerValue::Unsigned(immediate),
+                        value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                            IntegerValue::Unsigned(immediate),
+                        )
+                        .expect("selected immediate fits 64 bits"),
                     },
                     keys.materialize_i64,
                     &[2],
@@ -959,7 +973,7 @@ fn aegraph_eliminates_identical_and_constant_condition_select_on_both_isas() {
                 instruction(
                     0,
                     Kind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(7),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(7),
                     },
                     mat_row,
                     [2],
@@ -1247,7 +1261,7 @@ fn aegraph_syncs_instruction_result_origins_for_compaction_safety() {
         instruction(
             10,
             Kind::MaterializeI64 {
-                value: IntegerValue::Unsigned(6),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(6),
             },
             mat_row,
             [1],
@@ -1256,7 +1270,7 @@ fn aegraph_syncs_instruction_result_origins_for_compaction_safety() {
         instruction(
             12,
             Kind::MaterializeI64 {
-                value: IntegerValue::Unsigned(0),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(0),
             },
             mat_row,
             [3],
@@ -1724,7 +1738,7 @@ fn aegraph_reanchors_entry_fixed_view_abi_transport_when_entry_anchor_is_folded(
         instruction(
             0,
             Kind::MaterializeI64 {
-                value: IntegerValue::Unsigned(8),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(8),
             },
             mat_row,
             [1],
@@ -1971,7 +1985,7 @@ fn aegraph_region_rewrite_conserves_work_settlements_without_double_counting() {
             ..instruction(
                 0,
                 Kind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(7),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(7),
                 },
                 mat_row,
                 [1],
@@ -2046,7 +2060,7 @@ fn pre_check_skips_irreducible_single_node_and_preserves_reducible_and_multi_nod
     let single_const = vec![instruction(
         0,
         Kind::MaterializeI64 {
-            value: IntegerValue::Unsigned(42),
+            value: selected_instructions::SelectedInt64Immediate::unsigned(42),
         },
         mat_row,
         [0],
@@ -2075,7 +2089,7 @@ fn pre_check_skips_irreducible_single_node_and_preserves_reducible_and_multi_nod
         instruction(
             0,
             Kind::MaterializeI64 {
-                value: IntegerValue::Unsigned(5),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(5),
             },
             mat_row,
             [1],
@@ -2105,7 +2119,10 @@ fn independent_live_roots_skip_but_shared_inputs_and_dead_roots_enter() {
             instruction(
                 id,
                 Kind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(value),
+                    value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        IntegerValue::Unsigned(value),
+                    )
+                    .expect("selected immediate fits 64 bits"),
                 },
                 materialize,
                 [4 + id],

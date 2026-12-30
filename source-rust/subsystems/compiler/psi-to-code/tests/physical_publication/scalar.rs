@@ -177,7 +177,10 @@ impl Literal {
         };
         if definition.kind
             != (Kind::MaterializeI64 {
-                value: IntegerValue::Unsigned(self.bits.into()),
+                value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    IntegerValue::Unsigned(self.bits.into()),
+                )
+                .expect("selected immediate fits 64 bits"),
             })
             || returned.kind != Kind::ReturnScalar
             || definition.id == returned.id
@@ -298,7 +301,10 @@ impl Literal {
 
         let mut changed = selected.clone();
         changed.blocks[0].instructions[0].kind = Kind::MaterializeI64 {
-            value: IntegerValue::Unsigned(u128::from(self.bits ^ 1)),
+            value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                IntegerValue::Unsigned(u128::from(self.bits ^ 1)),
+            )
+            .expect("selected immediate fits 64 bits"),
         };
         assert_eq!(
             self.verify(program, &changed, binding),

@@ -70,7 +70,7 @@ pub(crate) fn emit(
             },
         });
     builder.emit(
-        SelectedInstructionKind::HostedWriteByteI32 { slot },
+        SelectedInstructionKind::HostedWriteByteI32 { slot: slot.into() },
         builder
             .constraints
             .hosted_write_byte_i32

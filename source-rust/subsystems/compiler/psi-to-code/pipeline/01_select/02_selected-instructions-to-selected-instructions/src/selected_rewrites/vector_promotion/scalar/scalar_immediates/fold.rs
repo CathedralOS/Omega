@@ -130,7 +130,7 @@ pub(super) fn fold_rows(
                 {
                     slot_values.clear();
                 } else if let SelectedInstructionKind::Store64 {slot,byte_offset} = inst.kind
-                    && let FrameStorageSlotId::Local(local) = slot
+                    && let FrameStorageSlotId::Local(local) = slot.expand()
                     && non_escaping(local)
                     && let [source, scratch_defs @ ..] = inst.operands.as_slice()
                     && source.access == RegisterOperandAccess::Use
@@ -138,12 +138,12 @@ pub(super) fn fold_rows(
                     && scratch_defs.iter().all(|operand| operand.access == RegisterOperandAccess::Def)
                     && plain(source.virtual_register)
                 {
-                    slot_values.insert(slot,(byte_offset,source.virtual_register));
+                    slot_values.insert(slot.expand(), (byte_offset, source.virtual_register));
                 } else if let SelectedInstructionKind::Load64Frame {slot,byte_offset} = inst.kind
                     && let [destination] = inst.operands.as_slice()
                     && destination.access == RegisterOperandAccess::Def && !has_fixed_or_tied
                     && plain(destination.virtual_register)
-                    && let Some(&(offset, source)) = slot_values.get(&slot)
+                    && let Some(&(offset, source)) = slot_values.get(&slot.expand())
                     && offset == byte_offset
                     && contracts.virtual_registers[source.0 as usize].class == destination.class
                     && let Some(constant) = get_const(source,&consts)
@@ -273,7 +273,7 @@ pub(super) fn fold_rows(
                             &mut linear_offset,
                         );
                         if inst.operands[0].access == RegisterOperandAccess::Def
-                            && let Some(constant) = integer_value_to_u64(value)
+                            && let Some(constant) = integer_value_to_u64(value.into_integer_value())
                         {
                             // The latest definition is known here, but only a
                             // unique definition is valid in another block.
@@ -341,7 +341,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -382,14 +382,14 @@ pub(super) fn fold_rows(
                             &mut linear_offset,
                         );
                         if let (Some(constant), Some(imm), Some(row)) =
-                            (source_const, integer_value_to_u64(immediate), mat_row)
+                            (source_const, integer_value_to_u64(immediate.into_integer_value()), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
                             let folded_value = constant.wrapping_add(imm);
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -407,7 +407,7 @@ pub(super) fn fold_rows(
                         }
                         if !multi_def_vregs.contains(&destination)
                             && !multi_def_vregs.contains(&source)
-                            && let Some(imm) = integer_value_to_u64(immediate)
+                            && let Some(imm) = integer_value_to_u64(immediate.into_integer_value())
                         {
                             let (root, base_off) = source_lin.unwrap_or((source, 0));
                             if let Some(total) = base_off.checked_add(imm) {
@@ -430,14 +430,14 @@ pub(super) fn fold_rows(
                             &mut linear_offset,
                         );
                         if let (Some(constant), Some(imm), Some(row)) =
-                            (source_const, integer_value_to_u64(immediate), mat_row)
+                            (source_const, integer_value_to_u64(immediate.into_integer_value()), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
                             let folded_value = constant.wrapping_sub(imm);
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -474,7 +474,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -512,7 +512,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -557,7 +557,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -594,7 +594,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -632,7 +632,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -671,7 +671,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -708,7 +708,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -756,7 +756,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -801,7 +801,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -833,7 +833,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -979,7 +979,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -1037,7 +1037,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -1095,7 +1095,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -1184,7 +1184,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -1245,7 +1245,7 @@ pub(super) fn fold_rows(
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::MaterializeI64 {
-                                        value: IntegerValue::Unsigned(0),
+                                        value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                                     },
                                     keys.materialize_i64,
                                     mrow,
@@ -1371,7 +1371,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(0),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -1399,7 +1399,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -1498,7 +1498,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(folded_value),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -1546,7 +1546,7 @@ pub(super) fn fold_rows(
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::MaterializeI64 {
-                                        value: IntegerValue::Unsigned(u128::from(u64::MAX)),
+                                        value: selected_instructions::SelectedInt64Immediate::unsigned(u64::MAX),
                                     },
                                     keys.materialize_i64,
                                     mrow,
@@ -1605,7 +1605,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(prod)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(prod),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -1851,7 +1851,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(0),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -1879,7 +1879,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(diff)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(diff),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -1929,7 +1929,7 @@ pub(super) fn fold_rows(
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::WrappingSubtractI64Immediate {
-                                        immediate: IntegerValue::Unsigned(u128::from(constant)),
+                                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(constant),
                                     },
                                     keys.subtract_i64_immediate,
                                     row,
@@ -1983,7 +1983,7 @@ pub(super) fn fold_rows(
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(sum)),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(sum),
                                 },
                                 keys.materialize_i64,
                                 row,
@@ -2206,7 +2206,7 @@ pub(super) fn fold_rows(
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::CompareI64Immediate {
-                                        immediate: IntegerValue::Unsigned(u128::from(constant)),
+                                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(constant),
                                     },
                                     keys.compare_i64_immediate,
                                     row,
@@ -2225,7 +2225,7 @@ pub(super) fn fold_rows(
                                 };
                                 rewrite(
                                     inst,
-                                    SelectedInstructionKind::CompareI64Immediate { immediate },
+                                    SelectedInstructionKind::CompareI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(immediate).expect("selected immediate fits 64 bits") },
                                     keys.compare_i64_immediate,
                                     row,
                                     &[left_register],
@@ -2256,7 +2256,7 @@ pub(super) fn fold_rows(
                                     left_register,
                                     right_register,
                                     SelectedInstructionKind::CompareI64Immediate {
-                                        immediate: IntegerValue::Unsigned(u128::from(constant)),
+                                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(constant),
                                     },
                                     keys.compare_i64_immediate,
                                     row,
@@ -2275,7 +2275,7 @@ pub(super) fn fold_rows(
                                     i_idx,
                                     left_register,
                                     right_register,
-                                    SelectedInstructionKind::CompareI64Immediate { immediate },
+                                    SelectedInstructionKind::CompareI64Immediate { immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(immediate).expect("selected immediate fits 64 bits") },
                                     keys.compare_i64_immediate,
                                     row,
                                 ));

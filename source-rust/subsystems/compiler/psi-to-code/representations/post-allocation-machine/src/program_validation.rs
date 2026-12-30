@@ -276,6 +276,7 @@ mod tests {
             entry: machine_id,
             functions: vec![SelectedFunction {
                 contracts: Arc::new(SelectedFunctionContracts {
+                    payloads: Default::default(),
                     structural_block_parameters: Vec::new(),
                     machine: machine_id,
                     attachment: None,

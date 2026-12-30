@@ -308,7 +308,9 @@ fn huge_edge_copy_emission_is_bounded_and_retains_offset_count_and_private_homes
                 let count = copy.operands[2].virtual_register;
                 assert!(instructions.iter().any(|instruction| instruction.kind
                     == SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(u128::from(size))
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(u64::from(
+                            size
+                        ))
                     }
                     && instruction.operands[0].virtual_register == count));
                 for operand in &copy.operands[3..] {

@@ -49,7 +49,10 @@ impl Fixture {
             *compare = build_inst(
                 compare.id,
                 Kind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(end.into()),
+                    immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        IntegerValue::Unsigned(end.into()),
+                    )
+                    .expect("selected immediate fits 64 bits"),
                 },
                 keys.compare_i64_immediate,
                 &[compare.operands[0].virtual_register],
@@ -373,7 +376,7 @@ fn only_the_same_borrowed_pointer_may_return_to_its_header_slot() {
             make(
                 101,
                 Kind::FrameAddress {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 keys.frame_address.unwrap(),
@@ -401,7 +404,7 @@ fn only_the_same_borrowed_pointer_may_return_to_its_header_slot() {
         body.push(make(
             103,
             Kind::Store64 {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             keys.store64.unwrap(),

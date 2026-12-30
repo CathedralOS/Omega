@@ -184,9 +184,8 @@ fn only_write_only_widening_products_may_repeat_a_group() {
         let rewinds: Vec<_> = function
             .instructions()
             .filter_map(|instruction| {
-                if let Kind::WrappingSubtractI64Immediate {
-                    immediate: IntegerValue::Unsigned(width),
-                } = instruction.kind
+                if let Kind::WrappingSubtractI64Immediate { immediate } = instruction.kind
+                    && let IntegerValue::Unsigned(width) = immediate.into_integer_value()
                     && instruction.vreg_defs().eq([VirtualRegisterId(4)])
                 {
                     Some(width)
@@ -600,7 +599,7 @@ fn two_word_vectors_read_only_eight_bytes_before_the_scalar_remainder() {
     *compare = build_inst(
         compare.id,
         Kind::CompareI64Immediate {
-            immediate: IntegerValue::Unsigned(11),
+            immediate: selected_instructions::SelectedInt64Immediate::unsigned(11),
         },
         sample.constraints.compare_i64_immediate,
         &[compare.operands[0].virtual_register],

@@ -267,6 +267,7 @@ fn counted_loop(
         published_service_ceiling: std::sync::Arc::from([]),
     };
     let mut contracts = SelectedFunctionContracts {
+        payloads: Default::default(),
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -309,7 +310,7 @@ fn counted_loop(
         Some(bound) => body.instruction(
             1,
             Kind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(u128::from(bound)),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(bound),
             },
             keys.compare_i64_immediate,
             &[index],
@@ -426,7 +427,7 @@ pub(super) fn build_loop_fixture(target: NativeTarget, kind: TestLoopKind) -> Lo
         let source_index = if matches!(kind, TestLoopKind::RecurrenceSubOne) {
             body.define(
                 Kind::WrappingSubtractI64Immediate {
-                    immediate: IntegerValue::Unsigned(1),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(1),
                 },
                 keys.subtract_i64_immediate,
                 &[index],
@@ -1096,7 +1097,7 @@ fn forwarded_and_literal_coefficients_must_have_one_reaching_definition() {
                 build_inst(
                     instruction,
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Signed(-10923),
+                        value: selected_instructions::SelectedInt64Immediate::signed(-10923),
                     },
                     constraints.materialize_i64,
                     &[temporary],
@@ -1232,7 +1233,7 @@ fn assert_byte_induction(function: &SelectedFunction, shift: u8) {
         } => {
             let rewind = function.block(when_less.block).unwrap();
             assert!(
-                matches!(rewind.instructions[0].kind, SelectedInstructionKind::WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(width) } if width == 16 >> shift)
+                matches!(rewind.instructions[0].kind, SelectedInstructionKind::WrappingSubtractI64Immediate { immediate } if immediate.into_integer_value() == IntegerValue::Unsigned(16 >> shift))
             );
             when_not_less
         }
@@ -1303,7 +1304,7 @@ fn dynamic_byte_offsets_require_indexed_rows_and_a_representable_end() {
                     .find(|block| {
                         block.instructions.iter().any(|instruction| {
                             instruction.kind
-                                == SelectedInstructionKind::MaterializeI64 { value: overflow }
+                                == SelectedInstructionKind::MaterializeI64 { value: selected_instructions::SelectedInt64Immediate::from_integer_value(overflow).expect("selected immediate fits 64 bits") }
                         })
                     })
                     .expect("the entire byte extent must be representable");
@@ -1354,7 +1355,10 @@ fn check_constant_loop(
         *compare = build_inst(
             compare.id,
             SelectedInstructionKind::CompareI64Immediate {
-                immediate: limit_value,
+                immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    limit_value,
+                )
+                .expect("selected immediate fits 64 bits"),
             },
             constraints.compare_i64_immediate,
             &[compare.operands[0].virtual_register],
@@ -1374,7 +1378,12 @@ fn check_constant_loop(
         let compare = &function.blocks[0].instructions[0];
         let setup = build_inst(
             instruction,
-            SelectedInstructionKind::MaterializeI64 { value: limit_value },
+            SelectedInstructionKind::MaterializeI64 {
+                value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    limit_value,
+                )
+                .expect("selected immediate fits 64 bits"),
+            },
             constraints.materialize_i64,
             &[compare.operands[1].virtual_register],
             &catalog,
@@ -1429,14 +1438,14 @@ fn check_constant_loop(
                 assert_eq!(
                     compare.kind,
                     SelectedInstructionKind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(u128::from(cutoff)),
+                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(cutoff),
                     }
                 );
             } else {
                 let bound = compare.operands[1].virtual_register;
                 assert!(function.instructions().any(|instruction| instruction.kind
                     == SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(u128::from(cutoff))
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(cutoff)
                     }
                     && instruction.vreg_defs().eq([bound])));
             }
@@ -1934,7 +1943,7 @@ fn check_signed_fields(target: NativeTarget, isa: LoopIsa) {
     *compare = build_inst(
         compare.id,
         Kind::CompareI64Immediate {
-            immediate: IntegerValue::Unsigned(u128::from(end)),
+            immediate: selected_instructions::SelectedInt64Immediate::unsigned(end.into()),
         },
         constraints.compare_i64_immediate,
         &[VirtualRegisterId(4)],

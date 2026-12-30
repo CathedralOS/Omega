@@ -846,6 +846,7 @@ mod cursor_tests {
 
         let make_fn = |virtual_registers: Vec<VirtualRegister>| SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: Default::default(),
@@ -950,14 +951,14 @@ mod pressure_span_tests {
         analyze_live_ranges, analyze_liveness, materialize_allocator_availability,
     };
     use selected_instructions::{
-        FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId,
-        SelectedBlockOrigin, SelectedBlocks, SelectedFunction, SelectedFunctionContracts,
-        SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-        SelectedInstructionPlan, SelectedProgram, SelectedSuccessor, SelectedSuccessorRole,
-        SelectedTerminator, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+        LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
+        SelectedFunction, SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+        SelectedInstructionKind, SelectedInstructionPlan, SelectedProgram, SelectedSuccessor,
+        SelectedSuccessorRole, SelectedTerminator, VirtualRegister, VirtualRegisterId,
+        VirtualRegisterOrigin,
     };
     use semantic_vocabulary::{
-        BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, ScalarType, ValueId,
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
         WorkScheduleIdentity,
     };
     use std::sync::Arc;
@@ -1261,6 +1262,7 @@ mod pressure_span_tests {
 
             let function = SelectedFunction {
                 contracts: Arc::new(SelectedFunctionContracts {
+                    payloads: Default::default(),
                     machine: MachineId::new(1).unwrap(),
                     attachment: None,
                     provenance: Default::default(),
@@ -1411,9 +1413,9 @@ mod pressure_span_tests {
                         matches!(
                             inst.kind,
                             SelectedInstructionKind::Load64Frame {
-                                slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
+                                slot: packed,
                                 ..
-                            } if register == victim
+                            } if matches!(packed.expand(), selected_instructions::FrameStorageSlotId::Local(LocalStorageSlotId::Spill {register}) if register == victim)
                         )
                     })
                     .count()
@@ -1549,6 +1551,7 @@ mod pressure_span_tests {
 
         let function = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: Default::default(),
@@ -1669,7 +1672,7 @@ mod pressure_span_tests {
                 &environment,
                 keys.materialize_i64,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(42),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(42),
                 },
                 &[victim.id],
             ),
@@ -1698,6 +1701,7 @@ mod pressure_span_tests {
 
         let function = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: Default::default(),

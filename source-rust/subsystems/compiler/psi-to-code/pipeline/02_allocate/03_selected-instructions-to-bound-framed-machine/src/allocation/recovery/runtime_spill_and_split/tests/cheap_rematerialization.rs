@@ -73,10 +73,10 @@ fn x86_rebuilds_frequent_constants_and_frame_addresses_before_spilling_loop_stat
         instructions: vec![],
     };
     let constant = SelectedInstructionKind::MaterializeI64 {
-        value: IntegerValue::Unsigned(0x1234_5678_9abc_def0),
+        value: selected_instructions::SelectedInt64Immediate::unsigned(0x1234_5678_9abc_def0),
     };
     let address = SelectedInstructionKind::FrameAddress {
-        slot: slot_of(slot),
+        slot: slot_of(slot).into(),
         byte_offset: 0,
     };
     body.push(constant, keys.materialize_i64, &[0]);
@@ -227,7 +227,7 @@ fn x86_offsets_preserve_live_compare_flags_and_require_a_live_base() {
             };
             body.push(
                 SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(4096),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(4096),
                 },
                 keys.materialize_i64,
                 &[0],
@@ -241,7 +241,7 @@ fn x86_offsets_preserve_live_compare_flags_and_require_a_live_base() {
             if overwritten {
                 body.push(
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(8192),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(8192),
                     },
                     keys.materialize_i64,
                     &[0],

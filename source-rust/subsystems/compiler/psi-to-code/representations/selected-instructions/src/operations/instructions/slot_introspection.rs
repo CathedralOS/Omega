@@ -178,18 +178,21 @@ impl SelectedInstructionKind {
     /// The frame or dedicated local referenced by this instruction.
     pub const fn slot_ref(&self) -> Option<InstructionSlotRef> {
         const fn frame(
-            slot: FrameStorageSlotId,
+            slot: crate::SelectedFrameSlot,
             byte_offset: u32,
             access: FrameSlotAccessKind,
         ) -> Option<InstructionSlotRef> {
             Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                slot,
+                slot: slot.expand(),
                 byte_offset,
                 access,
             }))
         }
-        const fn local(slot: LocalStorageSlotId, writes: bool) -> Option<InstructionSlotRef> {
-            Some(InstructionSlotRef::DedicatedLocal { slot, writes })
+        const fn local(slot: crate::SelectedLocalSlot, writes: bool) -> Option<InstructionSlotRef> {
+            Some(InstructionSlotRef::DedicatedLocal {
+                slot: slot.expand(),
+                writes,
+            })
         }
         visit_slot!(*self, frame, local, None)
     }
@@ -204,13 +207,25 @@ impl SelectedInstructionKind {
         ) -> Result<(), E>,
         mut visit_local: impl FnMut(&mut LocalStorageSlotId, bool) -> Result<(), E>,
     ) -> Result<(), E> {
-        visit_slot!(self, visit_frame, visit_local, Ok(()))
+        let mut frame = |packed: &mut crate::SelectedFrameSlot, offset: &mut u32, access| {
+            let mut slot = packed.expand();
+            visit_frame(&mut slot, offset, access)?;
+            *packed = slot.into();
+            Ok(())
+        };
+        let mut local = |packed: &mut crate::SelectedLocalSlot, writes| {
+            let mut slot = packed.expand();
+            visit_local(&mut slot, writes)?;
+            *packed = slot.into();
+            Ok(())
+        };
+        visit_slot!(self, frame, local, Ok(()))
     }
 
     /// Borrow the slot and offset of a frame access for rewriting.
     pub fn frame_slot_mut(
         &mut self,
-    ) -> Option<(&mut FrameStorageSlotId, &mut u32, FrameSlotAccessKind)> {
+    ) -> Option<(&mut crate::SelectedFrameSlot, &mut u32, FrameSlotAccessKind)> {
         let frame = |slot, offset, access| Some((slot, offset, access));
         let local = |_, _| None;
         visit_slot!(self, frame, local, None)
@@ -294,7 +309,8 @@ mod tests {
         let mut instruction = Kind::PackedStore128FramePair {
             slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
                 register: VirtualRegisterId(3),
-            }),
+            })
+            .into(),
             byte_offset: 16,
         };
         let new_slot = FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
@@ -312,7 +328,7 @@ mod tests {
             )
             .unwrap();
         let (slot, offset, access) = instruction.frame_slot_mut().unwrap();
-        assert_eq!((*slot, *offset), (new_slot, 48));
+        assert_eq!((slot.expand(), *offset), (new_slot, 48));
         *offset = 64;
         assert_eq!(
             instruction.frame_slot_access(),
@@ -330,9 +346,9 @@ mod tests {
             register: VirtualRegisterId(1),
         };
         for (mut inst, writes) in [
-            (Kind::SaveFloatingControl { slot }, true),
-            (Kind::RestoreFloatingControl { slot }, false),
-            (Kind::HostedWriteByteI32 { slot }, false),
+            (Kind::SaveFloatingControl { slot: slot.into() }, true),
+            (Kind::RestoreFloatingControl { slot: slot.into() }, false),
+            (Kind::HostedWriteByteI32 { slot: slot.into() }, false),
         ] {
             assert_eq!(
                 inst.slot_ref(),

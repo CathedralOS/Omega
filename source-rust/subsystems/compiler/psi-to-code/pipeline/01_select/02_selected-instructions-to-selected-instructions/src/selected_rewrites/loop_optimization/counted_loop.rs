@@ -369,7 +369,7 @@ fn match_header_branch(
             (index, LoopBound::Runtime(limit))
         }
         (SelectedInstructionKind::CompareI64Immediate { immediate }, [index]) if !reversed => {
-            let constant = unsigned_value(immediate)?;
+            let constant = unsigned_value(immediate.into_integer_value())?;
             (index.virtual_register, LoopBound::Constant(constant))
         }
         _ => return None,

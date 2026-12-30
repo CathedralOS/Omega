@@ -13,9 +13,7 @@ use selected_instructions::{
     SelectedMemoryAccessRole, SelectedOperand, SelectedTerminator, VirtualRegister,
     VirtualRegisterId, VirtualRegisterOrigin,
 };
-use semantic_vocabulary::{
-    IntegerSign, IntegerType, IntegerValue, OperationId, PlaceId, ScalarType, ValueId,
-};
+use semantic_vocabulary::{IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, ValueId};
 
 fn gpr_class() -> RegisterClassId {
     RegisterClassId(0)
@@ -201,7 +199,7 @@ fn rejects_signed_narrow_store_to_load_and_overlapping_stores_but_reuses_exact_l
         LOCAL.with_operands(
             0,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Signed(-1),
+                value: selected_instructions::SelectedInt64Immediate::signed(-1),
             },
             vec![op(0, 0, RegisterOperandAccess::Def)],
         ),
@@ -1021,9 +1019,9 @@ fn forward_local_slot_loads_preserves_exact_arithmetic_source_value_provenance()
         let add_kind = if use_exact_add {
             SelectedInstructionKind::ExactAddI64 {
                 obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
-                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
-                    [7; 32],
-                ),
+                accepted_fact: selected_instructions::SelectedPayloads::default()
+                    .exact_facts
+                    .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([7; 32])),
             }
         } else {
             SelectedInstructionKind::WrappingAddI64
@@ -1190,7 +1188,7 @@ fn forward_local_slot_loads_propagates_across_jump_with_program_counter_implicit
         LOCAL.with_operands(
             1,
             SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 0,
             },
             vec![op(0, 0, RegisterOperandAccess::Use)],
@@ -1280,7 +1278,7 @@ fn local_slot_forwarding_skips_edge_transported_stored_value_across_edge() {
         LOCAL.with_operands(
             1,
             SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 0,
             },
             vec![op(0, 0, RegisterOperandAccess::Use)],
@@ -1371,7 +1369,7 @@ fn prefetch_read_preserves_local_slot_forwarding_and_dead_store_elimination() {
         LOCAL.with_operands(
             3,
             SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 0,
             },
             vec![op(0, 0, RegisterOperandAccess::Use)],
@@ -1448,7 +1446,7 @@ fn multi_pred_join_forwards_single_write_structural_parameter_and_dse_elides_ent
             LOCAL.with_operands(
                 3,
                 SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 vec![op(0, 0, RegisterOperandAccess::Use)],
@@ -1459,7 +1457,7 @@ fn multi_pred_join_forwards_single_write_structural_parameter_and_dse_elides_ent
             b1_insts.push(LOCAL.with_operands(
                 11,
                 SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 vec![op(0, 5, RegisterOperandAccess::Use)],
@@ -1636,7 +1634,7 @@ fn edge_transfer_forwards_edge_snapshot_load_and_elides_inlined_and_snapshot_sto
     let mut store_inlined = LOCAL.with_operands(
         3,
         SelectedInstructionKind::Store64 {
-            slot: FrameStorageSlotId::Local(inlined_slot),
+            slot: FrameStorageSlotId::Local(inlined_slot).into(),
             byte_offset: 0,
         },
         vec![op(0, 0, RegisterOperandAccess::Use)],
@@ -1939,7 +1937,7 @@ fn edge_transfer_scalar_reference_forwards_into_continuation_and_non_bridge_fail
             LOCAL.with_operands(
                 2,
                 SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 vec![op(0, 1, RegisterOperandAccess::Use)],

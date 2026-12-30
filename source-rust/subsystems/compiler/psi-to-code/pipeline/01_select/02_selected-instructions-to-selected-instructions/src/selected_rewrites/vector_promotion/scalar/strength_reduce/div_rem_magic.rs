@@ -15,7 +15,6 @@ use selected_instructions::{
     SelectedInstructionId, SelectedInstructionKind as Op, SelectedInstructionProvenance,
     SelectedSuccessorRole, SelectedTerminator, VirtualRegisterId, scratch::StampSet,
 };
-use semantic_vocabulary::IntegerValue;
 
 // Multiplication by the inverse of the odd part permutes the 64-bit words.
 // Multiples d*k become k << t for 0 <= k <= MAX/d. Rotating right by t
@@ -69,7 +68,7 @@ fn compares_with_zero(
             test.operands.len() == 1 && test.operands[0].virtual_register == destination
         }
         Op::CompareI64Immediate { immediate } => {
-            integer_value_to_u64(immediate) == Some(0)
+            integer_value_to_u64(immediate.into_integer_value()) == Some(0)
                 && test.operands.len() == 1
                 && test.operands[0].virtual_register == destination
         }
@@ -358,7 +357,7 @@ pub(super) fn fold(
                     instruction(
                         id,
                         Op::MaterializeI64 {
-                            value: IntegerValue::Unsigned(u128::from(value)),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(value),
                         },
                         mat,
                         &[reg],
@@ -477,6 +476,7 @@ mod tests {
 
     #[test]
     fn inverted_divisibility_fold_guards_inlined_obligations_and_unclaimed_work() {
+        let mut facts = selected_instructions::SelectedPayloads::default();
         use super::*;
         use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
         use register_environment::baseline_target_register_environment;
@@ -503,9 +503,10 @@ mod tests {
         let gpr_class = mat_row.operands[0].class;
         let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
-        let run = |bool_prov: SelectedInstructionProvenance| {
+        let mut run = |bool_prov: SelectedInstructionProvenance| {
             let mut func = SelectedFunction {
                 contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    payloads: Default::default(),
                     structural_block_parameters: Vec::new(),
                     machine: MachineId::new(1).unwrap(),
                     attachment: None,
@@ -548,7 +549,7 @@ mod tests {
                         instruction(
                             SelectedInstructionId(1),
                             Op::MaterializeI64 {
-                                value: IntegerValue::Unsigned(3),
+                                value: selected_instructions::SelectedInt64Immediate::unsigned(3),
                             },
                             mat_row,
                             &[VirtualRegisterId(1)],
@@ -558,10 +559,11 @@ mod tests {
                             SelectedInstructionId(2),
                             Op::ExactRemainderU64 {
                                 obligation: ObligationId::new(1).unwrap(),
-                                accepted_fact:
+                                accepted_fact: facts.exact_facts.push(
                                     optimization_core::AcceptedObligationFactIdentity::from_bytes(
                                         [1; 32],
                                     ),
+                                ),
                             },
                             rem_row,
                             &[
@@ -574,7 +576,9 @@ mod tests {
                         instruction(
                             SelectedInstructionId(3),
                             Op::CompareI64Immediate {
-                                immediate: IntegerValue::Unsigned(0),
+                                immediate: selected_instructions::SelectedInt64Immediate::unsigned(
+                                    0,
+                                ),
                             },
                             cmp_row,
                             &[VirtualRegisterId(2)],
@@ -590,7 +594,9 @@ mod tests {
                         instruction(
                             SelectedInstructionId(5),
                             Op::CompareI64Immediate {
-                                immediate: IntegerValue::Unsigned(0),
+                                immediate: selected_instructions::SelectedInt64Immediate::unsigned(
+                                    0,
+                                ),
                             },
                             cmp_row,
                             &[VirtualRegisterId(3)],

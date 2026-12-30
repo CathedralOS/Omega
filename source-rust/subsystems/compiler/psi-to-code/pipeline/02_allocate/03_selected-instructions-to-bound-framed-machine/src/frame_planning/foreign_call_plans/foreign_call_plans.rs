@@ -244,7 +244,11 @@ fn rematerializes_argument(
     let [output] = instruction.operands.as_slice() else {
         return false;
     };
-    instruction.kind == SelectedInstructionKind::MaterializeI64 { value }
+    instruction.kind
+        == SelectedInstructionKind::MaterializeI64 {
+            value: selected_instructions::SelectedInt64Immediate::from_integer_value(value)
+                .expect("selected immediate fits 64 bits"),
+        }
         && output.virtual_register == register.id
         && output.access == RegisterOperandAccess::Def
         && output.class == register.class

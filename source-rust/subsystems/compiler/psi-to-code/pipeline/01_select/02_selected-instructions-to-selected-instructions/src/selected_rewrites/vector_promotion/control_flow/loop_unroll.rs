@@ -143,7 +143,11 @@ fn match_constant_header_branch(
         (SelectedInstructionKind::CompareI64Immediate { immediate }, [index_op])
             if !reversed_operands && setup_insts.is_empty() =>
         {
-            (index_op.virtual_register, immediate, None)
+            (
+                index_op.virtual_register,
+                immediate.into_integer_value(),
+                None,
+            )
         }
         (SelectedInstructionKind::CompareI64, [left_op, right_op]) => {
             let (index_op, bound_op) = if reversed_operands {
@@ -171,7 +175,7 @@ fn match_constant_header_branch(
                     let SelectedInstructionKind::MaterializeI64 { value } = mat_inst.kind else {
                         return None;
                     };
-                    (value, Some(bound_register))
+                    (value.into_integer_value(), Some(bound_register))
                 }
                 _ => return None,
             };
@@ -309,7 +313,7 @@ fn find_step_increment(
                     && destination.access == RegisterOperandAccess::Def
                     && destination.virtual_register == next_induction_register =>
                 {
-                    let step = integer_value_as_unsigned(immediate)?;
+                    let step = integer_value_as_unsigned(immediate.into_integer_value())?;
                     return (step > 0).then_some(step);
                 }
                 (
@@ -828,7 +832,10 @@ pub(super) fn unroll_with_hotness(
                     && inst.operands[0].tied_to.is_none()
                     && def_counts.get(inst.operands[0].virtual_register.0).copied() == Some(1)
                 {
-                    const_defs.insert(inst.operands[0].virtual_register.0, value);
+                    const_defs.insert(
+                        inst.operands[0].virtual_register.0,
+                        value.into_integer_value(),
+                    );
                 }
             }
         }
@@ -1418,7 +1425,13 @@ pub(super) fn unroll_with_hotness(
                     });
                     unrolled_insts.push(SelectedInstruction {
                         id: iter_iv_inst_id,
-                        kind: SelectedInstructionKind::MaterializeI64 { value: iter_iv_val },
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value:
+                                selected_instructions::SelectedInt64Immediate::from_integer_value(
+                                    iter_iv_val,
+                                )
+                                .expect("selected immediate fits 64 bits"),
+                        },
                         constraint: keys.materialize_i64,
                         operands: (vec![SelectedOperand {
                             operand: 0,
@@ -1540,7 +1553,10 @@ pub(super) fn unroll_with_hotness(
                 unrolled_insts.push(SelectedInstruction {
                     id: final_iv_inst_id,
                     kind: SelectedInstructionKind::MaterializeI64 {
-                        value: final_induction_value,
+                        value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                            final_induction_value,
+                        )
+                        .expect("selected immediate fits 64 bits"),
                     },
                     constraint: keys.materialize_i64,
                     operands: (vec![SelectedOperand {
@@ -1938,7 +1954,7 @@ mod tests {
                     self.inst(
                         1,
                         SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(0),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                         },
                         self.keys.materialize_i64,
                         &[VirtualRegisterId(0)],
@@ -1946,7 +1962,7 @@ mod tests {
                     self.inst(
                         2,
                         SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(0),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                         },
                         self.keys.materialize_i64,
                         &[VirtualRegisterId(1)],
@@ -1964,7 +1980,7 @@ mod tests {
                     self.inst(
                         4,
                         SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(4),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(4),
                         },
                         self.keys.materialize_i64,
                         &[VirtualRegisterId(4)],
@@ -2064,7 +2080,10 @@ mod tests {
         fn counted_body(&self, limit: u128, instruction_count: u32) -> SelectedFunction {
             let mut function = self.build_loop_with_header_bound(false);
             function.blocks[1].instructions[0].kind = SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(limit),
+                value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    IntegerValue::Unsigned(limit),
+                )
+                .expect("selected immediate fits 64 bits"),
             };
             let step = function.blocks[2].instructions.pop().unwrap();
             let mut accumulator = 5;
@@ -2181,7 +2200,7 @@ mod tests {
             function.blocks[0].instructions.push(fixture.inst(
                 30 + index,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(u128::from(index)),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(index.into()),
                 },
                 fixture.keys.materialize_i64,
                 &[VirtualRegisterId(input)],
@@ -2437,6 +2456,7 @@ mod tests {
 
     #[test]
     fn unroll_guards_inlined_obligations_header_terminator_and_trapping_body_ops() {
+        let mut facts = selected_instructions::SelectedPayloads::default();
         let fixture = LoopFixture::new();
 
         // Positive baseline: clean loop unrolls.
@@ -2510,8 +2530,8 @@ mod tests {
                 90,
                 SelectedInstructionKind::ExactRemainderI64 {
                     obligation: semantic_vocabulary::ObligationId::new(4).unwrap(),
-                    accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
-                        [1; 32],
+                    accepted_fact: facts.exact_facts.push(
+                        optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
                     ),
                 },
                 fixture.keys.add_i64,

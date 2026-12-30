@@ -52,7 +52,8 @@ pub(super) fn shifted_flag_consumer(kind: SelectedInstructionKind) -> bool {
         SelectedInstructionKind::CompareI64
             | SelectedInstructionKind::CompareI64Zero
             | SelectedInstructionKind::CompareI64Immediate {
-                immediate: IntegerValue::Signed(0) | IntegerValue::Unsigned(0)
+                immediate: selected_instructions::SelectedInt64Immediate::SIGNED_ZERO
+                    | selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO
             }
     )
 }

@@ -201,7 +201,9 @@ impl Body<'_> {
             (
                 Kind::CompareI64Zero
                 | Kind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(0) | IntegerValue::Signed(0),
+                    immediate:
+                        selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO
+                        | selected_instructions::SelectedInt64Immediate::SIGNED_ZERO,
                 },
                 [input],
             ) => {
@@ -255,20 +257,26 @@ impl Body<'_> {
             (Kind::CopyI64, [input, _]) => self.value(input.virtual_register),
             (
                 Kind::MaterializeI64 {
-                    value: IntegerValue::Signed(0) | IntegerValue::Unsigned(0),
+                    value:
+                        selected_instructions::SelectedInt64Immediate::SIGNED_ZERO
+                        | selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO,
                 },
                 [_],
             ) => Value::Zero,
             (
                 Kind::MaterializeI64 {
-                    value: IntegerValue::Signed(1) | IntegerValue::Unsigned(1),
+                    value:
+                        selected_instructions::SelectedInt64Immediate::SIGNED_ONE
+                        | selected_instructions::SelectedInt64Immediate::UNSIGNED_ONE,
                 },
                 [_],
             ) => Value::One,
             (
                 Kind::WrappingAddI64Immediate { offset: 1 }
                 | Kind::ExactAddI64Immediate {
-                    immediate: IntegerValue::Signed(1) | IntegerValue::Unsigned(1),
+                    immediate:
+                        selected_instructions::SelectedInt64Immediate::SIGNED_ONE
+                        | selected_instructions::SelectedInt64Immediate::UNSIGNED_ONE,
                     ..
                 },
                 [input, _],

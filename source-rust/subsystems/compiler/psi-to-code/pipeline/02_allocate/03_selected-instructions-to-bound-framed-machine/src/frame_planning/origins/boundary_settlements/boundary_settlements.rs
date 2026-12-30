@@ -87,7 +87,8 @@ pub fn capture_function(
                     operation: *operation,
                 };
                 if index == block.instructions.len()
-                    || instruction.kind != (SelectedInstructionKind::HostedWriteByteI32 { slot })
+                    || instruction.kind
+                        != (SelectedInstructionKind::HostedWriteByteI32 { slot: slot.into() })
                     || instruction.operands.len() != 1
                     || instruction.provenance.operations_slice().last() != Some(operation)
                     || instruction.provenance.values_slice() != [*source]

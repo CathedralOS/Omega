@@ -12,7 +12,7 @@ use selected_instructions::{
     SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
     SelectedStructuralBinding, VirtualRegisterId,
 };
-use semantic_vocabulary::{IntegerValue, PlaceId};
+use semantic_vocabulary::PlaceId;
 
 pub(crate) struct Snapshot {
     pointer: VirtualRegisterId, // Address of the temporary `EdgeSnapshot` local slot holding the copied bytes.
@@ -488,7 +488,7 @@ fn frame_address(
         .ok_or_else(|| invalid(function))?;
     emission.emit(
         SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: FrameStorageSlotId::Local(slot).into(),
             byte_offset: 0,
         },
         key,
@@ -778,7 +778,7 @@ fn bulk_copy(
     };
     let count = emission.emit(
         SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(u128::from(extent.byte_size)),
+            value: selected_instructions::SelectedInt64Immediate::unsigned(extent.byte_size.into()),
         },
         emission.constraints.materialize_i64,
         &[],

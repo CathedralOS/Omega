@@ -164,7 +164,12 @@ fn bindings(
                             | super::SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
                     ) && control)
             {
-                write!(result, "{:?}", instruction.kind).unwrap();
+                write!(
+                    result,
+                    "{:?}",
+                    super::byte_capture::Witness(instruction.kind, &function.payloads)
+                )
+                .unwrap();
             }
             result.push('~');
             for register in instruction.vreg_uses() {
@@ -175,10 +180,10 @@ fn bindings(
                 write!(result, "{},", register.0).unwrap();
             }
             result.push('~');
-            for value in &instruction.provenance.values {
+            for value in instruction.provenance.values_slice() {
                 write!(result, "v{},", value.get()).unwrap();
             }
-            for obligation in &instruction.provenance.obligations {
+            for obligation in instruction.provenance.obligations_slice() {
                 write!(result, "o{},", obligation.get()).unwrap();
             }
             result.push(';');
@@ -411,7 +416,7 @@ fn roster(
                 classify(settled, block.id, instruction)
             };
             write!(sites, "{kind}{}", instruction.id.0).unwrap();
-            for operation in &instruction.provenance.operations {
+            for operation in instruction.provenance.operations_slice() {
                 write!(sites, ".{}", operation.get()).unwrap();
             }
             sites.push(',');
@@ -641,8 +646,8 @@ fn entry_use(function: &SelectedFunction, formal: u64) -> Option<String> {
     let source = compare.vreg_uses().next()?;
     let ordinal = block.instructions[..count].iter().position(|row| {
         row.vreg_defs().eq([source])
-            && row.provenance.operations.is_empty()
-            && matches!(row.provenance.values.as_slice(), [value] if value.get() == formal)
+            && row.provenance.operations_slice().is_empty()
+            && matches!(row.provenance.values_slice(), [value] if value.get() == formal)
     })?;
     Some(format!("{count}:{ordinal}:{:?}", compare.kind))
 }
@@ -654,7 +659,7 @@ fn invocation_evidence_retains_calls_load_widths_and_guard_offsets_at_excluded_s
     for site in *b"bst" {
         for kind in [
             SelectedInstructionKind::WrappingSubtractI64Immediate {
-                immediate: semantic_vocabulary::IntegerValue::Unsigned(48),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(48),
             },
             SelectedInstructionKind::Load8Indexed,
             SelectedInstructionKind::Load16Indexed,

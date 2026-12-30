@@ -86,6 +86,7 @@ pub(crate) fn caller_and_callee(
     let call_id = SelectedInstructionId(0);
     let caller = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: caller_machine,
             attachment: None,
             provenance: TerminalPsiProvenance {
@@ -258,6 +259,7 @@ pub(crate) fn caller_and_callee(
     let callee_address = VirtualRegisterId(1);
     let callee = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: callee_machine,
             attachment: None,
             provenance: TerminalPsiProvenance {
@@ -310,7 +312,7 @@ pub(crate) fn caller_and_callee(
                 instructions: vec![SelectedInstruction {
                     id: SelectedInstructionId(0),
                     kind: SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(callee_slot),
+                        slot: FrameStorageSlotId::Local(callee_slot).into(),
                         byte_offset: 0,
                     },
                     constraint: keys.copy_i64,

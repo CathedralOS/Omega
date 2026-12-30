@@ -195,7 +195,7 @@ pub(crate) fn snapshot(
                     crate::instruction_selection::selection::constraints::instruction(
                         address_instruction,
                         SelectedInstructionKind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(slot),
+                            slot: FrameStorageSlotId::Local(slot).into(),
                             byte_offset: 0,
                         },
                         constraints.frame_address.ok_or_else(invalid)?,
@@ -498,7 +498,7 @@ fn snapshot_wide(
                 crate::instruction_selection::selection::constraints::instruction(
                     instruction,
                     SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot),
+                        slot: FrameStorageSlotId::Local(slot).into(),
                         byte_offset: 0,
                     },
                     address_key,
@@ -539,7 +539,7 @@ fn snapshot_wide(
         crate::instruction_selection::selection::constraints::instruction(
             destination_instruction,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(destination),
+                slot: FrameStorageSlotId::Local(destination).into(),
                 byte_offset: 0,
             },
             address_key,

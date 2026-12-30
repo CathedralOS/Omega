@@ -14,7 +14,10 @@ fn translate_fixup(
 {
     super::translate_fixup(
         row,
-        &encoding_admission::fragment_origins::prepare_fixup_origin(instruction),
+        &encoding_admission::fragment_origins::prepare_fixup_origin(
+            &Default::default(),
+            instruction,
+        ),
         row.offset,
     )
 }
@@ -28,7 +31,10 @@ fn translate_foreign_fixup(
 > {
     super::translate_foreign_fixup(
         row,
-        &encoding_admission::fragment_origins::prepare_fixup_origin(instruction),
+        &encoding_admission::fragment_origins::prepare_fixup_origin(
+            &Default::default(),
+            instruction,
+        ),
         import_free,
         row.offset,
     )
@@ -82,7 +88,10 @@ fn replay_checks_foreign_call_import_identity_and_callback_offsets() {
         boundary,
         ordinal: 4,
     };
-    let origin = encoding_admission::fragment_origins::prepare_fixup_origin(&instruction);
+    let origin = encoding_admission::fragment_origins::prepare_fixup_origin(
+        &Default::default(),
+        &instruction,
+    );
     let row = ResolvedSelectedFormRow {
         instruction: instruction.id,
         alternative: MachineAlternativeKey {
@@ -328,6 +337,7 @@ fn fixture(instruction_count: u32) -> (SelectedFunction, ResolvedSelectedFunctio
     (
         SelectedFunction {
             contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                payloads: Default::default(),
                 structural_block_parameters: Vec::new(),
                 machine,
                 attachment: None,

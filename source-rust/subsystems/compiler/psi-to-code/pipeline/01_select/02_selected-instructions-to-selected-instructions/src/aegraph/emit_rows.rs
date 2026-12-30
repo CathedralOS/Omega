@@ -752,7 +752,7 @@ impl<'env> EmitRows<'env> {
             ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalBank(..) => return None,
             ENode::Const(value) => make(
                 SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(u128::from(value)),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(value),
                 },
                 self.mat_key,
                 self.mat_row,
@@ -798,7 +798,9 @@ impl<'env> EmitRows<'env> {
                 let (key, row) = self.sub_imm_key?;
                 make(
                     SelectedInstructionKind::WrappingSubtractI64Immediate {
-                        immediate: IntegerValue::Unsigned(u128::from(imm)),
+                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(
+                            imm.into(),
+                        ),
                     },
                     key,
                     row,
@@ -1317,7 +1319,7 @@ pub(super) fn checked_arithmetic_kind(
     checked: ENode,
     emitted: ENode,
     obligation: semantic_vocabulary::ObligationId,
-    accepted_fact: optimization_core::AcceptedObligationFactIdentity,
+    accepted_fact: selected_instructions::ExactFactHandle,
 ) -> Option<SelectedInstructionKind> {
     use SelectedInstructionKind as Kind;
     let checked = checked.canonicalize(|class| graph.find_const(class));
@@ -1344,7 +1346,7 @@ pub(super) fn checked_arithmetic_kind(
             if offset >= 0 && commuted(left, right, source, offset as u64) =>
         {
             Kind::ExactAddI64Immediate {
-                immediate: IntegerValue::Unsigned(offset as u128),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(offset as u64),
                 obligation,
                 accepted_fact,
             }
@@ -1353,7 +1355,9 @@ pub(super) fn checked_arithmetic_kind(
             if matches(left, right, source, u64::from(immediate)) =>
         {
             Kind::ExactSubtractI64Immediate {
-                immediate: IntegerValue::Unsigned(u128::from(immediate)),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(
+                    immediate.into(),
+                ),
                 obligation,
                 accepted_fact,
             }

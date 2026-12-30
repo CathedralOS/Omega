@@ -246,7 +246,7 @@ pub(in crate::auto_vectorize) fn constant(
         // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for constant propagation.
         #[allow(clippy::wildcard_enum_match_arm)]
         match instruction.kind {
-            Kind::MaterializeI64 { value } => return bits(value),
+            Kind::MaterializeI64 { value } => return bits(value.into_integer_value()),
             Kind::CopyI64 => register = instruction.operands.first()?.virtual_register,
             _ => return None,
         }
@@ -298,7 +298,7 @@ fn bound(
                 (Some(left.virtual_register), 0, true)
             }
             (Kind::CompareI64Immediate { immediate }, [input]) if is_value(input) => {
-                (None, bits(immediate)?, false)
+                (None, bits(immediate.into_integer_value())?, false)
             }
             (Kind::CompareI64Zero, [input]) if is_value(input) => (None, 0, false),
             _ => return None,
@@ -438,7 +438,7 @@ mod tests {
         let cmp_hi_u8 = inst(
             2,
             Kind::CompareI64Immediate {
-                immediate: IntegerValue::Signed(255),
+                immediate: selected_instructions::SelectedInt64Immediate::signed(255),
             },
             vec![operand(partial.0, RegisterOperandAccess::Use, 0)],
         );
@@ -520,7 +520,7 @@ mod tests {
         let materialize = inst(
             1,
             Kind::MaterializeI64 {
-                value: IntegerValue::Unsigned(255),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(255),
             },
             vec![operand(register.0, RegisterOperandAccess::Def, 0)],
         );

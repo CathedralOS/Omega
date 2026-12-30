@@ -778,7 +778,7 @@ mod tests {
         let load = SelectedInstruction {
             id: SelectedInstructionId(0),
             kind: SelectedInstructionKind::Load64Frame {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 0,
             },
             constraint: test_constraint(),
@@ -818,6 +818,7 @@ mod tests {
         };
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine,
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance::default(),
@@ -862,7 +863,7 @@ mod tests {
             register: VirtualRegisterId(99),
         };
         function.blocks[0].instructions[0].kind = SelectedInstructionKind::Load64Frame {
-            slot: FrameStorageSlotId::Local(bogus_slot),
+            slot: FrameStorageSlotId::Local(bogus_slot).into(),
             byte_offset: 0,
         };
         assert_eq!(

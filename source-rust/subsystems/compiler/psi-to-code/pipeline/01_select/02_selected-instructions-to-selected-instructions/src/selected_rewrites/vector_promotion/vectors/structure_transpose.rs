@@ -159,9 +159,12 @@ fn collect_local_slot_pointers(
                 )]
                 let resolved = match instruction.kind {
                     SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot),
+                        slot: packed_slot,
                         byte_offset,
-                    } if instruction.operands.len() == 1 && non_escaping_slots.contains(&slot) => {
+                    } if let FrameStorageSlotId::Local(slot) = packed_slot.expand()
+                        && instruction.operands.len() == 1
+                        && non_escaping_slots.contains(&slot) =>
+                    {
                         Some((
                             instruction.operands[0].virtual_register,
                             (slot, byte_offset),

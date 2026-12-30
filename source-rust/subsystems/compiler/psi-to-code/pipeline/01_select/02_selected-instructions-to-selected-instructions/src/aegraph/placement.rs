@@ -1192,7 +1192,7 @@ mod tests {
                 assert_eq!(
                     output[1].kind,
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(65536)
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(65536)
                     }
                 );
                 assert_eq!(output[1].operands[0].virtual_register, VirtualRegisterId(3));
@@ -1286,7 +1286,10 @@ mod tests {
                 assert_eq!(
                     literal.kind,
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(expected)
+                        value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                            IntegerValue::Unsigned(expected)
+                        )
+                        .expect("selected immediate fits 64 bits")
                     }
                 );
                 assert_eq!(
@@ -1666,6 +1669,7 @@ mod tests {
 
     #[test]
     fn checked_arithmetic_operand_restoration_counts_direct_copies() {
+        let mut facts = selected_instructions::SelectedPayloads::default();
         use super::super::*;
         use register_environment::baseline_target_register_environment;
         use target::NativeTarget;
@@ -1698,9 +1702,9 @@ mod tests {
                 .unwrap();
             add.kind = SelectedInstructionKind::ExactAddI64 {
                 obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
-                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
-                    [1; 32],
-                ),
+                accepted_fact: facts
+                    .exact_facts
+                    .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32])),
             };
             let region = [copy(0, 2, 0), copy(1, 3, 1), add];
             let mut temporary = Vec::new();

@@ -1648,7 +1648,7 @@ pub(crate) fn emit(
                         matches!(operator, Operator::Divide { .. }),
                         carrier,
                         obligation,
-                        accepted_fact,
+                        builder.payloads.exact_facts.push(accepted_fact),
                         constraints,
                         environment.target().architecture,
                     )
@@ -1855,7 +1855,11 @@ pub(crate) fn emit(
                 return Ok(output);
             }
             let selection = WrappingDivision::of(divides, integer);
-            let (kind, key) = selection.kind_and_key(*obligation, *accepted_fact, constraints);
+            let (kind, key) = selection.kind_and_key(
+                *obligation,
+                builder.payloads.exact_facts.push(*accepted_fact),
+                constraints,
+            );
             let raw = builder.register(result.value, result.definition_site, scalar_type)?;
             let [left_register, right_register] = binary_operands(
                 builder,
@@ -2084,19 +2088,19 @@ pub(crate) fn emit(
                 (Some((obligation, accepted_fact)), true) => {
                     SelectedInstructionKind::ExactShiftLeftI64 {
                         obligation,
-                        accepted_fact,
+                        accepted_fact: builder.payloads.exact_facts.push(accepted_fact),
                     }
                 }
                 (Some((obligation, accepted_fact)), false) if signed => {
                     SelectedInstructionKind::ExactShiftRightI64 {
                         obligation,
-                        accepted_fact,
+                        accepted_fact: builder.payloads.exact_facts.push(accepted_fact),
                     }
                 }
                 (Some((obligation, accepted_fact)), false) => {
                     SelectedInstructionKind::ExactShiftRightU64 {
                         obligation,
-                        accepted_fact,
+                        accepted_fact: builder.payloads.exact_facts.push(accepted_fact),
                     }
                 }
             };
@@ -2163,13 +2167,15 @@ pub(crate) fn emit(
                     return Err(invalid());
                 }
                 let output = builder.register(result.value, result.definition_site, scalar_type)?;
-                let immediate = IntegerValue::Unsigned(u128::from(folded.immediate));
+                let immediate = selected_instructions::SelectedInt64Immediate::unsigned(
+                    folded.immediate.into(),
+                );
                 let (kind, key) = if folded.emit_add {
                     (
                         SelectedInstructionKind::ExactAddI64Immediate {
                             immediate,
                             obligation: *obligation,
-                            accepted_fact: *accepted_fact,
+                            accepted_fact: builder.payloads.exact_facts.push(*accepted_fact),
                         },
                         constraints.add_i64_immediate,
                     )
@@ -2178,7 +2184,7 @@ pub(crate) fn emit(
                         SelectedInstructionKind::ExactSubtractI64Immediate {
                             immediate,
                             obligation: *obligation,
-                            accepted_fact: *accepted_fact,
+                            accepted_fact: builder.payloads.exact_facts.push(*accepted_fact),
                         },
                         constraints.subtract_i64_immediate,
                     )
@@ -2304,7 +2310,7 @@ pub(crate) fn emit(
                         (
                             SelectedInstructionKind::ExactDivideU64 {
                                 obligation: *obligation,
-                                accepted_fact: *accepted_fact,
+                                accepted_fact: builder.payloads.exact_facts.push(*accepted_fact),
                             },
                             constraints.divide_u64,
                         )
@@ -2312,7 +2318,7 @@ pub(crate) fn emit(
                         (
                             SelectedInstructionKind::ExactDivideI64 {
                                 obligation: *obligation,
-                                accepted_fact: *accepted_fact,
+                                accepted_fact: builder.payloads.exact_facts.push(*accepted_fact),
                             },
                             constraints.divide_i64,
                         )
@@ -2323,7 +2329,7 @@ pub(crate) fn emit(
                         (
                             SelectedInstructionKind::ExactRemainderU64 {
                                 obligation: *obligation,
-                                accepted_fact: *accepted_fact,
+                                accepted_fact: builder.payloads.exact_facts.push(*accepted_fact),
                             },
                             constraints.remainder_u64,
                         )
@@ -2331,7 +2337,7 @@ pub(crate) fn emit(
                         (
                             SelectedInstructionKind::ExactRemainderI64 {
                                 obligation: *obligation,
-                                accepted_fact: *accepted_fact,
+                                accepted_fact: builder.payloads.exact_facts.push(*accepted_fact),
                             },
                             constraints.remainder_i64,
                         )
@@ -2340,21 +2346,21 @@ pub(crate) fn emit(
                 legalized_operations::LegalizedExactIntegerOperator::Add => (
                     SelectedInstructionKind::ExactAddI64 {
                         obligation: *obligation,
-                        accepted_fact: *accepted_fact,
+                        accepted_fact: builder.payloads.exact_facts.push(*accepted_fact),
                     },
                     constraints.add_i64,
                 ),
                 legalized_operations::LegalizedExactIntegerOperator::Subtract => (
                     SelectedInstructionKind::ExactSubtractI64 {
                         obligation: *obligation,
-                        accepted_fact: *accepted_fact,
+                        accepted_fact: builder.payloads.exact_facts.push(*accepted_fact),
                     },
                     constraints.subtract_i64,
                 ),
                 legalized_operations::LegalizedExactIntegerOperator::Multiply => (
                     SelectedInstructionKind::ExactMultiplyI64 {
                         obligation: *obligation,
-                        accepted_fact: *accepted_fact,
+                        accepted_fact: builder.payloads.exact_facts.push(*accepted_fact),
                     },
                     constraints.multiply_i64,
                 ),
@@ -2865,7 +2871,7 @@ fn saturating_division_selection(
     divides: bool,
     carrier: SaturatingCarrier,
     obligation: semantic_vocabulary::ObligationId,
-    accepted_fact: optimization_core::AcceptedObligationFactIdentity,
+    accepted_fact: selected_instructions::ExactFactHandle,
     keys: &SelectedConstraintKeys,
     architecture: target::Architecture,
 ) -> (
@@ -2949,7 +2955,7 @@ impl WrappingDivision {
     fn kind_and_key(
         self,
         obligation: semantic_vocabulary::ObligationId,
-        accepted_fact: optimization_core::AcceptedObligationFactIdentity,
+        accepted_fact: selected_instructions::ExactFactHandle,
         keys: &SelectedConstraintKeys,
     ) -> (SelectedInstructionKind, RegisterConstraintKey) {
         match self {

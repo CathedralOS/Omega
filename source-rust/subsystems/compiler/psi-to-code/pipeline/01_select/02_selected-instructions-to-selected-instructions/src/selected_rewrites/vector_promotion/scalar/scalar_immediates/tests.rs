@@ -16,6 +16,7 @@ use target::NativeTarget;
 
 #[test]
 fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
     let keys = env.selected_keys();
     let mat_row = env.constraint(keys.materialize_i64).unwrap();
@@ -93,7 +94,7 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
                 keys.materialize_i64,
                 mat_row,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(3),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(3),
                 },
                 &[VirtualRegisterId(2)],
                 SelectedInstructionProvenance::default(),
@@ -134,7 +135,7 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
             keys.materialize_i64,
             mat_row,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(4),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(4),
             },
             &[VirtualRegisterId(2)],
             mat_prov,
@@ -264,7 +265,9 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
         add_row,
         SelectedInstructionKind::ExactRemainderI64 {
             obligation: semantic_vocabulary::ObligationId::new(2).unwrap(),
-            accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+            accepted_fact: facts
+                .exact_facts
+                .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32])),
         },
         &[
             VirtualRegisterId(0),
@@ -432,14 +435,14 @@ fn self_identity_ops_fold_while_trapping_ops_fail_closed() {
         assert_eq!(
             run_case(SelectedInstructionKind::WrappingSubtractI64),
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(0)
+                value: selected_instructions::SelectedInt64Immediate::unsigned(0)
             },
             "{target:?}: x - x must fold to 0"
         );
         assert_eq!(
             run_case(SelectedInstructionKind::BitwiseXorI64),
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(0)
+                value: selected_instructions::SelectedInt64Immediate::unsigned(0)
             },
             "{target:?}: x ^ x must fold to 0"
         );
@@ -518,65 +521,66 @@ fn fold_scalar_immediates_commutes_lhs_constant_compare_for_unsigned_and_eq_bran
             },
         };
 
-        let run_case =
-            |const_val: u64, extra_after_cmp: Option<SelectedInstruction>, terminator: Term| {
-                let mut instructions = vec![
-                    instruction_from_constraint_row(
-                        SelectedInstructionId(0),
-                        Op::MaterializeI64 {
-                            value: IntegerValue::Unsigned(u128::from(const_val)),
-                        },
-                        keys.materialize_i64,
-                        (super::cleanup::make_operands(mat_row, &[VirtualRegisterId(1)])).into(),
-                        mat_row,
-                    ),
-                    instruction_from_constraint_row(
-                        SelectedInstructionId(1),
-                        Op::CompareI64,
-                        keys.compare_i64,
-                        (super::cleanup::make_operands(
-                            cmp_row,
-                            &[VirtualRegisterId(1), VirtualRegisterId(0)],
-                        ))
-                        .into(),
+        let run_case = |const_val: u64,
+                        extra_after_cmp: Option<SelectedInstruction>,
+                        terminator: Term| {
+            let mut instructions = vec![
+                instruction_from_constraint_row(
+                    SelectedInstructionId(0),
+                    Op::MaterializeI64 {
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(const_val),
+                    },
+                    keys.materialize_i64,
+                    (super::cleanup::make_operands(mat_row, &[VirtualRegisterId(1)])).into(),
+                    mat_row,
+                ),
+                instruction_from_constraint_row(
+                    SelectedInstructionId(1),
+                    Op::CompareI64,
+                    keys.compare_i64,
+                    (super::cleanup::make_operands(
                         cmp_row,
-                    ),
-                ];
-                if let Some(extra) = extra_after_cmp {
-                    instructions.push(extra);
-                }
-                let mut function = SelectedFunction {
-                    contracts: Arc::new(empty_contracts(
-                        MachineId::new(1).unwrap(),
-                        vec![
-                            plain_virtual_register(
-                                VirtualRegisterId(0),
-                                gpr_class,
-                                u64_ty,
-                                entry_origin(0, 1),
-                            ),
-                            plain_virtual_register(
-                                VirtualRegisterId(1),
-                                gpr_class,
-                                u64_ty,
-                                scratch_origin(0, 0),
-                            ),
-                        ],
-                    )),
-                    entry_block: SelectedBlockId(0),
-                    blocks: SelectedBlocks::from(vec![
-                        block_from_raw_ids(0, 1, instructions, terminator),
-                        mk_ret_block(1, 20, 10),
-                        mk_ret_block(2, 21, 11),
-                    ]),
-                };
-                fold_scalar_immediates(&mut function, &env, &keys, |_| false);
-                verify_selected_function_invariants(&function).unwrap();
-                (
-                    function.blocks[0].instructions[1].clone(),
-                    function.blocks[0].terminator.clone(),
-                )
+                        &[VirtualRegisterId(1), VirtualRegisterId(0)],
+                    ))
+                    .into(),
+                    cmp_row,
+                ),
+            ];
+            if let Some(extra) = extra_after_cmp {
+                instructions.push(extra);
+            }
+            let mut function = SelectedFunction {
+                contracts: Arc::new(empty_contracts(
+                    MachineId::new(1).unwrap(),
+                    vec![
+                        plain_virtual_register(
+                            VirtualRegisterId(0),
+                            gpr_class,
+                            u64_ty,
+                            entry_origin(0, 1),
+                        ),
+                        plain_virtual_register(
+                            VirtualRegisterId(1),
+                            gpr_class,
+                            u64_ty,
+                            scratch_origin(0, 0),
+                        ),
+                    ],
+                )),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![
+                    block_from_raw_ids(0, 1, instructions, terminator),
+                    mk_ret_block(1, 20, 10),
+                    mk_ret_block(2, 21, 11),
+                ]),
             };
+            fold_scalar_immediates(&mut function, &env, &keys, |_| false);
+            verify_selected_function_invariants(&function).unwrap();
+            (
+                function.blocks[0].instructions[1].clone(),
+                function.blocks[0].terminator.clone(),
+            )
+        };
 
         let s1 = mk_succ(1, 2, SelectedSuccessorRole::Semantic);
         let s2 = mk_succ(2, 3, SelectedSuccessorRole::Semantic);
@@ -594,7 +598,7 @@ fn fold_scalar_immediates_commutes_lhs_constant_compare_for_unsigned_and_eq_bran
         assert_eq!(
             cmp.kind,
             Op::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(0x32000)
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(0x32000)
             }
         );
         assert_eq!(cmp.operands[0].virtual_register, VirtualRegisterId(0));
@@ -642,7 +646,7 @@ fn fold_scalar_immediates_commutes_lhs_constant_compare_for_unsigned_and_eq_bran
         assert_eq!(
             cmp.kind,
             Op::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(7)
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(7)
             }
         );
         assert!(matches!(
@@ -668,7 +672,7 @@ fn fold_scalar_immediates_commutes_lhs_constant_compare_for_unsigned_and_eq_bran
         assert_eq!(
             cmp.kind,
             Op::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(7)
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(7)
             }
         );
         assert!(matches!(
@@ -694,7 +698,7 @@ fn fold_scalar_immediates_commutes_lhs_constant_compare_for_unsigned_and_eq_bran
         assert_eq!(
             cmp.kind,
             Op::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(7)
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(7)
             }
         );
         assert!(matches!(term, Term::ConditionalBranchZero { .. }));
