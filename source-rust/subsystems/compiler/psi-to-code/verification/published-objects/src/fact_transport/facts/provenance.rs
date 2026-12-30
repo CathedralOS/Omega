@@ -81,7 +81,7 @@ pub(super) fn collect_selected_provenance_obligations(
         let source_machine = selected_plan.contracts.original_machine(function.machine);
         for block in &function.blocks {
             for instruction in &block.instructions {
-                for &obligation in &instruction.provenance.obligations {
+                for &obligation in instruction.provenance.obligations_slice() {
                     provenance.push((source_machine, obligation));
                 }
                 for &(inlined_machine, obligation) in instruction.provenance.inlined_obligations() {

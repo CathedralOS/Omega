@@ -353,7 +353,7 @@ pub(crate) fn emit(
         return builder.emit_nonzero_boolean(
             input,
             *result,
-            operation_provenance(operation, vec![*operand, result.value]),
+            operation_provenance(operation, [*operand, result.value]),
         );
     }
     if normalization == selected_instructions::SelectedInstructionKind::CopyI64
@@ -361,12 +361,10 @@ pub(crate) fn emit(
     {
         builder
             .pending_provenance
-            .operations
-            .push(operation.operation);
+            .extend_operations([operation.operation]);
         builder
             .pending_provenance
-            .work
-            .extend(operation.work.iter().copied());
+            .extend_work(operation.work.iter().copied());
         return Ok(input);
     }
     let output = builder.register(result.value, result.definition_site, scalar_type)?;
@@ -377,7 +375,7 @@ pub(crate) fn emit(
             constraints,
         ),
         &[input, output],
-        operation_provenance(operation, vec![*operand, result.value]),
+        operation_provenance(operation, [*operand, result.value]),
     )?;
     Ok(output)
 }

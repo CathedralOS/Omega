@@ -2,7 +2,6 @@
 // redundant boolean re-compares onto live or re-sunk NZCV flags and removes
 // duplicate or off-by-one compares left dead after folding.
 
-use super::if_convert::merge_provenance_data;
 use super::strength_reduce::{flags_dead_into_successors, spill_register_of_memory_access};
 use super::*;
 use selected_instructions::SelectI64Condition;
@@ -105,11 +104,11 @@ fn merged_provenance_valid(
     target: &SelectedInstructionProvenance,
     source: &SelectedInstructionProvenance,
 ) -> bool {
-    if source.work.is_empty() {
+    if source.work_slice().is_empty() {
         return true;
     }
     let mut merged = target.clone();
-    merge_provenance_data(&mut merged, source.clone());
+    merged.merge_in_order(source);
     merged.work_settles_only_claimed_sites()
 }
 
@@ -695,8 +694,8 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                         || resink_cmp.is_some()
                         || !consumer_rewrites.is_empty()
                         || live_cmp_host.is_some()
-                        || (block.instructions[i].provenance.work.is_empty()
-                            && block.instructions[i].provenance.edges.is_empty());
+                        || (block.instructions[i].provenance.work_slice().is_empty()
+                            && block.instructions[i].provenance.edges_slice().is_empty());
                     match candidate_cond {
                         Some(c @ (SelectI64Condition::NotEqual | SelectI64Condition::Equal))
                             if op_cont_ok =>
@@ -756,9 +755,9 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                 let deletes_current_compare = resink_cmp.is_none();
                 let delete_provenance_ok = if deletes_current_compare {
                     let cur_prov = &block.instructions[i].provenance;
-                    if !cur_prov.edges.is_empty() {
+                    if !cur_prov.edges_slice().is_empty() {
                         false
-                    } else if cur_prov.work.is_empty() {
+                    } else if cur_prov.work_slice().is_empty() {
                         true
                     } else if term_new_cond.is_some() && consumer_rewrites.is_empty() {
                         if let Some((cmp_idx, _)) = live_cmp
@@ -837,24 +836,20 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                             if let Some((cmp_idx, _)) = live_cmp
                                 && !delete.contains(cmp_idx as u32)
                             {
-                                merge_provenance_data(
-                                    &mut block.instructions[cmp_idx].provenance,
-                                    folded_prov,
-                                );
+                                block.instructions[cmp_idx]
+                                    .provenance
+                                    .merge_in_order(&folded_prov);
                             } else {
-                                merge_provenance_data(
-                                    &mut selected_instructions::terminator_instruction_mut(
-                                        &mut block.terminator,
-                                    )
-                                    .provenance,
-                                    folded_prov,
-                                );
+                                selected_instructions::terminator_instruction_mut(
+                                    &mut block.terminator,
+                                )
+                                .provenance
+                                .merge_in_order(&folded_prov);
                             }
                         } else {
-                            merge_provenance_data(
-                                &mut block.instructions[consumer_rewrites[0].0].provenance,
-                                folded_prov,
-                            );
+                            block.instructions[consumer_rewrites[0].0]
+                                .provenance
+                                .merge_in_order(&folded_prov);
                         }
                         delete.insert(i as u32);
                         vreg_accounting.dec_use(cond_vreg);
@@ -975,7 +970,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
             // 2. Elide duplicate consecutive compare with identical live operands.
             if (!has_mem_accesses || !mem_access_insts.contains(block.instructions[i].id.0))
                 && !origin_index.has_any(block.instructions[i].id)
-                && block.instructions[i].provenance.edges.is_empty()
+                && block.instructions[i].provenance.edges_slice().is_empty()
                 && block.instructions[i]
                     .implicit_defs
                     .iter()
@@ -990,7 +985,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                 && block.instructions[i].implicit_defs
                     == block.instructions[previous_instruction_index].implicit_defs
             {
-                let can_merge_into_prev = block.instructions[i].provenance.work.is_empty()
+                let can_merge_into_prev = block.instructions[i].provenance.work_slice().is_empty()
                     || (((previous_instruction_index + 1)..i).all(|k| {
                         delete.contains(k as u32) || !is_work_motion_barrier(&block.instructions[k])
                     }) && merged_provenance_valid(
@@ -999,10 +994,9 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                     ));
                 if prev_cmp == cur_cmp && can_merge_into_prev {
                     let dup_prov = std::mem::take(&mut block.instructions[i].provenance);
-                    merge_provenance_data(
-                        &mut block.instructions[previous_instruction_index].provenance,
-                        dup_prov,
-                    );
+                    block.instructions[previous_instruction_index]
+                        .provenance
+                        .merge_in_order(&dup_prov);
                     delete.insert(i as u32);
                     for op in &block.instructions[i].operands {
                         vreg_accounting.dec_use(op.virtual_register);
@@ -1102,10 +1096,9 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                                 };
                         }
                         let dup_prov = std::mem::take(&mut block.instructions[i].provenance);
-                        merge_provenance_data(
-                            &mut block.instructions[previous_instruction_index].provenance,
-                            dup_prov,
-                        );
+                        block.instructions[previous_instruction_index]
+                            .provenance
+                            .merge_in_order(&dup_prov);
                         delete.insert(i as u32);
                         for op in &block.instructions[i].operands {
                             vreg_accounting.dec_use(op.virtual_register);
@@ -1397,7 +1390,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                     || !inst.implicit_defs.is_empty()
                     || !inst.clobbers.is_empty()
                     || inst.provenance.has_any_obligations()
-                    || !inst.provenance.edges.is_empty()
+                    || !inst.provenance.edges_slice().is_empty()
                     || inst.operands.iter().any(|op| {
                         op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber
                     })
@@ -1418,7 +1411,7 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                 {
                     continue;
                 }
-                let has_work = !inst.provenance.work.is_empty();
+                let has_work = !inst.provenance.work_slice().is_empty();
                 let later_host = (i + 1..len).find(|&k| {
                     !delete.contains(k as u32)
                         && !super::cleanup::is_protected_foreign_instruction(
@@ -1478,13 +1471,15 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                 }
                 let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
                 if let Some(host_idx) = body_host {
-                    merge_provenance_data(&mut block.instructions[host_idx].provenance, dead_prov);
+                    block.instructions[host_idx]
+                        .provenance
+                        .merge_in_order(&dead_prov);
                 } else {
                     let term_prov = &mut selected_instructions::terminator_instruction_mut(
                         &mut block.terminator,
                     )
                     .provenance;
-                    merge_provenance_data(term_prov, dead_prov);
+                    term_prov.merge_in_order(&dead_prov);
                 }
                 delete.insert(i as u32);
             }
@@ -1508,9 +1503,9 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                     && !origin_index.has_any(inst.id)
                     && inst.implicit_defs.iter().all(|u| nzcv_units.contains(u))
                     && inst.clobbers.iter().all(|u| nzcv_units.contains(u))
-                    && inst.provenance.edges.is_empty()
+                    && inst.provenance.edges_slice().is_empty()
                 {
-                    let has_work = !inst.provenance.work.is_empty();
+                    let has_work = !inst.provenance.work_slice().is_empty();
                     let later_host = (i + 1..len).find(|&k| {
                         !delete.contains(k as u32)
                             && !super::cleanup::is_protected_foreign_instruction(
@@ -1540,16 +1535,15 @@ pub(super) fn fold_select_flag_reuse_with_scratch(
                         }
                         let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
                         if let Some(host_idx) = later_host {
-                            merge_provenance_data(
-                                &mut block.instructions[host_idx].provenance,
-                                dead_prov,
-                            );
+                            block.instructions[host_idx]
+                                .provenance
+                                .merge_in_order(&dead_prov);
                         } else {
                             let term_prov = &mut selected_instructions::terminator_instruction_mut(
                                 &mut block.terminator,
                             )
                             .provenance;
-                            merge_provenance_data(term_prov, dead_prov);
+                            term_prov.merge_in_order(&dead_prov);
                         }
                         delete.insert(i as u32);
                         continue;
@@ -1900,14 +1894,14 @@ mod tests {
             let op_id = OperationId::new(1).unwrap();
             let mut dup_prov = SelectedInstructionProvenance::default();
             if with_work_barrier {
-                dup_prov.operations.push(op_id);
-                dup_prov.work.push(WorkSettlement {
+                dup_prov.extend_operations([op_id]);
+                dup_prov.push_work(WorkSettlement {
                     site: PsiProvenance::Operation(op_id),
                     units: 1,
                 });
             }
             if with_edge {
-                dup_prov.edges.push(EdgeId::new(7).unwrap());
+                dup_prov.push_edge(EdgeId::new(7).unwrap());
             }
             let mut instructions = vec![instruction_from_constraint_row(
                 SelectedInstructionId(1),

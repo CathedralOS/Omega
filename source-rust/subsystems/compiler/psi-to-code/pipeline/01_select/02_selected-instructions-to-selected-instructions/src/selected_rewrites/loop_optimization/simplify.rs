@@ -133,14 +133,14 @@ pub(crate) fn simplify_loop_body_block(
         // 3. Check for redundant pure copy (`CopyI64`, `PackedCopy128Reg`, `PackedCopy256Reg`).
         if let Some((source, destination)) = match_simple_copy(&instructions[position]) {
             if source == destination {
-                if instructions[position].provenance.work.is_empty() {
+                if instructions[position].provenance.work_slice().is_empty() {
                     remove_flags[position] = true;
                     stats.eliminated_redundant_copies += 1;
                 }
                 continue;
             }
             if !external_uses.contains(&destination)
-                && instructions[position].provenance.work.is_empty()
+                && instructions[position].provenance.work_slice().is_empty()
             {
                 invalidate_register(
                     destination,
@@ -162,7 +162,7 @@ pub(crate) fn simplify_loop_body_block(
         // 4. Check for duplicate pure address/broadcast producer (CSE).
         if let Some((category, inputs, result)) = match_cse_producer(&instructions[position])
             && !external_uses.contains(&result)
-            && instructions[position].provenance.work.is_empty()
+            && instructions[position].provenance.work_slice().is_empty()
         {
             if let Some(existing) = cse_table
                 .iter()

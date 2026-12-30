@@ -116,10 +116,10 @@ fn inst_in_sorted_foreign_call_ops(
     instruction: &SelectedInstruction,
 ) -> bool {
     !foreign_call_ops.is_empty()
-        && !instruction.provenance.operations.is_empty()
+        && !instruction.provenance.operations_slice().is_empty()
         && instruction
             .provenance
-            .operations
+            .operations_slice()
             .iter()
             .any(|op| foreign_call_ops.binary_search(op).is_ok())
 }
@@ -567,11 +567,11 @@ pub(crate) fn cleanup(
                     || !inst.implicit_defs.is_empty()
                     || !inst.implicit_uses.is_empty()
                     || inst.provenance.has_any_obligations()
-                    || !inst.provenance.edges.is_empty()
+                    || !inst.provenance.edges_slice().is_empty()
                 {
                     continue;
                 }
-                let instruction_has_work = !inst.provenance.work.is_empty();
+                let instruction_has_work = !inst.provenance.work_slice().is_empty();
                 let needs_prov_merge = has_provenance_to_merge(&inst.provenance);
                 if needs_prov_merge && !term_accepts_prov {
                     continue;
@@ -2103,68 +2103,11 @@ fn is_obligation_memory_role(role: &SelectedMemoryAccessRole) -> bool {
 }
 
 fn has_provenance_to_merge(provenance: &SelectedInstructionProvenance) -> bool {
-    !provenance.operations.is_empty()
-        || !provenance.values.is_empty()
-        || !provenance.work.is_empty()
-        || !provenance.edges.is_empty()
+    !provenance.operations_slice().is_empty()
+        || !provenance.values_slice().is_empty()
+        || !provenance.work_slice().is_empty()
+        || !provenance.edges_slice().is_empty()
         || provenance.has_any_obligations()
-}
-
-fn merge_provenance_into(
-    target: &mut SelectedInstructionProvenance,
-    extra: &SelectedInstructionProvenance,
-) {
-    if !has_provenance_to_merge(extra) {
-        return;
-    }
-    if !extra.operations.is_empty() {
-        target.operations.extend(extra.operations.iter().copied());
-        if target.operations.len() > 1 {
-            if !target.operations.is_sorted() {
-                target.operations.sort_unstable();
-            }
-            target.operations.dedup();
-        }
-    }
-    if !extra.values.is_empty() {
-        target.values.extend(extra.values.iter().copied());
-        if target.values.len() > 1 {
-            if !target.values.is_sorted() {
-                target.values.sort_unstable();
-            }
-            target.values.dedup();
-        }
-    }
-    if !extra.edges.is_empty() {
-        target.edges.extend(extra.edges.iter().copied());
-        if target.edges.len() > 1 {
-            if !target.edges.is_sorted() {
-                target.edges.sort_unstable();
-            }
-            target.edges.dedup();
-        }
-    }
-    if !extra.obligations.is_empty() {
-        target.obligations.extend(extra.obligations.iter().copied());
-        if target.obligations.len() > 1 {
-            if !target.obligations.is_sorted() {
-                target.obligations.sort_unstable();
-            }
-            target.obligations.dedup();
-        }
-    }
-    if !extra.work.is_empty() {
-        for &item in &extra.work {
-            if let Some(existing) = target.work.iter_mut().find(|w| w.site == item.site) {
-                existing.units = existing.units.saturating_add(item.units);
-            } else {
-                target.work.push(item);
-            }
-        }
-    }
-    if !extra.inlined_obligations().is_empty() {
-        target.extend_inlined_obligations(extra.inlined_obligations().iter().copied());
-    }
 }
 
 fn try_stage_merged_provenance(
@@ -2176,7 +2119,7 @@ fn try_stage_merged_provenance(
         return true;
     }
     let mut candidate = slot.as_ref().unwrap_or(base).clone();
-    merge_provenance_into(&mut candidate, &instruction.provenance);
+    candidate.merge_from(&instruction.provenance);
     if !candidate.work_settles_only_claimed_sites() {
         return false;
     }

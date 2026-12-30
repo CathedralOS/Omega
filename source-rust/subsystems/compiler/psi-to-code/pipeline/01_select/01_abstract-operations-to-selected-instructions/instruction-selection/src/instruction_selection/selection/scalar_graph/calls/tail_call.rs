@@ -150,21 +150,21 @@ fn partition_tail_provenance<'a>(
     let mut relocated_ops = Vec::new();
     let mut relocated_work = Vec::new();
     for extra in extras {
-        tail.values.extend(extra.values.iter().copied());
-        tail.edges.extend(extra.edges.iter().copied());
-        tail.obligations.extend(extra.obligations.iter().copied());
+        tail.extend_values(extra.values_slice().iter().copied());
+        tail.extend_edges(extra.edges_slice().iter().copied());
+        tail.extend_obligations(extra.obligations_slice().iter().copied());
         tail.extend_inlined_obligations(extra.inlined_obligations().iter().copied());
-        for &operation in &extra.operations {
+        for &operation in extra.operations_slice() {
             if operation != owner_op {
                 relocated_ops.push(operation);
             }
         }
-        for settlement in &extra.work {
+        for settlement in extra.work_slice() {
             match settlement.site {
                 PsiProvenance::Operation(operation) if operation != owner_op => {
                     relocated_work.push(*settlement);
                 }
-                PsiProvenance::Operation(_) | PsiProvenance::Edge(_) => tail.work.push(*settlement),
+                PsiProvenance::Operation(_) | PsiProvenance::Edge(_) => tail.push_work(*settlement),
             }
         }
     }
@@ -184,8 +184,8 @@ fn attach_relocated_provenance(
     relocated_work: Vec<WorkSettlement>,
 ) -> Option<SelectedInstructionProvenance> {
     let mut updated = target.clone();
-    updated.operations.extend(relocated_ops);
-    updated.work.extend(relocated_work);
+    updated.extend_operations(relocated_ops);
+    updated.extend_work(relocated_work);
     updated.work_settles_only_claimed_sites().then_some(updated)
 }
 
@@ -286,7 +286,7 @@ fn collect_sorted_foreign_call_ops(function: &SelectedFunction) -> Vec<Operation
                 inst.kind,
                 SelectedInstructionKind::NormalizedForeignCall { .. }
             ) {
-                foreign_call_ops.extend(inst.provenance.operations.iter().copied());
+                foreign_call_ops.extend(inst.provenance.operations_slice().iter().copied());
             }
         }
     }
@@ -524,7 +524,7 @@ pub(crate) fn promote(
         let CallSiteOwner::Operation(owner_op) = contract.owner else {
             continue;
         };
-        if call_instruction.provenance.operations.as_slice() != [owner_op] {
+        if call_instruction.provenance.operations_slice() != [owner_op] {
             continue;
         }
         // Partition dead merged operations and their matching operation work
@@ -551,12 +551,12 @@ pub(crate) fn promote(
                 if !can_host_relocated_provenance(prev) {
                     continue;
                 }
-                if !prev.provenance.operations.is_empty() {
+                if !prev.provenance.operations_slice().is_empty() {
                     let sorted_foreign_call_ops = foreign_call_ops
                         .get_or_insert_with(|| collect_sorted_foreign_call_ops(function));
                     if prev
                         .provenance
-                        .operations
+                        .operations_slice()
                         .iter()
                         .any(|operation| sorted_foreign_call_ops.binary_search(operation).is_ok())
                     {
@@ -765,8 +765,8 @@ mod tests {
         let partitioned =
             partition_tail_provenance(&call_prov, owner_op, std::iter::once(&ret_prov))
                 .expect("partition should succeed");
-        assert_eq!(partitioned.tail.operations.as_slice(), &[owner_op]);
-        assert_eq!(partitioned.tail.edges.as_slice(), &[edge]);
+        assert_eq!(partitioned.tail.operations_slice(), &[owner_op]);
+        assert_eq!(partitioned.tail.edges_slice(), &[edge]);
         assert!(partitioned.tail.work_settles_only_claimed_sites());
         assert_eq!(partitioned.relocated_ops, vec![relocated_op]);
         assert_eq!(
@@ -783,7 +783,7 @@ mod tests {
             partitioned.relocated_work,
         )
         .expect("preceding instruction should accept relocated operation and work");
-        assert_eq!(updated_prev.operations, vec![prev_op, relocated_op]);
+        assert_eq!(updated_prev.operations_slice(), vec![prev_op, relocated_op]);
         assert!(updated_prev.work_settles_only_claimed_sites());
     }
 

@@ -877,12 +877,12 @@ pub(crate) fn forward_fixed_views(
             let foreign_op_protected = !protected_foreign_ops.is_empty()
                 && inst
                     .provenance
-                    .operations
+                    .operations_slice()
                     .iter()
                     .any(|operation| protected_foreign_ops.binary_search(operation).is_ok());
-            if inst.provenance.work.is_empty()
+            if inst.provenance.work_slice().is_empty()
                 && !inst.provenance.has_any_obligations()
-                && inst.provenance.edges.is_empty()
+                && inst.provenance.edges_slice().is_empty()
                 && inst.implicit_uses.is_empty()
                 && inst.implicit_defs.is_empty()
                 && inst.clobbers.is_empty()

@@ -972,7 +972,7 @@ impl PureCseScratch {
                         (None, None)
                     };
 
-                    let inst_has_work = !inst.provenance.work.is_empty();
+                    let inst_has_work = !inst.provenance.work_slice().is_empty();
                     let inst_has_obl = inst.provenance.has_any_obligations();
                     if let Some(prev_reg) = existing
                         && ctx.indexes.usage.is_not_edge_transported(dst)
@@ -983,10 +983,10 @@ impl PureCseScratch {
                             dst,
                             prev_reg,
                         )
-                        && inst.provenance.edges.is_empty()
+                        && inst.provenance.edges_slice().is_empty()
                         && (term_accepts_prov
-                            || (inst.provenance.operations.is_empty()
-                                && inst.provenance.values.is_empty()
+                            || (inst.provenance.operations_slice().is_empty()
+                                && inst.provenance.values_slice().is_empty()
                                 && !inst_has_work
                                 && !inst_has_obl))
                         && provenance_prefix.can_move_between(

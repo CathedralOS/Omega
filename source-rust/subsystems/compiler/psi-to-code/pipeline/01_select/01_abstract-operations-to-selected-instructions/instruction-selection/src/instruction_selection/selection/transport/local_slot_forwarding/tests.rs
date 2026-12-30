@@ -1739,7 +1739,7 @@ fn edge_transfer_forwards_edge_snapshot_load_and_elides_inlined_and_snapshot_sto
     assert!(
         selected_instructions::terminator_instruction(&func.blocks[0].terminator)
             .provenance
-            .edges
+            .edges_slice()
             .contains(&psi_edge),
         "Edge provenance from forwarded/elided EdgeTransfer instructions must survive on Jump"
     );

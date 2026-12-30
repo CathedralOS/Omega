@@ -86,7 +86,7 @@ pub(crate) fn emit(
         output,
         crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance(
             row,
-            vec![result.value],
+            [result.value],
         ),
     )?;
     builder.definitions.push((

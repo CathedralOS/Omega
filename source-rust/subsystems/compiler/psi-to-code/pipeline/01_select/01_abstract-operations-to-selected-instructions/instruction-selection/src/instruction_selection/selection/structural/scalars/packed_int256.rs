@@ -2795,8 +2795,11 @@ mod tests {
             }
             assert!(builder.instructions.is_empty());
             assert!(builder.transport.memory.is_empty());
-            assert_eq!(builder.pending_provenance.operations, [row.operation]);
-            assert_eq!(builder.pending_provenance.work, [settlement]);
+            assert_eq!(
+                builder.pending_provenance.operations_slice(),
+                [row.operation]
+            );
+            assert_eq!(builder.pending_provenance.work_slice(), [settlement]);
         });
     }
 

@@ -76,7 +76,7 @@ pub(crate) fn emit(
             .hosted_write_byte_i32
             .ok_or_else(|| SelectedInstructionError::custody())?,
         &[input],
-        operation_provenance(row, vec![source]),
+        operation_provenance(row, [source]),
     )?;
     Ok(true)
 }

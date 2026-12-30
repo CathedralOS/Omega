@@ -265,14 +265,14 @@ pub(super) fn fold(
                     && boolean.implicit_defs.is_empty()
                     && boolean.clobbers.is_empty()
                     && !boolean.provenance.has_any_obligations()
-                    && boolean.provenance.edges.is_empty()
+                    && boolean.provenance.edges_slice().is_empty()
                     && compares_with_zero(retest, boolean.operands[0].virtual_register, constant)
                     && operands_unpinned(retest)
                     && retest.implicit_uses.is_empty()
                     && retest.implicit_defs == cmp.implicit_defs
                     && retest.clobbers == cmp.clobbers
                     && !retest.provenance.has_any_obligations()
-                    && retest.provenance.edges.is_empty()
+                    && retest.provenance.edges_slice().is_empty()
                     && output.kind == Op::MaterializeBooleanEqual
                     && operands_unpinned(output)
                     && output
@@ -702,7 +702,7 @@ mod tests {
 
         // Negative 2: boolean carrying unclaimed work site must not merge into output.
         let mut bad_work = SelectedInstructionProvenance::default();
-        bad_work.work.push(WorkSettlement {
+        bad_work.push_work(WorkSettlement {
             site: PsiProvenance::Operation(OperationId::new(7).unwrap()),
             units: 1,
         });
@@ -717,7 +717,7 @@ mod tests {
 
         // Negative 3: boolean carrying provenance edges must not be dropped by inverted fold.
         let mut edge_prov = SelectedInstructionProvenance::default();
-        edge_prov.edges.push(EdgeId::new(9).unwrap());
+        edge_prov.push_edge(EdgeId::new(9).unwrap());
         let (_edge_changed, edge_func) = run(edge_prov);
         assert!(
             !edge_func.blocks[0]

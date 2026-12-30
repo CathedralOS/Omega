@@ -180,6 +180,6 @@ pub(crate) fn write(
         value_register,
         byte_offset,
         byte_count,
-        operation_provenance(row, vec![index, value, length]),
+        operation_provenance(row, [index, value, length]),
     )
 }

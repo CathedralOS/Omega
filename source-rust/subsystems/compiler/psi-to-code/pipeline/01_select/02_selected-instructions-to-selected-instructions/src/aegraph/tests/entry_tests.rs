@@ -54,8 +54,7 @@ fn entry_normalization_survives_dirty_upper_bits() {
                 };
                 function.blocks[0].instructions[0]
                     .provenance
-                    .values
-                    .push(value);
+                    .push_value(value);
                 let ranges = MachineValueRanges {
                     parameters: vec![(value, ValueRange::from_scalar_type(scalar_type).unwrap())],
                     return_range: None,

@@ -659,10 +659,10 @@ pub(crate) fn agree_compare_removal_row<E>(
     if function.call(compare).is_some()
         || function.memory_access(compare).is_some()
         || compare_instruction.provenance.has_any_obligations()
-        || !compare_instruction.provenance.edges.is_empty()
+        || !compare_instruction.provenance.edges_slice().is_empty()
         || compare_instruction
             .provenance
-            .work
+            .work_slice()
             .iter()
             .any(|settlement| {
                 matches!(

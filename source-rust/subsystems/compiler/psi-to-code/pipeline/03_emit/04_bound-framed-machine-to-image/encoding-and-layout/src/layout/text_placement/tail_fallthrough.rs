@@ -72,7 +72,7 @@ pub(crate) fn elide_adjacent_tail(
         || fixup.addend != 0
         || !fragment.bytes.ends_with(&tail.bytes)
         || !prefix.iter().any(|row| !row.bytes.is_empty())
-        || !tail.provenance.operations.contains(&operation)
+        || !tail.provenance.operations_slice().contains(&operation)
     {
         return;
     }

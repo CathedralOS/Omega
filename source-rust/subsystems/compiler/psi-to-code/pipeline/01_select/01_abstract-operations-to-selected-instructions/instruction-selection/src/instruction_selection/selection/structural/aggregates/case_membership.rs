@@ -45,7 +45,7 @@ pub(crate) fn observe(
         width,
         indices,
         origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(row.operation),
-        provenance: operation_provenance(row, vec![result.value]),
+        provenance: operation_provenance(row, [result.value]),
     };
     let (pointer, pointer_slots) =
         projection_origin(source, builder, row, place, *tag_byte_offset, pointer_slots)?;

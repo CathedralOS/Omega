@@ -866,11 +866,14 @@ pub(super) fn max_used_value_id(function: &SelectedFunction) -> u64 {
     }
     for block in &function.blocks {
         for inst in &block.instructions {
-            for v in &inst.provenance.values {
+            for v in inst.provenance.values_slice() {
                 max_id = max_id.max(v.get());
             }
         }
-        for v in &terminator_instruction(&block.terminator).provenance.values {
+        for v in terminator_instruction(&block.terminator)
+            .provenance
+            .values_slice()
+        {
             max_id = max_id.max(v.get());
         }
         for succ in terminator_successors(&block.terminator) {

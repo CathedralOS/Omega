@@ -548,7 +548,7 @@ fn speculation_preserves_obligations(
             // obligation. It cannot discharge unrelated obligations.
             let provenance = &instruction.provenance;
             let (([obligation], []) | ([], [(_, obligation)])) = (
-                provenance.obligations.as_slice(),
+                provenance.obligations_slice(),
                 provenance.inlined_obligations(),
             ) else {
                 return false;
@@ -1097,12 +1097,12 @@ pub(super) fn lower_arm_shared_defs(
                     && inst.implicit_defs.is_empty()
                     && inst.clobbers.is_empty()
                     && !inst.provenance.has_any_obligations()
-                    && inst.provenance.edges.is_empty()
+                    && inst.provenance.edges_slice().is_empty()
                     && inst.provenance.work_settles_only_claimed_sites()
                 {
                     let source = inst.operands[0].virtual_register;
                     elided_inst_ids.push(inst.id);
-                    merge_provenance_data(merged_prov, inst.provenance);
+                    merged_prov.merge_in_order(&inst.provenance);
                     remap.insert(def_vreg, source);
                     continue;
                 }
@@ -1148,61 +1148,6 @@ pub(super) fn inlined_context_provenance(
         provenance.set_inlined_call_chain(chain.to_vec());
     }
     provenance
-}
-
-pub(in crate::selected_rewrites::vector_promotion) fn merge_provenance_data(
-    destination: &mut SelectedInstructionProvenance,
-    source: SelectedInstructionProvenance,
-) {
-    let inlined_obligations: Vec<_> = source.inlined_obligations().to_vec();
-    let source_data = source.into_data();
-    if source_data.is_empty() && inlined_obligations.is_empty() {
-        return;
-    }
-    if !inlined_obligations.is_empty() {
-        destination.extend_inlined_obligations(inlined_obligations);
-    }
-    if source_data.is_empty() {
-        return;
-    }
-    let destination_data = &mut **destination;
-    for operation in source_data.operations {
-        if !destination_data.operations.contains(&operation) {
-            destination_data.operations.push(operation);
-        }
-    }
-    for value in source_data.values {
-        if !destination_data.values.contains(&value) {
-            destination_data.values.push(value);
-        }
-    }
-    for obl in source_data.obligations {
-        if !destination_data.obligations.contains(&obl) {
-            destination_data.obligations.push(obl);
-        }
-    }
-    for work in source_data.work {
-        if let Some(existing) = destination_data
-            .work
-            .iter_mut()
-            .find(|work_item| work_item.site == work.site)
-        {
-            existing.units = existing.units.saturating_add(work.units);
-        } else {
-            destination_data.work.push(work);
-        }
-    }
-    for edge in source_data.edges {
-        if !destination_data.edges.contains(&edge) {
-            destination_data.edges.push(edge);
-        }
-    }
-    if destination_data.edges.len() > 1 {
-        if !destination_data.edges.is_sorted() {
-            destination_data.edges.sort();
-        }
-        destination_data.edges.dedup();
-    }
 }
 
 pub(super) fn extract_conditional_branch(

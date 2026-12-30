@@ -118,10 +118,10 @@ fn operation_trap_has_no_successor_and_rejects_forged_lineage() {
         };
         match fault {
             0 => *operation = OperationId::new(9).unwrap(),
-            1 => instruction.provenance.edges.push(EdgeId::new(3).unwrap()),
-            2 => instruction.provenance.operations.clear(),
+            1 => instruction.provenance.push_edge(EdgeId::new(3).unwrap()),
+            2 => instruction.provenance.clear_operations(),
             3 => instruction.kind = SelectedInstructionKind::ReturnUnit,
-            _ => instruction.provenance.work.push(WorkSettlement {
+            _ => instruction.provenance.push_work(WorkSettlement {
                 site: operation_evidence::provenance::PsiProvenance::Operation(*operation),
                 units: 1,
             }),
@@ -174,14 +174,12 @@ fn operation_control_rejects_semantic_authority_and_changed_owners() {
     changed(&|function| {
         selected_instructions::terminator_instruction_mut(&mut function.blocks[0].terminator)
             .provenance
-            .operations
-            .clear()
+            .clear_operations()
     });
     changed(&|function| {
         selected_instructions::terminator_instruction_mut(&mut function.blocks[0].terminator)
             .provenance
-            .edges
-            .push(EdgeId::new(3).unwrap())
+            .push_edge(EdgeId::new(3).unwrap())
     });
     changed(&|function| {
         selected_instructions::terminator_successors_mut(&mut function.blocks[0].terminator)[0]
@@ -522,7 +520,7 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
         variant: 0,
     };
     let mut edge_provenance = SelectedInstructionProvenance::default();
-    edge_provenance.edges.push(psi_edge);
+    edge_provenance.push_edge(psi_edge);
 
     let mut base = function();
     base.virtual_registers = vec![

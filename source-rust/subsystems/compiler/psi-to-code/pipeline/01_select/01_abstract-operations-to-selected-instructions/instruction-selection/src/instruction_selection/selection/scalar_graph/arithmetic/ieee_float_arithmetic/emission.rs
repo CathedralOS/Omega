@@ -152,7 +152,7 @@ pub(crate) fn try_emit_immediate_constant(
     let destination_vec =
         state.register(result.value, result.definition_site, result.scalar_type)?;
     state.registers[destination_vec.0 as usize].class = reg_keys.vec128_class;
-    let provenance = operation_provenance(operation, vec![result.value]);
+    let provenance = operation_provenance(operation, [result.value]);
     state.emit(
         SelectedInstructionKind::MaterializeScalarFloatImmediate { format, bits },
         imm_key,
@@ -263,7 +263,11 @@ pub(crate) fn emit_branch_compare(
     };
     let provenance = operation_provenance(
         operation,
-        values.iter().copied().chain([result.value]).collect(),
+        values
+            .iter()
+            .copied()
+            .chain([result.value])
+            .collect::<Vec<_>>(),
     );
     state.emit(
         SelectedInstructionKind::ScalarFloatCompareFlags { format },
@@ -313,7 +317,11 @@ pub(crate) fn emit(
         }
         let provenance = operation_provenance(
             operation,
-            values.iter().copied().chain([result.value]).collect(),
+            values
+                .iter()
+                .copied()
+                .chain([result.value])
+                .collect::<Vec<_>>(),
         );
         match supported {
             SupportedFloatOp::Compare => {
@@ -459,7 +467,11 @@ pub(crate) fn emit(
         &registers,
         operation_provenance(
             operation,
-            values.iter().copied().chain([result.value]).collect(),
+            values
+                .iter()
+                .copied()
+                .chain([result.value])
+                .collect::<Vec<_>>(),
         ),
     )?;
     Ok(Some(output))

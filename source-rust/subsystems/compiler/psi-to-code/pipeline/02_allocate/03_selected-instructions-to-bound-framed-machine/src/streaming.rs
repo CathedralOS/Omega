@@ -3709,9 +3709,9 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
     };
 
     let mut prov_port = SelectedInstructionProvenance::default();
-    prov_port.operations.push(OperationId::new(11).unwrap());
+    prov_port.push_operation(OperationId::new(11).unwrap());
     let mut prov_img = SelectedInstructionProvenance::default();
-    prov_img.operations.push(OperationId::new(12).unwrap());
+    prov_img.push_operation(OperationId::new(12).unwrap());
 
     use selected_instructions::MachineSemanticKind as Sem;
     let insts = vec![

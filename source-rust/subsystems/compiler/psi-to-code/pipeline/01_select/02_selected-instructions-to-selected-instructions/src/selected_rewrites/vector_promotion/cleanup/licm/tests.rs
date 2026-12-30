@@ -135,14 +135,13 @@ fn licm_checks_preheader_features_and_exact_ownership() {
     );
     let baseline = available(X86TargetFeature::Sse2);
     assert!(!can_move_pure_register(&value, baseline));
-    value.provenance.obligations.push(obligation);
+    value.provenance.push_obligation(obligation);
     assert!(can_move_pure_register(&value, baseline));
     value
         .provenance
-        .obligations
-        .push(ObligationId::new(2).unwrap());
+        .push_obligation(ObligationId::new(2).unwrap());
     assert!(!can_move_pure_register(&value, baseline));
-    value.provenance.obligations.pop();
+    value.provenance.set_obligations(vec![obligation]);
     value.kind = Kind::ExactShiftLeftI64 {
         obligation,
         accepted_fact,
@@ -1000,12 +999,11 @@ fn licm_guards_provenance_transfer_across_obligation_and_crash_barriers() {
             &[0],
         );
         if !unclaimed_work {
-            materialize.provenance.operations.push(operation_id);
+            materialize.provenance.push_operation(operation_id);
         }
         materialize
             .provenance
-            .work
-            .push(operation_evidence::provenance::WorkSettlement {
+            .push_work(operation_evidence::provenance::WorkSettlement {
                 site: operation_evidence::provenance::PsiProvenance::Operation(operation_id),
                 units: 1,
             });
@@ -1018,8 +1016,7 @@ fn licm_guards_provenance_transfer_across_obligation_and_crash_barriers() {
         if with_later_obligation_barrier {
             compare
                 .provenance
-                .obligations
-                .push(ObligationId::new(1).unwrap());
+                .push_obligation(ObligationId::new(1).unwrap());
         }
         SelectedFunction {
             contracts: Arc::new(empty_contracts(
@@ -1045,7 +1042,7 @@ fn licm_guards_provenance_transfer_across_obligation_and_crash_barriers() {
     assert_eq!(clean.blocks[0].instructions.len(), 1);
     let terminator_provenance = &terminator_instruction(&clean.blocks[1].terminator).provenance;
     assert!(terminator_provenance.work_settles_only_claimed_sites());
-    assert_eq!(terminator_provenance.work.len(), 1);
+    assert_eq!(terminator_provenance.work_slice().len(), 1);
 
     // Negative twin 1: later obligation-bearing instruction blocks transferring work past it.
     let mut barred = make_function(true, false);
@@ -1114,8 +1111,7 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
         if with_store_obligation {
             store_instruction
                 .provenance
-                .obligations
-                .push(ObligationId::new(1).unwrap());
+                .push_obligation(ObligationId::new(1).unwrap());
         }
 
         let preheader_bindings = if via_header_parameter {
@@ -1452,20 +1448,18 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
 
     let build_loop_function = || {
         let mut first_address_provenance = SelectedInstructionProvenance::default();
-        first_address_provenance.operations.push(op_first);
-        first_address_provenance.work.push(WorkSettlement {
+        first_address_provenance.push_operation(op_first);
+        first_address_provenance.push_work(WorkSettlement {
             site: PsiProvenance::Operation(op_first),
             units: 1,
         });
         let mut second_address_provenance = SelectedInstructionProvenance::default();
-        second_address_provenance.operations.push(op_second);
+        second_address_provenance.push_operation(op_second);
         let mut add_provenance = SelectedInstructionProvenance::default();
-        add_provenance.operations.push(op_add);
+        add_provenance.push_operation(op_add);
         let mut barrier_provenance = SelectedInstructionProvenance::default();
-        barrier_provenance.operations.push(op_barrier);
-        barrier_provenance
-            .obligations
-            .push(ObligationId::new(1).unwrap());
+        barrier_provenance.push_operation(op_barrier);
+        barrier_provenance.push_obligation(ObligationId::new(1).unwrap());
 
         let vec_scratch = |id: u32, instruction: u32, operand: u16| {
             scratch_virtual_register(
@@ -1606,12 +1600,12 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
         host_add.operands[0].virtual_register, host_add.operands[1].virtual_register,
         "both uses should read the single CSE-hoisted vector register"
     );
-    assert_eq!(host_add.provenance.work.len(), 1);
+    assert_eq!(host_add.provenance.work_slice().len(), 1);
     assert!(host_add.provenance.work_settles_only_claimed_sites());
     assert!(
         terminator_instruction(&identical_function.blocks[1].terminator)
             .provenance
-            .work
+            .work_slice()
             .is_empty(),
         "pre-barrier work provenance must not cross the obligation barrier onto the terminator"
     );

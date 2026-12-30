@@ -59,7 +59,7 @@ impl WordFolder<'_> {
             && instruction.implicit_uses.is_empty()
             && instruction.implicit_defs.is_empty()
             && instruction.clobbers.is_empty()
-            && instruction.provenance.edges.is_empty()
+            && instruction.provenance.edges_slice().is_empty()
             && (self.memory.is_empty() || self.memory.binary_search(&instruction.id).is_err())
     }
     fn single(&self, register: VirtualRegisterId) -> bool {
@@ -151,7 +151,7 @@ impl WordFolder<'_> {
         let mut merged = self.instructions[end].provenance.clone();
         for &removed_index in fold.removed.iter().flatten() {
             let prov = &self.instructions[removed_index].provenance;
-            let has_work = !prov.work.is_empty();
+            let has_work = !prov.work_slice().is_empty();
             let has_obl = prov.has_any_obligations();
             if has_work || has_obl {
                 let blocked = (removed_index + 1..end).any(|between_index| {
@@ -162,7 +162,7 @@ impl WordFolder<'_> {
                     mid.kind.is_call_or_barrier()
                         || mid.kind.effect().may_trap
                         || mid.provenance.has_any_obligations()
-                        || (has_obl && !mid.provenance.work.is_empty())
+                        || (has_obl && !mid.provenance.work_slice().is_empty())
                 });
                 if blocked {
                     return false;
@@ -383,8 +383,8 @@ mod tests {
         };
         let op_id = OperationId::new(1).unwrap();
         let mut work_prov = SelectedInstructionProvenance::default();
-        work_prov.operations.push(op_id);
-        work_prov.work.push(WorkSettlement {
+        work_prov.extend_operations([op_id]);
+        work_prov.push_work(WorkSettlement {
             site: PsiProvenance::Operation(op_id),
             units: 1,
         });
@@ -485,7 +485,7 @@ mod tests {
 
         // Negative twin 3: unclaimed work settlement site on producer.
         let mut unclaimed_work = SelectedInstructionProvenance::default();
-        unclaimed_work.work.push(WorkSettlement {
+        unclaimed_work.push_work(WorkSettlement {
             site: PsiProvenance::Operation(op_id),
             units: 1,
         });

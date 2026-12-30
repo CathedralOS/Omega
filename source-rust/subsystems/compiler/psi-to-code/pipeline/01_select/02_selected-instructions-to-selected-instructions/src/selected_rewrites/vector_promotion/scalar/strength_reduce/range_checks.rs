@@ -503,23 +503,18 @@ pub(super) fn fold_branch_range_checks(
                         || !fall1.work.is_empty()
                         || !shared2.work.is_empty()
                     {
-                        let data = &mut *candidate_br_prov;
                         for edge in [fall1.psi_edge, shared2.psi_edge].into_iter().flatten() {
-                            if !data.edges.contains(&edge) {
-                                data.edges.push(edge);
-                            }
+                            candidate_br_prov.push_edge(edge);
                         }
-                        for work_item in fall1.work.iter().chain(shared2.work.iter()) {
-                            if !data
-                                .work
+                        for &item in fall1.work.iter().chain(&shared2.work) {
+                            if !candidate_br_prov
+                                .work_slice()
                                 .iter()
-                                .any(|existing| existing.site == work_item.site)
+                                .any(|existing| existing.site == item.site)
                             {
-                                data.work.push(*work_item);
+                                candidate_br_prov.push_work(item);
                             }
                         }
-                        data.edges.sort();
-                        data.edges.dedup();
                     }
                     if !candidate_br_prov.work_settles_only_claimed_sites() {
                         continue;
@@ -845,7 +840,7 @@ pub(super) fn fold_select_range_checks(
                     .clobbers
                     .iter()
                     .all(|unit| inst.clobbers.contains(unit))
-                && inst.provenance.edges.is_empty()
+                && inst.provenance.edges_slice().is_empty()
             {
                 last_cmp = Some((
                     instruction_index,
@@ -871,7 +866,7 @@ pub(super) fn fold_select_range_checks(
                     last_cmp = None;
                 }
                 if use_counts.get(b_reg.0 as usize).copied().unwrap_or(0) == 1
-                    && inst.provenance.edges.is_empty()
+                    && inst.provenance.edges_slice().is_empty()
                 {
                     active_bool = Some((cmp_idx, instruction_index, b_reg, tested_register, bound));
                 } else {
@@ -916,11 +911,11 @@ pub(super) fn fold_select_range_checks(
                 // `cmp1`'s or `cmp2`'s flags, and work settlements do not cross calls/barriers.
                 let cmp1_has_work = !function.blocks[block_index].instructions[cmp1_idx]
                     .provenance
-                    .work
+                    .work_slice()
                     .is_empty();
                 let mat1_has_work = !function.blocks[block_index].instructions[mat1_idx]
                     .provenance
-                    .work
+                    .work_slice()
                     .is_empty();
                 let x_unchanged = (cmp1_idx + 1..instruction_index).all(|between_index| {
                     let mid = &function.blocks[block_index].instructions[between_index];

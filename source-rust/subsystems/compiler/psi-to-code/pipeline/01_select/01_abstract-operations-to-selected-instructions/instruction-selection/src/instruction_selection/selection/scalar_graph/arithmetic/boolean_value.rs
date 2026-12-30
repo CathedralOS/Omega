@@ -182,7 +182,7 @@ pub(crate) fn emit(
                         state.constraints.compare_i64,
                         [left_register, right_register],
                         2usize,
-                        operation_provenance(operation, vec![left, right, result.value]),
+                        operation_provenance(operation, [left, right, result.value]),
                         materialize,
                     )
                 }
@@ -202,7 +202,7 @@ pub(crate) fn emit(
                     state.constraints.compare_i64_zero,
                     [input, input],
                     1usize,
-                    operation_provenance(operation, vec![operand, result.value]),
+                    operation_provenance(operation, [operand, result.value]),
                     SelectedInstructionKind::MaterializeBooleanEqual,
                 )
             }
@@ -352,7 +352,7 @@ pub(crate) fn emit_branch_comparison(
         SelectedInstructionKind::CompareI64,
         builder.constraints.compare_i64,
         &operands,
-        operation_provenance(operation, vec![*left, *right, result.value]),
+        operation_provenance(operation, [*left, *right, result.value]),
     )?;
     Ok(())
 }
@@ -363,28 +363,25 @@ pub(crate) fn merge_static_branch_provenance(
     condition: semantic_vocabulary::ValueId,
 ) -> super::super::SelectedInstructionProvenance {
     for not_row in not_rows {
-        if !compare_provenance.operations.contains(&not_row.operation) {
-            compare_provenance.operations.push(not_row.operation);
+        if !compare_provenance
+            .operations_slice()
+            .contains(&not_row.operation)
+        {
+            compare_provenance.extend_operations([not_row.operation]);
         }
         if let Some(result_info) = not_row.result
-            && !compare_provenance.values.contains(&result_info.value)
+            && !compare_provenance
+                .values_slice()
+                .contains(&result_info.value)
         {
-            compare_provenance.values.push(result_info.value);
+            compare_provenance.extend_values([result_info.value]);
         }
         for &settlement in not_row.work.iter() {
-            if let Some(existing) = compare_provenance
-                .work
-                .iter_mut()
-                .find(|existing| existing.site == settlement.site)
-            {
-                existing.units = existing.units.saturating_add(settlement.units);
-            } else {
-                compare_provenance.work.push(settlement);
-            }
+            compare_provenance.merge_work(settlement);
         }
     }
-    if not_rows.is_empty() && !compare_provenance.values.contains(&condition) {
-        compare_provenance.values.push(condition);
+    if not_rows.is_empty() && !compare_provenance.values_slice().contains(&condition) {
+        compare_provenance.extend_values([condition]);
     }
     compare_provenance
 }
@@ -444,7 +441,7 @@ fn mixed_integer(
         state,
         value: result.value,
         site: result.definition_site,
-        provenance: operation_provenance(operation, vec![left, right, result.value]),
+        provenance: operation_provenance(operation, [left, right, result.value]),
     };
     let left = sequence.normalize(left_register, left_type)?;
     let right = sequence.normalize(right_register, right_type)?;
@@ -590,7 +587,7 @@ mod tests {
         let merged = merge_static_branch_provenance(cmp_prov, &[], cond);
         assert_eq!(merged.inlined_machine(), Some(machine));
         assert_eq!(merged.inlined_obligations(), &[(machine, obl)]);
-        assert_eq!(merged.values, vec![cond]);
+        assert_eq!(merged.values_slice(), vec![cond]);
         assert!(merged.work_settles_only_claimed_sites());
     }
 }

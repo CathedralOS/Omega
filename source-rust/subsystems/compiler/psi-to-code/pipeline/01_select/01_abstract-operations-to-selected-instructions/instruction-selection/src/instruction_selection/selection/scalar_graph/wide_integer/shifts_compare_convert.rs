@@ -748,7 +748,7 @@ pub(crate) fn emit_compare(
     builder.emit_copy_i64(
         bool_val,
         out,
-        super::operation_provenance(row, vec![result.value]),
+        super::operation_provenance(row, [result.value]),
     )?;
     Ok(out)
 }
@@ -997,7 +997,7 @@ pub(crate) fn emit_convert_with_policy(
             builder.emit_copy_i64(
                 normalized,
                 out,
-                super::operation_provenance(row, vec![result.value]),
+                super::operation_provenance(row, [result.value]),
             )?;
             builder.definitions.push((
                 result.value,

@@ -242,7 +242,10 @@ impl PairMachineEffects {
             | SelectedInstructionKind::SaturatingDivide { obligation, .. } => obligation,
             _ => return false,
         };
-        consumer.provenance.obligations.contains(&obligation)
+        consumer
+            .provenance
+            .obligations_slice()
+            .contains(&obligation)
     }
 
     pub(crate) fn admits_dead_consumer_defs(

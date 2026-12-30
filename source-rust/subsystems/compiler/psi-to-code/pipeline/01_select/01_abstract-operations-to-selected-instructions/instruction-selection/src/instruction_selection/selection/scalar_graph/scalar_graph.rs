@@ -590,9 +590,6 @@ fn select_function(
         },
         pending_provenance: SelectedInstructionProvenance::default(),
         pending_attributed_obligations: 0,
-        current_invocation_provenance: None,
-        current_value_provenance: None,
-        current_operation_provenance: None,
         current_source_block: None,
         current_operation_id: None,
         current_inlined_machine: None,
@@ -1055,8 +1052,7 @@ fn select_function(
             {
                 builder
                     .pending_provenance
-                    .operations
-                    .push(operation.operation);
+                    .extend_operations([operation.operation]);
                 // Saturating division and remainder still own their checked
                 // nonzero obligations when no machine arithmetic is needed.
                 use legalized_operations::LegalizedSaturatingOperator;
@@ -1067,12 +1063,11 @@ fn select_function(
                     ..
                 } = operation.kind
                 {
-                    builder.pending_provenance.obligations.push(obligation);
+                    builder.pending_provenance.extend_obligations([obligation]);
                 }
                 builder
                     .pending_provenance
-                    .work
-                    .extend(operation.work.iter().copied());
+                    .extend_work(operation.work.iter().copied());
                 continue;
             }
             if builder
@@ -1087,14 +1082,12 @@ fn select_function(
                 {
                     builder
                         .pending_provenance
-                        .operations
-                        .push(operation.operation);
-                    builder.pending_provenance.values.push(result.value);
-                    builder.pending_provenance.obligations.push(obligation);
+                        .extend_operations([operation.operation]);
+                    builder.pending_provenance.extend_values([result.value]);
+                    builder.pending_provenance.extend_obligations([obligation]);
                     builder
                         .pending_provenance
-                        .work
-                        .extend(operation.work.iter().copied());
+                        .extend_work(operation.work.iter().copied());
                     continue;
                 }
                 if matches!(
@@ -1104,13 +1097,11 @@ fn select_function(
                 ) {
                     builder
                         .pending_provenance
-                        .operations
-                        .push(operation.operation);
-                    builder.pending_provenance.values.push(result.value);
+                        .extend_operations([operation.operation]);
+                    builder.pending_provenance.extend_values([result.value]);
                     builder
                         .pending_provenance
-                        .work
-                        .extend(operation.work.iter().copied());
+                        .extend_work(operation.work.iter().copied());
                     continue;
                 }
             }
@@ -2382,16 +2373,6 @@ pub(crate) struct Builder<'a> {
     // Per-function mutable emission and value-binding state.
     pub(crate) pending_provenance: SelectedInstructionProvenance, // Elided ops/work carried onto the next emitted instruction; must be empty at block close.
     pub(crate) pending_attributed_obligations: usize, // Prefix of `pending_provenance.obligations` already attributed to its originating machine/obligation.
-    pub(crate) current_invocation_provenance: Option<(
-        semantic_vocabulary::InvocationSite,
-        SelectedInstructionProvenance,
-    )>, // Reuses one immutable Arc across all instructions emitted for the active invocation site.
-    pub(crate) current_value_provenance: Option<(ValueId, SelectedInstructionProvenance)>, // Reuses one immutable Arc across all instructions emitted for the active scalar value.
-    pub(crate) current_operation_provenance: Option<(
-        semantic_vocabulary::OperationId,
-        Option<ValueId>,
-        SelectedInstructionProvenance,
-    )>, // Reuses one immutable Arc across multi-instruction lowerings of the same operation/result.
     pub(crate) current_source_block: Option<(
         semantic_vocabulary::OperationId,
         semantic_vocabulary::BlockId,
@@ -2471,12 +2452,7 @@ impl Builder<'_> {
         &mut self,
         site: semantic_vocabulary::InvocationSite,
     ) -> SelectedInstructionProvenance {
-        if let Some((active_site, active_provenance)) = &self.current_invocation_provenance
-            && *active_site == site
-        {
-            return active_provenance.clone();
-        }
-        let provenance = match site {
+        match site {
             semantic_vocabulary::InvocationSite::Operation(operation) => {
                 SelectedInstructionProvenance::from_operation(operation)
             }
@@ -2485,9 +2461,7 @@ impl Builder<'_> {
             | semantic_vocabulary::InvocationSite::Cleanup { edge, .. } => {
                 SelectedInstructionProvenance::from_edge(edge)
             }
-        };
-        self.current_invocation_provenance = Some((site, provenance.clone()));
-        provenance
+        }
     }
 
     #[inline]
@@ -2497,21 +2471,12 @@ impl Builder<'_> {
         value: Option<ValueId>,
     ) -> SelectedInstructionProvenance {
         if row.work.is_empty() {
-            if let Some((active_op, active_value, active_provenance)) =
-                &self.current_operation_provenance
-                && *active_op == row.operation
-                && *active_value == value
-            {
-                return active_provenance.clone();
-            }
-            let provenance = match value {
+            return match value {
                 Some(result_value) => {
                     SelectedInstructionProvenance::from_operation_value(row.operation, result_value)
                 }
                 None => SelectedInstructionProvenance::from_operation(row.operation),
             };
-            self.current_operation_provenance = Some((row.operation, value, provenance.clone()));
-            return provenance;
         }
         SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
@@ -2525,14 +2490,7 @@ impl Builder<'_> {
 
     #[inline]
     pub(crate) fn value_provenance(&mut self, value: ValueId) -> SelectedInstructionProvenance {
-        if let Some((active_value, active_provenance)) = &self.current_value_provenance
-            && *active_value == value
-        {
-            return active_provenance.clone();
-        }
-        let provenance = value_provenance(value);
-        self.current_value_provenance = Some((value, provenance.clone()));
-        provenance
+        value_provenance(value)
     }
 
     #[inline]
@@ -2566,7 +2524,7 @@ impl Builder<'_> {
         );
         self.pending_attributed_obligations = 0;
         let mut pending = std::mem::take(&mut self.pending_provenance);
-        merge_selected_provenance(&mut pending, provenance);
+        pending.merge_in_order(&provenance);
         pending
     }
 
@@ -3417,60 +3375,6 @@ impl Builder<'_> {
     }
 }
 
-fn merge_selected_provenance(
-    destination: &mut SelectedInstructionProvenance,
-    source: SelectedInstructionProvenance,
-) {
-    if source.is_empty() {
-        return;
-    }
-    if destination.is_empty() {
-        *destination = source;
-        return;
-    }
-    if destination.inlined_machine().is_none()
-        && let Some(machine) = source.inlined_machine()
-    {
-        destination.set_inlined_machine(machine);
-    }
-    if destination.inlined_call_chain().is_empty() && !source.inlined_call_chain().is_empty() {
-        destination.set_inlined_call_chain(source.inlined_call_chain().to_vec());
-    }
-    destination.extend_inlined_obligations(source.inlined_obligations().iter().copied());
-    let source_data = source.into_data();
-    for operation in source_data.operations {
-        if !destination.operations.contains(&operation) {
-            destination.operations.push(operation);
-        }
-    }
-    for value in source_data.values {
-        if !destination.values.contains(&value) {
-            destination.values.push(value);
-        }
-    }
-    for edge in source_data.edges {
-        if !destination.edges.contains(&edge) {
-            destination.edges.push(edge);
-        }
-    }
-    for obl in source_data.obligations {
-        if !destination.obligations.contains(&obl) {
-            destination.obligations.push(obl);
-        }
-    }
-    for settlement in source_data.work {
-        if let Some(existing) = destination
-            .work
-            .iter_mut()
-            .find(|existing| existing.site == settlement.site)
-        {
-            existing.units = existing.units.saturating_add(settlement.units);
-        } else {
-            destination.work.push(settlement);
-        }
-    }
-}
-
 fn attribute_pending_obligations(
     source_machine: semantic_vocabulary::MachineId,
     inlined_origins: Option<&operation_operands::place_facts::InlinedProvenanceOrigins>,
@@ -3479,7 +3383,7 @@ fn attribute_pending_obligations(
     provenance: &mut selected_instructions::SelectedInstructionProvenance,
     attributed_prefix: &mut usize,
 ) {
-    let start_index = (*attributed_prefix).min(provenance.obligations.len());
+    let start_index = (*attributed_prefix).min(provenance.obligations_slice().len());
     attribute_inlined_obligations(
         source_machine,
         inlined_origins,
@@ -3488,7 +3392,7 @@ fn attribute_pending_obligations(
         provenance,
         start_index,
     );
-    *attributed_prefix = provenance.obligations.len();
+    *attributed_prefix = provenance.obligations_slice().len();
 }
 
 fn attribute_inlined_obligations(
@@ -3499,19 +3403,22 @@ fn attribute_inlined_obligations(
     provenance: &mut selected_instructions::SelectedInstructionProvenance,
     start_index: usize,
 ) {
-    if start_index >= provenance.obligations.len() {
+    if start_index >= provenance.obligations_slice().len() {
         return;
     }
     if let (Some(origins), Some(operation_id)) = (inlined_origins, current_operation_id)
         && !origins.obligations().is_empty()
     {
-        let trailing = provenance.obligations.split_off(start_index);
+        let trailing = provenance.split_obligations(start_index);
         for obligation in trailing {
             let (resolved_machine, _, resolved_obligation) =
                 origins.resolve_obligation(source_machine, operation_id, obligation);
             if resolved_machine == source_machine {
-                if !provenance.obligations.contains(&resolved_obligation) {
-                    provenance.obligations.push(resolved_obligation);
+                if !provenance
+                    .obligations_slice()
+                    .contains(&resolved_obligation)
+                {
+                    provenance.extend_obligations([resolved_obligation]);
                 }
             } else {
                 provenance.push_inlined_obligation(resolved_machine, resolved_obligation);
@@ -3521,7 +3428,7 @@ fn attribute_inlined_obligations(
     }
     let resolved_edge_machine = if current_operation_id.is_none()
         && let Some(origins) = inlined_origins
-        && let Some((&first_edge, rest_edges)) = provenance.edges.split_first()
+        && let Some((&first_edge, rest_edges)) = provenance.edges_slice().split_first()
     {
         let (first_machine, _) = origins.resolve_edge(source_machine, first_edge);
         rest_edges
@@ -3534,7 +3441,7 @@ fn attribute_inlined_obligations(
     let Some(origin_machine) = resolved_edge_machine.unwrap_or(origin_machine) else {
         return;
     };
-    let trailing = provenance.obligations.split_off(start_index);
+    let trailing = provenance.split_obligations(start_index);
     for obligation in trailing {
         provenance.push_inlined_obligation(origin_machine, obligation);
     }
@@ -3542,9 +3449,7 @@ fn attribute_inlined_obligations(
 
 #[cfg(test)]
 mod provenance_tests {
-    use super::{
-        attribute_inlined_obligations, attribute_pending_obligations, merge_selected_provenance,
-    };
+    use super::{attribute_inlined_obligations, attribute_pending_obligations};
     use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
     use operation_operands::place_facts::{
         InlinedObligationOrigin, InlinedOperationOrigin, InlinedProvenanceOrigins,
@@ -3616,7 +3521,7 @@ mod provenance_tests {
             &mut copy_prov,
             0,
         );
-        assert_eq!(copy_prov.obligations, vec![real_caller_obl]);
+        assert_eq!(copy_prov.obligations_slice(), vec![real_caller_obl]);
         assert!(copy_prov.inlined_obligations().is_empty());
 
         // Inlined callee op attributes both a nested spliced obligation and a native callee obligation.
@@ -3634,7 +3539,7 @@ mod provenance_tests {
             &mut callee_prov,
             0,
         );
-        assert!(callee_prov.obligations.is_empty());
+        assert!(callee_prov.obligations_slice().is_empty());
         assert_eq!(
             callee_prov.inlined_obligations(),
             &[
@@ -3659,7 +3564,7 @@ mod provenance_tests {
             &mut pending,
             &mut attributed_prefix,
         );
-        assert_eq!(pending.obligations, vec![real_caller_obl]);
+        assert_eq!(pending.obligations_slice(), vec![real_caller_obl]);
         assert_eq!(attributed_prefix, 1);
 
         attribute_pending_obligations(
@@ -3670,7 +3575,7 @@ mod provenance_tests {
             &mut pending,
             &mut attributed_prefix,
         );
-        assert_eq!(pending.obligations, vec![real_caller_obl]);
+        assert_eq!(pending.obligations_slice(), vec![real_caller_obl]);
         assert!(pending.inlined_obligations().is_empty());
 
         // Terminator edges merged from an inlined callee into a caller block carry
@@ -3703,7 +3608,7 @@ mod provenance_tests {
             &mut edge_prov,
             0,
         );
-        assert!(edge_prov.obligations.is_empty());
+        assert!(edge_prov.obligations_slice().is_empty());
         assert_eq!(
             edge_prov.inlined_obligations(),
             &[(callee_machine, real_callee_obl)]
@@ -3744,15 +3649,15 @@ mod provenance_tests {
         incoming.set_inlined_machine(machine);
         incoming.push_inlined_obligation(machine, obl_b);
 
-        merge_selected_provenance(&mut pending, incoming);
-        assert_eq!(pending.operations, vec![operation]);
-        assert_eq!(pending.values, vec![value]);
-        assert_eq!(pending.edges, vec![edge]);
-        assert_eq!(pending.obligations, vec![obl_a]);
+        pending.merge_in_order(&incoming);
+        assert_eq!(pending.operations_slice(), vec![operation]);
+        assert_eq!(pending.values_slice(), vec![value]);
+        assert_eq!(pending.edges_slice(), vec![edge]);
+        assert_eq!(pending.obligations_slice(), vec![obl_a]);
         assert_eq!(pending.inlined_machine(), Some(machine));
         assert_eq!(pending.inlined_obligations(), &[(machine, obl_b)]);
         assert_eq!(
-            pending.work,
+            pending.work_slice(),
             vec![WorkSettlement {
                 site: PsiProvenance::Operation(operation),
                 units: 5,

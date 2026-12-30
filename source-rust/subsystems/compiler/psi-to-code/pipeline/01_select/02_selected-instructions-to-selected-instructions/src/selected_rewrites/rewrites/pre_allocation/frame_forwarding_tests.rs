@@ -106,7 +106,7 @@ pub(super) fn frame_accesses(
         } else {
             instruction(id, kind, row, &[register.id])
         };
-        access.provenance.operations.push(operation);
+        access.provenance.extend_operations([operation]);
         function.blocks[0].instructions.push(access);
         function.virtual_registers.push(register);
         function.memory_accesses.push(SelectedMemoryAccess {

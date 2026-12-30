@@ -124,7 +124,7 @@ fn decode(instruction: &SelectedInstruction, rows: &EmitRows<'_>) -> Option<(u32
     if !instruction.implicit_uses.is_empty()
         || !instruction.implicit_defs.is_empty()
         || !instruction.clobbers.is_empty()
-        || !instruction.provenance.edges.is_empty()
+        || !instruction.provenance.edges_slice().is_empty()
     {
         return None;
     }

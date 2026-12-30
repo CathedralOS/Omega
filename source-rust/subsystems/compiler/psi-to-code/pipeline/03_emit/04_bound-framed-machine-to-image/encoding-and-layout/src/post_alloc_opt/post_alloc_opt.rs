@@ -1908,13 +1908,13 @@ impl ForeignSiteSet {
     #[inline]
     pub(super) fn matches_row(&self, row: &FunctionFragmentInstructionSpan) -> bool {
         ((self.present_flags & FOREIGN_SITE_HAS_OPS) != 0
-            && row.provenance.operations.iter().any(|&operation| {
+            && row.provenance.operations_slice().iter().any(|&operation| {
                 self.sites
                     .binary_search(&ForeignSiteKey::Operation(operation))
                     .is_ok()
             }))
             || ((self.present_flags & FOREIGN_SITE_HAS_EDGES) != 0
-                && row.provenance.edges.iter().any(|&edge| {
+                && row.provenance.edges_slice().iter().any(|&edge| {
                     self.sites
                         .binary_search(&ForeignSiteKey::Edge(edge))
                         .is_ok()

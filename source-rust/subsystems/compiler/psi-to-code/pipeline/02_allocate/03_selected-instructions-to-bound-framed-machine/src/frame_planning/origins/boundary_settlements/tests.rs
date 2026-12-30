@@ -141,7 +141,7 @@ fn boundary_anchors_preserve_ordinary_and_nonreturning_occurrences() {
 #[test]
 fn boundary_sources_and_scratch_slots_cannot_be_substituted() {
     let mut changed = fixture();
-    changed.blocks[0].instructions[0].provenance.values.clear();
+    changed.blocks[0].instructions[0].provenance.clear_values();
     assert_eq!(
         capture_function(&changed),
         Err("byte output source or scratch substitution")
@@ -159,8 +159,7 @@ fn boundary_sources_and_scratch_slots_cannot_be_substituted() {
     let mut changed = fixture();
     changed.blocks[0].instructions[0]
         .provenance
-        .operations
-        .clear();
+        .clear_operations();
     assert_eq!(
         capture_function(&changed),
         Err("byte output source or scratch substitution")

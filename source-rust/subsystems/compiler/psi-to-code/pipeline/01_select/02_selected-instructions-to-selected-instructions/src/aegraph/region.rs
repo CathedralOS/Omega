@@ -10,7 +10,6 @@ use super::dp_extract::{self, DpExtraction, TargetCostModel};
 use super::egraph::{AeGraph, EClassId, ENode, RegFileClass};
 use super::emit_rows::{
     EmitRows, alloc_inst_id, alloc_scratch_vreg, checked_arithmetic_kind, integer_value_to_u64,
-    merge_provenance_into,
 };
 use super::placement;
 use super::rewrites::{self, KnownFlagOutcome};
@@ -328,10 +327,10 @@ impl RegionScratch {
             // or demanded results can be replaced by the empty sequence. Edge and
             // memory operations have already been excluded by the region boundary.
             if region.iter().all(|row| {
-                row.provenance.work.is_empty()
-                    && row.provenance.obligations.is_empty()
-                    && row.provenance.operations.is_empty()
-                    && row.provenance.edges.is_empty()
+                row.provenance.work_slice().is_empty()
+                    && row.provenance.obligations_slice().is_empty()
+                    && row.provenance.operations_slice().is_empty()
+                    && row.provenance.edges_slice().is_empty()
                     && row.provenance.inlined_obligations().is_empty()
             }) {
                 #[cfg(feature = "dag-bytes")]
@@ -1635,7 +1634,7 @@ impl RegionScratch {
                     inst.kind = kind;
                     let source_provenance = &region[position].provenance;
                     if !preserved_original_position[position] {
-                        merge_provenance_into(&mut inst.provenance, source_provenance);
+                        inst.provenance.merge_in_order(source_provenance);
                         preserved_original_position[position] = true;
                     }
                     if let Some(inlined_machine) = source_provenance.inlined_machine() {
@@ -1646,12 +1645,7 @@ impl RegionScratch {
                     } else if inst.provenance.inlined_machine().is_some()
                         || !inst.provenance.inlined_call_chain().is_empty()
                     {
-                        let inlined_obligations = inst.provenance.inlined_obligations().to_vec();
-                        let mut cleared = SelectedInstructionProvenance::from_data(
-                            inst.provenance.as_data().clone(),
-                        );
-                        cleared.extend_inlined_obligations(inlined_obligations);
-                        inst.provenance = cleared;
+                        inst.provenance.clear_inlined_context();
                     }
                     #[cfg(feature = "dag-bytes")]
                     if let Some(capture) = capture.as_deref_mut() {
@@ -1825,7 +1819,7 @@ impl RegionScratch {
                 let host = emitted.iter_mut().find(|row| {
                     !matches!(row.kind, SelectedInstructionKind::ImageAddress { .. })
                 })?;
-                merge_provenance_into(&mut host.provenance, &inst.provenance);
+                host.provenance.merge_in_order(&inst.provenance);
             }
 
             let new_cycles = new_cycles.saturating_add(copy_cycles);

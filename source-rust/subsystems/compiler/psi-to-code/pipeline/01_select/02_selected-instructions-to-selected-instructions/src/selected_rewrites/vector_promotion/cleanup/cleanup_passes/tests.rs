@@ -47,13 +47,11 @@ fn provenance_with_operation_work(
     inlined: Option<(MachineId, ObligationId)>,
 ) -> SelectedInstructionProvenance {
     let mut provenance = SelectedInstructionProvenance::default();
-    provenance.operations.push(operation);
-    provenance
-        .work
-        .push(operation_evidence::provenance::WorkSettlement {
-            site: operation_evidence::provenance::PsiProvenance::Operation(operation),
-            units,
-        });
+    provenance.push_operation(operation);
+    provenance.push_work(operation_evidence::provenance::WorkSettlement {
+        site: operation_evidence::provenance::PsiProvenance::Operation(operation),
+        units,
+    });
     if let Some((callee, obligation)) = inlined {
         provenance.push_inlined_obligation(callee, obligation);
     }
@@ -513,7 +511,7 @@ fn pair_aarch64_packed_128_frame_transfers_preserves_inlined_obligations_coalesc
         );
         load_1.provenance =
             provenance_with_operation_work(operation_1, 3, Some((callee, obligation_2)));
-        load_1.provenance.values.push(ValueId::new(9).unwrap());
+        load_1.provenance.push_value(ValueId::new(9).unwrap());
 
         let mut instructions = vec![load_0];
         if intervening_obligation {
@@ -562,8 +560,8 @@ fn pair_aarch64_packed_128_frame_transfers_preserves_inlined_obligations_coalesc
         Kind::PackedLoad128FramePair { byte_offset: 0, .. }
     ));
     assert!(paired.provenance.work_settles_only_claimed_sites());
-    assert_eq!(paired.provenance.work.len(), 1);
-    assert_eq!(paired.provenance.work[0].units, 6);
+    assert_eq!(paired.provenance.work_slice().len(), 1);
+    assert_eq!(paired.provenance.work_slice()[0].units, 6);
     assert!(
         paired
             .provenance
@@ -576,7 +574,12 @@ fn pair_aarch64_packed_128_frame_transfers_preserves_inlined_obligations_coalesc
             .inlined_obligations()
             .contains(&(callee, obligation_2))
     );
-    assert!(paired.provenance.values.contains(&ValueId::new(9).unwrap()));
+    assert!(
+        paired
+            .provenance
+            .values_slice()
+            .contains(&ValueId::new(9).unwrap())
+    );
 
     // Intervening obligation-bearing instruction must block hoisting load 2 past it.
     let mut function_barrier = make_function(true);

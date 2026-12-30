@@ -1785,10 +1785,10 @@ fn aegraph_merges_work_provenance_without_duplicate_sites() {
             units: 2,
         }],
     });
-    merge_provenance_into(&mut a, &b);
+    a.merge_in_order(&b);
     assert!(a.work_settles_only_claimed_sites());
-    assert_eq!(a.as_data().work.len(), 1);
-    assert_eq!(a.as_data().work[0].units, 3);
+    assert_eq!(a.work_slice().len(), 1);
+    assert_eq!(a.work_slice()[0].units, 3);
 }
 
 #[test]
@@ -1998,7 +1998,11 @@ fn aegraph_region_rewrite_conserves_work_settlements_without_double_counting() {
     let mut has_inlined_obl = false;
     for instruction in &func.blocks[0].instructions {
         assert!(instruction.provenance.work_settles_only_claimed_sites());
-        if instruction.provenance.obligations.contains(&obl_const) {
+        if instruction
+            .provenance
+            .obligations_slice()
+            .contains(&obl_const)
+        {
             has_obl_const = true;
         }
         if instruction
@@ -2008,7 +2012,7 @@ fn aegraph_region_rewrite_conserves_work_settlements_without_double_counting() {
         {
             has_inlined_obl = true;
         }
-        for settlement in &instruction.provenance.work {
+        for settlement in instruction.provenance.work_slice() {
             if settlement.site == PsiProvenance::Operation(op_const) {
                 total_const_work += settlement.units;
             } else if settlement.site == PsiProvenance::Operation(op_add) {

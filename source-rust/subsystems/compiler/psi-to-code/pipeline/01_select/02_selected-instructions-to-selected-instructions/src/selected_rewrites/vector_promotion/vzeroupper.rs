@@ -1191,7 +1191,7 @@ pub(super) fn insert_late_vzeroupper(
                                 prev.kind,
                                 SelectedInstructionKind::SaveFloatingControl {
                                     slot: LocalStorageSlotId::Boundary { operation },
-                                } if inst.provenance.operations.contains(&operation)
+                                } if inst.provenance.operations_slice().contains(&operation)
                             )
                         })
                     {

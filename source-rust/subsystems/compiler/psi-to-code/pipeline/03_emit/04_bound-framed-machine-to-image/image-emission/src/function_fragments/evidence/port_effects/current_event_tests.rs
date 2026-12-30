@@ -133,7 +133,9 @@ fn current_port_events_keep_service_authored_order_and_exact_native_owners() {
     repeated.blocks[0].instructions.push(duplicate);
     assert!(run(&repeated, &publication).is_err());
     let mut foreign = fragment.clone();
-    foreign.blocks[0].instructions[0].provenance.operations[0] = OperationId::new(3).unwrap();
+    foreign.blocks[0].instructions[0]
+        .provenance
+        .set_operations(vec![OperationId::new(3).unwrap()]);
     assert!(run(&foreign, &publication).is_err());
     let mut orphan = fragment.clone();
     let mut extra = orphan.blocks[0].instructions[0].clone();

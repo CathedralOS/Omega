@@ -39,8 +39,8 @@ fn match_constant_header_branch(
 ) -> Option<HeaderBranchMatch> {
     let (compare_instruction, setup_insts) = header.instructions.split_last()?;
     if compare_instruction.provenance.has_any_obligations()
-        || !compare_instruction.provenance.work.is_empty()
-        || !compare_instruction.provenance.edges.is_empty()
+        || !compare_instruction.provenance.work_slice().is_empty()
+        || !compare_instruction.provenance.edges_slice().is_empty()
         || !compare_instruction.implicit_uses.is_empty()
         || compare_instruction.operands.iter().any(|operand| {
             operand.access != RegisterOperandAccess::Use
@@ -156,8 +156,8 @@ fn match_constant_header_branch(
                 [] => (*const_defs.get(bound_register.0)?, None),
                 [mat_inst]
                     if !mat_inst.provenance.has_any_obligations()
-                        && mat_inst.provenance.work.is_empty()
-                        && mat_inst.provenance.edges.is_empty()
+                        && mat_inst.provenance.work_slice().is_empty()
+                        && mat_inst.provenance.edges_slice().is_empty()
                         && mat_inst.implicit_uses.is_empty()
                         && mat_inst.implicit_defs.is_empty()
                         && mat_inst.clobbers.is_empty()
@@ -940,7 +940,7 @@ pub(super) fn unroll_with_hotness(
                 else {
                     continue 'header_loop;
                 };
-                if !jump_inst.provenance.work.is_empty()
+                if !jump_inst.provenance.work_slice().is_empty()
                     || jump_inst.provenance.has_any_obligations()
                     || !edge_is_plain(successor)
                 {
@@ -989,7 +989,7 @@ pub(super) fn unroll_with_hotness(
             if header_succs.len() != 2
                 || !edge_is_plain(header_succs[0])
                 || !edge_is_plain(header_succs[1])
-                || !header_term_prov.work.is_empty()
+                || !header_term_prov.work_slice().is_empty()
                 || header_term_prov.has_any_obligations()
             {
                 continue;
@@ -1105,9 +1105,9 @@ pub(super) fn unroll_with_hotness(
                     if is_call_like_inst(&inst.kind)
                         || inst.kind.is_call_or_barrier()
                         || inst.kind.effect().may_trap
-                        || !inst.provenance.work.is_empty()
+                        || !inst.provenance.work_slice().is_empty()
                         || inst.provenance.has_any_obligations()
-                        || !inst.provenance.edges.is_empty()
+                        || !inst.provenance.edges_slice().is_empty()
                         || inst.operands.iter().any(|operand| {
                             operand.access == RegisterOperandAccess::UseDef
                                 || operand.fixed_view.is_some()
@@ -1346,14 +1346,11 @@ pub(super) fn unroll_with_hotness(
                     .provenance
                     .clone();
             for inst in &function.blocks[header_idx].instructions {
-                if_convert::merge_provenance_data(&mut merged_jump_prov, inst.provenance.clone());
+                merged_jump_prov.merge_in_order(&inst.provenance);
             }
             for &block_index in &body_indices {
-                if_convert::merge_provenance_data(
-                    &mut merged_jump_prov,
-                    terminator_instruction(&function.blocks[block_index].terminator)
-                        .provenance
-                        .clone(),
+                merged_jump_prov.merge_in_order(
+                    &terminator_instruction(&function.blocks[block_index].terminator).provenance,
                 );
             }
             if !merged_jump_prov.work_settles_only_claimed_sites() {
@@ -2452,8 +2449,7 @@ mod tests {
         // Negative 1: header terminator carrying an obligation must refuse unrolling.
         let mut header_term_obl = fixture.build_loop_with_header_bound(false);
         super::cleanup::term_prov_mut(&mut header_term_obl.blocks[1].terminator)
-            .obligations
-            .push(semantic_vocabulary::ObligationId::new(1).unwrap());
+            .push_obligation(semantic_vocabulary::ObligationId::new(1).unwrap());
         assert!(
             !unroll_tiny_constant_loops(
                 &mut header_term_obl,

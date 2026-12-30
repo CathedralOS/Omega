@@ -27,7 +27,7 @@ fn scalar_argument_transport_context(
             block.instructions.iter().position(|instruction| {
                 instruction
                     .provenance
-                    .values
+                    .values_slice()
                     .contains(&argument.source.source_value())
             })
         })
@@ -64,7 +64,7 @@ fn scalar_argument_transport_context(
                     .iter()
                     .map(|operand| (operand.virtual_register, operand.access))
                     .collect::<Vec<_>>(),
-                &instruction.provenance.values,
+                instruction.provenance.values_slice(),
                 foreign_invocation_provenance_matches(
                     &instruction.provenance,
                     record.invocation_site
@@ -199,7 +199,7 @@ where
             };
             if stored_bytes != stored
                 || !foreign_invocation_provenance_matches(&store.provenance, record.invocation_site)
-                || store.provenance.values.as_slice() != [source_value]
+                || store.provenance.values_slice() != [source_value]
             {
                 return None;
             }

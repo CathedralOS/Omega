@@ -166,7 +166,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
         for idx in (0..block.instructions.len()).rev() {
             let inst = &block.instructions[idx];
             let not_mem = !has_mem_accesses || !mem_access_insts.contains(inst.id.0);
-            let work_movable = inst.provenance.work.is_empty()
+            let work_movable = inst.provenance.work_slice().is_empty()
                 || (can_transfer_to_term && term_work_claim_ok && !work_barrier_after);
             if is_materialize_boolean(&inst.kind) && inst.operands.len() == 1 {
                 let destination_register = inst.operands[0].virtual_register;
@@ -176,7 +176,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                     && not_mem
                     && has_unpinned_operands(inst)
                     && inst.implicit_defs.is_empty()
-                    && inst.provenance.edges.is_empty()
+                    && inst.provenance.edges_slice().is_empty()
                     && !inst.provenance.has_any_obligations()
                     && inst.provenance.work_settles_only_claimed_sites()
                     && work_movable
@@ -194,7 +194,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                         .implicit_defs
                         .iter()
                         .all(|register_unit| flag_units.contains(register_unit))
-                    && inst.provenance.edges.is_empty()
+                    && inst.provenance.edges_slice().is_empty()
                     && !inst.provenance.has_any_obligations()
                     && inst.provenance.work_settles_only_claimed_sites()
                     && work_movable
@@ -411,7 +411,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                             }
                             _ => break,
                         };
-                        if !cmp_final.provenance.edges.is_empty()
+                        if !cmp_final.provenance.edges_slice().is_empty()
                             || cmp_final.provenance.has_any_obligations()
                             || !cmp_final.provenance.work_settles_only_claimed_sites()
                             || origin_index.has_any(cmp_final.id)
@@ -464,10 +464,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                 if v_out != cur_vreg
                     || use_counts.get(v_out.0).copied().unwrap_or(0) != 1
                     || is_multi_def(v_out)
-                    || !cset_not.provenance.edges.is_empty()
+                    || !cset_not.provenance.edges_slice().is_empty()
                     || cset_not.provenance.has_any_obligations()
                     || !cset_not.provenance.work_settles_only_claimed_sites()
-                    || !cmp_not.provenance.edges.is_empty()
+                    || !cmp_not.provenance.edges_slice().is_empty()
                     || cmp_not.provenance.has_any_obligations()
                     || !cmp_not.provenance.work_settles_only_claimed_sites()
                     || origin_index.has_any(cmp_not.id)
@@ -488,7 +488,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                     || prev_cset.operands[0].virtual_register != v_in
                     || use_counts.get(v_in.0).copied().unwrap_or(0) != 1
                     || is_multi_def(v_in)
-                    || !prev_cset.provenance.edges.is_empty()
+                    || !prev_cset.provenance.edges_slice().is_empty()
                     || prev_cset.provenance.has_any_obligations()
                     || !prev_cset.provenance.work_settles_only_claimed_sites()
                     || (has_mem_accesses && mem_access_insts.contains(prev_cset.id.0))
@@ -512,7 +512,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                 || cset_base.operands[0].virtual_register != cur_vreg
                 || use_counts.get(cur_vreg.0).copied().unwrap_or(0) != 1
                 || is_multi_def(cur_vreg)
-                || !cset_base.provenance.edges.is_empty()
+                || !cset_base.provenance.edges_slice().is_empty()
                 || cset_base.provenance.has_any_obligations()
                 || !cset_base.provenance.work_settles_only_claimed_sites()
                 || !cmp_base.provenance.work_settles_only_claimed_sites()

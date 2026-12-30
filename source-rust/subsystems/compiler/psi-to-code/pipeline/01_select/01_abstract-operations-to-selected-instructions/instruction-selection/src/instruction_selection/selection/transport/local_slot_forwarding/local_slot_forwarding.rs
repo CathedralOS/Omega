@@ -710,10 +710,10 @@ fn inst_belongs_to_foreign_call(
     instruction: &selected_instructions::SelectedInstruction,
 ) -> bool {
     !sorted_foreign_ops.is_empty()
-        && !instruction.provenance.operations.is_empty()
+        && !instruction.provenance.operations_slice().is_empty()
         && instruction
             .provenance
-            .operations
+            .operations_slice()
             .iter()
             .any(|op| sorted_foreign_ops.binary_search(op).is_ok())
 }
@@ -1752,7 +1752,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                         None
                     };
                     if let Some(entry) = matched_entry {
-                        let inst_has_work = !inst.provenance.work.is_empty();
+                        let inst_has_work = !inst.provenance.work_slice().is_empty();
                         let inst_has_obl = inst.provenance.has_any_obligations();
                         let has_obligation_access =
                             ctx.indexes.inst_accesses.of(inst.id).iter().any(|&idx| {
@@ -1769,14 +1769,14 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                                         .map(|vreg| vreg.origin),
                                     Some(VirtualRegisterOrigin::StructuralObservation { .. })
                                 );
-                        let can_forward = (inst.provenance.edges.is_empty()
+                        let can_forward = (inst.provenance.edges_slice().is_empty()
                             || can_transfer_edges_to_term)
                             && !is_edge_structural_observation
                             && !has_obligation_access
                             && (term_accepts_prov
-                                || (inst.provenance.operations.is_empty()
-                                    && inst.provenance.values.is_empty()
-                                    && inst.provenance.edges.is_empty()
+                                || (inst.provenance.operations_slice().is_empty()
+                                    && inst.provenance.values_slice().is_empty()
+                                    && inst.provenance.edges_slice().is_empty()
                                     && !inst_has_work
                                     && !inst_has_obl))
                             && ctx.provenance_prefix.can_move_between(
@@ -1789,7 +1789,7 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                             )
                             && (!inst_belongs_to_foreign_call(ctx.sorted_foreign_ops, inst)
                                 || (matches!(slot, LocalStorageSlotId::Structural { .. })
-                                    && inst.provenance.values.is_empty()
+                                    && inst.provenance.values_slice().is_empty()
                                     && matches!(
                                         ctx.function
                                             .virtual_registers

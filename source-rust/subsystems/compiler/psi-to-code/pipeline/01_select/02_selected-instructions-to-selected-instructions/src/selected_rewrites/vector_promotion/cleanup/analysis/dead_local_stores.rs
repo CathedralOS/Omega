@@ -667,7 +667,7 @@ impl DseScratch {
                     && !bitset_any_in_range(current_bits, effect.start, effect.end)
                 {
                     let inst = &instructions[instruction_index];
-                    let work_ok = inst.provenance.work.is_empty()
+                    let work_ok = inst.provenance.work_slice().is_empty()
                         || (can_transfer_work
                             && target_work_claim_ok
                             && inst.provenance.work_settles_only_claimed_sites()
@@ -680,7 +680,8 @@ impl DseScratch {
                         || (can_transfer_work
                             && work_ok
                             && !inst.provenance.has_any_obligations()
-                            && (inst.provenance.edges.is_empty() || can_transfer_edges_to_term));
+                            && (inst.provenance.edges_slice().is_empty()
+                                || can_transfer_edges_to_term));
                     if prov_ok
                         && inst.implicit_defs.is_empty()
                         && !is_protected(inst.id)
@@ -1198,7 +1199,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
                         let covered = overwritten.get(&slot).is_some_and(|ranges| {
                             intervals_cover_range(&mut scratch.clipped, ranges, start, end)
                         });
-                        let work_ok = inst.provenance.work.is_empty()
+                        let work_ok = inst.provenance.work_slice().is_empty()
                             || (can_transfer_work
                                 && target_work_claim_ok
                                 && inst.provenance.work_settles_only_claimed_sites()
@@ -1211,7 +1212,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
                             || (can_transfer_work
                                 && work_ok
                                 && !inst.provenance.has_any_obligations()
-                                && inst.provenance.edges.is_empty());
+                                && inst.provenance.edges_slice().is_empty());
                         if covered
                             && prov_ok
                             && inst.implicit_defs.is_empty()
@@ -1258,7 +1259,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
                         let covered = overwritten.get(&slot).is_some_and(|ranges| {
                             intervals_cover_range(&mut scratch.clipped, ranges, start, end)
                         });
-                        let work_ok = inst.provenance.work.is_empty()
+                        let work_ok = inst.provenance.work_slice().is_empty()
                             || (can_transfer_work
                                 && target_work_claim_ok
                                 && inst.provenance.work_settles_only_claimed_sites()
@@ -1271,7 +1272,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
                             || (can_transfer_work
                                 && work_ok
                                 && !inst.provenance.has_any_obligations()
-                                && inst.provenance.edges.is_empty());
+                                && inst.provenance.edges_slice().is_empty());
                         if covered
                             && prov_ok
                             && inst.implicit_defs.is_empty()
@@ -1312,7 +1313,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
                     let covered = overwritten.get(&slot).is_some_and(|ranges| {
                         intervals_cover_range(&mut scratch.clipped, ranges, start, end)
                     });
-                    let work_ok = inst.provenance.work.is_empty()
+                    let work_ok = inst.provenance.work_slice().is_empty()
                         || (can_transfer_work
                             && target_work_claim_ok
                             && inst.provenance.work_settles_only_claimed_sites()
@@ -1325,7 +1326,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_entry_b
                         || (can_transfer_work
                             && work_ok
                             && !inst.provenance.has_any_obligations()
-                            && inst.provenance.edges.is_empty());
+                            && inst.provenance.edges_slice().is_empty());
                     if covered
                         && prov_ok
                         && inst.implicit_defs.is_empty()

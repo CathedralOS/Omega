@@ -113,11 +113,12 @@ pub(crate) fn copy(
                 result.place,
             )
         {
-            builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().cloned());
+                .extend_operations([row.operation]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().cloned());
             return Ok(());
         }
         let resolved_load_source = match path {
@@ -194,38 +195,42 @@ pub(crate) fn copy(
         immutable_copy_alias(function, row, builder, &mut lookup)?
     {
         if !emitted_instruction {
-            builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().cloned());
+                .extend_operations([row.operation]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().cloned());
         }
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
     }
     if fragment_copy_alias(function, row, builder) {
-        builder.pending_provenance.operations.push(row.operation);
         builder
             .pending_provenance
-            .work
-            .extend(row.work.iter().cloned());
+            .extend_operations([row.operation]);
+        builder
+            .pending_provenance
+            .extend_work(row.work.iter().cloned());
         return Ok(());
     }
     if let Some((pointer, emitted_instruction)) =
         same_block_leaf_copy_alias(function, row, builder, &mut lookup)?
     {
         if !emitted_instruction {
-            builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().cloned());
+                .extend_operations([row.operation]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().cloned());
             for index in indices.iter() {
-                builder.pending_provenance.values.push(index.operand.value);
                 builder
                     .pending_provenance
-                    .obligations
-                    .push(index.obligation);
+                    .extend_values([index.operand.value]);
+                builder
+                    .pending_provenance
+                    .extend_obligations([index.obligation]);
             }
         }
         builder.transport.pointers.push((result.place, pointer));
@@ -248,11 +253,12 @@ pub(crate) fn copy(
             vec_spec.total_bytes,
             result.place,
         ) {
-            builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().cloned());
+                .extend_operations([row.operation]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().cloned());
             return Ok(());
         }
         let referent_input = match path {
@@ -1007,11 +1013,12 @@ pub(crate) fn reseat(
         return Err(invalid());
     }
     if shape.byte_size == 0 {
-        builder.pending_provenance.operations.push(row.operation);
         builder
             .pending_provenance
-            .work
-            .extend(row.work.iter().cloned());
+            .extend_operations([row.operation]);
+        builder
+            .pending_provenance
+            .extend_work(row.work.iter().cloned());
         return Ok(());
     }
     if builder.transport.place_aliasing.is_deferred_store(
@@ -1029,11 +1036,12 @@ pub(crate) fn reseat(
             }
         }
         if let Some(pointer) = matched_pointer {
-            builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().cloned());
+                .extend_operations([row.operation]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().cloned());
             builder
                 .transport
                 .pointers
@@ -1051,22 +1059,24 @@ pub(crate) fn reseat(
             }
         }
         if forwarded_any {
-            builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().cloned());
+                .extend_operations([row.operation]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().cloned());
             return Ok(());
         }
         if builder
             .transport
             .forward_packed_vectors(*value, destination.place())
         {
-            builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().cloned());
+                .extend_operations([row.operation]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().cloned());
             return Ok(());
         }
         return Err(invalid());
@@ -1440,7 +1450,9 @@ fn copy_from_fragments(
             destination.elements,
             super::super::runtime_address::Written::Structural,
         )?;
-        builder.pending_provenance.operations.push(row.operation);
+        builder
+            .pending_provenance
+            .extend_operations([row.operation]);
         crate::instruction_selection::selection::construction::scalar_graph::aggregate_memory::store(
             builder,
             pointer,

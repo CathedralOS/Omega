@@ -51,9 +51,6 @@ pub(crate) fn with_builder(
         call_tables: &call_tables,
         pending_provenance: SelectedInstructionProvenance::default(),
         pending_attributed_obligations: 0,
-        current_invocation_provenance: None,
-        current_value_provenance: None,
-        current_operation_provenance: None,
         current_source_block: None,
         current_operation_id: None,
         current_inlined_machine: None,
@@ -494,8 +491,8 @@ fn failed_operation_assertion_traps_without_a_source_edge_or_continuation() {
                             assert_eq!(*operation, row.operation);
                             assert_eq!(instruction.kind, SelectedInstructionKind::Crash);
                             assert!(
-                                instruction.provenance.edges.is_empty()
-                                    && instruction.provenance.work.is_empty()
+                                instruction.provenance.edges_slice().is_empty()
+                                    && instruction.provenance.work_slice().is_empty()
                             );
                             assert!(
                                 selected_instructions::terminator_successors(&block.terminator)
@@ -660,13 +657,13 @@ fn operation_owned_nested_loops_execute_without_semantic_edges() {
                     let compared = execute(body, &mut registers, &mut bytes);
                     charged += body
                         .iter()
-                        .flat_map(|instruction| &instruction.provenance.work)
+                        .flat_map(|instruction| instruction.provenance.work_slice())
                         .map(|settlement| settlement.units)
                         .sum::<u64>();
                     assert!(
                         selected_instructions::terminator_instruction(&block.terminator)
                             .provenance
-                            .work
+                            .work_slice()
                             .is_empty()
                     );
                     for successor in selected_instructions::terminator_successors(&block.terminator)

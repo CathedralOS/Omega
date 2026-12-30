@@ -224,7 +224,7 @@ pub(super) fn fuse_movemask_bitwise_ops(
                             let mut merged_prov = inst.provenance.clone();
                             for &inst_index in chain_a.iter().chain(chain_b.iter()) {
                                 let source_prov = &block.instructions[inst_index].provenance;
-                                if !source_prov.work.is_empty()
+                                if !source_prov.work_slice().is_empty()
                                     && (inst_index + 1..i_idx).any(|between_index| {
                                         !chain_a.contains(&between_index)
                                             && !chain_b.contains(&between_index)

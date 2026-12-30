@@ -291,15 +291,15 @@ fn producer_record_admits(literal: &SelectedInstruction) -> bool {
     literal.implicit_uses.is_empty()
         && literal.implicit_defs.is_empty()
         && literal.clobbers.is_empty()
-        && literal.provenance.operations.len() == 1
-        && literal.provenance.values.len() == 1
-        && literal.provenance.edges.is_empty()
+        && literal.provenance.operations_slice().len() == 1
+        && literal.provenance.values_slice().len() == 1
+        && literal.provenance.edges_slice().is_empty()
         && !literal.provenance.has_any_obligations()
-        && !literal.provenance.work.is_empty()
-        && literal.provenance.work.iter().all(|work| {
+        && !literal.provenance.work_slice().is_empty()
+        && literal.provenance.work_slice().iter().all(|work| {
             work.site
                 == operation_evidence::provenance::PsiProvenance::Operation(
-                    literal.provenance.operations[0],
+                    literal.provenance.operations_slice()[0],
                 )
         })
 }
@@ -325,7 +325,7 @@ fn register_admits(
                 instruction,
                 source_value,
             } if instruction == literal.id
-                && literal.provenance.values.as_slice() == [source_value]
+                && literal.provenance.values_slice() == [source_value]
         )
 }
 
@@ -504,9 +504,9 @@ mod tests {
         let op_id = OperationId::new(1).unwrap();
         let val_id = ValueId::new(1).unwrap();
         let mut lit_prov = SelectedInstructionProvenance::default();
-        lit_prov.operations.push(op_id);
-        lit_prov.values.push(val_id);
-        lit_prov.work.push(WorkSettlement {
+        lit_prov.extend_operations([op_id]);
+        lit_prov.extend_values([val_id]);
+        lit_prov.push_work(WorkSettlement {
             site: PsiProvenance::Operation(op_id),
             units: 1,
         });

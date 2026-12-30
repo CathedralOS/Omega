@@ -3,58 +3,10 @@
 use super::*;
 
 fn has_provenance_to_merge(provenance: &SelectedInstructionProvenance) -> bool {
-    !provenance.operations.is_empty()
-        || !provenance.values.is_empty()
-        || !provenance.work.is_empty()
+    !provenance.operations_slice().is_empty()
+        || !provenance.values_slice().is_empty()
+        || !provenance.work_slice().is_empty()
         || provenance.has_any_obligations()
-}
-
-fn merge_provenance_preserving_inlined(
-    target: &mut SelectedInstructionProvenance,
-    extra: &SelectedInstructionProvenance,
-) {
-    if !has_provenance_to_merge(extra) {
-        return;
-    }
-    if !extra.operations.is_empty() {
-        target.operations.extend(extra.operations.iter().copied());
-        if target.operations.len() > 1 {
-            if !target.operations.is_sorted() {
-                target.operations.sort_unstable();
-            }
-            target.operations.dedup();
-        }
-    }
-    if !extra.values.is_empty() {
-        target.values.extend(extra.values.iter().copied());
-        if target.values.len() > 1 {
-            if !target.values.is_sorted() {
-                target.values.sort_unstable();
-            }
-            target.values.dedup();
-        }
-    }
-    if !extra.obligations.is_empty() {
-        target.obligations.extend(extra.obligations.iter().copied());
-        if target.obligations.len() > 1 {
-            if !target.obligations.is_sorted() {
-                target.obligations.sort_unstable();
-            }
-            target.obligations.dedup();
-        }
-    }
-    if !extra.work.is_empty() {
-        for &item in &extra.work {
-            if let Some(existing) = target.work.iter_mut().find(|w| w.site == item.site) {
-                existing.units = existing.units.saturating_add(item.units);
-            } else {
-                target.work.push(item);
-            }
-        }
-    }
-    if !extra.inlined_obligations().is_empty() {
-        target.extend_inlined_obligations(extra.inlined_obligations().iter().copied());
-    }
 }
 
 fn flush_merged_terminator_provenance_preserving_inlined(
@@ -110,7 +62,7 @@ pub(super) fn delete_dead_pure_materializations_with_indexes(
         let last_work_pos = block
             .instructions
             .iter()
-            .rposition(|mid| !mid.provenance.work.is_empty());
+            .rposition(|mid| !mid.provenance.work_slice().is_empty());
         block_settlement_indices.clear();
         if has_settlements {
             for settlement in &function.boundary_settlements {
@@ -120,7 +72,7 @@ pub(super) fn delete_dead_pure_materializations_with_indexes(
             }
         }
         for (instruction_index, inst) in block.instructions.iter().enumerate() {
-            let instruction_has_work = !inst.provenance.work.is_empty();
+            let instruction_has_work = !inst.provenance.work_slice().is_empty();
             let instruction_has_obl = inst.provenance.has_any_obligations();
             let instruction_has_work_or_obl = instruction_has_work || instruction_has_obl;
             if !matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
@@ -129,7 +81,7 @@ pub(super) fn delete_dead_pure_materializations_with_indexes(
                 || !inst.implicit_uses.is_empty()
                 || (has_memory_accesses && !indexes.inst_accesses.of(inst.id).is_empty())
                 || inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
-                || !inst.provenance.edges.is_empty()
+                || !inst.provenance.edges_slice().is_empty()
                 || (!term_accepts_prov && instruction_has_work_or_obl)
                 || (instruction_has_work_or_obl
                     && last_barrier_pos.is_some_and(|b_pos| b_pos > instruction_index))
@@ -161,7 +113,7 @@ pub(super) fn delete_dead_pure_materializations_with_indexes(
                             .unwrap_or_else(|| {
                                 terminator_instruction(&block.terminator).provenance.clone()
                             });
-                        merge_provenance_preserving_inlined(&mut candidate, &inst.provenance);
+                        candidate.merge_from(&inst.provenance);
                         if !candidate.work_settles_only_claimed_sites() {
                             continue;
                         }
@@ -455,18 +407,18 @@ pub(super) fn hoist_loop_float_constants(
                                  term_work_valid: bool,
                                  last_barrier_pos: Option<usize>|
          -> bool {
-            let has_work = !inst.provenance.work.is_empty();
+            let has_work = !inst.provenance.work_slice().is_empty();
             inst.clobbers.is_empty()
                 && inst.implicit_defs.is_empty()
                 && inst.implicit_uses.is_empty()
                 && inst_accesses.of(inst.id).is_empty()
                 && !inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
-                && inst.provenance.edges.is_empty()
+                && inst.provenance.edges_slice().is_empty()
                 && !inst.provenance.has_any_obligations()
                 && (term_accepts_prov
                     || (!has_work
-                        && inst.provenance.operations.is_empty()
-                        && inst.provenance.values.is_empty()))
+                        && inst.provenance.operations_slice().is_empty()
+                        && inst.provenance.values_slice().is_empty()))
                 && (!has_work
                     || (term_work_valid
                         && inst.provenance.work_settles_only_claimed_sites()
@@ -1088,7 +1040,7 @@ pub(super) fn hoist_loop_float_constants(
                 let target = slot.get_or_insert_with(|| {
                     terminator_instruction(&block.terminator).provenance.clone()
                 });
-                merge_provenance_preserving_inlined(target, &inst.provenance);
+                target.merge_from(&inst.provenance);
             };
             if let Some(mp) = mat_pos {
                 merge_into_term(&mut merged_term_prov[b_idx], &block.instructions[mp]);
@@ -1313,8 +1265,8 @@ mod tests {
                     op(1, 3, RegisterOperandAccess::Def),
                 ],
             );
-            i1.provenance.operations.push(op2);
-            i1.provenance.work.push(WorkSettlement {
+            i1.provenance.extend_operations([op2]);
+            i1.provenance.push_work(WorkSettlement {
                 site: PsiProvenance::Operation(op2),
                 units: 1,
             });
@@ -1505,8 +1457,8 @@ mod tests {
         let mut ok_fn = build_dead_materialize_fn(false, false);
         let op1 = OperationId::new(1).unwrap();
         let instruction_prov = &mut ok_fn.blocks[0].instructions[0].provenance;
-        instruction_prov.operations.push(op1);
-        instruction_prov.work.push(WorkSettlement {
+        instruction_prov.extend_operations([op1]);
+        instruction_prov.push_work(WorkSettlement {
             site: PsiProvenance::Operation(op1),
             units: 2,
         });
@@ -1515,8 +1467,8 @@ mod tests {
         let term_prov =
             &mut selected_instructions::terminator_instruction_mut(&mut ok_fn.blocks[0].terminator)
                 .provenance;
-        term_prov.operations.push(op1);
-        term_prov.work.push(WorkSettlement {
+        term_prov.extend_operations([op1]);
+        term_prov.push_work(WorkSettlement {
             site: PsiProvenance::Operation(op1),
             units: 4,
         });
@@ -1526,8 +1478,8 @@ mod tests {
         assert!(ok_fn.blocks[0].instructions.is_empty());
         let term = terminator_instruction(&ok_fn.blocks[0].terminator);
         assert!(term.provenance.work_settles_only_claimed_sites());
-        assert_eq!(term.provenance.work.len(), 1);
-        assert_eq!(term.provenance.work[0].units, 6);
+        assert_eq!(term.provenance.work_slice().len(), 1);
+        assert_eq!(term.provenance.work_slice()[0].units, 6);
         assert_eq!(
             term.provenance.inlined_obligations(),
             &[
@@ -1585,8 +1537,8 @@ mod tests {
         let mut call_work_fn = build_loop_float_fn(true);
         let op1 = OperationId::new(1).unwrap();
         let prov = &mut call_work_fn.blocks[1].instructions[0].provenance;
-        prov.operations.push(op1);
-        prov.work.push(WorkSettlement {
+        prov.extend_operations([op1]);
+        prov.push_work(WorkSettlement {
             site: PsiProvenance::Operation(op1),
             units: 1,
         });
@@ -1635,8 +1587,8 @@ mod tests {
         // Positive: hoisting work-bearing float constant with no intervening barrier preserves terminator inlined_obligations.
         let mut ok_fn = build_loop_float_fn(false);
         let prov = &mut ok_fn.blocks[1].instructions[0].provenance;
-        prov.operations.push(op1);
-        prov.work.push(WorkSettlement {
+        prov.extend_operations([op1]);
+        prov.push_work(WorkSettlement {
             site: PsiProvenance::Operation(op1),
             units: 3,
         });
@@ -1658,8 +1610,8 @@ mod tests {
             loop_term.provenance.inlined_obligations(),
             &[(MachineId::new(7).unwrap(), ObligationId::new(11).unwrap())]
         );
-        assert_eq!(loop_term.provenance.work.len(), 1);
-        assert_eq!(loop_term.provenance.work[0].units, 3);
+        assert_eq!(loop_term.provenance.work_slice().len(), 1);
+        assert_eq!(loop_term.provenance.work_slice()[0].units, 3);
 
         // Negative 4: float constant with early_clobber must NOT hoist.
         let mut ec_fn = build_loop_float_fn(false);

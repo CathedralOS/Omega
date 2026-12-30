@@ -85,7 +85,7 @@ fn insert_late_vzeroupper_shifts_boundary_settlements() {
                         Default::default(),
                         {
                             let mut prov = SelectedInstructionProvenance::default();
-                            prov.operations.push(op_id);
+                            prov.push_operation(op_id);
                             prov
                         },
                     ),

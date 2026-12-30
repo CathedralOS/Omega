@@ -68,7 +68,7 @@ pub(super) fn is_syntactically_pure_aegraph_inst(
     let kind = instruction.kind;
     if !might_be_pure_aegraph_kind(kind)
         || !features_allow(kind, emit_rows.arch, features)
-        || !instruction.provenance.edges.is_empty()
+        || !instruction.provenance.edges_slice().is_empty()
         || !instruction.implicit_defs.is_empty()
     {
         return false;
@@ -327,7 +327,7 @@ mod tests {
         ));
         // Protected foreign operation rejects admission.
         let foreign_op = OperationId::new(42).unwrap();
-        add.provenance.operations.push(foreign_op);
+        add.provenance.extend_operations([foreign_op]);
         assert!(!is_pure_aegraph_inst(
             &add,
             &def_count,
@@ -338,7 +338,7 @@ mod tests {
             &[foreign_op],
             &emit_rows,
         ));
-        add.provenance.operations.clear();
+        add.provenance.clear_operations();
         // Tied operand rejects admission.
         add.operands[0].tied_to = Some(2);
         assert!(!is_pure_aegraph_inst(

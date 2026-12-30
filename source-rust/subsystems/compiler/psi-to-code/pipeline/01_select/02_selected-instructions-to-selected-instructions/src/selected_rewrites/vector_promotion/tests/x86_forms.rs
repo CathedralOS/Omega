@@ -60,7 +60,7 @@ fn check_streamed_shift(nested_return: bool) {
         keys.shift_i64,
         &[input, count, shifted],
     );
-    shift.provenance.obligations.push(obligation);
+    shift.provenance.push_obligation(obligation);
     // Folding the frame address deletes v1 and moves the count from v2
     // to v1. Only its header refinement proves the shift safe on both paths.
     let mut function = base_function(
@@ -249,7 +249,7 @@ fn check_streamed_shift(nested_return: bool) {
     );
     assert!(snapshots.after_addressing.instructions().any(|row| {
         matches!(row.kind, Kind::Bmi2ExactShiftI64 { .. })
-            && row.provenance.obligations == [obligation]
+            && row.provenance.obligations_slice() == [obligation]
     }));
     // Graph extraction reduces the stored input + 0 to input.
     let has_add = |function: &SelectedFunction| {

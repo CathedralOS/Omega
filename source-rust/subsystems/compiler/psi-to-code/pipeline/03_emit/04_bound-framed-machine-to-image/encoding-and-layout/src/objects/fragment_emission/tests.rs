@@ -386,7 +386,7 @@ fn ordered_projection_preserves_bytes_identity_and_provenance() {
             assert_eq!(span.offset, row.offset);
             assert_eq!(span.bytes, row.bytes);
             assert_eq!(
-                span.provenance.operations,
+                span.provenance.operations_slice(),
                 vec![OperationId::new(ordinal as u64 + 1).unwrap()]
             );
             assert_eq!(

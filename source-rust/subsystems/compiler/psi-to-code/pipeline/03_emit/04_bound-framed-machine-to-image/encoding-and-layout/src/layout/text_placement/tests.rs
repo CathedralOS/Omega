@@ -451,7 +451,7 @@ fn byte_literal_address_keeps_its_operation_in_merged_provenance() {
     let mut instruction = make_empty_inst(0, literal_operation);
     instruction.alternative.family = selected_instructions::MachineAlternativeFamily::ImageAddress;
     instruction.bytes = (vec![0x48, 0x8d, 0x05, 0, 0, 0, 0]).into();
-    instruction.provenance.operations.push(merged_operation);
+    instruction.provenance.push_operation(merged_operation);
     instruction.image_address_fixup = Some(std::sync::Arc::new(
         machine_code::FunctionFragmentImageAddressFixup {
             reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
@@ -481,10 +481,15 @@ fn byte_literal_address_keeps_its_operation_in_merged_provenance() {
         Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch)
     );
 
-    plan.functions[0].blocks[0].instructions[0]
-        .provenance
-        .operations
-        .retain(|operation| *operation != literal_operation);
+    let evidence = &mut plan.functions[0].blocks[0].instructions[0].provenance;
+    evidence.set_operations(
+        evidence
+            .operations_slice()
+            .iter()
+            .copied()
+            .filter(|operation| *operation != literal_operation)
+            .collect(),
+    );
     assert!(matches!(
         place_fixed_frame(&plan, false),
         Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)

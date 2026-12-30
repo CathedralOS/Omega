@@ -49,9 +49,9 @@ pub(super) fn observed_source<'a>(
     if normalization.kind != kind
         || !matches!(owner.origin, SelectedBlockOrigin::EdgeTransfer { edge, target }
             if edge == psi_edge && target == successor.source_target)
-        || normalization.provenance.edges != [psi_edge]
-        || !normalization.provenance.operations.is_empty()
-        || !normalization.provenance.work.is_empty()
+        || normalization.provenance.edges_slice() != [psi_edge]
+        || !normalization.provenance.operations_slice().is_empty()
+        || !normalization.provenance.work_slice().is_empty()
     {
         return None;
     }
@@ -117,7 +117,7 @@ pub(super) fn observed_source<'a>(
     };
     if !std::ptr::eq(load_owner, owner)
         || load_position >= position
-        || load.provenance.edges != [psi_edge]
+        || load.provenance.edges_slice() != [psi_edge]
         || !load_kind_ok
         || address.access != RegisterOperandAccess::Use
         || loaded.access != RegisterOperandAccess::Def

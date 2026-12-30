@@ -34,7 +34,7 @@ pub(crate) fn emit_prefetch(
             SelectedInstructionKind::RegisterAccess { operation },
             key,
             &[register],
-            operation_provenance(row, vec![]),
+            operation_provenance(row, []),
         )?;
         return Ok(true);
     }
@@ -56,11 +56,12 @@ pub(crate) fn emit(
             return Err(SelectedInstructionError::custody());
         }
         if !preserve_cpu_nop {
-            builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().copied());
+                .extend_operations([row.operation]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().copied());
             return Ok(true);
         }
     }
@@ -107,7 +108,7 @@ pub(crate) fn emit(
             0,
         )
         .ok_or_else(SelectedInstructionError::custody)?;
-        let provenance = operation_provenance(row, vec![]);
+        let provenance = operation_provenance(row, []);
         builder.emit(
             SelectedInstructionKind::ImageAddress {
                 reference: selected_instructions::SelectedImageAddressReference::NativeCodeLayout {
@@ -145,7 +146,7 @@ pub(crate) fn emit(
             },
             write_key,
             &[index_register, entry_address],
-            operation_provenance(row, vec![index]),
+            operation_provenance(row, [index]),
         )?;
         return Ok(true);
     }
@@ -222,7 +223,7 @@ pub(crate) fn emit(
                 .inputs()
                 .copied()
                 .chain(output.map(|(result, _)| result.value))
-                .collect(),
+                .collect::<Vec<_>>(),
         ),
     )?;
     if let Some((result, register)) = output {

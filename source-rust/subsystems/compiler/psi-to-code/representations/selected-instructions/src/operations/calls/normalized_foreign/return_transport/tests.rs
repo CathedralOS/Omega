@@ -169,7 +169,10 @@ fn hosted_import_return_requires_its_exact_control_restore() {
     );
     assert_eq!(transport.restore_position, Some(2));
     assert_eq!(transport.normalization_position, 3);
-    block.instructions[2].provenance.operations = vec![OperationId::new(23).unwrap()];
+    block.instructions[2].provenance.clear_operations();
+    block.instructions[2]
+        .provenance
+        .push_operation(OperationId::new(23).unwrap());
     assert!(resolve(&function, &block, &record).is_none());
     block.instructions.pop();
     assert!(resolve(&function, &block, &record).is_none());
@@ -256,7 +259,7 @@ fn hosted_save_checks_the_last_store_before_a_direct_spill_reload() {
     block.instructions.swap(0, 1);
     assert_eq!(position(&function, &block), None);
     block.instructions.swap(0, 1);
-    block.instructions[1].provenance.operations.push(operation);
+    block.instructions[1].provenance.push_operation(operation);
     assert_eq!(position(&function, &block), None);
     block.instructions[1] = store;
     block.instructions[1].kind = SelectedInstructionKind::Store64 {
@@ -399,8 +402,7 @@ fn hosted_save_accepts_only_a_private_direct_spill_reload() {
     block.instructions[1] = load.clone();
     block.instructions[1]
         .provenance
-        .operations
-        .push(OperationId::new(8).unwrap());
+        .push_operation(OperationId::new(8).unwrap());
     assert_eq!(position(&function, &block), None);
     block.instructions[1] = load.clone();
     block.instructions[1].operands[0].access = RegisterOperandAccess::Use;

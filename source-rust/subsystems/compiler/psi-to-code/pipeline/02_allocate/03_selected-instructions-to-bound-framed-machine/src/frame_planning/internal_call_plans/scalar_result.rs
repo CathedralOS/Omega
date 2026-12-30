@@ -123,8 +123,8 @@ fn wide_definition_is_exact(
     let slot = LocalStorageSlotId::WideScalar {
         value: result.value,
     };
-    if instruction.provenance.operations.as_slice() != [operation]
-        || instruction.provenance.values.last() != Some(&result.value)
+    if instruction.provenance.operations_slice() != [operation]
+        || instruction.provenance.values_slice().last() != Some(&result.value)
         || !wide_slot_matches(&selected.local_storage_slots, result, placement.shape)
     {
         return false;

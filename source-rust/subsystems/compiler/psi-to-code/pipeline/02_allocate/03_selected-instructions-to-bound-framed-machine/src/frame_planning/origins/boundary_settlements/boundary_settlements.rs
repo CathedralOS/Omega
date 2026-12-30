@@ -89,8 +89,8 @@ pub fn capture_function(
                 if index == block.instructions.len()
                     || instruction.kind != (SelectedInstructionKind::HostedWriteByteI32 { slot })
                     || instruction.operands.len() != 1
-                    || instruction.provenance.operations.last() != Some(operation)
-                    || instruction.provenance.values != [*source]
+                    || instruction.provenance.operations_slice().last() != Some(operation)
+                    || instruction.provenance.values_slice() != [*source]
                 {
                     return Err("byte output source or scratch substitution");
                 }
@@ -106,8 +106,8 @@ pub fn capture_function(
                     || edge != completion_edge
                     || instruction.kind != SelectedInstructionKind::HostedExitProcessI32
                     || instruction.operands.len() != 1
-                    || instruction.provenance.edges.last() != Some(edge)
-                    || instruction.provenance.values != [*source]
+                    || instruction.provenance.edges_slice().last() != Some(edge)
+                    || instruction.provenance.values_slice() != [*source]
                 {
                     return Err("process exit source substitution");
                 }

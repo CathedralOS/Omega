@@ -50,8 +50,8 @@ pub(crate) fn establish(
         .for_semantic(MachineSemanticKind::NearestIeeeFloatArithmetic(form))
         .ok_or_else(invalid)?;
     let mut computation = provenance(row);
-    computation.values.push(*argument);
-    computation.work = row.work.to_vec();
+    computation.extend_values([*argument]);
+    computation.set_work(row.work.to_vec());
     builder.emit(
         SelectedInstructionKind::NearestIeeeFloatArithmetic { form },
         constraint,

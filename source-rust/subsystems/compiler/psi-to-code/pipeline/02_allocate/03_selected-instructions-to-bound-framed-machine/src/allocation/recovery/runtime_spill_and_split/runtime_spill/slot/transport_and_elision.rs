@@ -121,9 +121,9 @@ pub(super) fn is_pure_copy_instruction(
     ) || !instruction.implicit_uses.is_empty()
         || !instruction.implicit_defs.is_empty()
         || !instruction.clobbers.is_empty()
-        || !instruction.provenance.work.is_empty()
+        || !instruction.provenance.work_slice().is_empty()
         || instruction.provenance.has_any_obligations()
-        || !instruction.provenance.edges.is_empty()
+        || !instruction.provenance.edges_slice().is_empty()
         || inst_has_mem_or_call(effect_bits, instruction.id)
     {
         return None;
@@ -150,9 +150,9 @@ pub(super) fn is_pure_copy_instruction(
 pub(crate) fn is_compiler_spill_store64(
     instruction: &SelectedInstruction,
 ) -> Option<(VirtualRegisterId, LocalStorageSlotId)> {
-    if !instruction.provenance.operations.is_empty()
-        || !instruction.provenance.edges.is_empty()
-        || !instruction.provenance.work.is_empty()
+    if !instruction.provenance.operations_slice().is_empty()
+        || !instruction.provenance.edges_slice().is_empty()
+        || !instruction.provenance.work_slice().is_empty()
         || instruction.provenance.has_any_obligations()
         || !instruction.implicit_defs.is_empty()
     {
@@ -185,9 +185,9 @@ pub(crate) fn is_compiler_spill_store64(
 pub(super) fn is_compiler_spill_load64(
     instruction: &SelectedInstruction,
 ) -> Option<(VirtualRegisterId, LocalStorageSlotId)> {
-    if !instruction.provenance.operations.is_empty()
-        || !instruction.provenance.edges.is_empty()
-        || !instruction.provenance.work.is_empty()
+    if !instruction.provenance.operations_slice().is_empty()
+        || !instruction.provenance.edges_slice().is_empty()
+        || !instruction.provenance.work_slice().is_empty()
         || instruction.provenance.has_any_obligations()
         || !instruction.implicit_defs.is_empty()
     {

@@ -142,7 +142,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                     || !load.implicit_uses.is_empty()
                     || !load.implicit_defs.is_empty()
                     || !load.clobbers.is_empty()
-                    || !load.provenance.edges.is_empty()
+                    || !load.provenance.edges_slice().is_empty()
                     || load.operands.iter().any(|operand| {
                         operand.fixed_view.is_some()
                             || operand.tied_to.is_some()
@@ -153,7 +153,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                 }
                 let is_prot =
                     (has_protected_foreign_ops
-                        && load.provenance.operations.iter().any(|operation| {
+                        && load.provenance.operations_slice().iter().any(|operation| {
                             protected_foreign_ops.binary_search(operation).is_ok()
                         }))
                         || protected_structural_obs_insts.contains(load.id.0)
@@ -216,7 +216,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                     load.operands[0].virtual_register,
                     load.operands[1].virtual_register,
                     is_prot,
-                    !load.provenance.work.is_empty(),
+                    !load.provenance.work_slice().is_empty(),
                     load.provenance.has_any_obligations(),
                 )
             };
@@ -261,7 +261,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                                 || operand.early_clobber
                         })
                         && (!has_protected_foreign_ops
-                            || !mid.provenance.operations.iter().any(|operation| {
+                            || !mid.provenance.operations_slice().iter().any(|operation| {
                                 protected_foreign_ops.binary_search(operation).is_ok()
                             }))
                     {
@@ -273,7 +273,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                     || mid.kind.effect().may_trap
                     || ((load_has_work || load_has_obl)
                         && (mid.provenance.has_any_obligations()
-                            || (load_has_obl && !mid.provenance.work.is_empty())))
+                            || (load_has_obl && !mid.provenance.work_slice().is_empty())))
                 {
                     safe = false;
                     break;

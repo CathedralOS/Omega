@@ -469,9 +469,7 @@ mod diamond_rewrite;
 #[path = "if_convert/tests.rs"]
 mod subst_target_set_tests;
 
-pub(super) use arm_lowering_and_branch_extract::{
-    is_unconditionally_total_imm_shift, merge_provenance_data,
-};
+pub(super) use arm_lowering_and_branch_extract::is_unconditionally_total_imm_shift;
 
 const BLOCK_FLAG_REMOVED: u8 = 1 << 0;
 const BLOCK_FLAG_TOUCHED: u8 = 1 << 1;

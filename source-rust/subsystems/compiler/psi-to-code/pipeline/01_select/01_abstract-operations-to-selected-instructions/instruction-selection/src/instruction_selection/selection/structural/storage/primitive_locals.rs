@@ -122,7 +122,7 @@ pub(crate) fn read(
         builder.emit_copy_i64(
             length,
             output,
-            operation_provenance(row, vec![definition.value]),
+            operation_provenance(row, [definition.value]),
         )?;
         return Ok(output);
     }
@@ -176,7 +176,7 @@ pub(crate) fn read(
                         extract_kind,
                         extract_key,
                         &[chunk_reg, output],
-                        operation_provenance(row, vec![definition.value]),
+                        operation_provenance(row, [definition.value]),
                     )?;
                     return normalize_storage_load(builder, definition, output);
                 }
@@ -198,7 +198,7 @@ pub(crate) fn read(
                     lane.kind,
                     lane.constraint,
                     &[chunk_reg, output],
-                    operation_provenance(row, vec![definition.value]),
+                    operation_provenance(row, [definition.value]),
                 )?;
                 return if lane.canonical {
                     Ok(output)
@@ -236,7 +236,7 @@ pub(crate) fn read(
             builder.emit_frame_address(
                 selected_instructions::FrameStorageSlotId::Local(slot),
                 slot_pointer,
-                operation_provenance(row, Vec::new()),
+                operation_provenance(row, []),
             )?;
             let (store_kind, store_key) = match spec.chunk_bytes {
                 16 => (
@@ -265,7 +265,7 @@ pub(crate) fn read(
                 store_kind,
                 store_key,
                 &[slot_pointer, chunk_reg],
-                operation_provenance(row, Vec::new()),
+                operation_provenance(row, []),
             )?;
             let output = builder.register(
                 definition.value,
@@ -291,7 +291,7 @@ pub(crate) fn read(
                 load_kind,
                 load_key.ok_or_else(invalid)?,
                 &[slot_pointer, output],
-                operation_provenance(row, vec![definition.value]),
+                operation_provenance(row, [definition.value]),
             )?;
             return normalize_storage_load(builder, definition, output);
         }
@@ -356,7 +356,7 @@ pub(crate) fn read(
             kind,
             key.ok_or_else(invalid)?,
             &[address, output],
-            operation_provenance(row, vec![definition.value]),
+            operation_provenance(row, [definition.value]),
         )?;
         return normalize_storage_load(builder, definition, output);
     }
@@ -420,9 +420,9 @@ pub(crate) fn read(
                 .iter()
                 .map(|index| index.operand.value)
                 .chain([definition.value])
-                .collect(),
+                .collect::<Vec<_>>(),
         );
-        provenance.obligations.push(last.obligation);
+        provenance.extend_obligations([last.obligation]);
         let index = super::super::runtime_address::index_register(
             builder,
             place,
@@ -486,7 +486,7 @@ pub(crate) fn read(
                 .iter()
                 .map(|index| index.operand.value)
                 .chain([definition.value])
-                .collect(),
+                .collect::<Vec<_>>(),
         ),
     )?;
     normalize_storage_load(builder, definition, output)
@@ -583,7 +583,7 @@ fn read_from_fragments(
                 definition.definition_site,
                 definition.scalar_type,
             )?;
-            let provenance = operation_provenance(row, vec![definition.value]);
+            let provenance = operation_provenance(row, [definition.value]);
             builder.emit(
                 extract_kind,
                 extract_key,
@@ -652,12 +652,13 @@ fn read_from_fragments(
     };
     if !direct_result {
         if row.ownership.is_empty() {
-            builder.pending_provenance.operations.push(row.operation);
-            builder.pending_provenance.values.push(definition.value);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().copied());
+                .extend_operations([row.operation]);
+            builder.pending_provenance.extend_values([definition.value]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().copied());
             return normalize_storage_load(builder, definition, bits);
         }
     } else if row.ownership.is_empty()
@@ -672,12 +673,13 @@ fn read_from_fragments(
                 .can_alias_same_type(definition.value))
             || builder.conversion_alias_plan.can_alias(definition.value)
         {
-            builder.pending_provenance.operations.push(row.operation);
-            builder.pending_provenance.values.push(definition.value);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().copied());
+                .extend_operations([row.operation]);
+            builder.pending_provenance.extend_values([definition.value]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().copied());
             return Ok(bits);
         }
     }
@@ -686,7 +688,7 @@ fn read_from_fragments(
         definition.definition_site,
         definition.scalar_type,
     )?;
-    let provenance = operation_provenance(row, vec![definition.value]);
+    let provenance = operation_provenance(row, [definition.value]);
     builder.emit_copy_i64(bits, output, provenance)?;
     normalize_storage_load(builder, definition, output)
 }

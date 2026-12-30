@@ -47,7 +47,7 @@ pub(crate) fn element_observation(
                 builder.emit_materialize_i64(
                     semantic_vocabulary::IntegerValue::Unsigned(u128::from(const_len)),
                     output,
-                    operation_provenance(row, vec![definition.value]),
+                    operation_provenance(row, [definition.value]),
                 )?;
                 Ok(output)
             } else if source.path.is_empty()
@@ -231,7 +231,7 @@ fn element_view_read(
         location.byte_count,
         operation_provenance(
             row,
-            vec![location.index, location.length, location.definition.value],
+            [location.index, location.length, location.definition.value],
         ),
     )?;
     crate::instruction_selection::selection::construction::scalar_graph::structural::primitive_locals::normalize_storage_load(builder, location.definition, output)
@@ -269,13 +269,14 @@ fn element_view_length_from_view(
                 .can_alias_same_type(definition.value))
             || builder.conversion_alias_plan.can_alias(definition.value)
         {
-            builder.pending_provenance.operations.push(row.operation);
-            builder.pending_provenance.values.push(definition.value);
-            builder.pending_provenance.values.push(view.root_length);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().copied());
+                .extend_operations([row.operation]);
+            builder.pending_provenance.extend_values([definition.value]);
+            builder.pending_provenance.extend_values([view.root_length]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().copied());
             return Ok(view.element_length);
         }
     }

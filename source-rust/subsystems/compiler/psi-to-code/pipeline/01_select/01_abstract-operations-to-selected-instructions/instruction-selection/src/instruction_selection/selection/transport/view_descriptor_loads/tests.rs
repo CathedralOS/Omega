@@ -1043,7 +1043,7 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
     );
     let term = selected_instructions::terminator_instruction(&call_free_fn.blocks[0].terminator);
     assert_eq!(
-        term.provenance.work.len(),
+        term.provenance.work_slice().len(),
         1,
         "forwarded load's WorkSettlement must be preserved on the terminator"
     );
@@ -1213,7 +1213,7 @@ fn reuse_pure_expressions_reuses_call_free_dom_exprs_and_blocks_cross_call_merge
     assert_eq!(
         selected_instructions::terminator_instruction(&function.blocks[1].terminator)
             .provenance
-            .work
+            .work_slice()
             .len(),
         1,
         "block 1 terminator must preserve removed add's WorkSettlement"
@@ -2368,12 +2368,10 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
     let op1 = OperationId::new(1).unwrap();
     ok_fn.blocks[0].instructions[1]
         .provenance
-        .operations
-        .push(op1);
+        .push_operation(op1);
     ok_fn.blocks[0].instructions[1]
         .provenance
-        .work
-        .push(WorkSettlement {
+        .push_work(WorkSettlement {
             site: PsiProvenance::Operation(op1),
             units: 2,
         });
@@ -2381,8 +2379,8 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
         .provenance
         .push_inlined_obligation(MachineId::new(3).unwrap(), ObligationId::new(7).unwrap());
     let term_prov = &mut terminator_instruction_mut(&mut ok_fn.blocks[0].terminator).provenance;
-    term_prov.operations.push(op1);
-    term_prov.work.push(WorkSettlement {
+    term_prov.push_operation(op1);
+    term_prov.push_work(WorkSettlement {
         site: PsiProvenance::Operation(op1),
         units: 4,
     });
@@ -2398,8 +2396,8 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
     assert_eq!(ok_fn.blocks[0].instructions.len(), 3);
     let term = terminator_instruction(&ok_fn.blocks[0].terminator);
     assert!(term.provenance.work_settles_only_claimed_sites());
-    assert_eq!(term.provenance.work.len(), 1);
-    assert_eq!(term.provenance.work[0].units, 6);
+    assert_eq!(term.provenance.work_slice().len(), 1);
+    assert_eq!(term.provenance.work_slice()[0].units, 6);
     assert_eq!(term.provenance.inlined_obligations().len(), 2);
 
     // 2. Negative: reused expression with inlined obligation must not sink past trapping ExactRemainderI64.
@@ -2436,8 +2434,7 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
     let mut unclaimed_fn = build_cse_fn(false);
     unclaimed_fn.blocks[0].instructions[1]
         .provenance
-        .work
-        .push(WorkSettlement {
+        .push_work(WorkSettlement {
             site: PsiProvenance::Operation(OperationId::new(99).unwrap()),
             units: 1,
         });
@@ -2714,18 +2711,17 @@ fn dead_view_descriptor_load_preserves_work_on_terminator_across_total_obligatio
     let op_dead = OperationId::new(401).unwrap();
     let op_mid = OperationId::new(402).unwrap();
     let mut dead_load = VIEW.load64(1, 0, 0, 1);
-    dead_load.provenance.operations.push(op_dead);
-    dead_load.provenance.work.push(WorkSettlement {
+    dead_load.provenance.push_operation(op_dead);
+    dead_load.provenance.push_work(WorkSettlement {
         site: PsiProvenance::Operation(op_dead),
         units: 2,
     });
     let mut mid_add = VIEW.wrap_add(2, 0, 0, 2);
-    mid_add.provenance.operations.push(op_mid);
+    mid_add.provenance.push_operation(op_mid);
     mid_add
         .provenance
-        .obligations
-        .push(ObligationId::new(11).unwrap());
-    mid_add.provenance.work.push(WorkSettlement {
+        .push_obligation(ObligationId::new(11).unwrap());
+    mid_add.provenance.push_work(WorkSettlement {
         site: PsiProvenance::Operation(op_mid),
         units: 1,
     });
@@ -2759,12 +2755,12 @@ fn dead_view_descriptor_load_preserves_work_on_terminator_across_total_obligatio
     );
     let term = selected_instructions::terminator_instruction(&function.blocks[0].terminator);
     assert!(term.provenance.work_settles_only_claimed_sites());
-    assert_eq!(term.provenance.work.len(), 1);
+    assert_eq!(term.provenance.work_slice().len(), 1);
     assert_eq!(
-        term.provenance.work[0].site,
+        term.provenance.work_slice()[0].site,
         PsiProvenance::Operation(op_dead)
     );
-    assert_eq!(term.provenance.work[0].units, 2);
+    assert_eq!(term.provenance.work_slice()[0].units, 2);
 }
 
 #[test]

@@ -93,11 +93,12 @@ pub(super) fn finish_wide_result(
     if let Some(destination) = destination {
         builder.transport.pointers.push((place, destination));
     } else if builder.instructions.len() == first_instruction {
-        builder.pending_provenance.operations.push(row.operation);
         builder
             .pending_provenance
-            .work
-            .extend(row.work.iter().copied());
+            .extend_operations([row.operation]);
+        builder
+            .pending_provenance
+            .extend_work(row.work.iter().copied());
     }
 }
 
@@ -1582,8 +1583,8 @@ mod tests {
             assert!(builder.instructions.is_empty());
             assert!(builder.transport.memory.is_empty());
             let settled = builder.settle_provenance(Default::default());
-            assert_eq!(settled.operations, [row.operation]);
-            assert_eq!(settled.work, [settlement]);
+            assert_eq!(settled.operations_slice(), [row.operation]);
+            assert_eq!(settled.work_slice(), [settlement]);
             assert!(builder.pending_provenance.is_empty());
         });
     }

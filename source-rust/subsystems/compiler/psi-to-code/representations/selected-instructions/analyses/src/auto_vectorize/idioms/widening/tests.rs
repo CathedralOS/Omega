@@ -75,7 +75,7 @@ fn fixture(input_bytes: u8, output_bytes: u8, kernel: Kernel) -> Fixture {
             };
             function.memory_accesses.push(SelectedMemoryAccess {
                 instruction,
-                origin: SelectedMemoryAccessOrigin::Operation(provenance.operations[0]),
+                origin: SelectedMemoryAccessOrigin::Operation(provenance.operations_slice()[0]),
                 place,
                 byte_offset: 0,
                 byte_count: byte_size.into(),

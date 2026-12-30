@@ -260,7 +260,7 @@ pub(super) fn fold_rows(
                     {
                         let destination = inst.operands[0].virtual_register;
                         if !multi_def_vregs.contains(&destination)
-                            && inst.provenance.edges.is_empty()
+                            && inst.provenance.edges_slice().is_empty()
                             && !inst.provenance.has_any_obligations()
                         {
                             const_defs.insert(destination, (b_idx, i_idx));
@@ -894,7 +894,7 @@ pub(super) fn fold_rows(
                             if kept_mask6 && !multi_def_vregs.contains(&source) {
                                 masked_mod64.insert(destination, source);
                                 global_masked_mod64.insert(destination, source);
-                                if inst.provenance.edges.is_empty()
+                                if inst.provenance.edges_slice().is_empty()
                                     && !inst.provenance.has_any_obligations()
                                 {
                                     mask6_defs.insert(destination, (b_idx, i_idx));
@@ -1161,7 +1161,7 @@ pub(super) fn fold_rows(
                             }
                             if width == 6 && !multi_def_vregs.contains(&source) {
                                 masked_mod64.insert(destination, source);
-                                if inst.provenance.edges.is_empty()
+                                if inst.provenance.edges_slice().is_empty()
                                     && !inst.provenance.has_any_obligations()
                                 {
                                     mask6_defs.insert(destination, (b_idx, i_idx));
@@ -1347,7 +1347,7 @@ pub(super) fn fold_rows(
                         );
                         if let Some(base) = new_mask6_base {
                             masked_mod64.insert(destination, base);
-                            if inst.provenance.edges.is_empty()
+                            if inst.provenance.edges_slice().is_empty()
                                 && !inst.provenance.has_any_obligations()
                             {
                                 mask6_defs.insert(destination, (b_idx, i_idx));
@@ -2627,10 +2627,10 @@ pub(super) fn fold_rows(
             let block_id = blocks[cons_b].id;
             let block_insts = &blocks[cons_b].instructions;
             let source_prov = &block_insts[src_i].provenance;
-            if !source_prov.edges.is_empty() || source_prov.has_any_obligations() {
+            if !source_prov.edges_slice().is_empty() || source_prov.has_any_obligations() {
                 return;
             }
-            if !source_prov.work.is_empty() {
+            if !source_prov.work_slice().is_empty() {
                 if ((src_i + 1)..=cons_i)
                     .any(|between_index| is_work_motion_barrier(&block_insts[between_index]))
                     || settlements.iter().any(|&(blk, settlement_index)| {

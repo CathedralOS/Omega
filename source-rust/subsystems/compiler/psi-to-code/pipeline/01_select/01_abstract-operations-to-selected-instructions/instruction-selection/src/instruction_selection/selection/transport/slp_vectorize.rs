@@ -327,7 +327,7 @@ fn resolved_memory_origin(
     // its own operation. apply() carries the complete union onto the store.
     if let selected_instructions::SelectedBlockOrigin::Source(source) = block.origin
         && let selected_instructions::SelectedMemoryAccessOrigin::Operation(operation) = origin
-        && row.provenance.operations.contains(&operation)
+        && row.provenance.operations_slice().contains(&operation)
     {
         selected_instructions::SelectedMemoryAccessOrigin::Block(source)
     } else {
@@ -748,7 +748,7 @@ fn candidate(
         return None;
     }
     if rows[start..end].iter().any(|row| {
-        !row.provenance.edges.is_empty()
+        !row.provenance.edges_slice().is_empty()
             || row.provenance.has_any_obligations()
             || row.provenance.inlined_machine().is_some()
     }) {
@@ -1230,16 +1230,16 @@ fn render(
     let mut provenance_values = SlpUniqueList::default();
     let mut provenance = selected_instructions::SelectedInstructionProvenance::default();
     for row in &function.blocks[block].instructions[plan.start..plan.end] {
-        provenance.work.extend_from_slice(&row.provenance.work);
-        for &operand in &row.provenance.operations {
+        provenance.extend_work(row.provenance.work_slice().iter().copied());
+        for &operand in row.provenance.operations_slice() {
             provenance_operations.insert(operand, |id| id.get());
         }
-        for &value in &row.provenance.values {
+        for &value in row.provenance.values_slice() {
             provenance_values.insert(value, |id| id.get());
         }
     }
-    provenance.operations = provenance_operations.into_vec();
-    provenance.values = provenance_values.into_vec();
+    provenance.set_operations(provenance_operations.into_vec());
+    provenance.set_values(provenance_values.into_vec());
     // Never coalesce duplicate charges or lose the identity of a work site.
     if !provenance.work_settles_only_claimed_sites() {
         return Ok(None);
@@ -1655,15 +1655,11 @@ mod tests {
                 if Some(index) != missing_origin {
                     let instruction = access.instruction.0 as usize;
                     let provenance = &mut function.blocks[0].instructions[instruction].provenance;
-                    provenance.operations.push(operation);
-                    provenance
-                        .work
-                        .push(operation_evidence::provenance::WorkSettlement {
-                            site: operation_evidence::provenance::PsiProvenance::Operation(
-                                operation,
-                            ),
-                            units: 1,
-                        });
+                    provenance.extend_operations([operation]);
+                    provenance.push_work(operation_evidence::provenance::WorkSettlement {
+                        site: operation_evidence::provenance::PsiProvenance::Operation(operation),
+                        units: 1,
+                    });
                 }
             }
             let before = function.clone();
@@ -1676,14 +1672,16 @@ mod tests {
                 assert_eq!(function.memory_accesses.len(), 3);
                 assert!(function.memory_accesses.iter().all(|access| access.origin
                     == SelectedMemoryAccessOrigin::Block(block.source_block())));
-                let sources = &block.instructions[3].provenance.operations;
+                let sources = block.instructions[3].provenance.operations_slice();
                 assert_eq!(sources.len(), 48);
                 assert!(
                     block.instructions[3]
                         .provenance
-                        .work
+                        .work_slice()
                         .iter()
-                        .eq(before.instructions().flat_map(|row| &row.provenance.work))
+                        .eq(before
+                            .instructions()
+                            .flat_map(|row| row.provenance.work_slice()))
                 );
                 verify_selected_function_invariants_with_scratch(
                     &function,
@@ -1707,8 +1705,8 @@ mod tests {
         let (mut function, constraints, catalog) = fixture(1, false, false);
         let operation = semantic_vocabulary::OperationId::new(1).unwrap();
         for row in &mut function.blocks[0].instructions[..2] {
-            row.provenance.operations.push(operation);
-            row.provenance.work.push(WorkSettlement {
+            row.provenance.extend_operations([operation]);
+            row.provenance.push_work(WorkSettlement {
                 site: PsiProvenance::Operation(operation),
                 units: 1,
             });

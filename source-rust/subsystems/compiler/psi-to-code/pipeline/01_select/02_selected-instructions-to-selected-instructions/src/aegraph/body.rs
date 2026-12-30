@@ -191,7 +191,7 @@ fn is_lookback_separator_inst(instruction: &SelectedInstruction) -> bool {
             | BitwiseXorI64Immediate { .. }
     ) && instruction.implicit_uses.is_empty()
         && instruction.implicit_defs.is_empty()
-        && instruction.provenance.edges.is_empty()
+        && instruction.provenance.edges_slice().is_empty()
 }
 
 /// Fast pre-initialization gate that skips allocating/clearing all 15 per-vreg
@@ -1295,8 +1295,8 @@ mod tests {
             let mut prov = SelectedInstructionProvenance::default();
             if with_work {
                 let op_id = OperationId::new(1).unwrap();
-                prov.operations.push(op_id);
-                prov.work.push(WorkSettlement {
+                prov.extend_operations([op_id]);
+                prov.push_work(WorkSettlement {
                     site: PsiProvenance::Operation(op_id),
                     units: 1,
                 });

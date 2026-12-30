@@ -21,82 +21,62 @@ fn merge_provenance_and_work(
     source_provenance: SelectedInstructionProvenance,
     edge_work: Vec<operation_evidence::provenance::WorkSettlement>,
 ) {
-    let inlined_obligations: Vec<_> = source_provenance.inlined_obligations().to_vec();
-    let source = source_provenance.into_data();
+    let inlined_obligations = source_provenance.inlined_obligations();
+    let source = &source_provenance;
     if source.is_empty() && inlined_obligations.is_empty() && edge_work.is_empty() {
         return;
     }
     if !inlined_obligations.is_empty() {
-        dst.extend_inlined_obligations(inlined_obligations);
+        dst.extend_inlined_obligations(inlined_obligations.iter().copied());
     }
     // Prepend absorbed predecessor operations ahead of `dst`'s own operations so
     // `dst.operations.last()` stays the instruction's owning operation (required
     // by Stage 14 text placement for `TailCall` `CallSiteOwner::Operation` and
     // matching `vector_promotion::cleanup::merge_provenance_into`).
     let mut prefix_ops = Vec::new();
-    for operation in source.operations {
-        if !dst.operations.contains(&operation) && !prefix_ops.contains(&operation) {
+    for operation in source.operations_slice().iter().copied() {
+        if !dst.operations_slice().contains(&operation) && !prefix_ops.contains(&operation) {
             prefix_ops.push(operation);
         }
     }
-    for value in source.values {
-        if !dst.values.contains(&value) {
-            dst.values.push(value);
+    for value in source.values_slice().iter().copied() {
+        if !dst.values_slice().contains(&value) {
+            dst.extend_values([value]);
         }
     }
-    for obl in source.obligations {
-        if !dst.obligations.contains(&obl) {
-            dst.obligations.push(obl);
+    for obl in source.obligations_slice().iter().copied() {
+        if !dst.obligations_slice().contains(&obl) {
+            dst.extend_obligations([obl]);
         }
     }
-    let mut edges_changed = !source.edges.is_empty();
-    dst.edges.extend(source.edges);
-    for w in source.work.into_iter().chain(edge_work) {
+    let mut edges_changed = !source.edges_slice().is_empty();
+    dst.extend_edges(source.edges_slice().iter().copied());
+    for w in source.work_slice().iter().copied().chain(edge_work) {
         if w.units == 0 {
             continue;
         }
         match w.site {
             operation_evidence::provenance::PsiProvenance::Operation(operation) => {
-                if !dst.operations.contains(&operation) && !prefix_ops.contains(&operation) {
+                if !dst.operations_slice().contains(&operation) && !prefix_ops.contains(&operation)
+                {
                     prefix_ops.push(operation);
                 }
             }
             operation_evidence::provenance::PsiProvenance::Edge(edge) => {
-                if !dst.edges.contains(&edge) {
-                    dst.edges.push(edge);
+                if !dst.edges_slice().contains(&edge) {
+                    dst.push_edge(edge);
                     edges_changed = true;
                 }
             }
         }
-        if let Some(existing) = dst.work.iter_mut().find(|item| item.site == w.site) {
-            existing.units = existing.units.saturating_add(w.units);
-        } else {
-            dst.work.push(w);
-        }
+        dst.merge_work(w);
     }
     if !prefix_ops.is_empty() {
-        prefix_ops.extend(std::mem::take(&mut dst.operations));
-        dst.operations = prefix_ops;
+        prefix_ops.extend(dst.operations_slice().iter().copied());
+        dst.set_operations(prefix_ops);
     }
     if edges_changed {
-        dst.edges.sort();
-        dst.edges.dedup();
-    }
-}
-
-fn merge_work_settlements(
-    target: &mut Vec<operation_evidence::provenance::WorkSettlement>,
-    extra: impl IntoIterator<Item = operation_evidence::provenance::WorkSettlement>,
-) {
-    for settlement in extra {
-        if let Some(existing) = target
-            .iter_mut()
-            .find(|existing| existing.site == settlement.site)
-        {
-            existing.units = existing.units.saturating_add(settlement.units);
-        } else {
-            target.push(settlement);
-        }
+        dst.canonicalize_edges();
     }
 }
 
@@ -231,7 +211,7 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
                 continue;
             };
             // The jump to `E` only names bindings; `E`'s successor carries their registers.
-            if !a_jump.provenance.work.is_empty()
+            if !a_jump.provenance.work_slice().is_empty()
                 || a_succ.bindings.iter().any(|binding| {
                     binding.transport != selected_instructions::SelectedValueTransport::Unused
                 })
@@ -307,23 +287,24 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
                     operation_evidence::provenance::PsiProvenance::Edge(edge)
                         if a_succ.psi_edge == Some(edge)
                             || e_succ.psi_edge == Some(edge)
-                            || a_jump.provenance.edges.contains(&edge)
-                            || e_jump.provenance.edges.contains(&edge)
+                            || a_jump.provenance.edges_slice().contains(&edge)
+                            || e_jump.provenance.edges_slice().contains(&edge)
                 )
             });
             // Edge work attaches to the first parameter copy, so work needs at least one binding.
             if a_has_terminator_settlement
                 || a_jump.provenance.has_any_obligations()
-                || !a_jump.provenance.operations.is_empty()
-                || !a_jump.provenance.values.is_empty()
+                || !a_jump.provenance.operations_slice().is_empty()
+                || !a_jump.provenance.values_slice().is_empty()
                 || !e_succ.work.is_empty()
-                || !e_jump.provenance.work.is_empty()
-                || !e_jump.provenance.operations.is_empty()
-                || !e_jump.provenance.values.is_empty()
+                || !e_jump.provenance.work_slice().is_empty()
+                || !e_jump.provenance.operations_slice().is_empty()
+                || !e_jump.provenance.values_slice().is_empty()
                 || e_jump.provenance.has_any_obligations()
                 || a_work_sinks_across_e_barrier
                 || !a_work_all_claimed_by_edges
-                || ((!e_jump.provenance.edges.is_empty() || !a_jump.provenance.edges.is_empty())
+                || ((!e_jump.provenance.edges_slice().is_empty()
+                    || !a_jump.provenance.edges_slice().is_empty())
                     && !has_register_binding
                     && !matches!(b.terminator, SelectedTerminator::Jump { .. }))
                 || (!a_succ.work.is_empty() && !has_register_binding)
@@ -471,7 +452,7 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
                 (
                     successor.psi_edge,
                     successor.work.clone(),
-                    instruction.provenance.edges.clone(),
+                    instruction.provenance.edges_slice().to_vec(),
                 )
             };
             let (e_provenance, e_succ) = let_else_jump(&function.blocks[e_idx].terminator);
@@ -482,7 +463,7 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
             fold_copies.clear();
             let mut pending_work = Some(a_work);
             let mut combined_jump_edges = a_jump_edges;
-            combined_jump_edges.extend(e_provenance.into_data().edges);
+            combined_jump_edges.extend(e_provenance.edges_slice().iter().copied());
             let mut pending_e_edges = Some(combined_jump_edges);
             for binding in &bindings {
                 let selected_instructions::SelectedValueTransport::Registers {
@@ -507,15 +488,16 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
                     provenance.set_inlined_call_chain(e_inlined_call_chain.clone());
                 }
                 if let Some(work) = pending_work.take().filter(|work| !work.is_empty()) {
-                    provenance.edges.extend(a_edge);
-                    merge_work_settlements(&mut provenance.work, work);
+                    provenance.extend_edges(a_edge);
+                    for settlement in work {
+                        provenance.merge_work(settlement);
+                    }
                 }
                 if let Some(extra_edges) = pending_e_edges.take() {
-                    provenance.edges.extend(extra_edges);
+                    provenance.extend_edges(extra_edges);
                 }
-                provenance.edges.extend(e_edge);
-                provenance.edges.sort();
-                provenance.edges.dedup();
+                provenance.extend_edges(e_edge);
+                provenance.canonicalize_edges();
                 let class = function.virtual_registers[parameter.0 as usize].class;
                 let (kind, copy_row) = if class == copy_rows.copy_i64_class {
                     (SelectedInstructionKind::CopyI64, copy_rows.copy_i64_row)
@@ -557,10 +539,10 @@ pub(crate) fn fold_edge_transfer_chains_with_scratch(
                 && let SelectedTerminator::Jump { instruction, .. } = &mut b_terminator
             {
                 let mut edges = extra_edges;
-                edges.extend(std::mem::take(&mut instruction.provenance.edges));
+                edges.extend(instruction.provenance.edges_slice().iter().copied());
                 edges.sort();
                 edges.dedup();
-                instruction.provenance.edges = edges;
+                instruction.provenance.set_edges(edges);
             }
             let a_block = &mut function.blocks[a_idx];
             a_block.instructions.extend(e_instructions);
@@ -721,8 +703,8 @@ pub(crate) fn thread_trivial_jump_blocks_with_scratch(
                 || !j_succ.structural_bindings.is_empty()
                 || j_succ.structural_case.is_some()
                 || !j_succ.work.is_empty()
-                || !j_inst.provenance.work.is_empty()
-                || !j_inst.provenance.edges.is_empty()
+                || !j_inst.provenance.work_slice().is_empty()
+                || !j_inst.provenance.edges_slice().is_empty()
                 || j_inst.provenance.has_any_obligations()
             {
                 continue;
@@ -1070,12 +1052,12 @@ pub(crate) fn merge_single_predecessor_blocks_with_scratch(
                                     | SelectedSuccessorRole::OperationContinuation { .. }
                             )
                         });
-                    let has_work_or_edge_payload = !jump_inst.provenance.work.is_empty()
-                        || !jump_inst.provenance.edges.is_empty()
+                    let has_work_or_edge_payload = !jump_inst.provenance.work_slice().is_empty()
+                        || !jump_inst.provenance.edges_slice().is_empty()
                         || jump_inst.provenance.has_any_obligations()
                         || !successor.work.is_empty();
                     let has_work_to_sink =
-                        !jump_inst.provenance.work.is_empty() || !successor.work.is_empty();
+                        !jump_inst.provenance.work_slice().is_empty() || !successor.work.is_empty();
                     let has_obligation_to_sink = jump_inst.provenance.has_any_obligations();
                     let b1_has_terminator_settlement = settlement_blocks.contains(b1.id.0)
                         && function.boundary_settlements.iter().any(|s| {
@@ -1220,4 +1202,23 @@ pub(crate) fn merge_single_predecessor_blocks_with_scratch(
         }
     }
     merged_any
+}
+
+#[cfg(test)]
+mod provenance_tests {
+    use super::*;
+    use semantic_vocabulary::OperationId;
+
+    #[test]
+    fn absorbed_operations_precede_the_call_owner_even_with_larger_ids() {
+        let owner = OperationId::new(1).unwrap();
+        let absorbed = OperationId::new(9).unwrap();
+        let mut evidence = SelectedInstructionProvenance::from_operation(owner);
+        merge_provenance_and_work(
+            &mut evidence,
+            SelectedInstructionProvenance::from_operation(absorbed),
+            Vec::new(),
+        );
+        assert_eq!(evidence.operations_slice(), [absorbed, owner]);
+    }
 }

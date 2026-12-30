@@ -265,8 +265,7 @@ fn convert_arithmetic_return(
     );
     if carries_obligation {
         arm.provenance
-            .obligations
-            .push(ObligationId::new(1).unwrap());
+            .push_obligation(ObligationId::new(1).unwrap());
     }
     let mut function = fixture.function(
         vec![
@@ -313,7 +312,7 @@ fn convert_arithmetic_return(
         assert!(function.instructions().any(|row| {
             row.kind == kind
                 && (!carries_obligation
-                    || row.provenance.obligations == [ObligationId::new(1).unwrap()])
+                    || row.provenance.obligations_slice() == [ObligationId::new(1).unwrap()])
         }));
         assert!(scratch.invalidated(output));
         assert!(!scratch.invalidated(right));
@@ -360,8 +359,7 @@ fn total_high_product_speculates_without_ranges_but_memory_and_unrelated_facts_d
         |function| {
             function.blocks[1].instructions[0]
                 .provenance
-                .obligations
-                .push(ObligationId::new(1).unwrap());
+                .push_obligation(ObligationId::new(1).unwrap());
         }
     ));
     assert!(!convert_arithmetic_return(
@@ -431,8 +429,7 @@ fn exact_shift_speculation_requires_a_header_count_and_untied_operands() {
             |function| {
                 function.blocks[1].instructions[0]
                     .provenance
-                    .obligations
-                    .push(ObligationId::new(2).unwrap());
+                    .push_obligation(ObligationId::new(2).unwrap());
             }
         ));
     }
@@ -593,8 +590,7 @@ fn exact_subtraction_combines_header_order_with_carrier_bounds() {
         |function| {
             function.blocks[1].instructions[0]
                 .provenance
-                .obligations
-                .push(ObligationId::new(2).unwrap());
+                .push_obligation(ObligationId::new(2).unwrap());
         }
     ));
 }
@@ -991,7 +987,7 @@ fn shared_mdef_copy_elision_preserves_pre_branch_value_across_war_overwrite() {
             fixture.keys.shift_i64,
             &[1, 0, 2],
         );
-        shift.provenance.obligations.push(obligation);
+        shift.provenance.push_obligation(obligation);
         let arm = &mut candidate.blocks[1].instructions;
         arm[0] = shift;
         if read_after_write {
@@ -1132,7 +1128,7 @@ fn diamond_refuses_substituting_multidef_or_spilled_join_parameter() {
         fixture.keys.shift_i64,
         &[2, 1, 3],
     );
-    shift.provenance.obligations.push(obligation);
+    shift.provenance.push_obligation(obligation);
     checked
         .virtual_registers
         .push(fixture.i64_register(3, result_origin(6, 4)));
@@ -1175,13 +1171,11 @@ fn diamond_preserves_jump_work_without_doubling_and_rejects_mismatched_jump_work
     let make_work_provenance = |operation_raw: u64, units: u64| {
         let operation_id = OperationId::new(operation_raw).unwrap();
         let mut provenance = SelectedInstructionProvenance::default();
-        provenance.operations.push(operation_id);
-        provenance
-            .work
-            .push(operation_evidence::provenance::WorkSettlement {
-                site: operation_evidence::provenance::PsiProvenance::Operation(operation_id),
-                units,
-            });
+        provenance.push_operation(operation_id);
+        provenance.push_work(operation_evidence::provenance::WorkSettlement {
+            site: operation_evidence::provenance::PsiProvenance::Operation(operation_id),
+            units,
+        });
         provenance
     };
 
@@ -1240,7 +1234,7 @@ fn diamond_preserves_jump_work_without_doubling_and_rejects_mismatched_jump_work
     let jump_provenance = &terminator_instruction(&equal_work.blocks[0].terminator).provenance;
     assert!(jump_provenance.work_settles_only_claimed_sites());
     assert_eq!(
-        work_units(&jump_provenance.work),
+        work_units(jump_provenance.work_slice()),
         1,
         "merging then and else jump work must not double total settled work units"
     );
@@ -1296,11 +1290,11 @@ fn diamond_preserves_jump_work_without_doubling_and_rejects_mismatched_jump_work
             .provenance
             .work_settles_only_claimed_sites()
     );
-    assert_eq!(moved_materialize.provenance.work.len(), 1);
-    assert_eq!(moved_materialize.provenance.work[0].units, 1);
+    assert_eq!(moved_materialize.provenance.work_slice().len(), 1);
+    assert_eq!(moved_materialize.provenance.work_slice()[0].units, 1);
     assert!(
         cleanup::term_prov_mut(&mut rehomed.blocks[0].terminator)
-            .work
+            .work_slice()
             .is_empty(),
         "re-homed arm jump work must not also remain on the header terminator"
     );
@@ -1521,12 +1515,12 @@ fn ordered_difference_exact_subtract_if_converts_only_for_compared_pair_own_obli
 
     let build = |use_unrelated_operand: bool, extra_obligation: bool| {
         let mut then_provenance = SelectedInstructionProvenance::default();
-        then_provenance.obligations.push(obligation_then);
+        then_provenance.push_obligation(obligation_then);
         if extra_obligation {
-            then_provenance.obligations.push(obligation_extra);
+            then_provenance.push_obligation(obligation_extra);
         }
         let mut else_provenance = SelectedInstructionProvenance::default();
-        else_provenance.obligations.push(obligation_else);
+        else_provenance.push_obligation(obligation_else);
 
         let then_rhs = if use_unrelated_operand { 2 } else { 1 };
         fixture.function(
@@ -1618,9 +1612,9 @@ fn ordered_difference_exact_subtract_if_converts_narrow_u8_pair_and_rejects_mism
 
     let build = |output_type: ScalarType| {
         let mut then_provenance = SelectedInstructionProvenance::default();
-        then_provenance.obligations.push(obligation_then);
+        then_provenance.push_obligation(obligation_then);
         let mut else_provenance = SelectedInstructionProvenance::default();
-        else_provenance.obligations.push(obligation_else);
+        else_provenance.push_obligation(obligation_else);
 
         let mut registers = fixture.i64_registers(&[
             (0, entry_origin(0, 1)),

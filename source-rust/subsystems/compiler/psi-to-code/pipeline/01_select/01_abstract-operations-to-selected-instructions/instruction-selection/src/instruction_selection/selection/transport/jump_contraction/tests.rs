@@ -640,10 +640,10 @@ fn contracts_single_predecessor_jump_chain_preserving_work_and_edges() {
         panic!("expected contracted Return terminator");
     };
     assert_eq!(
-        instruction.provenance.edges,
+        instruction.provenance.edges_slice(),
         vec![EdgeId::new(10).unwrap(), EdgeId::new(11).unwrap()]
     );
-    assert_eq!(instruction.provenance.work.len(), 2);
+    assert_eq!(instruction.provenance.work_slice().len(), 2);
     assert!(instruction.provenance.work_settles_only_claimed_sites());
 }
 
@@ -729,7 +729,7 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
     };
     assert_eq!(first_arm_taken.block, SelectedBlockId(3));
     assert_eq!(first_arm_fallthrough.block, SelectedBlockId(1));
-    assert!(first_arm_terminator.provenance.work.is_empty());
+    assert!(first_arm_terminator.provenance.work_slice().is_empty());
     assert_eq!(first_arm_taken.work.len(), 3);
 
     // arm2 fused away MaterializeBooleanEqual + CopyI64 + CompareI64Zero into ConditionalBranchZero.
@@ -1270,7 +1270,7 @@ fn tail_duplicates_empty_return_in_leaf_function_and_skips_framed_function() {
         };
         assert_eq!(instruction.kind, Kind::ReturnScalar);
         assert!(instruction.provenance.work_settles_only_claimed_sites());
-        assert_eq!(instruction.provenance.work.len(), 2);
+        assert_eq!(instruction.provenance.work_slice().len(), 2);
     }
 
     // Negative: function with local storage keeps the shared return block so
@@ -1822,19 +1822,19 @@ fn fuses_masked_32bit_shifts_into_rotate_right_i32_and_skips_unmasked() {
 fn merge_provenance_preserves_inlined_obligations_and_coalesces_work() {
     let first_operation = OperationId::new(1).unwrap();
     let mut target = SelectedInstructionProvenance::default();
-    target.operations.push(first_operation);
-    target.work.push(operation_work(first_operation, 2));
+    target.push_operation(first_operation);
+    target.push_work(operation_work(first_operation, 2));
     target.push_inlined_obligation(MachineId::new(4).unwrap(), ObligationId::new(8).unwrap());
 
     let mut extra = SelectedInstructionProvenance::default();
-    extra.operations.push(first_operation);
-    extra.work.push(operation_work(first_operation, 5));
+    extra.push_operation(first_operation);
+    extra.push_work(operation_work(first_operation, 5));
     extra.push_inlined_obligation(MachineId::new(9).unwrap(), ObligationId::new(12).unwrap());
 
-    super::merge_provenance(&mut target, &extra);
+    target.merge_from(&extra);
     assert!(target.work_settles_only_claimed_sites());
-    assert_eq!(target.work.len(), 1);
-    assert_eq!(target.work[0].units, 7);
+    assert_eq!(target.work_slice().len(), 1);
+    assert_eq!(target.work_slice()[0].units, 7);
     assert_eq!(
         target.inlined_obligations(),
         &[
@@ -1894,8 +1894,8 @@ fn fuse_multiply_add_guards_inlined_obligations_traps_work_and_settlements() {
     let first_operation = OperationId::new(1).unwrap();
     for (index, units, machine, obligation) in [(0, 2, 3, 7), (1, 4, 5, 9)] {
         let provenance = &mut fused_fn.blocks[0].instructions[index].provenance;
-        provenance.operations.push(first_operation);
-        provenance.work.push(operation_work(first_operation, units));
+        provenance.push_operation(first_operation);
+        provenance.push_work(operation_work(first_operation, units));
         provenance.push_inlined_obligation(
             MachineId::new(machine).unwrap(),
             ObligationId::new(obligation).unwrap(),
@@ -1907,9 +1907,15 @@ fn fuse_multiply_add_guards_inlined_obligations_traps_work_and_settlements() {
         fused_fn.blocks[0].instructions[0].kind,
         Kind::MultiplyAddI64
     );
-    assert_eq!(fused_fn.blocks[0].instructions[0].provenance.work.len(), 1);
     assert_eq!(
-        fused_fn.blocks[0].instructions[0].provenance.work[0].units,
+        fused_fn.blocks[0].instructions[0]
+            .provenance
+            .work_slice()
+            .len(),
+        1
+    );
+    assert_eq!(
+        fused_fn.blocks[0].instructions[0].provenance.work_slice()[0].units,
         6
     );
     assert_eq!(
@@ -1950,8 +1956,7 @@ fn fuse_multiply_add_guards_inlined_obligations_traps_work_and_settlements() {
     let mut unclaimed_fn = build_case(None);
     unclaimed_fn.blocks[0].instructions[0]
         .provenance
-        .work
-        .push(operation_work(OperationId::new(99).unwrap(), 1));
+        .push_work(operation_work(OperationId::new(99).unwrap(), 1));
     super::fuse_multiply_add(&mut unclaimed_fn, &fixture.keys, fixture.catalog(), None).unwrap();
     assert_eq!(unclaimed_fn.blocks[0].instructions.len(), 2);
 }
@@ -2896,7 +2901,7 @@ fn forward_fixed_views_preserves_foreign_call_defining_copy_and_early_clobber() 
     let build_case = |protect_foreign: bool, early_clobber_copy: bool| {
         let mut first_copy_provenance = SelectedInstructionProvenance::default();
         if protect_foreign {
-            first_copy_provenance.operations.push(foreign_operation);
+            first_copy_provenance.push_operation(foreign_operation);
         }
         let mut first_copy = fixture.instruction_with_provenance(
             0,

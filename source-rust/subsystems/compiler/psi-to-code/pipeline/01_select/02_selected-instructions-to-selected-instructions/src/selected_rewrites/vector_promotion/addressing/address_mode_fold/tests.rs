@@ -509,14 +509,14 @@ fn fold_x86_scalar_memory_alu_guards_inlined_obligations_edges_and_unclaimed_wor
     let op1 = OperationId::new(1).unwrap();
     let op2 = OperationId::new(2).unwrap();
     let mut claimed_work = SelectedInstructionProvenance::default();
-    claimed_work.operations.push(op1);
-    claimed_work.work.push(WorkSettlement {
+    claimed_work.push_operation(op1);
+    claimed_work.push_work(WorkSettlement {
         site: PsiProvenance::Operation(op1),
         units: 1,
     });
     let mut mid_work = SelectedInstructionProvenance::default();
-    mid_work.operations.push(op2);
-    mid_work.work.push(WorkSettlement {
+    mid_work.push_operation(op2);
+    mid_work.push_work(WorkSettlement {
         site: PsiProvenance::Operation(op2),
         units: 1,
     });
@@ -631,7 +631,7 @@ fn fold_x86_scalar_memory_alu_guards_inlined_obligations_edges_and_unclaimed_wor
 
     // Negative 3: Load64 with unclaimed work settlement site must not merge into consumer.
     let mut unclaimed_work = SelectedInstructionProvenance::default();
-    unclaimed_work.work.push(WorkSettlement {
+    unclaimed_work.push_work(WorkSettlement {
         site: PsiProvenance::Operation(op1),
         units: 1,
     });
@@ -643,7 +643,7 @@ fn fold_x86_scalar_memory_alu_guards_inlined_obligations_edges_and_unclaimed_wor
 
     // Negative 4: Load64 with non-empty provenance.edges must not sink.
     let mut edge_prov = SelectedInstructionProvenance::default();
-    edge_prov.edges.push(EdgeId::new(7).unwrap());
+    edge_prov.push_edge(EdgeId::new(7).unwrap());
     let mut edge_fn = build(edge_prov, SelectedInstructionProvenance::default());
     assert!(
         !fold_x86_scalar_memory_alu_operands(&mut edge_fn, &env, &keys, |_| false, |_, _| {}),

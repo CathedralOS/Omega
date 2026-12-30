@@ -121,7 +121,7 @@ pub(super) fn dead_rank(
     };
     rank.vreg_uses().eq([length, index])
         && rank.vreg_defs().eq([result])
-        && rank.provenance.obligations.as_slice() == [obligation]
+        && rank.provenance.obligations_slice() == [obligation]
         && rank.provenance.inlined_obligations().is_empty()
         && rank.provenance.work_settles_only_claimed_sites()
         && !used_outside(function, result, None)
@@ -153,10 +153,10 @@ pub(super) fn preserves_evidence(instruction: &SelectedInstruction) -> bool {
     if let Kind::ExactAddI64Immediate { obligation, .. }
     | Kind::ExactSubtractI64 { obligation, .. } = instruction.kind
     {
-        return provenance.obligations.as_slice() == [obligation];
+        return provenance.obligations_slice() == [obligation];
     }
-    provenance.obligations.is_empty()
-        || (provenance.obligations.len() == 1
+    provenance.obligations_slice().is_empty()
+        || (provenance.obligations_slice().len() == 1
             && matches!(
                 instruction.kind,
                 Kind::ByteViewAddress | Kind::AddShiftedLeftI64 { .. }
@@ -263,7 +263,7 @@ mod tests {
             let rank = VirtualRegisterId(2);
             let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
             let mut proof = SelectedInstructionProvenance::default();
-            proof.obligations.push(obligation);
+            proof.push_obligation(obligation);
             let compare = function.blocks[0].instructions.pop().unwrap();
             let load = build_inst(
                 SelectedInstructionId(90),
@@ -312,8 +312,7 @@ mod tests {
             let mut changed = function.clone();
             changed.blocks[0].instructions[1]
                 .provenance
-                .obligations
-                .clear();
+                .clear_obligations();
             assert!(!accepted(&changed));
             let mut changed = function.clone();
             changed.blocks[0].instructions[1].operands.swap(0, 1);

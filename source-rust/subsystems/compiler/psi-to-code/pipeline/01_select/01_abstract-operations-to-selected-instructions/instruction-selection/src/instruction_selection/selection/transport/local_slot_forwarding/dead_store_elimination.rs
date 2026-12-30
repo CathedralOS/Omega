@@ -1209,7 +1209,7 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
                         .any(|&(r_start, r_end)| r_start < end && start < r_end));
             let dead_overwritten = written_after.is_covered(s_idx, start, end);
             let clobbers_ok = inst.clobbers.is_empty() || is_zero_bytes;
-            let inst_has_work = !inst.provenance.work.is_empty();
+            let inst_has_work = !inst.provenance.work_slice().is_empty();
             let inst_has_obl = inst.provenance.has_any_obligations();
             let has_obligation_access = inst_accesses.of(inst.id).iter().any(|&access_index| {
                 is_obligation_memory_role(&function.memory_accesses[access_index as usize].role)
@@ -1228,11 +1228,11 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
                 && !has_protected_origin[inst.id.0 as usize]
                 && !has_obligation_access
                 && !inst_belongs_to_foreign_call(sorted_foreign_ops, inst)
-                && (inst.provenance.edges.is_empty() || can_transfer_edges_to_term)
+                && (inst.provenance.edges_slice().is_empty() || can_transfer_edges_to_term)
                 && (can_merge_prov
-                    || (inst.provenance.operations.is_empty()
-                        && inst.provenance.values.is_empty()
-                        && inst.provenance.edges.is_empty()
+                    || (inst.provenance.operations_slice().is_empty()
+                        && inst.provenance.values_slice().is_empty()
+                        && inst.provenance.edges_slice().is_empty()
                         && !inst_has_work
                         && !inst_has_obl))
                 && provenance_prefix.can_move_between(
@@ -1416,7 +1416,7 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
                     continue;
                 }
             };
-            let inst_has_work = !inst.provenance.work.is_empty();
+            let inst_has_work = !inst.provenance.work_slice().is_empty();
             let inst_has_obl = inst.provenance.has_any_obligations();
             let dest_pos = if term_accepts_prov {
                 block.instructions.len()
@@ -1433,11 +1433,11 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
                 || !inst.implicit_defs.is_empty()
                 || !inst.implicit_uses.is_empty()
                 || !inst_accesses.of(inst.id).is_empty()
-                || (!inst.provenance.edges.is_empty() && !can_transfer_edges_to_term)
+                || (!inst.provenance.edges_slice().is_empty() && !can_transfer_edges_to_term)
                 || !(can_merge_prov
-                    || (inst.provenance.operations.is_empty()
-                        && inst.provenance.values.is_empty()
-                        && inst.provenance.edges.is_empty()
+                    || (inst.provenance.operations_slice().is_empty()
+                        && inst.provenance.values_slice().is_empty()
+                        && inst.provenance.edges_slice().is_empty()
                         && !inst_has_work
                         && !inst_has_obl))
                 || !provenance_prefix.can_move_between(

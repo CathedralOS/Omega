@@ -118,9 +118,12 @@ pub(super) fn establishment(
             })
         || store_instruction.operands.len() != 2
         || store_instruction.operands[0].virtual_register != pointer
-        || address_instruction.provenance.operations.last() != Some(&operation)
-        || store_instruction.provenance.operations.last() != Some(&operation)
-        || !store_instruction.provenance.values.contains(&value.value)
+        || address_instruction.provenance.operations_slice().last() != Some(&operation)
+        || store_instruction.provenance.operations_slice().last() != Some(&operation)
+        || !store_instruction
+            .provenance
+            .values_slice()
+            .contains(&value.value)
         || !selected
             .virtual_register(store_instruction.operands[1].virtual_register)
             .is_some_and(|register| {

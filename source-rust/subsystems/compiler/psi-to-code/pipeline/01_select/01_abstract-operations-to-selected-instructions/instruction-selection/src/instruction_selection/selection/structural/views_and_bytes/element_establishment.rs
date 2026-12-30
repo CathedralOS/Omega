@@ -244,11 +244,12 @@ pub(crate) fn establish(
             result.place,
         )
     {
-        builder.pending_provenance.operations.push(row.operation);
         builder
             .pending_provenance
-            .work
-            .extend(row.work.iter().cloned());
+            .extend_operations([row.operation]);
+        builder
+            .pending_provenance
+            .extend_work(row.work.iter().cloned());
         return Ok(());
     }
     let field_offset = geometry.offset;
@@ -399,11 +400,12 @@ pub(crate) fn establish(
         )
         && let Some(base) = base
     {
-        builder.pending_provenance.operations.push(row.operation);
         builder
             .pending_provenance
-            .work
-            .extend(row.work.iter().cloned());
+            .extend_operations([row.operation]);
+        builder
+            .pending_provenance
+            .extend_work(row.work.iter().cloned());
         builder.transport.pointers.push((*destination, base));
         return Ok(());
     }

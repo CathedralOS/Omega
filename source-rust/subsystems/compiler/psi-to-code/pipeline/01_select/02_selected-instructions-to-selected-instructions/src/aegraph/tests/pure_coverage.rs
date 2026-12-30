@@ -276,7 +276,7 @@ fn image_address_cse_keeps_the_fixup_on_its_producer() {
             environment.constraint(key).unwrap(),
             &[VirtualRegisterId(index)],
         );
-        row.provenance.operations.push(operation);
+        row.provenance.push_operation(operation);
         row
     };
     let sum = instruction(
@@ -296,7 +296,7 @@ fn image_address_cse_keeps_the_fixup_on_its_producer() {
         &[VirtualRegisterId(2), VirtualRegisterId(3)],
     );
     let unrelated = OperationId::new(8).unwrap();
-    copy.provenance.operations.push(unrelated);
+    copy.provenance.push_operation(unrelated);
     let (mut function, environment, keys, class) = super::tests::build_single_block_fn(
         target,
         0,
@@ -316,14 +316,14 @@ fn image_address_cse_keeps_the_fixup_on_its_producer() {
         .iter()
         .filter(|row| row.kind == Kind::ImageAddress { reference });
     assert_eq!(
-        addresses.next().unwrap().provenance.operations.as_slice(),
+        addresses.next().unwrap().provenance.operations_slice(),
         &[operation]
     );
     assert!(addresses.next().is_none());
     assert!(
         selected
             .iter()
-            .any(|row| row.provenance.operations.contains(&unrelated))
+            .any(|row| row.provenance.operations_slice().contains(&unrelated))
     );
 }
 

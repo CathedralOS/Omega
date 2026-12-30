@@ -21,36 +21,48 @@ pub(in crate::selected_rewrites::vector_promotion) fn merge_transfers(
     let mut sources = sources.into_iter().rev();
     let Some(newest) = sources.next() else { return };
     let mut inlined_obligations: Vec<_> = newest.inlined_obligations().to_vec();
-    let mut merged = newest.into_data();
+    let mut merged = selected_instructions::SelectedInstructionProvenanceData {
+        operations: newest.operations_slice().to_vec(),
+        work: newest.work_slice().to_vec(),
+        edges: newest.edges_slice().to_vec(),
+        obligations: newest.obligations_slice().to_vec(),
+        ..Default::default()
+    };
     let mut operation_prefix = merged.operations.len();
     let mut work_prefix = merged.work.len();
     for source in sources {
         inlined_obligations.extend_from_slice(source.inlined_obligations());
-        let source = source.into_data();
+
         if operation_prefix == 0 {
-            operation_prefix = source.operations.len();
+            operation_prefix = source.operations_slice().len();
         }
         if work_prefix == 0 {
-            work_prefix = source.work.len();
+            work_prefix = source.work_slice().len();
         }
-        merged.operations.extend(source.operations);
-        merged.work.extend(source.work);
-        merged.edges.extend(source.edges);
-        merged.obligations.extend(source.obligations);
+        merged
+            .operations
+            .extend_from_slice(source.operations_slice());
+        merged.work.extend_from_slice(source.work_slice());
+        merged.edges.extend_from_slice(source.edges_slice());
+        merged
+            .obligations
+            .extend_from_slice(source.obligations_slice());
     }
 
     if operation_prefix != 0 {
-        merged.operations.append(&mut target.operations);
+        merged
+            .operations
+            .extend_from_slice(target.operations_slice());
         coalesce(
             &mut merged.operations,
             operation_prefix,
             |operation| *operation,
             |_, _| {},
         );
-        target.operations = merged.operations;
+        target.set_operations(merged.operations);
     }
     if work_prefix != 0 {
-        merged.work.append(&mut target.work);
+        merged.work.extend_from_slice(target.work_slice());
         coalesce(
             &mut merged.work,
             work_prefix,
@@ -59,26 +71,26 @@ pub(in crate::selected_rewrites::vector_promotion) fn merge_transfers(
                 existing.units = existing.units.saturating_add(item.units);
             },
         );
-        target.work = merged.work;
+        target.set_work(merged.work);
     }
     if !merged.obligations.is_empty() {
-        merge_set(&mut target.obligations, merged.obligations);
+        target.set_obligations(merge_set(target.obligations_slice(), merged.obligations));
     }
     if !merged.edges.is_empty() {
-        merge_set(&mut target.edges, merged.edges);
+        target.set_edges(merge_set(target.edges_slice(), merged.edges));
     }
     if !inlined_obligations.is_empty() {
         target.extend_inlined_obligations(inlined_obligations);
     }
 }
 
-fn merge_set<Entry: Ord>(target: &mut Vec<Entry>, mut source: Vec<Entry>) {
-    source.append(target);
+fn merge_set<Entry: Ord + Copy>(target: &[Entry], mut source: Vec<Entry>) -> Vec<Entry> {
+    source.extend_from_slice(target);
     if !source.is_sorted() {
         source.sort_unstable();
     }
     source.dedup();
-    *target = source;
+    source
 }
 
 /// Keep the first occurrence in transfer order. Leave the newest nonempty

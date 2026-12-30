@@ -810,7 +810,7 @@ pub(crate) fn contract(
                             let b_pos_u32 = slots
                                 .get(new_succ.block.0 as usize)
                                 .map_or(NONE_SLOT, |slot| slot.id_to_pos);
-                            let e_jump_work = std::mem::take(&mut e_prov.work);
+                            let e_jump_work = e_prov.take_work();
                             let e_edge = new_succ.psi_edge;
                             new_succ.role = SelectedSuccessorRole::Semantic;
                             let a_term = &mut function.blocks[a_pos].terminator;
@@ -824,12 +824,11 @@ pub(crate) fn contract(
                                 **old_succ = new_succ;
                                 a_edge
                             };
-                            e_prov.edges.extend(a_edge);
-                            e_prov.edges.extend(e_edge);
-                            merge_provenance(
-                                &mut terminator_instruction_mut(a_term).provenance,
-                                &e_prov,
-                            );
+                            e_prov.extend_edges(a_edge);
+                            e_prov.extend_edges(e_edge);
+                            terminator_instruction_mut(a_term)
+                                .provenance
+                                .merge_from(&e_prov);
                             removed[e_pos] = true;
                             slots[e_id.0 as usize].id_to_pos = NONE_SLOT;
                             slots[e_pos].pred_count = 0;
@@ -883,11 +882,15 @@ pub(crate) fn contract(
                                 let a_work = std::mem::take(&mut successor.work);
                                 let a_edge = successor.psi_edge;
                                 let mut extra = e_prov;
-                                extra.edges.extend(a_edge);
-                                extra.edges.extend(e_edge);
-                                merge_work_settlements(&mut extra.work, a_work);
-                                merge_work_settlements(&mut extra.work, e_work);
-                                merge_provenance(&mut instruction.provenance, &extra);
+                                extra.extend_edges(a_edge);
+                                extra.extend_edges(e_edge);
+                                for settlement in a_work {
+                                    extra.merge_work(settlement);
+                                }
+                                for settlement in e_work {
+                                    extra.merge_work(settlement);
+                                }
+                                instruction.provenance.merge_from(&extra);
                                 *successor = new_succ;
                             }
                             removed[e_pos] = true;
@@ -932,8 +935,10 @@ pub(crate) fn contract(
                                 | SelectedTerminator::Return { .. }
                                 | SelectedTerminator::TailCall { .. } => unreachable!(),
                             };
-                            a_prov.edges.extend(a_edge);
-                            merge_work_settlements(&mut a_prov.work, a_work);
+                            a_prov.extend_edges(a_edge);
+                            for settlement in a_work {
+                                a_prov.merge_work(settlement);
+                            }
                             let (copy_instructions, copy_leftover) = emit_binding_copies(
                                 function,
                                 &bindings,
@@ -958,12 +963,12 @@ pub(crate) fn contract(
                                             | SelectedInstructionKind::Vector128ToFloat64
                                     )
                                 }) {
-                                    merge_provenance(&mut first.provenance, &leftover);
+                                    first.provenance.merge_from(&leftover);
                                 } else {
                                     let term_inst = terminator_instruction_mut(
                                         &mut function.blocks[b_pos].terminator,
                                     );
-                                    merge_provenance(&mut term_inst.provenance, &leftover);
+                                    term_inst.provenance.merge_from(&leftover);
                                 }
                             }
                             let a_source_origin = function.blocks[a_pos].origin;
@@ -1078,11 +1083,15 @@ pub(crate) fn contract(
                                 | SelectedTerminator::Return { .. }
                                 | SelectedTerminator::TailCall { .. } => unreachable!(),
                             };
-                            merge_provenance(&mut combined, &e_prov);
-                            combined.edges.extend(a_edge);
-                            combined.edges.extend(e_edge);
-                            merge_work_settlements(&mut combined.work, a_work);
-                            merge_work_settlements(&mut combined.work, e_work);
+                            combined.merge_from(&e_prov);
+                            combined.extend_edges(a_edge);
+                            combined.extend_edges(e_edge);
+                            for settlement in a_work {
+                                combined.merge_work(settlement);
+                            }
+                            for settlement in e_work {
+                                combined.merge_work(settlement);
+                            }
                             let a_orig_len = function.blocks[a_pos].instructions.len() as u32;
                             let e_instructions =
                                 std::mem::take(&mut function.blocks[e_pos].instructions);
@@ -1112,10 +1121,10 @@ pub(crate) fn contract(
                                             | SelectedInstructionKind::Vector128ToFloat64
                                     )
                                 }) {
-                                    merge_provenance(&mut first.provenance, &leftover);
+                                    first.provenance.merge_from(&leftover);
                                 } else {
                                     let term_inst = terminator_instruction_mut(&mut b_terminator);
-                                    merge_provenance(&mut term_inst.provenance, &leftover);
+                                    term_inst.provenance.merge_from(&leftover);
                                 }
                             }
                             let a_source_origin = function.blocks[a_pos].origin;
@@ -1354,20 +1363,24 @@ fn bypass_empty_edge_work_ok(
     e_jump: &SelectedInstruction,
     e_succ: &selected_instructions::SelectedSuccessor,
 ) -> bool {
-    if a_jump.provenance.work.is_empty()
+    if a_jump.provenance.work_slice().is_empty()
         && a_succ.work.is_empty()
-        && e_jump.provenance.work.is_empty()
+        && e_jump.provenance.work_slice().is_empty()
         && e_succ.work.is_empty()
     {
         return true;
     }
     let mut merged = a_jump.provenance.clone();
     let mut extra = e_jump.provenance.clone();
-    extra.edges.extend(a_succ.psi_edge);
-    extra.edges.extend(e_succ.psi_edge);
-    merge_work_settlements(&mut extra.work, a_succ.work.iter().copied());
-    merge_work_settlements(&mut extra.work, e_succ.work.iter().copied());
-    merge_provenance(&mut merged, &extra);
+    extra.extend_edges(a_succ.psi_edge);
+    extra.extend_edges(e_succ.psi_edge);
+    for settlement in a_succ.work.iter().copied() {
+        extra.merge_work(settlement);
+    }
+    for settlement in e_succ.work.iter().copied() {
+        extra.merge_work(settlement);
+    }
+    merged.merge_from(&extra);
     merged.work_settles_only_claimed_sites()
 }
 
@@ -1445,8 +1458,9 @@ fn can_fold_target(
         return false;
     }
     if matches!(second_block.terminator, SelectedTerminator::TailCall { .. })
-        && (!jump_to_b.provenance.operations.is_empty()
-            || via_edge.is_some_and(|(_, e_jump, _)| !e_jump.provenance.operations.is_empty()))
+        && (!jump_to_b.provenance.operations_slice().is_empty()
+            || via_edge
+                .is_some_and(|(_, e_jump, _)| !e_jump.provenance.operations_slice().is_empty()))
     {
         return false;
     }
@@ -1575,18 +1589,18 @@ fn can_fold_target(
 
     let has_merged_provenance = edge_to_b.psi_edge.is_some()
         || !edge_to_b.work.is_empty()
-        || !jump_to_b.provenance.work.is_empty()
-        || !jump_to_b.provenance.edges.is_empty()
-        || !jump_to_b.provenance.operations.is_empty()
-        || !jump_to_b.provenance.values.is_empty()
+        || !jump_to_b.provenance.work_slice().is_empty()
+        || !jump_to_b.provenance.edges_slice().is_empty()
+        || !jump_to_b.provenance.operations_slice().is_empty()
+        || !jump_to_b.provenance.values_slice().is_empty()
         || jump_to_b.provenance.has_any_obligations()
         || via_edge.is_some_and(|(_, a_jump, a_succ)| {
             a_succ.psi_edge.is_some()
                 || !a_succ.work.is_empty()
-                || !a_jump.provenance.work.is_empty()
-                || !a_jump.provenance.edges.is_empty()
-                || !a_jump.provenance.operations.is_empty()
-                || !a_jump.provenance.values.is_empty()
+                || !a_jump.provenance.work_slice().is_empty()
+                || !a_jump.provenance.edges_slice().is_empty()
+                || !a_jump.provenance.operations_slice().is_empty()
+                || !a_jump.provenance.values_slice().is_empty()
                 || a_jump.provenance.has_any_obligations()
         });
     if has_merged_provenance
@@ -1596,31 +1610,37 @@ fn can_fold_target(
         return false;
     }
     let has_any_work = !edge_to_b.work.is_empty()
-        || !jump_to_b.provenance.work.is_empty()
+        || !jump_to_b.provenance.work_slice().is_empty()
         || via_edge.is_some_and(|(_, a_jump, a_succ)| {
-            !a_succ.work.is_empty() || !a_jump.provenance.work.is_empty()
+            !a_succ.work.is_empty() || !a_jump.provenance.work_slice().is_empty()
         });
     if has_any_work {
         let mut combined = match via_edge {
             Some((_, a_jump, a_succ)) => {
                 let mut prov = a_jump.provenance.clone();
-                merge_provenance(&mut prov, &jump_to_b.provenance);
-                prov.edges.extend(a_succ.psi_edge);
-                prov.edges.extend(edge_to_b.psi_edge);
-                merge_work_settlements(&mut prov.work, a_succ.work.iter().copied());
-                merge_work_settlements(&mut prov.work, edge_to_b.work.iter().copied());
+                prov.merge_from(&jump_to_b.provenance);
+                prov.extend_edges(a_succ.psi_edge);
+                prov.extend_edges(edge_to_b.psi_edge);
+                for settlement in a_succ.work.iter().copied() {
+                    prov.merge_work(settlement);
+                }
+                for settlement in edge_to_b.work.iter().copied() {
+                    prov.merge_work(settlement);
+                }
                 prov
             }
             None => {
                 let mut prov = jump_to_b.provenance.clone();
-                prov.edges.extend(edge_to_b.psi_edge);
-                merge_work_settlements(&mut prov.work, edge_to_b.work.iter().copied());
+                prov.extend_edges(edge_to_b.psi_edge);
+                for settlement in edge_to_b.work.iter().copied() {
+                    prov.merge_work(settlement);
+                }
                 prov
             }
         };
         if has_live_binding {
             if let Some(param_val) = first_binding_param_value {
-                combined.values.push(param_val);
+                combined.extend_values([param_val]);
             }
             if !combined.work_settles_only_claimed_sites() {
                 return false;
@@ -1643,7 +1663,7 @@ fn can_fold_target(
                     |inst| &inst.provenance,
                 );
             let mut merged = host_prov.clone();
-            merge_provenance(&mut merged, &combined);
+            merged.merge_from(&combined);
             if !merged.work_settles_only_claimed_sites() {
                 return false;
             }
@@ -1683,9 +1703,9 @@ fn emit_binding_copies(
             .checked_add(1)
             .ok_or_else(SelectedInstructionError::custody)?;
         let mut provenance = pending.take().unwrap_or_default();
-        provenance.values.push(binding.semantic.parameter);
-        provenance.edges.extend(source_edge);
-        sort_dedup_provenance(&mut provenance);
+        provenance.extend_values([binding.semantic.parameter]);
+        provenance.extend_edges(source_edge);
+        provenance.canonicalize();
 
         let target_register = &function.virtual_registers[parameter.0 as usize];
         let (kind, key) = copy_spec
@@ -1707,40 +1727,13 @@ fn emit_binding_copies(
     }
 
     let leftover = pending.filter(|prov| {
-        !prov.operations.is_empty()
-            || !prov.values.is_empty()
-            || !prov.edges.is_empty()
+        !prov.operations_slice().is_empty()
+            || !prov.values_slice().is_empty()
+            || !prov.edges_slice().is_empty()
             || prov.has_any_obligations()
-            || !prov.work.is_empty()
+            || !prov.work_slice().is_empty()
     });
     Ok((copies, leftover))
-}
-
-fn sort_dedup_provenance(data: &mut selected_instructions::SelectedInstructionProvenanceData) {
-    if data.operations.len() > 1 {
-        if !data.operations.is_sorted() {
-            data.operations.sort_unstable();
-        }
-        data.operations.dedup();
-    }
-    if data.values.len() > 1 {
-        if !data.values.is_sorted() {
-            data.values.sort_unstable();
-        }
-        data.values.dedup();
-    }
-    if data.edges.len() > 1 {
-        if !data.edges.is_sorted() {
-            data.edges.sort_unstable();
-        }
-        data.edges.dedup();
-    }
-    if data.obligations.len() > 1 {
-        if !data.obligations.is_sorted() {
-            data.obligations.sort_unstable();
-        }
-        data.obligations.dedup();
-    }
 }
 
 fn merge_work_settlements(
@@ -1756,62 +1749,6 @@ fn merge_work_settlements(
         } else {
             target.push(item);
         }
-    }
-}
-
-fn merge_provenance(
-    target: &mut SelectedInstructionProvenance,
-    extra: &SelectedInstructionProvenance,
-) {
-    if extra.operations.is_empty()
-        && extra.values.is_empty()
-        && extra.edges.is_empty()
-        && !extra.has_any_obligations()
-        && extra.work.is_empty()
-    {
-        return;
-    }
-    if !extra.operations.is_empty() {
-        target.operations.extend(extra.operations.iter().copied());
-        if target.operations.len() > 1 {
-            if !target.operations.is_sorted() {
-                target.operations.sort_unstable();
-            }
-            target.operations.dedup();
-        }
-    }
-    if !extra.values.is_empty() {
-        target.values.extend(extra.values.iter().copied());
-        if target.values.len() > 1 {
-            if !target.values.is_sorted() {
-                target.values.sort_unstable();
-            }
-            target.values.dedup();
-        }
-    }
-    if !extra.edges.is_empty() {
-        target.edges.extend(extra.edges.iter().copied());
-        if target.edges.len() > 1 {
-            if !target.edges.is_sorted() {
-                target.edges.sort_unstable();
-            }
-            target.edges.dedup();
-        }
-    }
-    if !extra.obligations.is_empty() {
-        target.obligations.extend(extra.obligations.iter().copied());
-        if target.obligations.len() > 1 {
-            if !target.obligations.is_sorted() {
-                target.obligations.sort_unstable();
-            }
-            target.obligations.dedup();
-        }
-    }
-    if !extra.work.is_empty() {
-        merge_work_settlements(&mut target.work, extra.work.iter().copied());
-    }
-    if !extra.inlined_obligations().is_empty() {
-        target.extend_inlined_obligations(extra.inlined_obligations().iter().copied());
     }
 }
 

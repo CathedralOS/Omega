@@ -163,16 +163,16 @@ pub(crate) fn create(
             )
         }
     {
-        builder.pending_provenance.operations.push(row.operation);
-        builder.pending_provenance.obligations.push(*obligation);
         builder
             .pending_provenance
-            .values
-            .extend([*start, *end, *length]);
+            .extend_operations([row.operation]);
+        builder.pending_provenance.extend_obligations([*obligation]);
         builder
             .pending_provenance
-            .work
-            .extend(row.work.iter().cloned());
+            .extend_values([*start, *end, *length]);
+        builder
+            .pending_provenance
+            .extend_work(row.work.iter().cloned());
         return Ok(());
     }
     // A subslice of an established view of the same kind offsets into

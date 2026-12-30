@@ -389,7 +389,7 @@ fn slp_nested_tree_retains_every_scalar_operation() {
     for (index, row) in rows.iter_mut().enumerate() {
         let operation = OperationId::new(index as u64 + 1).unwrap();
         provenance_ops.push(operation);
-        row.provenance.operations.push(operation);
+        row.provenance.push_operation(operation);
     }
     function.provenance.operations = provenance_ops.into();
     function.blocks[0].instructions = rows;
@@ -404,7 +404,7 @@ fn slp_nested_tree_retains_every_scalar_operation() {
     );
     let mut operations = function
         .instructions()
-        .flat_map(|row| row.provenance.operations.iter().copied())
+        .flat_map(|row| row.provenance.operations_slice().iter().copied())
         .collect::<Vec<_>>();
     operations.sort_unstable();
     assert_eq!(
@@ -425,10 +425,9 @@ fn slp_rehomes_scalar_memory_evidence() {
     for lane in 0..4u32 {
         let operation = OperationId::new(u64::from(lane) + 1).unwrap();
         let load = &mut function.blocks[0].instructions[lane as usize * 4];
-        load.provenance.operations.push(operation);
+        load.provenance.push_operation(operation);
         load.provenance
-            .values
-            .push(ValueId::new(10 + u64::from(lane)).unwrap());
+            .push_value(ValueId::new(10 + u64::from(lane)).unwrap());
         let instruction = load.id;
         provenance_ops.push(operation);
         function.memory_accesses.push(SelectedMemoryAccess {
@@ -446,7 +445,7 @@ fn slp_rehomes_scalar_memory_evidence() {
     run(&mut function, &environment, X86FeatureSet::EMPTY);
     let first = &function.blocks[0].instructions[0];
     assert_eq!(first.kind, Kind::PackedLoad128 { byte_offset: 0 });
-    assert_eq!(first.provenance.values.len(), 4);
+    assert_eq!(first.provenance.values_slice().len(), 4);
     assert_eq!(function.memory_accesses.len(), 4);
     for (index, access) in function.memory_accesses.iter().enumerate() {
         assert_eq!(access.instruction, first.id);

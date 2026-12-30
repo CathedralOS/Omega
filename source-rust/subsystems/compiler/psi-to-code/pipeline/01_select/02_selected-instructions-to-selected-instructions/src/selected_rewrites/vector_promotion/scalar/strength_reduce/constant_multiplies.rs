@@ -666,7 +666,7 @@ pub(crate) fn reduce_products_with_ranges(
                                     gpr64_class,
                                 );
                                 let mut mask_prov = inst.provenance.clone();
-                                mask_prov.work.clear();
+                                mask_prov.clear_work();
                                 new_insts.push(SelectedInstruction {
                                     id: mask_inst_id,
                                     kind: SelectedInstructionKind::MaterializeI64 {

@@ -1097,7 +1097,7 @@ fn parameter_definitions(
                                 || norm.id != norm_instruction
                                 || norm.kind != extension
                                 || norm.constraint != expected_key
-                                || norm.provenance.edges != [edge]
+                                || norm.provenance.edges_slice() != [edge]
                                 || norm.implicit_uses != constraint.implicit_uses
                                 || norm.implicit_defs != constraint.implicit_defs
                                 || norm.clobbers != constraint.clobbers
@@ -1373,9 +1373,9 @@ fn pure_self_copy_chain(
         ) || !def_instruction.implicit_uses.is_empty()
             || !def_instruction.implicit_defs.is_empty()
             || !def_instruction.clobbers.is_empty()
-            || !def_instruction.provenance.work.is_empty()
+            || !def_instruction.provenance.work_slice().is_empty()
             || def_instruction.provenance.has_any_obligations()
-            || !def_instruction.provenance.edges.is_empty()
+            || !def_instruction.provenance.edges_slice().is_empty()
             || function
                 .memory_accesses
                 .iter()
@@ -1597,7 +1597,7 @@ fn unwrap_local_spill_reload(
                     return register;
                 };
                 if load.constraint != load64_frame.key
-                    || !load.provenance.edges.is_empty()
+                    || !load.provenance.edges_slice().is_empty()
                     || load.implicit_uses != load64_frame.implicit_uses
                     || load.implicit_defs != load64_frame.implicit_defs
                     || load.clobbers != load64_frame.clobbers
@@ -1632,7 +1632,7 @@ fn unwrap_local_spill_reload(
                     return register;
                 };
                 if load.constraint != row.key
-                    || !load.provenance.edges.is_empty()
+                    || !load.provenance.edges_slice().is_empty()
                     || load.implicit_uses != row.implicit_uses
                     || load.implicit_defs != row.implicit_defs
                     || load.clobbers != row.clobbers
@@ -1688,7 +1688,7 @@ fn unwrap_local_spill_reload(
                     return register;
                 };
                 if load.constraint != row.key
-                    || !load.provenance.edges.is_empty()
+                    || !load.provenance.edges_slice().is_empty()
                     || load.implicit_uses != row.implicit_uses
                     || load.implicit_defs != row.implicit_defs
                     || load.clobbers != row.clobbers
@@ -1716,7 +1716,7 @@ fn unwrap_local_spill_reload(
                 };
                 if load.kind != (SelectedInstructionKind::Load64 { byte_offset: 0 })
                     || load64_key != Some(load.constraint)
-                    || !load.provenance.edges.is_empty()
+                    || !load.provenance.edges_slice().is_empty()
                     || !load.implicit_uses.is_empty()
                     || !load.implicit_defs.is_empty()
                     || !load.clobbers.is_empty()
@@ -1748,7 +1748,7 @@ fn unwrap_local_spill_reload(
                 let [addr_res] = address.operands.as_slice() else {
                     return register;
                 };
-                if !address.provenance.edges.is_empty()
+                if !address.provenance.edges_slice().is_empty()
                     || address.constraint != frame_address.key
                     || address.implicit_uses != frame_address.implicit_uses
                     || address.implicit_defs != frame_address.implicit_defs
@@ -1841,7 +1841,7 @@ fn unwrap_local_spill_reload(
         for candidate_pos in (0..addr_pos).rev() {
             let candidate = &instructions[candidate_pos];
             if candidate.kind == expected_store_kind {
-                if candidate.provenance.edges.is_empty()
+                if candidate.provenance.edges_slice().is_empty()
                     && let Some(stored) = candidate.operands.first()
                     && stored.operand == 0
                     && stored.access == RegisterOperandAccess::Use
