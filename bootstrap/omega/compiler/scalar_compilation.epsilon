@@ -610,10 +610,11 @@ data OmegaScalarCompiler {
     mono_tmpl_of_machine: [i32; 65536];
     mono_machine_param_nodes: [i32; 32768];
     mono_machine_param_node_count: i32;
-    mono_machines: [OmegaMonoMachine; 8192];
+    mono_machines: [OmegaMonoMachine; 16384];
     mono_machine_count: i32;
+    // Each hash bucket heads a chain with one link per machine instance.
     mono_machine_heads: [i32; 8192];
-    mono_machine_links: [i32; 8192];
+    mono_machine_links: [i32; 16384];
     mono_state_next: i32;
     mono_param_next: i32;
     mono_state_local_row: [i32; 32768];
