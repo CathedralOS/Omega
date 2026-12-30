@@ -494,18 +494,15 @@ fn project_callback_occurrences(
         application_indices.sort_unstable();
     }
     if !module.interfaces.callback_applications.is_empty() {
-        let operations = crate::settlement::callback_settlement::CallbackTerminalOperations::new(
-            module
-                .interfaces
-                .callback_applications
-                .iter()
-                .map(|application| (application.registrar_machine, application.registrar)),
-            module.machines.iter().flat_map(|machine| {
-                machine
-                    .operations()
-                    .map(move |operation| (machine.id, operation))
-            }),
-        );
+        let operations =
+            crate::settlement::callback_settlement::CallbackTerminalOperations::from_module(
+                module
+                    .interfaces
+                    .callback_applications
+                    .iter()
+                    .map(|application| (application.registrar_machine, application.registrar)),
+                module,
+            );
         for application in &module.interfaces.callback_applications {
             let first = application_indices.partition_point(|application_index| {
                 *application_index < application.application_index

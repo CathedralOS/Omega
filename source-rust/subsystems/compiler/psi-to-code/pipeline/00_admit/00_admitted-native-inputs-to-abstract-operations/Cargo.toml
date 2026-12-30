@@ -59,6 +59,7 @@ psi-entry-memory = { path = "../../../../psi/execution-inputs/entry-memory" }
 abstract-operations = { path = "../../../representations/abstract-operations" }
 installation-conditions = { path = "../../../verification/installation-admission/conditions" }
 verified-optimization-input = { path = "../../../representations/abstract-operations/verified-optimization-input" }
+worker-budget = { path = "../../../../foundation/worker-budget" }
 
 [dev-dependencies]
 admitted-native-inputs-to-abstract-operations = { path = ".", features = ["test-support"] }

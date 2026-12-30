@@ -102,35 +102,65 @@ impl TargetBoundReach {
                 "selected native provider candidate is outside the canonical catalog".into(),
             );
         }
-        let owned_sequence_bounds =
-            closed_owned_sequence_bounds(module, |machine| emitted.contains_machine(machine))?;
-        let demands = terminal_psi::TerminalBoundaryApplicationDemands::new(
-            artifact.identity(),
-            module.boundary_application_demands_for_machines(emitted.machines())?,
-        )?;
-        let layouts = if let Some(parent) = parent {
-            if parent.target_context != targets {
-                return Err(
-                    "callable layouts belong to another canonical artifact or target".into(),
-                );
-            }
-            Arc::clone(&parent.layouts)
-        } else {
-            profile.admit_address_representation()?;
-            let facts = profile
-                .layout_target_facts()
-                .ok_or("selected native target has no representation facts")?;
-            let layouts = psi_target_layouts::admit_target_layouts(artifact, &targets, &facts)
-                .map_err(|error| error.to_string())?;
-            Arc::new(layouts)
+        let compute_owned_bounds = || {
+            closed_owned_sequence_bounds(module, |machine| emitted.contains_machine(machine))
+                .map_err(str::to_owned)
         };
-        let (execution_owners, steps) = execution_preparation::owner_homes(
-            module,
-            &emitted,
-            profile.native_target(),
-            prepared,
-            parent,
-        )?;
+        let compute_demands =
+            || -> Result<terminal_psi::TerminalBoundaryApplicationDemands, String> {
+                let rows = module
+                    .boundary_application_demands_for_machines(emitted.machines())
+                    .map_err(str::to_owned)?;
+                terminal_psi::TerminalBoundaryApplicationDemands::new(artifact.identity(), rows)
+                    .map_err(str::to_owned)
+            };
+        let compute_layouts =
+            || -> Result<Arc<psi_target_layouts::AdmittedTargetLayouts>, String> {
+                if let Some(parent) = parent {
+                    if parent.target_context != targets {
+                        return Err(
+                            "callable layouts belong to another canonical artifact or target"
+                                .into(),
+                        );
+                    }
+                    Ok(Arc::clone(&parent.layouts))
+                } else {
+                    profile.admit_address_representation()?;
+                    let facts = profile
+                        .layout_target_facts()
+                        .ok_or("selected native target has no representation facts")?;
+                    let layouts =
+                        psi_target_layouts::admit_target_layouts(artifact, &targets, &facts)
+                            .map_err(|error| error.to_string())?;
+                    Ok(Arc::new(layouts))
+                }
+            };
+        let compute_owners = || {
+            execution_preparation::owner_homes(
+                module,
+                &emitted,
+                profile.native_target(),
+                prepared,
+                parent,
+            )
+        };
+        let ((owned_sequence_bounds, demands), (layouts, owners_and_steps)) =
+            if worker_budget::current_workers() > 1 {
+                worker_budget::join(
+                    || worker_budget::join(compute_owned_bounds, compute_demands),
+                    || worker_budget::join(compute_layouts, compute_owners),
+                )
+            } else {
+                (
+                    (compute_owned_bounds(), compute_demands()),
+                    (compute_layouts(), compute_owners()),
+                )
+            };
+        // Propagate errors in exact deterministic left-to-right pass order.
+        let owned_sequence_bounds = owned_sequence_bounds?;
+        let demands = demands?;
+        let layouts = layouts?;
+        let (execution_owners, steps) = owners_and_steps?;
         let scalar_applications = ScalarDemand {
             emitted: Some(&emitted),
             owned_sequence_bounds: &owned_sequence_bounds,

@@ -27,8 +27,7 @@ pub(crate) fn evaluate_default_calling_applications_with_owner(
     dispatch_only_formal: Option<u32>,
     owner: Option<&str>,
 ) -> Result<Vec<calling_conventions::BoundaryCallingApplication>, String> {
-    let mut applications = Vec::with_capacity(declarations.len());
-    for declaration in declarations {
+    let evaluate_one = |declaration: &semantic_vocabulary::CallingAbiIdentity| -> Result<calling_conventions::BoundaryCallingApplication, String> {
         let canonical = program.materialize_default(declaration, target)?;
         let signature = &canonical.policy;
         let geometry = &signature.geometry;
@@ -92,13 +91,32 @@ pub(crate) fn evaluate_default_calling_applications_with_owner(
             )
             .map_err(|diagnostic| diagnostic.to_string())?;
         canonical.validate_opaque_movements(&validated, dispatch_only_formal)?;
-        let application = match owner {
+        match owner {
             Some(owner) => {
-                canonical.native_application_with_owner(&validated, dispatch_only_formal, owner)?
+                canonical.native_application_with_owner(&validated, dispatch_only_formal, owner)
             }
-            None => canonical.native_application(&validated, dispatch_only_formal)?,
-        };
-        applications.push(application);
+            None => canonical.native_application(&validated, dispatch_only_formal),
+        }
+    };
+    let workers = worker_budget::current_workers().max(1);
+    if workers <= 1 || declarations.len() < 16 {
+        declarations.iter().map(evaluate_one).collect()
+    } else {
+        use worker_budget::prelude::*;
+        let chunk_size = declarations.len().div_ceil(workers).max(1);
+        let chunks = declarations
+            .par_chunks(chunk_size)
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .map(evaluate_one)
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .collect_vec();
+        let mut applications = Vec::with_capacity(declarations.len());
+        for chunk in chunks {
+            applications.extend(chunk?);
+        }
+        Ok(applications)
     }
-    Ok(applications)
 }

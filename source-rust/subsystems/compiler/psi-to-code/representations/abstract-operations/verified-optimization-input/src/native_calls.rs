@@ -298,7 +298,8 @@ impl VerifiedPsiOptimizationInput {
                 terminal_work::WorkSchedule::CURRENT.identity(),
             )
             .map_err(str::to_owned)?;
-        let plan = &self.plan;
+        let shared_self: &Self = self;
+        let plan = &shared_self.plan;
         let compute_views = || -> Result<_, String> {
             if pending.is_empty() {
                 return Ok(Vec::new());
@@ -390,9 +391,17 @@ impl VerifiedPsiOptimizationInput {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(str::to_owned)
         };
-        let view_origins = compute_views()?;
-        let (reference_slots, reusable_reference_graph) =
-            crate::reference_slots::catalog::<Workers>(self, &seed, &calls, &call_graph, demand);
+        let (view_origins, (reference_slots, reusable_reference_graph)) =
+            Workers::join(compute_views, || {
+                crate::reference_slots::catalog::<Workers>(
+                    shared_self,
+                    &seed,
+                    &calls,
+                    &call_graph,
+                    demand,
+                )
+            });
+        let view_origins = view_origins?;
         for (index, origins) in view_origins.into_iter().flatten() {
             calls.results[index].origins = origins;
         }
@@ -702,6 +711,260 @@ fn borrow_at_scope_preserves_full_graph_origins_and_fails_closed_on_opaque_calls
             .scoped_functions(&calls, &functions, &[], false)
             .is_none()
     );
+}
+
+#[test]
+fn parallel_native_calls_and_reference_slots_match_serial_bit_for_bit() {
+    use abstract_operations::{
+        AbstractBlock, AbstractFunction, AbstractFunctionResult, AbstractOperationPlan,
+        AbstractParameter, AbstractResult, StructuralTypeCatalog,
+    };
+    use optimization_unit::function_ranges::{FunctionRanges, SingleRange};
+    use semantic_vocabulary::{
+        BlockId, ContractId, EdgeId, IntegerType, ScalarType, StructuralTypeId, ValueId,
+    };
+    use terminal_psi::{
+        Block, BoundaryParameterKind, MachineContract, RegisterTargetApplicability,
+        StructuralMultiplicity, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityTableBuilder, TerminalMachine, TerminalModule, Terminator,
+        ValueDeclaration,
+    };
+
+    struct FourWorkers;
+    impl FunctionRanges for FourWorkers {
+        fn workers() -> usize {
+            4
+        }
+        fn join<Left: Send, Right: Send>(
+            left: impl FnOnce() -> Left + Send,
+            right: impl FnOnce() -> Right + Send,
+        ) -> (Left, Right) {
+            std::thread::scope(|scope| {
+                let handle = scope.spawn(right);
+                let left_result = left();
+                let right_result = handle.join().expect("right join branch panicked");
+                (left_result, right_result)
+            })
+        }
+        fn map<T: Send, R: Send>(jobs: Vec<T>, run: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
+            std::thread::scope(|scope| {
+                let run = &run;
+                let handles: Vec<_> = jobs
+                    .into_iter()
+                    .map(|job| scope.spawn(move || run(job)))
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| handle.join().expect("worker panicked"))
+                    .collect()
+            })
+        }
+    }
+
+    let machine = |raw| MachineId::new(raw).unwrap();
+    let value = |raw| ValueId::new(raw).unwrap();
+    let block = BlockId::new(1).unwrap();
+    let edge = EdgeId::new(1).unwrap();
+    let address = ScalarType::Integer(IntegerType::address(64).unwrap());
+    let mut names = TerminalIdentityTableBuilder::default();
+    let scalar_name = names.intern("Flag");
+    let ref_name = names.intern("FlagRef");
+    let identities = names.build();
+
+    let make_decl = |raw, identity, shape| StructuralTypeDeclaration {
+        id: StructuralTypeId::new(raw).unwrap(),
+        identity,
+        declaration_identity: identity,
+        shape,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+    };
+    let structural_types = vec![
+        make_decl(
+            1,
+            scalar_name,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        ),
+        make_decl(
+            2,
+            ref_name,
+            StructuralTypeShape::Reference {
+                referent: StructuralTypeId::new(1).unwrap(),
+                access: terminal_psi::StructuralAccess::SharedBorrow,
+            },
+        ),
+    ];
+
+    let mut terminal_machines = Vec::new();
+    let mut abstract_functions = Vec::new();
+    for index in 1u64..=8u64 {
+        let mut contract = MachineContract::empty(ContractId::new(index).unwrap());
+        contract.parameters.push(ValueDeclaration {
+            id: value(1),
+            scalar_type: address,
+            qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+        });
+        contract.parameter_order.push(BoundaryParameterKind::Scalar);
+        let structural_places = if index == 8 {
+            Default::default()
+        } else {
+            vec![terminal_psi::StructuralPlaceDeclaration {
+                id: PlaceId::new(1).unwrap(),
+                kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                    producer: OperationId::new(2).unwrap(),
+                    structural_type: StructuralTypeId::new(2).unwrap(),
+                },
+            }]
+            .into()
+        };
+        terminal_machines.push(TerminalMachine {
+            id: machine(index),
+            entry: block,
+            contract,
+            blocks: vec![Block::plain(
+                block,
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge,
+                    cleanup_actions: Vec::new().into(),
+                },
+            )]
+            .into(),
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
+            attachment: None,
+            ranked_scc: None,
+            structural_places,
+            call_formations: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
+        });
+
+        let operations = if index == 8 {
+            vec![AbstractOperation::Return {
+                psi_edge: edge,
+                result: value(2),
+                value: value(1),
+                scalar_type: address,
+                cleanup_actions: Vec::new(),
+            }]
+        } else {
+            vec![
+                AbstractOperation::CallStructural {
+                    psi_operation: OperationId::new(1).unwrap(),
+                    suspension_crossing: None,
+                    result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                        value: value(2),
+                        scalar_type: address,
+                    }),
+                    callee: machine(8).into(),
+                    opening: None,
+                    structural_arguments: Vec::new(),
+                    claim_transfers: Vec::new(),
+                    arguments: vec![value(1)],
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+                AbstractOperation::BorrowAt {
+                    psi_operation: OperationId::new(2).unwrap(),
+                    result: terminal_psi::StructuralOperationResult {
+                        place: PlaceId::new(1).unwrap(),
+                        structural_type: StructuralTypeId::new(2).unwrap(),
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Default::default(),
+                        projected_qualifications: Default::default(),
+                        additional_input_qualifications: Default::default(),
+                        qualification_establishments: Default::default(),
+                        claims: Default::default(),
+                    },
+                    address: value(2),
+                    element_count: None,
+                },
+                AbstractOperation::ReturnUnit {
+                    psi_edge: edge,
+                    cleanup_actions: Vec::new(),
+                },
+            ]
+        };
+        let result = if index == 8 {
+            AbstractFunctionResult::Scalar(AbstractResult {
+                value: value(2),
+                scalar_type: address,
+            })
+        } else {
+            AbstractFunctionResult::Unit
+        };
+        let mut func = AbstractFunction {
+            machine: machine(index),
+            attachment: None,
+            entry: block,
+            parameters: [AbstractParameter {
+                value: value(1),
+                scalar_type: address,
+            }]
+            .into(),
+            structural_parameters: Default::default(),
+            result,
+            entry_claims: Default::default(),
+            block_entry_claims: Default::default(),
+            published_service_ceiling: Default::default(),
+            blocks: vec![AbstractBlock {
+                block,
+                structural_parameters: Vec::new(),
+                parameters: Vec::new(),
+                operations,
+            }],
+            place_facts: Default::default(),
+            inlined_origins: Default::default(),
+        };
+        func.place_facts =
+            abstract_operations::compute_function_place_facts(&func, &structural_types);
+        abstract_functions.push(func);
+    }
+
+    let mut module = TerminalModule::for_entry(machine(1));
+    module.identities = identities.clone();
+    module.types.structural_types = structural_types.clone();
+    module.machines = terminal_machines;
+    let closed = terminal_codec::ClosedTerminalModule::new(module).unwrap();
+    let psi = closed.identity();
+    let record =
+        terminal_codec::PsiOptimizationExecutionRecord::new(Default::default(), psi, psi).unwrap();
+    let artifact = std::sync::Arc::new(
+        terminal_codec::CanonicalTerminalArtifact::from_closed_parts(closed, record, None).unwrap(),
+    );
+    let trust = psi_authorization::HostProducerTrust::accept("unit-test");
+    let authorization = psi_authorization::AdmittedTerminalArtifact::from(
+        psi_authorization::authorize_terminal_artifact(artifact, Some(&trust)).unwrap(),
+    );
+    let plan = AbstractOperationPlan {
+        psi,
+        entry: machine(1),
+        structural_types: StructuralTypeCatalog::new(structural_types, Vec::new()),
+        boundary_machines: Vec::new(),
+        provider_candidates: Vec::new(),
+        callables: Default::default(),
+        identities,
+        functions: abstract_functions,
+        proved_value_ranges: Default::default(),
+    };
+    let mut serial =
+        VerifiedPsiOptimizationInput::lowered::<SingleRange>(plan, authorization, None).unwrap();
+    let mut parallel = serial.clone();
+    serial.seal_native_calls::<SingleRange>(None).unwrap();
+    parallel.seal_native_calls::<FourWorkers>(None).unwrap();
+    assert_eq!(serial.native_calls, parallel.native_calls);
+    assert_eq!(serial.native_calls.reference_slots.native_roots.len(), 7);
+    assert_eq!(serial.native_calls.reference_slots.observations.len(), 7);
 }
 
 impl AdmittedLoweringFacts {

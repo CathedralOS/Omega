@@ -128,6 +128,7 @@ dependencies = [
  "terminal-work",
  "verified-optimization-input",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
@@ -1875,6 +1876,7 @@ dependencies = [
  "terminal-psi",
  "terminal-semantics",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
@@ -2943,6 +2945,7 @@ dependencies = [
  "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
+ "worker-budget",
 ]
 
 [[package]]
@@ -2976,6 +2979,7 @@ dependencies = [
  "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
+ "worker-budget",
 ]
 
 [[package]]

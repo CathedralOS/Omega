@@ -269,21 +269,45 @@ fn prove_token_free_entry_progress(
     let machines = &module.machines;
     let boundaries = &module.interfaces.boundary_machines;
     let structural_types = &module.types.structural_types;
+    fn build_dense_u32(ids: impl Iterator<Item = u64>, count: usize) -> Vec<u32> {
+        let bound = count.saturating_mul(4).saturating_add(64);
+        let mut table: Vec<u32> = Vec::new();
+        for (slot_index, raw_id) in ids.enumerate() {
+            if let Ok(raw) = usize::try_from(raw_id)
+                && raw < bound
+                && let Ok(slot) = u32::try_from(slot_index)
+            {
+                if raw >= table.len() {
+                    table.resize(raw + 1, u32::MAX);
+                }
+                table[raw] = slot;
+            }
+        }
+        table
+    }
+    let dense_machine_slots = build_dense_u32(
+        machines.iter().map(|machine| machine.id.get()),
+        machines.len(),
+    );
     let lookup_machine = |id: MachineId| -> Option<usize> {
-        if let Ok(index) = usize::try_from(id.get() - 1)
-            && machines.get(index).is_some_and(|machine| machine.id == id)
+        if let Ok(raw) = usize::try_from(id.get())
+            && let Some(&slot) = dense_machine_slots.get(raw)
         {
-            return Some(index);
+            return (slot != u32::MAX).then_some(slot as usize);
         }
         machines
             .binary_search_by_key(&id, |machine| machine.id)
             .ok()
     };
+    let dense_type_slots = build_dense_u32(
+        structural_types.iter().map(|row| row.id.get()),
+        structural_types.len(),
+    );
     let lookup_structural_type = |id: semantic_vocabulary::StructuralTypeId| -> Option<usize> {
-        if let Ok(index) = usize::try_from(id.get() - 1)
-            && structural_types.get(index).is_some_and(|row| row.id == id)
+        if let Ok(raw) = usize::try_from(id.get())
+            && let Some(&slot) = dense_type_slots.get(raw)
         {
-            return Some(index);
+            return (slot != u32::MAX).then_some(slot as usize);
         }
         structural_types
             .binary_search_by_key(&id, |row| row.id)
@@ -342,14 +366,26 @@ fn prove_token_free_entry_progress(
                 })
         })
         .collect();
+    let dense_boundary_slots =
+        build_dense_u32(boundaries.iter().map(|row| row.id.get()), boundaries.len());
     let lookup_boundary_slot = |id: BoundaryMachineId| -> Option<usize> {
-        if let Ok(index) = usize::try_from(id.get() - 1)
-            && boundaries.get(index).is_some_and(|row| row.id == id)
+        if let Ok(raw) = usize::try_from(id.get())
+            && let Some(&slot) = dense_boundary_slots.get(raw)
         {
-            return Some(index);
+            return (slot != u32::MAX).then_some(slot as usize);
         }
         boundaries.binary_search_by_key(&id, |row| row.id).ok()
     };
+    let mut callback_sites: Vec<(MachineId, semantic_vocabulary::OperationId)> = module
+        .interfaces
+        .callback_applications
+        .iter()
+        .map(|application| (application.registrar_machine, application.registrar))
+        .collect();
+    if callback_sites.len() > 1 {
+        callback_sites.sort_unstable();
+        callback_sites.dedup();
+    }
     const SMALL_VISITED_LIMIT: usize = 32;
     let mark_visited =
         |slot: usize, small: &mut Vec<usize>, dense: &mut Vec<bool>, total: usize| -> bool {
@@ -428,15 +464,12 @@ fn prove_token_free_entry_progress(
         }
         true
     };
-    let has_callbacks = !module.interfaces.callback_applications.is_empty();
-    let _ = mark_visited(
-        entry_slot,
-        &mut visited_machines_small,
-        &mut visited_machines_dense,
-        machines.len(),
-    );
-    let mut worklist = vec![entry_slot];
-    while let Some(slot) = worklist.pop() {
+    let has_callbacks = !callback_sites.is_empty();
+    let scan_machine = |slot: usize,
+                        next_slots: &mut Vec<usize>,
+                        reached_boundaries: &mut Vec<BoundaryMachineId>,
+                        next_types: &mut Vec<semantic_vocabulary::StructuralTypeId>|
+     -> bool {
         let machine = &machines[slot];
         if let Some(declaration) = &machine.declaration
             && let Some(owner) = module.identities.text(declaration.machine.identity())
@@ -445,19 +478,19 @@ fn prove_token_free_entry_progress(
             return false;
         }
         if has_any_token_type {
-            type_worklist.extend(
+            next_types.extend(
                 machine
                     .structural_parameters
                     .iter()
                     .map(|parameter| parameter.structural_type),
             );
             if let Some(result) = machine.result.structural() {
-                type_worklist.push(result.structural_type);
+                next_types.push(result.structural_type);
             }
         }
         for block in &machine.blocks {
             if has_any_token_type {
-                type_worklist.extend(
+                next_types.extend(
                     block
                         .structural_parameters
                         .iter()
@@ -466,7 +499,7 @@ fn prove_token_free_entry_progress(
             }
             for operation in &block.operations {
                 if has_any_token_type && let Some(result) = operation.result.structural() {
-                    type_worklist.push(result.structural_type);
+                    next_types.push(result.structural_type);
                 }
                 match &operation.kind {
                     terminal_psi::OperationKind::CallMachine { .. }
@@ -477,14 +510,9 @@ fn prove_token_free_entry_progress(
                     } => return false,
                     terminal_psi::OperationKind::BoundaryCall { boundary, .. } => {
                         if has_callbacks
-                            && module
-                                .interfaces
-                                .callback_applications
-                                .iter()
-                                .any(|application| {
-                                    application.registrar_machine == machine.id
-                                        && application.registrar == operation.id
-                                })
+                            && callback_sites
+                                .binary_search(&(machine.id, operation.id))
+                                .is_ok()
                         {
                             return false;
                         }
@@ -494,19 +522,7 @@ fn prove_token_free_entry_progress(
                         if boundary_forbidden[boundary_slot] {
                             return false;
                         }
-                        if let Some(callee) = local(*boundary) {
-                            let Some(callee_slot) = lookup_machine(callee) else {
-                                return false;
-                            };
-                            if mark_visited(
-                                callee_slot,
-                                &mut visited_machines_small,
-                                &mut visited_machines_dense,
-                                machines.len(),
-                            ) {
-                                worklist.push(callee_slot);
-                            }
-                        }
+                        reached_boundaries.push(*boundary);
                     }
                     terminal_psi::OperationKind::Call { callee, .. }
                     | terminal_psi::OperationKind::CallUnit { callee, .. }
@@ -519,14 +535,7 @@ fn prove_token_free_entry_progress(
                         let Some(callee_slot) = lookup_machine(*callee) else {
                             return false;
                         };
-                        if mark_visited(
-                            callee_slot,
-                            &mut visited_machines_small,
-                            &mut visited_machines_dense,
-                            machines.len(),
-                        ) {
-                            worklist.push(callee_slot);
-                        }
+                        next_slots.push(callee_slot);
                     }
                     terminal_psi::OperationKind::CpuSupports { .. }
                     | terminal_psi::OperationKind::ActivateTaskRegister { .. }
@@ -654,32 +663,13 @@ fn prove_token_free_entry_progress(
                     if boundary_forbidden[boundary_slot] {
                         return false;
                     }
-                    if let Some(callee) = local(*boundary) {
-                        let Some(callee_slot) = lookup_machine(callee) else {
-                            return false;
-                        };
-                        if mark_visited(
-                            callee_slot,
-                            &mut visited_machines_small,
-                            &mut visited_machines_dense,
-                            machines.len(),
-                        ) {
-                            worklist.push(callee_slot);
-                        }
-                    }
+                    reached_boundaries.push(*boundary);
                 }
                 terminal_psi::Terminator::InvokeNoNormal { callee, .. } => {
                     let Some(callee_slot) = lookup_machine(*callee) else {
                         return false;
                     };
-                    if mark_visited(
-                        callee_slot,
-                        &mut visited_machines_small,
-                        &mut visited_machines_dense,
-                        machines.len(),
-                    ) {
-                        worklist.push(callee_slot);
-                    }
+                    next_slots.push(callee_slot);
                 }
                 terminal_psi::Terminator::Jump { .. }
                 | terminal_psi::Terminator::Conditional { .. }
@@ -697,21 +687,140 @@ fn prove_token_free_entry_progress(
                         let Some(callee_slot) = lookup_machine(callee) else {
                             return false;
                         };
+                        next_slots.push(callee_slot);
+                    }
+                }
+            }
+        }
+        true
+    };
+    let _ = mark_visited(
+        entry_slot,
+        &mut visited_machines_small,
+        &mut visited_machines_dense,
+        machines.len(),
+    );
+    let workers = worker_budget::current_workers().max(1);
+    let mut frontier = vec![entry_slot];
+    let mut next_frontier: Vec<usize> = Vec::new();
+    let mut local_slots: Vec<usize> = Vec::new();
+    let mut local_boundaries: Vec<BoundaryMachineId> = Vec::new();
+    let mut visited_boundaries = vec![false; boundaries.len()];
+    while !frontier.is_empty() {
+        next_frontier.clear();
+        if workers <= 1 || frontier.len() < 32 {
+            for &slot in &frontier {
+                local_slots.clear();
+                local_boundaries.clear();
+                if !scan_machine(
+                    slot,
+                    &mut local_slots,
+                    &mut local_boundaries,
+                    &mut type_worklist,
+                ) {
+                    return false;
+                }
+                for &callee_slot in &local_slots {
+                    if mark_visited(
+                        callee_slot,
+                        &mut visited_machines_small,
+                        &mut visited_machines_dense,
+                        machines.len(),
+                    ) {
+                        next_frontier.push(callee_slot);
+                    }
+                }
+                for &boundary in &local_boundaries {
+                    let Some(boundary_slot) = lookup_boundary_slot(boundary) else {
+                        return false;
+                    };
+                    if std::mem::replace(&mut visited_boundaries[boundary_slot], true) {
+                        continue;
+                    }
+                    if let Some(callee) = local(boundary) {
+                        let Some(callee_slot) = lookup_machine(callee) else {
+                            return false;
+                        };
                         if mark_visited(
                             callee_slot,
                             &mut visited_machines_small,
                             &mut visited_machines_dense,
                             machines.len(),
                         ) {
-                            worklist.push(callee_slot);
+                            next_frontier.push(callee_slot);
                         }
                     }
                 }
+                if has_any_token_type && !check_types(&mut type_worklist) {
+                    return false;
+                }
+            }
+        } else {
+            use worker_budget::prelude::*;
+            let chunk_size = frontier.len().div_ceil(workers).max(1);
+            let wave_outcomes = frontier
+                .par_chunks(chunk_size)
+                .map(|chunk| {
+                    let mut chunk_slots = Vec::new();
+                    let mut chunk_boundaries = Vec::new();
+                    let mut chunk_types = Vec::new();
+                    for &slot in chunk {
+                        if !scan_machine(
+                            slot,
+                            &mut chunk_slots,
+                            &mut chunk_boundaries,
+                            &mut chunk_types,
+                        ) {
+                            return None;
+                        }
+                    }
+                    Some((chunk_slots, chunk_boundaries, chunk_types))
+                })
+                .collect_vec();
+            for outcome in wave_outcomes {
+                let Some((chunk_slots, chunk_boundaries, chunk_types)) = outcome else {
+                    return false;
+                };
+                for callee_slot in chunk_slots {
+                    if mark_visited(
+                        callee_slot,
+                        &mut visited_machines_small,
+                        &mut visited_machines_dense,
+                        machines.len(),
+                    ) {
+                        next_frontier.push(callee_slot);
+                    }
+                }
+                for boundary in chunk_boundaries {
+                    let Some(boundary_slot) = lookup_boundary_slot(boundary) else {
+                        return false;
+                    };
+                    if std::mem::replace(&mut visited_boundaries[boundary_slot], true) {
+                        continue;
+                    }
+                    if let Some(callee) = local(boundary) {
+                        let Some(callee_slot) = lookup_machine(callee) else {
+                            return false;
+                        };
+                        if mark_visited(
+                            callee_slot,
+                            &mut visited_machines_small,
+                            &mut visited_machines_dense,
+                            machines.len(),
+                        ) {
+                            next_frontier.push(callee_slot);
+                        }
+                    }
+                }
+                if has_any_token_type {
+                    type_worklist.extend(chunk_types);
+                }
+            }
+            if has_any_token_type && !check_types(&mut type_worklist) {
+                return false;
             }
         }
-        if has_any_token_type && !check_types(&mut type_worklist) {
-            return false;
-        }
+        std::mem::swap(&mut frontier, &mut next_frontier);
     }
     true
 }

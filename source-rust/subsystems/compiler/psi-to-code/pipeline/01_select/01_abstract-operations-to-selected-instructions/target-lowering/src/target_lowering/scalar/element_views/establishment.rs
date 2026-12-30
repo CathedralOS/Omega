@@ -137,7 +137,7 @@ pub(crate) fn source(
         root_structural_type,
         function.arrival_parameter(source.place),
         field_path,
-        &structural_types.projections,
+        structural_types.projections(),
     )
     .ok_or_else(invalid)?;
     let indices = crate::target_lowering::control_flow::scalar_sources::runtime_indices(

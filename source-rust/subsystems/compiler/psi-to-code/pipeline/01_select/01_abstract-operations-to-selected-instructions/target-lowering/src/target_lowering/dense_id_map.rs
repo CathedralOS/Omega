@@ -114,10 +114,6 @@ impl<Id: NumericId, T> DenseIdMap<Id, T> {
             })
     }
 
-    pub(crate) fn values(&self) -> impl Iterator<Item = &T> + '_ {
-        self.slots.iter().filter_map(Option::as_ref)
-    }
-
     pub(crate) fn iter(&self) -> impl Iterator<Item = (Id, &T)> + '_ {
         let first = self.first;
         self.slots

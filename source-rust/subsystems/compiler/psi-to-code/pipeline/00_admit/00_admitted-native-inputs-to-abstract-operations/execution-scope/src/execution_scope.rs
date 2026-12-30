@@ -151,12 +151,64 @@ struct ScopeBoundaryIndex<'a> {
     reached: Vec<bool>, // Parallel with `boundaries`; prevents re-retaining a boundary.
     selected_candidate_positions: Vec<usize>,
     boundaries: Vec<(BoundaryMachineId, bool)>, // Sorted by ID; flag is `PreparedWorker::is_preparation`.
+    dense_boundary_slots: Vec<u32>, // Dense `BoundaryMachineId -> index` table (`u32::MAX` sentinel).
     candidates_by_boundary: Vec<(
         BoundaryMachineId,
         usize,
         &'a terminal_psi::ProviderCandidateConformance,
     )>, // Sorted by `BoundaryMachineId` for range partitioning.
     selected_by_req: Vec<(&'a str, &'a SelectedProviderAdapter)>, // Sorted by `requirement_identity`.
+}
+
+struct DenseMachineIndex {
+    sorted: Vec<(MachineId, usize)>, // Sorted `(MachineId, module.machines position)` fallback table.
+    dense_slots: Vec<u32>, // Dense `MachineId -> index in module.machines` (`u32::MAX` sentinel).
+}
+
+impl DenseMachineIndex {
+    fn build(machines: &[terminal_psi::TerminalMachine]) -> Self {
+        let mut sorted = machines
+            .iter()
+            .enumerate()
+            .map(|(position, machine)| (machine.id, position))
+            .collect::<Vec<_>>();
+        if !sorted.is_sorted_by_key(|(machine, _)| *machine) {
+            sorted.sort_unstable_by_key(|(machine, _)| *machine);
+        }
+        let max_bound = machines.len().saturating_mul(4).saturating_add(64);
+        let max_in_bound = sorted
+            .iter()
+            .filter_map(|&(machine, _)| usize::try_from(machine.get()).ok())
+            .filter(|&raw| raw < max_bound)
+            .max()
+            .map_or(0, |max_id| max_id + 1);
+        let mut dense_slots = vec![u32::MAX; max_in_bound];
+        for &(machine, position) in &sorted {
+            if let Ok(raw) = usize::try_from(machine.get())
+                && raw < dense_slots.len()
+                && let Ok(slot) = u32::try_from(position)
+            {
+                dense_slots[raw] = slot;
+            }
+        }
+        Self {
+            sorted,
+            dense_slots,
+        }
+    }
+
+    #[inline]
+    fn lookup_position(&self, machine: MachineId) -> Option<usize> {
+        if let Ok(raw) = usize::try_from(machine.get())
+            && let Some(&slot) = self.dense_slots.get(raw)
+        {
+            return (slot != u32::MAX).then_some(slot as usize);
+        }
+        self.sorted
+            .binary_search_by_key(&machine, |(identity, _)| *identity)
+            .ok()
+            .map(|position| self.sorted[position].1)
+    }
 }
 
 impl TargetReach {
@@ -172,15 +224,7 @@ impl TargetReach {
         } = input;
         let target = profile.target_name();
         let module = artifact.module();
-        let mut function_positions = module
-            .machines
-            .iter()
-            .enumerate()
-            .map(|(position, machine)| (machine.id, position))
-            .collect::<Vec<_>>();
-        if !function_positions.is_sorted_by_key(|(machine, _)| *machine) {
-            function_positions.sort_unstable_by_key(|(machine, _)| *machine);
-        }
+        let machine_index = DenseMachineIndex::build(&module.machines);
         let mut boundaries = module
             .interfaces
             .boundary_machines
@@ -194,6 +238,22 @@ impl TargetReach {
             .collect::<Vec<_>>();
         if !boundaries.is_sorted_by_key(|row| row.0) {
             boundaries.sort_unstable_by_key(|row| row.0);
+        }
+        let boundary_bound = boundaries.len().saturating_mul(4).saturating_add(64);
+        let max_boundary_in_bound = boundaries
+            .iter()
+            .filter_map(|&(boundary, _)| usize::try_from(boundary.get()).ok())
+            .filter(|&raw| raw < boundary_bound)
+            .max()
+            .map_or(0, |max_id| max_id + 1);
+        let mut dense_boundary_slots = vec![u32::MAX; max_boundary_in_bound];
+        for (slot_index, &(boundary, _)) in boundaries.iter().enumerate() {
+            if let Ok(raw) = usize::try_from(boundary.get())
+                && raw < dense_boundary_slots.len()
+                && let Ok(slot) = u32::try_from(slot_index)
+            {
+                dense_boundary_slots[raw] = slot;
+            }
         }
         let mut selected_by_req: Vec<(&str, &SelectedProviderAdapter)> = selected
             .iter()
@@ -224,6 +284,7 @@ impl TargetReach {
             reached,
             selected_candidate_positions: Vec::new(),
             boundaries,
+            dense_boundary_slots,
             candidates_by_boundary,
             selected_by_req,
         };
@@ -273,25 +334,16 @@ impl TargetReach {
         pending.push((entry, false));
         pending.extend(extra_roots.iter().map(|&id| (id, false)));
         for &boundary in cohort_exits {
-            index.retain_boundary(module, &function_positions, boundary, &mut pending)?;
+            index.retain_boundary(module, &machine_index, boundary, &mut pending)?;
         }
         let mut machines = Vec::new();
         let mut assembly_returns = Vec::new();
         let mut assembly_hardware_entries = Vec::new();
         let mut verbatim_machines = Vec::new();
         while let Some((machine, is_direct)) = pending.pop() {
-            let position = if let Ok(dense_pos) = usize::try_from(machine.get() - 1)
-                && function_positions
-                    .get(dense_pos)
-                    .is_some_and(|&(identity, _)| identity == machine)
-            {
-                dense_pos
-            } else {
-                function_positions
-                    .binary_search_by_key(&machine, |(identity, _)| *identity)
-                    .map_err(|_| NativeExecutionScopeError::MissingMachine(machine))?
-            };
-            let function_position = function_positions[position].1;
+            let function_position = machine_index
+                .lookup_position(machine)
+                .ok_or(NativeExecutionScopeError::MissingMachine(machine))?;
             if !is_direct {
                 machine_flags[function_position] &= !FLAG_DIRECT_ONLY;
             }
@@ -459,7 +511,7 @@ impl TargetReach {
                         OperationKind::BoundaryCall { boundary, .. } => {
                             index.retain_boundary(
                                 module,
-                                &function_positions,
+                                &machine_index,
                                 *boundary,
                                 &mut pending,
                             )?;
@@ -597,7 +649,7 @@ impl TargetReach {
                     pending.push((invocation.callee, invocation.required_contract.is_none()));
                 }
                 if let Terminator::ExternalCompletion { boundary, .. } = block.terminator {
-                    index.retain_boundary(module, &function_positions, boundary, &mut pending)?;
+                    index.retain_boundary(module, &machine_index, boundary, &mut pending)?;
                 }
             }
         }
@@ -621,7 +673,8 @@ impl TargetReach {
                 })
                 .collect(),
         );
-        let direct_only = function_positions
+        let direct_only = machine_index
+            .sorted
             .into_iter()
             .filter_map(|(id, position)| {
                 let body = &module.machines[position];
@@ -649,17 +702,17 @@ impl ScopeBoundaryIndex<'_> {
     fn retain_boundary(
         &mut self,
         module: &TerminalModule,
-        function_positions: &[(MachineId, usize)],
+        machine_index: &DenseMachineIndex,
         boundary: BoundaryMachineId,
         pending: &mut Vec<(MachineId, bool)>,
     ) -> Result<(), NativeExecutionScopeError> {
-        let index = if let Ok(dense_index) = usize::try_from(boundary.get() - 1)
-            && self
-                .boundaries
-                .get(dense_index)
-                .is_some_and(|row| row.0 == boundary)
+        let index = if let Ok(raw) = usize::try_from(boundary.get())
+            && let Some(&slot) = self.dense_boundary_slots.get(raw)
         {
-            dense_index
+            if slot == u32::MAX {
+                return Err(NativeExecutionScopeError::MissingBoundary(boundary));
+            }
+            slot as usize
         } else {
             self.boundaries
                 .binary_search_by_key(&boundary, |row| row.0)
@@ -702,10 +755,7 @@ impl ScopeBoundaryIndex<'_> {
                 continue;
             }
             any_req_selected = true;
-            if function_positions
-                .binary_search_by_key(&candidate.candidate, |(machine, _)| *machine)
-                .is_err()
-            {
+            if machine_index.lookup_position(candidate.candidate).is_none() {
                 continue;
             }
             let provider_text = module.identities.text(candidate.provider_identity);

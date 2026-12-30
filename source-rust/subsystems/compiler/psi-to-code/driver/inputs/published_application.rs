@@ -413,28 +413,15 @@ fn close_program_demand(
     }
     let mut carried_analyses = None;
     let reused = precomputed_reach.and_then(|precomputed| {
-        if precomputed.identity != identity {
-            return None;
-        }
-        let boundaries_match = precomputed.selected_requirements == requested_boundaries
-            || (precomputed.selected_covered_by_entries
-                && requested_boundaries.iter().all(|boundary| {
-                    precomputed
-                        .closed
-                        .requirements()
-                        .binary_search(boundary)
-                        .is_ok()
-                }));
-        if precomputed.target.as_ref() == target_name
-            && precomputed.demand_roots == normalized_roots
-            && precomputed.numeric_support.as_ref() == Some(&numeric_support)
-            && boundaries_match
-        {
-            Some((precomputed.closed, precomputed.analyses))
-        } else {
-            carried_analyses = precomputed.analyses;
-            None
-        }
+        reuse_precomputed_reach(
+            precomputed,
+            identity,
+            target_name,
+            &normalized_roots,
+            &numeric_support,
+            &requested_boundaries,
+            &mut carried_analyses,
+        )
     });
     let (closed, reusable_analyses) = match reused {
         Some(pair) => pair,
@@ -731,6 +718,51 @@ impl OrderedUniqueMachines {
     }
 }
 
+fn reuse_precomputed_reach(
+    precomputed: PrecomputedProgramReach,
+    identity: terminal_psi::TerminalPsiIdentity,
+    target_name: &str,
+    normalized_roots: &[semantic_vocabulary::MachineId],
+    numeric_support: &language_core::float_operations::NumericTargetCapabilities,
+    requested_boundaries: &[semantic_vocabulary::BoundaryMachineId],
+    carried_analyses: &mut Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
+) -> Option<(
+    psi_provider_selections::logical_reach::ClosedLogicalProviderReach,
+    Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
+)> {
+    if precomputed.identity != identity {
+        return None;
+    }
+    let target_and_roots_match = precomputed.target.as_ref() == target_name
+        && precomputed.demand_roots.as_slice() == normalized_roots
+        && precomputed.numeric_support.as_ref() == Some(numeric_support);
+    if target_and_roots_match {
+        let full_boundaries_match = precomputed.selected_requirements.as_slice()
+            == requested_boundaries
+            || (precomputed.selected_covered_by_entries
+                && requested_boundaries.iter().all(|boundary| {
+                    precomputed
+                        .closed
+                        .requirements()
+                        .binary_search(boundary)
+                        .is_ok()
+                }));
+        if full_boundaries_match {
+            return Some((precomputed.closed, precomputed.analyses));
+        }
+        if precomputed.closed.entry_only().is_some_and(|entry_only| {
+            requested_boundaries
+                .iter()
+                .all(|boundary| entry_only.requirements().binary_search(boundary).is_ok())
+        }) && let Some(entry_only) = precomputed.closed.into_entry_only()
+        {
+            return Some((entry_only, precomputed.analyses));
+        }
+    }
+    *carried_analyses = precomputed.analyses;
+    None
+}
+
 /// Admit an issued target demand against its authorized Psi, then use its selected
 /// providers and application settings to prepare one native invocation.
 fn prepare_issued_program<Publisher>(
@@ -812,5 +844,170 @@ mod tests {
         set.insert(MachineId::new(64).expect("non-zero machine id"));
         set.insert(MachineId::new(1).expect("non-zero machine id"));
         assert_eq!(set.into_vec(), expected);
+    }
+
+    #[test]
+    fn precomputed_reach_reuses_entry_only_on_empty_request_and_refuses_unreached_delta() {
+        use super::{PrecomputedProgramReach, reuse_precomputed_reach};
+        use psi_provider_selections::logical_reach::{ProviderClosureRequest, ProviderReach};
+        use semantic_vocabulary::{BlockId, BoundaryMachineId, ContractId, EdgeId, OperationId};
+        use std::sync::Arc;
+        use terminal_psi::{
+            Block, BoundaryCompletion, BoundaryDeclarationRole, BoundaryMachineDeclaration,
+            BoundaryMachineResult, BoundaryRequirementKind, MachineContract,
+            NominalDeclarationIdentity, Operation, OperationKind, OperationResult,
+            RegisterTargetApplicability, TerminalIdentityTableBuilder, TerminalMachine,
+            TerminalModule, Terminator,
+        };
+
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let owner_name = identities.intern("Demo");
+        let reached_name = identities.intern("Demo::reached");
+        let selected_name = identities.intern("Demo::selected_extra");
+        let third_name = identities.intern("Demo::unreached_third");
+        let entry = MachineId::new(1).unwrap();
+        let reached_boundary = BoundaryMachineId::new(1).unwrap();
+        let selected_boundary = BoundaryMachineId::new(2).unwrap();
+        let third_boundary = BoundaryMachineId::new(3).unwrap();
+        let block = BlockId::new(1).unwrap();
+        let mut entry_block = Block::plain(
+            block,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new().into(),
+            },
+        );
+        entry_block.operations = vec![Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::BoundaryCall {
+                boundary: reached_boundary,
+                arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                completion_receipts: Vec::new().into(),
+            },
+        )]
+        .into();
+        let nominal_owner = NominalDeclarationIdentity::new(owner_name);
+        let make_boundary = |id, identity| BoundaryMachineDeclaration {
+            id,
+            identity,
+            owner: nominal_owner.clone(),
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Trait,
+            declaration: None,
+            numeric_intrinsic: None,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: true,
+            attachment: None,
+            scalar_parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            parameter_order: Vec::new(),
+            crash_routes: Vec::new(),
+            result: BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        };
+        let mut module = TerminalModule::for_entry(entry);
+        module.identities = identities.build();
+        module.machines = vec![TerminalMachine {
+            id: entry,
+            entry: block,
+            contract: MachineContract::empty(ContractId::new(1).unwrap()),
+            blocks: vec![entry_block].into(),
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Default::default(),
+            call_formations: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
+        }];
+        module.interfaces.boundary_machines = vec![
+            make_boundary(reached_boundary, reached_name),
+            make_boundary(selected_boundary, selected_name),
+            make_boundary(third_boundary, third_name),
+        ];
+
+        let identity = terminal_codec::terminal_psi_identity(&module).unwrap();
+        let target_profile = target::TargetProfile::LinuxX64;
+        let numeric_support = target_profile.numeric_source_capabilities();
+        let reach = ProviderReach::with_identity(&module, identity);
+        let outcome = reach
+            .close(ProviderClosureRequest {
+                target: target_profile.target_name(),
+                entry_roots: &[entry],
+                selected_requirements: &[selected_boundary],
+                numeric_support: Some(&numeric_support),
+                analyses: None,
+            })
+            .expect("precomputed close succeeds");
+        assert!(!outcome.selected_covered_by_entries);
+        let analyses = terminal_semantics::synchronous_calls::call_analyses(&module)
+            .unwrap()
+            .into_reusable();
+        let build_precomputed = |closed, reusable| PrecomputedProgramReach {
+            identity,
+            target: Arc::from(target_profile.target_name()),
+            demand_roots: vec![entry],
+            selected_requirements: vec![selected_boundary],
+            selected_covered_by_entries: false,
+            numeric_support: Some(target_profile.numeric_source_capabilities()),
+            closed,
+            analyses: Some(reusable),
+        };
+
+        // Positive twin: empty requested_boundaries hits O(1) via `entry_only()`
+        // and forwards `precomputed.analyses`.
+        let mut carried = None;
+        let hit = reuse_precomputed_reach(
+            build_precomputed(outcome.closed.clone(), analyses),
+            identity,
+            target_profile.target_name(),
+            &[entry],
+            &numeric_support,
+            &[],
+            &mut carried,
+        );
+        let (reused_closed, reused_analyses) = hit.expect("entry-only O(1) hit");
+        assert_eq!(reused_closed.requirements(), &[reached_boundary]);
+        assert!(reused_analyses.is_some());
+        assert!(carried.is_none());
+
+        // Negative twin: requesting an extra unreached boundary NOT covered by
+        // `entry_only()` or `selected_requirements` misses safely while STILL
+        // forwarding `carried_analyses` for the exact reach computation.
+        let mut carried_on_miss = None;
+        let miss = reuse_precomputed_reach(
+            build_precomputed(outcome.closed, reused_analyses.unwrap()),
+            identity,
+            target_profile.target_name(),
+            &[entry],
+            &numeric_support,
+            &[third_boundary],
+            &mut carried_on_miss,
+        );
+        assert!(miss.is_none());
+        assert!(carried_on_miss.is_some());
     }
 }

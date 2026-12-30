@@ -439,14 +439,18 @@ impl ScalarDemand<'_> {
             });
             (!fixed_transport).then_some(formal.structural_type)
         };
-        let package_sites = std::cell::OnceCell::new();
+        let package_sites: std::sync::OnceLock<
+            Result<terminal_semantics::packages::CheckedPackageSites, String>,
+        > = std::sync::OnceLock::new();
         let get_package_sites =
             || -> Result<&terminal_semantics::packages::CheckedPackageSites, String> {
-                if let Some(sites) = package_sites.get() {
-                    return Ok(sites);
-                }
-                let sites = terminal_semantics::packages::check_package_sites(module)?;
-                Ok(package_sites.get_or_init(|| sites))
+                package_sites
+                    .get_or_init(|| {
+                        terminal_semantics::packages::check_package_sites(module)
+                            .map_err(str::to_owned)
+                    })
+                    .as_ref()
+                    .map_err(Clone::clone)
             };
         struct UniqueTypeCollector<'scratch, Out> {
             roots: &'scratch mut Out,
@@ -480,333 +484,379 @@ impl ScalarDemand<'_> {
             }
         }
         let max_type_id = dense_declarations.len().saturating_sub(1);
+        let reached_machines: Vec<&terminal_psi::TerminalMachine> = module
+            .machines
+            .iter()
+            .filter(|machine| self.contains_machine(machine.id))
+            .collect();
+        let scan_chunk = |chunk: &[&terminal_psi::TerminalMachine]| -> Result<
+            (
+                Vec<semantic_vocabulary::StructuralTypeId>,
+                Vec<semantic_vocabulary::ScalarApplicationId>,
+            ),
+            String,
+        > {
+            let mut local_root_ids = Vec::new();
+            let mut local_demanded = Vec::new();
+            let mut local_seen_types = vec![false; max_type_id + 1];
+            let mut roots = UniqueTypeCollector {
+                roots: &mut local_root_ids,
+                seen: &mut local_seen_types,
+            };
+            let mut dense_place_types: Vec<Option<semantic_vocabulary::StructuralTypeId>> =
+                Vec::new();
+            let mut dense_param_fixed_transport: Vec<bool> = Vec::new();
+            let mut dense_place_dirty: Vec<usize> = Vec::new();
+            let mut borrowed_slices: Vec<semantic_vocabulary::PlaceId> = Vec::new();
+            for &machine in chunk {
+                for slot in dense_place_dirty.drain(..) {
+                    dense_place_types[slot] = None;
+                    dense_param_fixed_transport[slot] = false;
+                }
+                borrowed_slices.clear();
+                let mut max_place_id = 0usize;
+                for place in &machine.structural_places {
+                    let raw = place.id.get() as usize;
+                    if raw <= 65_536 && raw > max_place_id {
+                        max_place_id = raw;
+                    }
+                }
+                for formal in machine
+                    .structural_parameters
+                    .iter()
+                    .chain(machine.block_structural_parameters())
+                {
+                    let raw = formal.place.get() as usize;
+                    if raw <= 65_536 && raw > max_place_id {
+                        max_place_id = raw;
+                    }
+                }
+                if max_place_id >= dense_place_types.len() {
+                    dense_place_types.resize(max_place_id + 1, None);
+                    dense_param_fixed_transport.resize(max_place_id + 1, false);
+                }
+                for place in &machine.structural_places {
+                    let ty =
+                        if matches!(place.kind, semantic_vocabulary::StructuralPlaceKind::Result) {
+                            machine
+                                .result
+                                .structural()
+                                .filter(|result| result.place == place.id)
+                                .map(|result| result.structural_type)
+                        } else {
+                            place.kind.produced_structural_type()
+                        };
+                    if let Some(ty) = ty {
+                        let raw = place.id.get() as usize;
+                        if raw < dense_place_types.len() {
+                            if dense_place_types[raw].is_none() {
+                                dense_place_dirty.push(raw);
+                            }
+                            dense_place_types[raw] = Some(ty);
+                        }
+                        if !matches!(place.kind, semantic_vocabulary::StructuralPlaceKind::Result) {
+                            roots.push(ty);
+                        }
+                    }
+                }
+                for formal in machine
+                    .structural_parameters
+                    .iter()
+                    .chain(machine.block_structural_parameters())
+                {
+                    let needs_inline = parameter_storage(formal).is_some();
+                    if needs_inline {
+                        roots.push(formal.structural_type);
+                    }
+                    let raw = formal.place.get() as usize;
+                    if raw < dense_place_types.len() {
+                        if dense_place_types[raw].is_none() {
+                            dense_place_dirty.push(raw);
+                        }
+                        dense_place_types[raw] = Some(formal.structural_type);
+                        dense_param_fixed_transport[raw] = !needs_inline;
+                    }
+                    if lookup_declaration(formal.structural_type).is_some_and(|ty| {
+                        calling_conventions::terminal_layout::borrowed_slice_element(
+                            &ty.shape,
+                            formal.access,
+                        )
+                        .is_some()
+                    }) {
+                        borrowed_slices.push(formal.place);
+                    }
+                }
+                if let Some(result) = machine.result.structural() {
+                    roots.push(result.structural_type);
+                }
+                if borrowed_slices.len() > 1 {
+                    borrowed_slices.sort_unstable();
+                    borrowed_slices.dedup();
+                }
+                let include_root = |place| {
+                    borrowed_slices.is_empty() || borrowed_slices.binary_search(&place).is_err()
+                };
+                let place_type_fast = |place: semantic_vocabulary::PlaceId| {
+                    let raw = place.get() as usize;
+                    if raw < dense_place_types.len() {
+                        dense_place_types[raw]
+                    } else {
+                        machine.structural_place_type(place)
+                    }
+                };
+                let needs_argument_storage = |argument: &terminal_psi::StructuralArgument| {
+                    if argument.access == terminal_psi::StructuralAccess::Owned
+                        || !argument.path.is_empty()
+                    {
+                        return true;
+                    }
+                    let raw = argument.place.get() as usize;
+                    if raw < dense_param_fixed_transport.len() {
+                        !dense_param_fixed_transport[raw]
+                    } else {
+                        !machine
+                            .structural_parameter(argument.place)
+                            .is_some_and(|formal| parameter_storage(formal).is_none())
+                    }
+                };
+                for block in &machine.blocks {
+                    for operation in &block.operations {
+                        if let terminal_psi::OperationKind::ReadScalarApplication { application } =
+                            operation.kind
+                        {
+                            local_demanded.push(application);
+                        }
+                        if let Some(result) = operation.result.structural() {
+                            roots.push(result.structural_type);
+                        }
+                        if !operation_has_storage_uses(&operation.kind) {
+                            continue;
+                        }
+                        let mut op_error: Option<String> = None;
+                        operation.kind.visit_storage_uses_with_arguments(
+                            needs_argument_storage,
+                            |storage, _| {
+                                if op_error.is_some() {
+                                    return;
+                                }
+                                let storage = if let terminal_psi::OperationKind::CallMachine {
+                                    structural_arguments,
+                                    ..
+                                } = &operation.kind
+                                    && matches!(
+                                        storage,
+                                        terminal_psi::StructuralStorageUse::Projection(projection)
+                                            if matches!(
+                                                projection.path.last(),
+                                                Some(terminal_psi::StructuralPathSegment::Referent)
+                                            )
+                                    ) {
+                                    match get_package_sites() {
+                                        Ok(sites) => call_argument_storage(
+                                            storage,
+                                            structural_arguments,
+                                            |index| {
+                                                sites
+                                                    .borrowed_argument(
+                                                        machine.id,
+                                                        operation.id,
+                                                        index,
+                                                    )
+                                                    .is_some()
+                                            },
+                                        ),
+                                        Err(err) => {
+                                            op_error = Some(err);
+                                            return;
+                                        }
+                                    }
+                                } else {
+                                    storage
+                                };
+                                match storage {
+                                    terminal_psi::StructuralStorageUse::Place(place) => {
+                                        let Some(root) = place_type_fast(place) else {
+                                            op_error = Some(format!(
+                                                "native storage demand for {:?}: storage operand {place:?} has no declared carrier",
+                                                operation.id
+                                            ));
+                                            return;
+                                        };
+                                        if include_root(place) {
+                                            roots.push(root);
+                                        }
+                                        return;
+                                    }
+                                    terminal_psi::StructuralStorageUse::Type(structural_type) => {
+                                        roots.push(structural_type);
+                                        return;
+                                    }
+                                    terminal_psi::StructuralStorageUse::Projection(projection) => {
+                                        if let Some(root) = place_type_fast(projection.root) {
+                                            if projection.path.is_empty() {
+                                                if include_root(projection.root) {
+                                                    roots.push(root);
+                                                }
+                                                return;
+                                            }
+                                            if walk_projection_fast(
+                                                root,
+                                                projection.path,
+                                                include_root(projection.root),
+                                                &mut roots,
+                                            )
+                                            .is_some()
+                                            {
+                                                return;
+                                            }
+                                        }
+                                    }
+                                    terminal_psi::StructuralStorageUse::Element {
+                                        descriptor,
+                                        path,
+                                    } => {
+                                        if let Some(root) = place_type_fast(descriptor.root)
+                                            && let Some(Some(descriptor_type)) =
+                                                walk_projection_fast(
+                                                    root,
+                                                    descriptor.path,
+                                                    include_root(descriptor.root),
+                                                    &mut roots,
+                                                )
+                                            && let Some(StructuralTypeShape::ElementView {
+                                                element,
+                                                ..
+                                            }) = lookup_declaration(descriptor_type)
+                                                .map(|row| &row.shape)
+                                            && walk_projection_fast(*element, path, true, &mut roots)
+                                                .is_some()
+                                        {
+                                            return;
+                                        }
+                                    }
+                                    terminal_psi::StructuralStorageUse::ObservedField {
+                                        root,
+                                        path,
+                                        ..
+                                    } => {
+                                        if let Some(carrier) = place_type_fast(root) {
+                                            let observed = match lookup_declaration(carrier)
+                                                .map(|row| &row.shape)
+                                            {
+                                                Some(StructuralTypeShape::Reference {
+                                                    referent,
+                                                    ..
+                                                }) => *referent,
+                                                _ => carrier,
+                                            };
+                                            if walk_canonical_fast(
+                                                observed,
+                                                path,
+                                                observed != carrier || include_root(root),
+                                                &mut roots,
+                                            ) {
+                                                if include_root(root) {
+                                                    roots.push(carrier);
+                                                }
+                                                return;
+                                            }
+                                        }
+                                    }
+                                    terminal_psi::StructuralStorageUse::Canonical { root, path } => {
+                                        if let Some(root_ty) = place_type_fast(root)
+                                            && walk_canonical_fast(
+                                                root_ty,
+                                                path,
+                                                include_root(root),
+                                                &mut roots,
+                                            )
+                                        {
+                                            return;
+                                        }
+                                    }
+                                }
+                                if let Err(reason) =
+                                    terminal_semantics::storage_operand_dependencies(
+                                        machine,
+                                        &sorted_declarations,
+                                        storage,
+                                        &mut roots,
+                                        include_root,
+                                    )
+                                {
+                                    op_error = Some(format!(
+                                        "native storage demand for {:?}: {reason}",
+                                        operation.id
+                                    ));
+                                }
+                            },
+                        );
+                        if let Some(error) = op_error {
+                            return Err(error);
+                        }
+                    }
+                    for projection in block
+                        .terminator
+                        .storage_uses_with_arguments(needs_argument_storage)
+                    {
+                        if let Some(root) = place_type_fast(projection.root) {
+                            if projection.path.is_empty() {
+                                if include_root(projection.root) {
+                                    roots.push(root);
+                                }
+                                continue;
+                            }
+                            if walk_projection_fast(
+                                root,
+                                projection.path,
+                                include_root(projection.root),
+                                &mut roots,
+                            )
+                            .is_some()
+                            {
+                                continue;
+                            }
+                        }
+                        terminal_semantics::storage_operand_dependencies(
+                            machine,
+                            &sorted_declarations,
+                            projection.into(),
+                            &mut roots,
+                            include_root,
+                        )
+                        .map_err(|reason| {
+                            format!(
+                                "native terminator storage demand for {:?}: {reason}",
+                                machine.id
+                            )
+                        })?;
+                    }
+                }
+            }
+            Ok((local_root_ids, local_demanded))
+        };
+        let workers = worker_budget::current_workers().max(1);
         let mut root_ids = Vec::new();
         let mut seen_types = vec![false; max_type_id + 1];
         let mut roots = UniqueTypeCollector {
             roots: &mut root_ids,
             seen: &mut seen_types,
         };
-        let mut dense_place_types: Vec<Option<semantic_vocabulary::StructuralTypeId>> = Vec::new();
-        let mut dense_param_fixed_transport: Vec<bool> = Vec::new();
-        let mut dense_place_dirty: Vec<usize> = Vec::new();
-        let mut borrowed_slices: Vec<semantic_vocabulary::PlaceId> = Vec::new();
-        for machine in module
-            .machines
-            .iter()
-            .filter(|machine| self.contains_machine(machine.id))
-        {
-            for slot in dense_place_dirty.drain(..) {
-                dense_place_types[slot] = None;
-                dense_param_fixed_transport[slot] = false;
-            }
-            borrowed_slices.clear();
-            let mut max_place_id = 0usize;
-            for place in &machine.structural_places {
-                let raw = place.id.get() as usize;
-                if raw <= 65_536 && raw > max_place_id {
-                    max_place_id = raw;
-                }
-            }
-            for formal in machine
-                .structural_parameters
-                .iter()
-                .chain(machine.block_structural_parameters())
-            {
-                let raw = formal.place.get() as usize;
-                if raw <= 65_536 && raw > max_place_id {
-                    max_place_id = raw;
-                }
-            }
-            if max_place_id >= dense_place_types.len() {
-                dense_place_types.resize(max_place_id + 1, None);
-                dense_param_fixed_transport.resize(max_place_id + 1, false);
-            }
-            for place in &machine.structural_places {
-                let ty = if matches!(place.kind, semantic_vocabulary::StructuralPlaceKind::Result) {
-                    machine
-                        .result
-                        .structural()
-                        .filter(|result| result.place == place.id)
-                        .map(|result| result.structural_type)
-                } else {
-                    place.kind.produced_structural_type()
-                };
-                if let Some(ty) = ty {
-                    let raw = place.id.get() as usize;
-                    if raw < dense_place_types.len() {
-                        if dense_place_types[raw].is_none() {
-                            dense_place_dirty.push(raw);
-                        }
-                        dense_place_types[raw] = Some(ty);
-                    }
-                    if !matches!(place.kind, semantic_vocabulary::StructuralPlaceKind::Result) {
-                        roots.push(ty);
-                    }
-                }
-            }
-            for formal in machine
-                .structural_parameters
-                .iter()
-                .chain(machine.block_structural_parameters())
-            {
-                let needs_inline = parameter_storage(formal).is_some();
-                if needs_inline {
-                    roots.push(formal.structural_type);
-                }
-                let raw = formal.place.get() as usize;
-                if raw < dense_place_types.len() {
-                    if dense_place_types[raw].is_none() {
-                        dense_place_dirty.push(raw);
-                    }
-                    dense_place_types[raw] = Some(formal.structural_type);
-                    dense_param_fixed_transport[raw] = !needs_inline;
-                }
-                if lookup_declaration(formal.structural_type).is_some_and(|ty| {
-                    calling_conventions::terminal_layout::borrowed_slice_element(
-                        &ty.shape,
-                        formal.access,
-                    )
-                    .is_some()
-                }) {
-                    borrowed_slices.push(formal.place);
-                }
-            }
-            if let Some(result) = machine.result.structural() {
-                roots.push(result.structural_type);
-            }
-            if borrowed_slices.len() > 1 {
-                borrowed_slices.sort_unstable();
-                borrowed_slices.dedup();
-            }
-            let include_root = |place| {
-                borrowed_slices.is_empty() || borrowed_slices.binary_search(&place).is_err()
-            };
-            let place_type_fast = |place: semantic_vocabulary::PlaceId| {
-                let raw = place.get() as usize;
-                if raw < dense_place_types.len() {
-                    dense_place_types[raw]
-                } else {
-                    machine.structural_place_type(place)
-                }
-            };
-            let needs_argument_storage = |argument: &terminal_psi::StructuralArgument| {
-                if argument.access == terminal_psi::StructuralAccess::Owned
-                    || !argument.path.is_empty()
-                {
-                    return true;
-                }
-                let raw = argument.place.get() as usize;
-                if raw < dense_param_fixed_transport.len() {
-                    !dense_param_fixed_transport[raw]
-                } else {
-                    !machine
-                        .structural_parameter(argument.place)
-                        .is_some_and(|formal| parameter_storage(formal).is_none())
-                }
-            };
-            for block in &machine.blocks {
-                for operation in &block.operations {
-                    if let terminal_psi::OperationKind::ReadScalarApplication { application } =
-                        operation.kind
-                    {
-                        demanded.push(application);
-                    }
-                    if let Some(result) = operation.result.structural() {
-                        roots.push(result.structural_type);
-                    }
-                    if !operation_has_storage_uses(&operation.kind) {
-                        continue;
-                    }
-                    let mut op_error: Option<String> = None;
-                    operation.kind.visit_storage_uses_with_arguments(
-                        needs_argument_storage,
-                        |storage, _| {
-                            if op_error.is_some() {
-                                return;
-                            }
-                            let storage = if let terminal_psi::OperationKind::CallMachine {
-                                structural_arguments,
-                                ..
-                            } = &operation.kind
-                                && matches!(
-                                    storage,
-                                    terminal_psi::StructuralStorageUse::Projection(projection)
-                                        if matches!(
-                                            projection.path.last(),
-                                            Some(terminal_psi::StructuralPathSegment::Referent)
-                                        )
-                                ) {
-                                match get_package_sites() {
-                                    Ok(sites) => {
-                                        call_argument_storage(storage, structural_arguments, |index| {
-                                            sites
-                                                .borrowed_argument(machine.id, operation.id, index)
-                                                .is_some()
-                                        })
-                                    }
-                                    Err(err) => {
-                                        op_error = Some(err);
-                                        return;
-                                    }
-                                }
-                            } else {
-                                storage
-                            };
-                            match storage {
-                                terminal_psi::StructuralStorageUse::Place(place) => {
-                                    let Some(root) = place_type_fast(place) else {
-                                        op_error = Some(format!(
-                                            "native storage demand for {:?}: storage operand {place:?} has no declared carrier",
-                                            operation.id
-                                        ));
-                                        return;
-                                    };
-                                    if include_root(place) {
-                                        roots.push(root);
-                                    }
-                                    return;
-                                }
-                                terminal_psi::StructuralStorageUse::Type(structural_type) => {
-                                    roots.push(structural_type);
-                                    return;
-                                }
-                                terminal_psi::StructuralStorageUse::Projection(projection) => {
-                                    if let Some(root) = place_type_fast(projection.root) {
-                                        if projection.path.is_empty() {
-                                            if include_root(projection.root) {
-                                                roots.push(root);
-                                            }
-                                            return;
-                                        }
-                                        if walk_projection_fast(
-                                            root,
-                                            projection.path,
-                                            include_root(projection.root),
-                                            &mut roots,
-                                        )
-                                        .is_some()
-                                        {
-                                            return;
-                                        }
-                                    }
-                                }
-                                terminal_psi::StructuralStorageUse::Element {
-                                    descriptor,
-                                    path,
-                                } => {
-                                    if let Some(root) = place_type_fast(descriptor.root)
-                                        && let Some(Some(descriptor_type)) = walk_projection_fast(
-                                            root,
-                                            descriptor.path,
-                                            include_root(descriptor.root),
-                                            &mut roots,
-                                        )
-                                        && let Some(StructuralTypeShape::ElementView {
-                                            element,
-                                            ..
-                                        }) = lookup_declaration(descriptor_type)
-                                            .map(|row| &row.shape)
-                                        && walk_projection_fast(*element, path, true, &mut roots)
-                                            .is_some()
-                                    {
-                                        return;
-                                    }
-                                }
-                                terminal_psi::StructuralStorageUse::ObservedField {
-                                    root,
-                                    path,
-                                    ..
-                                } => {
-                                    if let Some(carrier) = place_type_fast(root) {
-                                        let observed = match lookup_declaration(carrier)
-                                            .map(|row| &row.shape)
-                                        {
-                                            Some(StructuralTypeShape::Reference {
-                                                referent,
-                                                ..
-                                            }) => *referent,
-                                            _ => carrier,
-                                        };
-                                        if walk_canonical_fast(
-                                            observed,
-                                            path,
-                                            observed != carrier || include_root(root),
-                                            &mut roots,
-                                        ) {
-                                            if include_root(root) {
-                                                roots.push(carrier);
-                                            }
-                                            return;
-                                        }
-                                    }
-                                }
-                                terminal_psi::StructuralStorageUse::Canonical { root, path } => {
-                                    if let Some(root_ty) = place_type_fast(root)
-                                        && walk_canonical_fast(
-                                            root_ty,
-                                            path,
-                                            include_root(root),
-                                            &mut roots,
-                                        )
-                                    {
-                                        return;
-                                    }
-                                }
-                            }
-                            if let Err(reason) = terminal_semantics::storage_operand_dependencies(
-                                machine,
-                                &sorted_declarations,
-                                storage,
-                                &mut roots,
-                                include_root,
-                            ) {
-                                op_error = Some(format!(
-                                    "native storage demand for {:?}: {reason}",
-                                    operation.id
-                                ));
-                            }
-                        },
-                    );
-                    if let Some(error) = op_error {
-                        return Err(error);
-                    }
-                }
-                for projection in block
-                    .terminator
-                    .storage_uses_with_arguments(needs_argument_storage)
-                {
-                    if let Some(root) = place_type_fast(projection.root) {
-                        if projection.path.is_empty() {
-                            if include_root(projection.root) {
-                                roots.push(root);
-                            }
-                            continue;
-                        }
-                        if walk_projection_fast(
-                            root,
-                            projection.path,
-                            include_root(projection.root),
-                            &mut roots,
-                        )
-                        .is_some()
-                        {
-                            continue;
-                        }
-                    }
-                    terminal_semantics::storage_operand_dependencies(
-                        machine,
-                        &sorted_declarations,
-                        projection.into(),
-                        &mut roots,
-                        include_root,
-                    )
-                    .map_err(|reason| {
-                        format!(
-                            "native terminator storage demand for {:?}: {reason}",
-                            machine.id
-                        )
-                    })?;
-                }
+        if workers <= 1 || reached_machines.len() < 32 {
+            let (chunk_roots, chunk_demanded) = scan_chunk(&reached_machines)?;
+            roots.extend(chunk_roots);
+            demanded.extend(chunk_demanded);
+        } else {
+            use worker_budget::prelude::*;
+            let chunk_size = reached_machines.len().div_ceil(workers).max(1);
+            let parts = reached_machines
+                .par_chunks(chunk_size)
+                .map(scan_chunk)
+                .collect_vec();
+            for part in parts {
+                let (chunk_roots, chunk_demanded) = part?;
+                roots.extend(chunk_roots);
+                demanded.extend(chunk_demanded);
             }
         }
         for boundary in module

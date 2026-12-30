@@ -14,7 +14,9 @@ use super::*;
 /// cross-loop memory dependencies are same-index (`i`), we fuse `L2`'s loop
 /// body directly into `L1`'s loop body, forward same-index `tmp[i]` reads in
 /// SSA, and remove the tail call to `L2`.
-pub(crate) fn fuse_tail_chained_loop_machines(
+pub(crate) fn fuse_tail_chained_loop_machines<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
     functions: &mut [AbstractFunction],
     entry: MachineId,
     exposed_machines: &[MachineId],
@@ -25,7 +27,8 @@ pub(crate) fn fuse_tail_chained_loop_machines(
     let max_rounds = functions.len();
     let mut fused = 0;
     for _ in 0..max_rounds {
-        let Some(plan) = find_fusable_tail_chain(functions, entry, exposed_machines) else {
+        let Some(plan) = find_fusable_tail_chain::<Workers>(functions, entry, exposed_machines)
+        else {
             break;
         };
         apply_tail_chain_fusion(functions, plan);
@@ -121,17 +124,15 @@ impl<'plan> Calls<'plan> {
 }
 
 fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLoopMachine> {
-    if function.result != AbstractFunctionResult::Unit || !function.block_entry_claims.is_empty() {
+    if function.result != AbstractFunctionResult::Unit
+        || !function.block_entry_claims.is_empty()
+        || function.blocks.len() < 4
+    {
         return None;
     }
 
     // Entry block must jump directly to `header` with empty cleanup actions and pure ops only.
     let entry_block = function.block(function.entry)?;
-    for operation in &entry_block.operations[..entry_block.operations.len().saturating_sub(1)] {
-        if !is_pure_header_op(operation) {
-            return None;
-        }
-    }
     let AbstractOperation::Jump {
         target: header_id,
         bindings: entry_bindings,
@@ -145,8 +146,14 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
     if *header_id == function.entry || !entry_cleanup.is_empty() {
         return None;
     }
+    for operation in &entry_block.operations[..entry_block.operations.len().saturating_sub(1)] {
+        if !is_pure_header_op(operation) {
+            return None;
+        }
+    }
 
-    // Check header terminator shape before building predecessor tables.
+    // Check header terminator, header `IntegerLessThan`, and body backedge
+    // BEFORE allocating predecessor maps or scanning all blocks for constants.
     let header = function.block(*header_id)?;
     let AbstractOperation::Conditional {
         condition,
@@ -161,15 +168,6 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
     {
         return None;
     }
-    // Header must have exactly 2 predecessors: entry and body.
-    let preds = build_predecessor_map(function)?;
-    let header_preds = preds.get(header_id)?;
-    if header_preds.len() != 2 {
-        return None;
-    }
-
-    // Check header ops: pure + IntegerLessThan { left: iv_header, right: bound_header }.
-    let consts = collect_integer_constants(function);
     let mut iv_header = None;
     let mut bound_header = None;
     for operation in &header.operations[..header.operations.len() - 1] {
@@ -197,6 +195,20 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
     let ScalarType::Integer(iv_type) = iv_param.scalar_type else {
         return None;
     };
+    let body_block_preview = function.block(when_true.target)?;
+    if !matches!(
+        body_block_preview.operations.last(),
+        Some(AbstractOperation::Jump { target, .. }) if *target == *header_id
+    ) {
+        return None;
+    }
+    // Header must have exactly 2 predecessors: entry and body.
+    let preds = build_predecessor_map(function)?;
+    let header_preds = preds.get(header_id)?;
+    if header_preds.len() != 2 {
+        return None;
+    }
+    let consts = collect_integer_constants(function);
 
     // Resolve `when_true`: either directly to `body` or via a leaf-copy trampoline `T -> body`.
     let (body_id, h_to_b_scalar, h_to_b_place, tramp_leaf_copies) = {
@@ -531,7 +543,7 @@ fn allowed_body_op_place_mapped(
     }
 }
 
-fn find_fusable_tail_chain(
+fn find_fusable_tail_chain<Workers: optimization_core::function_ranges::FunctionRanges>(
     functions: &[AbstractFunction],
     entry: MachineId,
     exposed_machines: &[MachineId],
@@ -539,12 +551,35 @@ fn find_fusable_tail_chain(
     // Recognize candidate single-loop machines first; most programs have zero
     // tail-chained loop pairs, so checking this up front avoids scanning every
     // operation in the module inside `Calls::collect`.
-    let mut candidate_loops: Vec<(MachineId, usize, SingleLoopMachine)> = Vec::new();
-    for (function_index, func) in functions.iter().enumerate() {
-        if let Some(slm) = recognize_single_loop_machine(func) {
-            candidate_loops.push((func.machine, function_index, slm));
+    let candidate_loops: Vec<(MachineId, usize, SingleLoopMachine)> = if Workers::workers() <= 1
+        || functions.len() < 64
+    {
+        functions
+            .iter()
+            .enumerate()
+            .filter_map(|(function_index, func)| {
+                recognize_single_loop_machine(func).map(|slm| (func.machine, function_index, slm))
+            })
+            .collect()
+    } else {
+        let parts = optimization_core::function_ranges::map_ranges::<Workers, _>(
+            functions.len(),
+            |range| {
+                let mut local = Vec::new();
+                for (offset, func) in functions[range.clone()].iter().enumerate() {
+                    if let Some(slm) = recognize_single_loop_machine(func) {
+                        local.push((func.machine, range.start + offset, slm));
+                    }
+                }
+                local
+            },
+        );
+        let mut combined = Vec::with_capacity(parts.iter().map(Vec::len).sum());
+        for part in parts {
+            combined.extend(part);
         }
-    }
+        combined
+    };
     if candidate_loops.len() < 2 {
         return None;
     }

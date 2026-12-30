@@ -299,9 +299,15 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
         },
     )
     .unwrap();
-    let mut range = projection.range(&plan.structural_types).unwrap();
+    let geometry = crate::preparation::native_geometry::NativeGeometry::with_storage_inputs(
+        &plan.structural_types,
+        plan.structural_types.storage_inputs(),
+        target.target,
+    )
+    .unwrap();
+    let mut range = projection.range();
     for function in functions {
-        assert!(range.push(function, false).unwrap().is_none());
+        assert!(range.push(&geometry, function, false).unwrap().is_none());
     }
     let (rosters, abis) = projection.finish(vec![range.output]).unwrap();
     let ranges = std::mem::take(&mut consumed.proved_value_ranges);

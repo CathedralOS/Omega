@@ -325,13 +325,28 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
 
 /// All actually reached boundaries and their chosen checked implementations.
 /// Retained candidates remain available code; only invocations add demand.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ClosedLogicalProviderReach {
     entry: Option<MachineId>,
     selected_requirements: Vec<BoundaryMachineId>,
     selection: terminal_semantics::logical_providers::ClosedLogicalProviders,
     bindings: Vec<CallableBoundaryImplementation>,
+    /// When `selected_requirements` added boundaries beyond what `entry_roots`
+    /// alone reached, retains the exact least-fixpoint closure for
+    /// `selected_requirements = &[]` so downstream entry-only consumers hit O(1).
+    entry_only: Option<std::sync::Arc<ClosedLogicalProviderReach>>,
 }
+
+impl PartialEq for ClosedLogicalProviderReach {
+    fn eq(&self, other: &Self) -> bool {
+        self.entry == other.entry
+            && self.selected_requirements == other.selected_requirements
+            && self.selection == other.selection
+            && self.bindings == other.bindings
+    }
+}
+
+impl Eq for ClosedLogicalProviderReach {}
 
 impl ClosedLogicalProviderReach {
     /// Reconstruct the sealed selection from the final demand set. The
@@ -348,7 +363,20 @@ impl ClosedLogicalProviderReach {
             self.selection.requirements(),
         )
         .map_err(|error| vec![defect(error.diagnostic(module))])?;
+        if let Some(entry_only) = self.entry_only.take() {
+            let sealed_entry_only =
+                std::sync::Arc::unwrap_or_clone(entry_only).seal_for_module(module, identity)?;
+            self.entry_only = Some(std::sync::Arc::new(sealed_entry_only));
+        }
         Ok(self)
+    }
+
+    pub fn entry_only(&self) -> Option<&ClosedLogicalProviderReach> {
+        self.entry_only.as_deref()
+    }
+
+    pub fn into_entry_only(self) -> Option<ClosedLogicalProviderReach> {
+        self.entry_only.map(std::sync::Arc::unwrap_or_clone)
     }
 
     pub fn into_parts(
@@ -740,6 +768,12 @@ fn try_direct_close_roots<'a>(
         let mut selection_reached: Vec<BoundaryMachineId> = Vec::new();
         let mut extra_scalar_boundaries: Vec<BoundaryMachineId> = Vec::new();
         let mut needed_selected = false;
+        // When `selected_requirements` is non-empty, converge the entry-only
+        // closure first on this warm cache, snapshot it if any selected
+        // requirement was not already reached from `entry_roots`, and then
+        // continue monotonically into the full closure.
+        let mut in_selected_phase = sorted_selected_requirements.is_empty();
+        let mut entry_only_closed: Option<ClosedLogicalProviderReach> = None;
         let mut propagation = crate::direct_reach::DirectCallablePropagation::default();
         propagation.clear(module.machines.len());
         let mut reached_boundary_callable_args: Vec<(usize, BoundaryMachineId, usize)> = Vec::new();
@@ -936,15 +970,11 @@ fn try_direct_close_roots<'a>(
                 }
             }
 
-            if !needed_selected
+            if in_selected_phase
+                && needed_selected
                 && !sorted_selected_requirements.is_empty()
-                && !sorted_selected_requirements
-                    .iter()
-                    .all(|boundary| reached_boundaries.contains_raw(boundary.get()))
+                && !bindings.is_empty()
             {
-                needed_selected = true;
-            }
-            if needed_selected && !sorted_selected_requirements.is_empty() && !bindings.is_empty() {
                 let mut added_selected = false;
                 for binding in &bindings {
                     if sorted_contains_boundary(sorted_selected_requirements, binding.boundary)
@@ -970,7 +1000,9 @@ fn try_direct_close_roots<'a>(
                     selection_reached.push(boundary);
                 }
             }
-            selection_reached.extend(selected_requirements.iter().copied());
+            if in_selected_phase {
+                selection_reached.extend(selected_requirements.iter().copied());
+            }
             if selection_reached.len() > 1 {
                 if !selection_reached.is_sorted() {
                     selection_reached.sort_unstable();
@@ -1067,6 +1099,7 @@ fn try_direct_close_roots<'a>(
                 return None;
             }
             if next_bindings == bindings {
+                let mut converged_overlay = None;
                 if has_scalar_apps && !walked_roots.is_empty() {
                     let graph = provider_reach
                         .analyses()
@@ -1127,7 +1160,7 @@ fn try_direct_close_roots<'a>(
                         }
                         checked_roots.dedup();
                     }
-                    *overlay = Some(BoundaryOverlay {
+                    converged_overlay = Some(BoundaryOverlay {
                         graph,
                         module,
                         bindings: bindings.clone().into_boxed_slice(),
@@ -1136,12 +1169,33 @@ fn try_direct_close_roots<'a>(
                         scalar_roots: scalar_roots.into_boxed_slice(),
                     });
                 }
+                if !in_selected_phase {
+                    let all_selected_reached = sorted_selected_requirements
+                        .iter()
+                        .all(|boundary| reached_boundaries.contains_raw(boundary.get()));
+                    if !all_selected_reached {
+                        entry_only_closed = Some(ClosedLogicalProviderReach {
+                            entry: entry_roots.first().copied(),
+                            selected_requirements: Vec::new(),
+                            selection: selected,
+                            bindings: bindings.clone(),
+                            entry_only: None,
+                        });
+                        in_selected_phase = true;
+                        needed_selected = true;
+                        continue;
+                    }
+                }
+                if let Some(boundary_overlay) = converged_overlay {
+                    *overlay = Some(boundary_overlay);
+                }
                 return Some((
                     ClosedLogicalProviderReach {
                         entry: entry_roots.first().copied(),
                         selected_requirements: selected_requirements.to_vec(),
                         selection: selected,
                         bindings,
+                        entry_only: entry_only_closed.map(std::sync::Arc::new),
                     },
                     !needed_selected,
                 ));
@@ -1491,12 +1545,33 @@ fn close_roots_with_analyses<'a>(
                     continue;
                 }
             }
+            let entry_only = if needed_selected
+                && !entry_roots.is_empty()
+                && !selected_requirements.is_empty()
+            {
+                let mut ignored_overlay = None;
+                close_roots_with_analyses(
+                    provider_reach,
+                    program,
+                    analyses.ok(),
+                    target,
+                    entry_roots,
+                    &[],
+                    numeric_support,
+                    &mut ignored_overlay,
+                )
+                .ok()
+                .map(|(entry_closed, _)| std::sync::Arc::new(entry_closed))
+            } else {
+                None
+            };
             return Ok((
                 ClosedLogicalProviderReach {
                     entry: entry_roots.first().copied(),
                     selected_requirements: selected_requirements.to_vec(),
                     selection: selected,
                     bindings,
+                    entry_only,
                 },
                 !needed_selected,
             ));
@@ -1867,5 +1942,159 @@ mod invoked_machine_set_tests {
         assert!(sorted_contains_boundary(&normalized, boundary_machine_5));
         assert!(sorted_contains_boundary(&normalized, boundary_machine_9));
         assert!(!sorted_contains_boundary(&normalized, boundary_machine_2));
+    }
+
+    #[test]
+    fn direct_close_retains_entry_only_closure_when_selected_requirements_extend_reach() {
+        use super::{ProviderClosureRequest, ProviderReach};
+        use semantic_vocabulary::{
+            BlockId, BoundaryMachineId, ContractId, EdgeId, MachineId, OperationId,
+        };
+        use terminal_psi::{
+            Block, BoundaryCompletion, BoundaryDeclarationRole, BoundaryMachineDeclaration,
+            BoundaryMachineResult, BoundaryRequirementKind, MachineContract,
+            NominalDeclarationIdentity, Operation, OperationKind, OperationResult,
+            RegisterTargetApplicability, TerminalIdentityTableBuilder, TerminalMachine,
+            TerminalModule, Terminator,
+        };
+
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let owner_name = identities.intern("Demo");
+        let reached_name = identities.intern("Demo::reached");
+        let extra_name = identities.intern("Demo::unreached_selected");
+        let entry = MachineId::new(1).unwrap();
+        let reached_boundary = BoundaryMachineId::new(1).unwrap();
+        let extra_boundary = BoundaryMachineId::new(2).unwrap();
+        let block = BlockId::new(1).unwrap();
+        let mut entry_block = Block::plain(
+            block,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new().into(),
+            },
+        );
+        entry_block.operations = vec![Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::BoundaryCall {
+                boundary: reached_boundary,
+                arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+                completion_receipts: Vec::new().into(),
+            },
+        )]
+        .into();
+
+        let nominal_owner = NominalDeclarationIdentity::new(owner_name);
+        let make_boundary = |id, identity| BoundaryMachineDeclaration {
+            id,
+            identity,
+            owner: nominal_owner.clone(),
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Trait,
+            declaration: None,
+            numeric_intrinsic: None,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: true,
+            attachment: None,
+            scalar_parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            parameter_order: Vec::new(),
+            crash_routes: Vec::new(),
+            result: BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        };
+
+        let mut module = TerminalModule::for_entry(entry);
+        module.identities = identities.build();
+        module.machines = vec![TerminalMachine {
+            id: entry,
+            entry: block,
+            contract: MachineContract::empty(ContractId::new(1).unwrap()),
+            blocks: vec![entry_block].into(),
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            assembly_verbatim: false,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Default::default(),
+            call_formations: Default::default(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
+        }];
+        module.interfaces.boundary_machines = vec![
+            make_boundary(reached_boundary, reached_name),
+            make_boundary(extra_boundary, extra_name),
+        ];
+
+        let reach = ProviderReach::new(&module);
+        let entry_only_direct = reach
+            .close(ProviderClosureRequest {
+                target: "linux_x86_64",
+                entry_roots: &[entry],
+                selected_requirements: &[],
+                numeric_support: None,
+                analyses: None,
+            })
+            .expect("entry-only close succeeds");
+        assert!(entry_only_direct.selected_covered_by_entries);
+        assert_eq!(entry_only_direct.closed.requirements(), &[reached_boundary]);
+        assert!(entry_only_direct.closed.entry_only().is_none());
+
+        // Selected requirement already reached from entry: covered without extra delta.
+        let covered = reach
+            .close(ProviderClosureRequest {
+                target: "linux_x86_64",
+                entry_roots: &[entry],
+                selected_requirements: &[reached_boundary],
+                numeric_support: None,
+                analyses: None,
+            })
+            .expect("covered close succeeds");
+        assert!(covered.selected_covered_by_entries);
+        assert_eq!(covered.closed.requirements(), &[reached_boundary]);
+        assert!(covered.closed.entry_only().is_none());
+
+        // Selected requirement outside entry reach: full closure adds `extra_boundary`,
+        // while `entry_only()` preserves the exact entry-only least fixpoint.
+        let extended = reach
+            .close(ProviderClosureRequest {
+                target: "linux_x86_64",
+                entry_roots: &[entry],
+                selected_requirements: &[extra_boundary],
+                numeric_support: None,
+                analyses: None,
+            })
+            .expect("extended close succeeds");
+        assert!(!extended.selected_covered_by_entries);
+        assert_eq!(
+            extended.closed.requirements(),
+            &[reached_boundary, extra_boundary]
+        );
+        let retained_entry_only = extended
+            .closed
+            .entry_only()
+            .expect("entry-only closure retained for downstream O(1) reuse");
+        assert_eq!(retained_entry_only, &entry_only_direct.closed);
+        assert_eq!(retained_entry_only.requirements(), &[reached_boundary]);
     }
 }

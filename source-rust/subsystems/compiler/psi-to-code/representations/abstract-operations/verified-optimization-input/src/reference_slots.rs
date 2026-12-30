@@ -365,6 +365,7 @@ impl ReferenceDemand {
         !self.borrow_at_machines.is_empty()
     }
 
+    #[cfg(test)]
     pub(super) fn scoped_functions<'unit>(
         &self,
         graph: &crate::native_calls::DescriptorCallGraph,
@@ -372,7 +373,30 @@ impl ReferenceDemand {
         candidates: &[&AbstractFunction],
         has_access_views: bool,
     ) -> Option<Vec<&'unit optimization_unit::PsiOptimizationFunction>> {
+        let mut ignored_ranks = vec![0usize; functions.len()];
+        self.scoped_functions_with_ranks(
+            graph,
+            functions,
+            candidates,
+            has_access_views,
+            &mut ignored_ranks,
+        )
+    }
+
+    pub(super) fn scoped_functions_with_ranks<'unit>(
+        &self,
+        graph: &crate::native_calls::DescriptorCallGraph,
+        functions: &'unit [optimization_unit::PsiOptimizationFunction],
+        candidates: &[&AbstractFunction],
+        has_access_views: bool,
+        ranks: &mut [usize],
+    ) -> Option<Vec<&'unit optimization_unit::PsiOptimizationFunction>> {
         if has_access_views {
+            let _ = graph.reachable_functions(
+                functions,
+                functions.iter().map(|function| function.machine),
+                Some(ranks),
+            );
             return None;
         }
         graph.reachable_functions(
@@ -382,7 +406,7 @@ impl ReferenceDemand {
                 .copied()
                 .chain(self.borrow_at_machines.iter().copied())
                 .chain(candidates.iter().map(|function| function.machine)),
-            None,
+            Some(ranks),
         )
     }
 }
@@ -545,8 +569,14 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
             preserved_boundaries.insert(boundary.id, boundary);
         }
     }
-    let scoped_functions =
-        demand.scoped_functions(call_graph, &unit.functions, &candidates, has_access_views);
+    let mut ranks = vec![0usize; unit.functions.len()];
+    let scoped_functions = demand.scoped_functions_with_ranks(
+        call_graph,
+        &unit.functions,
+        &candidates,
+        has_access_views,
+        &mut ranks,
+    );
     use optimization_unit_semantics::descriptor_results::optimized_reference_catalog_graph_tracked;
     let preserves_boundary =
         |function: &optimization_unit::PsiOptimizationFunction,
@@ -609,212 +639,445 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
         return (std::sync::Arc::new(effects), None);
     };
     let graph = reusable_graph.machines.as_ref();
-    if !has_access_views && graph.len() < unit.functions.len() {
+    if !has_access_views {
         for function in unit.functions.iter() {
             effects.access_results.insert(function.machine, None);
         }
     }
 
-    let mut analysis = DescriptorAnalysis::with_reference_slots(types.catalog, graph);
-    for machine in graph {
-        if borrow_at_machines.contains(&machine.id)
-            && let Some(unit_function) = unit.function(machine.id)
+    let mut candidates_by_machine: Vec<(MachineId, usize)> = candidates
+        .iter()
+        .enumerate()
+        .map(|(candidate_index, function)| (function.machine, candidate_index))
+        .collect();
+    if candidates_by_machine.len() > 1
+        && !candidates_by_machine.is_sorted_by_key(|&(machine, _)| machine)
+    {
+        candidates_by_machine.sort_unstable_by_key(|&(machine, _)| machine);
+    }
+    let lookup_unit_slot = |machine: MachineId| -> Option<usize> {
+        if let Some(slot) = usize::try_from(machine.get())
+            .ok()
+            .and_then(|raw| raw.checked_sub(1))
+            && unit
+                .functions
+                .get(slot)
+                .is_some_and(|function| function.machine == machine)
         {
-            for block in &unit_function.blocks {
-                for (index, operation) in block.operations().iter().enumerate() {
-                    let AbstractOperation::BorrowAt {
-                        psi_operation,
-                        result,
-                        ..
-                    } = operation
-                    else {
-                        continue;
-                    };
-                    let Some(next) = u32::try_from(index)
-                        .ok()
-                        .and_then(|index| index.checked_add(1))
-                    else {
-                        continue;
-                    };
-                    let location =
-                        terminal_semantics::descriptor_lifetimes::DescriptorLocation::whole(
-                            result.place,
-                        );
-                    let origins = analysis
-                        .symbolic_source_origins(machine.id, (block.id, next), &location)
-                        .and_then(|origins| {
-                            origins
-                                .into_iter()
-                                .map(|origin| {
-                                    native_root(types, machine, &effects, result.place, origin)
-                                })
-                                .collect::<Option<Vec<_>>>()
-                        });
-                    if let Some(mut origins) = origins.filter(|origins| !origins.is_empty()) {
-                        if origins.len() > 1 {
-                            origins.sort_unstable();
-                            origins.dedup();
+            return Some(slot);
+        }
+        unit.functions
+            .binary_search_by_key(&machine, |function| function.machine)
+            .ok()
+    };
+
+    // Build the exact active worklist of machines needing reference origins,
+    // observations, access-view results, or writable stored-effect summaries,
+    // ordered bottom-up by postorder call-graph rank so callers within each
+    // worker chunk reuse their callees' summaries.
+    struct MachineWorkItem {
+        rank: usize,
+        graph_index: usize,
+        needs_borrow_at: bool,
+        needs_observations: bool,
+        needs_access_result: bool,
+        candidate_index: Option<usize>,
+        weight: usize,
+    }
+
+    let mut work_items: Vec<MachineWorkItem> = Vec::with_capacity(graph.len());
+    let mut matched_candidates = vec![false; candidates.len()];
+    for (graph_index, machine) in graph.iter().enumerate() {
+        let needs_borrow_at = borrow_at_machines.contains(&machine.id);
+        let needs_observations = observations_needed.contains(&machine.id);
+        let needs_access_result = has_access_views;
+        let candidate_index = candidates_by_machine
+            .binary_search_by_key(&machine.id, |&(id, _)| id)
+            .ok()
+            .map(|position| {
+                let candidate_index = candidates_by_machine[position].1;
+                matched_candidates[candidate_index] = true;
+                candidate_index
+            });
+        if !needs_borrow_at
+            && !needs_observations
+            && !needs_access_result
+            && candidate_index.is_none()
+        {
+            continue;
+        }
+        let rank = lookup_unit_slot(machine.id)
+            .and_then(|slot| ranks.get(slot).copied())
+            .unwrap_or(usize::MAX);
+        let weight = machine.flow.len().max(1);
+        work_items.push(MachineWorkItem {
+            rank,
+            graph_index,
+            needs_borrow_at,
+            needs_observations,
+            needs_access_result,
+            candidate_index,
+            weight,
+        });
+    }
+    work_items.sort_unstable_by_key(|item| (item.rank, item.graph_index));
+
+    // Any candidate absent from `graph` has no graph entry, so `stored_effects`
+    // would return `None`; match the exact error string immediately.
+    for (candidate_index, function) in candidates.iter().enumerate() {
+        if !matched_candidates[candidate_index] {
+            let reason =
+                "callee stored-reference body replay is unresolved or invalidates contents";
+            if trace_check_sites {
+                eprintln!(
+                    "CHECKSITE stored-reference-catalog machine={:?} result=unresolved reason={reason}",
+                    function.machine
+                );
+            }
+            effects.machines.insert(function.machine, Err(reason));
+        }
+    }
+
+    let effects_read = &effects;
+    let process_chunk = |chunk: &[MachineWorkItem]| {
+        let mut analysis = DescriptorAnalysis::with_reference_slots(types.catalog, graph);
+        let mut local_native_roots: Vec<(
+            (MachineId, semantic_vocabulary::OperationId),
+            Vec<target_vocabulary::TargetReferenceOrigin>,
+        )> = Vec::new();
+        let mut local_observations: Vec<(
+            MachineId,
+            terminal_semantics::descriptor_results::DescriptorSourceObservations,
+        )> = Vec::new();
+        let mut local_access_results: Vec<(
+            MachineId,
+            Option<
+                Vec<optimization_unit_semantics::descriptor_results::access_results::ResultSlot>,
+            >,
+        )> = Vec::new();
+        let mut local_machines: Vec<(MachineId, Result<Vec<Effect>, &'static str>)> = Vec::new();
+        for item in chunk {
+            let machine = &graph[item.graph_index];
+            if item.needs_borrow_at
+                && let Some(unit_function) = unit.function(machine.id)
+            {
+                for block in &unit_function.blocks {
+                    for (index, operation) in block.operations().iter().enumerate() {
+                        let AbstractOperation::BorrowAt {
+                            psi_operation,
+                            result,
+                            ..
+                        } = operation
+                        else {
+                            continue;
+                        };
+                        let Some(next) = u32::try_from(index)
+                            .ok()
+                            .and_then(|index| index.checked_add(1))
+                        else {
+                            continue;
+                        };
+                        let location =
+                            terminal_semantics::descriptor_lifetimes::DescriptorLocation::whole(
+                                result.place,
+                            );
+                        let origins = analysis
+                            .symbolic_source_origins(machine.id, (block.id, next), &location)
+                            .and_then(|origins| {
+                                origins
+                                    .into_iter()
+                                    .map(|origin| {
+                                        native_root(
+                                            types,
+                                            machine,
+                                            effects_read,
+                                            result.place,
+                                            origin,
+                                        )
+                                    })
+                                    .collect::<Option<Vec<_>>>()
+                            });
+                        if let Some(mut origins) = origins.filter(|origins| !origins.is_empty()) {
+                            if origins.len() > 1 {
+                                origins.sort_unstable();
+                                origins.dedup();
+                            }
+                            local_native_roots.push(((machine.id, *psi_operation), origins));
                         }
-                        effects
-                            .native_roots
-                            .insert((machine.id, *psi_operation), origins);
                     }
                 }
             }
+            if item.needs_observations {
+                local_observations.push((machine.id, analysis.source_observations(machine.id)));
+            }
+            if item.needs_access_result {
+                let result = plan.function(machine.id).and_then(|function| {
+                    let result = function.result.structural()?;
+                    optimization_unit_semantics::descriptor_results::access_results::summarize(
+                        types.catalog,
+                        boundaries,
+                        &function.structural_parameters,
+                        result.structural_type,
+                        &analysis.result_slots(machine.id)?,
+                        |machine, operation| {
+                            unit.function(machine)?
+                                .operations()
+                                .find(|candidate| candidate.psi_operation() == Some(operation))
+                        },
+                    )
+                });
+                local_access_results.push((machine.id, result));
+            }
+            if let Some(candidate_index) = item.candidate_index {
+                let function = candidates[candidate_index];
+                let summary = analysis
+                    .stored_effects(function.machine)
+                    .ok_or(
+                        "callee stored-reference body replay is unresolved or invalidates contents",
+                    )
+                    .and_then(|rows| {
+                        if trace_check_sites {
+                            eprintln!(
+                                "CHECKSITE stored-reference-catalog machine={:?} phase=replay rows={}",
+                                function.machine,
+                                rows.len()
+                            );
+                        }
+                        rows.into_iter()
+                            .map(|row| {
+                                if trace_check_sites {
+                                    eprintln!(
+                                        "CHECKSITE stored-reference-effect machine={:?} parameter={} steps={:?} origins={}",
+                                        function.machine,
+                                        row.parameter,
+                                        row.steps,
+                                        row.origins.len()
+                                    );
+                                }
+                                let parameter = function
+                                    .structural_parameters
+                                    .get(row.parameter)
+                                    .ok_or(
+                                        "stored-reference destination parameter is unavailable",
+                                    )?;
+                                let destinations = row
+                                    .writable_paths(
+                                        types.catalog,
+                                        parameter.place,
+                                        parameter.structural_type,
+                                        parameter.access,
+                                    )
+                                    .ok_or(
+                                        "stored-reference destination has no finite set of writable slots",
+                                    )?
+                                    .iter()
+                                    .map(|path| {
+                                        Ok(StructuralArgument {
+                                            place: parameter.place,
+                                            path: descriptor_path(
+                                                types.catalog,
+                                                parameter.structural_type,
+                                                path,
+                                            )
+                                            .ok_or(
+                                                "stored-reference destination path has no typed storage",
+                                            )?
+                                            .into(),
+                                            access: parameter.access,
+                                        })
+                                    })
+                                    .collect::<Result<Vec<_>, &'static str>>()?;
+                                let representative = destinations
+                                    .first()
+                                    .ok_or("stored-reference write has no destination")?;
+                                let mut sources = Vec::with_capacity(row.origins.len());
+                                for origin in row.origins {
+                                    if trace_check_sites {
+                                        trace_origin(function.machine, &origin);
+                                    }
+                                    if let Some((position, path)) = origin.captured_entry_slot() {
+                                        let parameter = function
+                                            .structural_parameters
+                                            .get(position)
+                                            .ok_or(
+                                                "stored-reference incoming parameter is unavailable",
+                                            )?;
+                                        sources.push(Source::Incoming(StructuralArgument {
+                                            place: parameter.place,
+                                            path: descriptor_path(
+                                                types.catalog,
+                                                parameter.structural_type,
+                                                &path,
+                                            )
+                                            .ok_or(
+                                                "stored-reference incoming path has no typed storage",
+                                            )?
+                                            .into(),
+                                            access: parameter.access,
+                                        }));
+                                        continue;
+                                    }
+                                    match origin {
+                                        DescriptorStoredOrigin::Parameter {
+                                            position,
+                                            projection,
+                                        } => {
+                                            if !projection.exact
+                                                || projection.indirect
+                                                || projection.window.is_some()
+                                                || projection.captured_at.is_some()
+                                            {
+                                                return Err("stored-reference parameter projection is not direct current storage");
+                                            }
+                                            let source = function
+                                                .structural_parameters
+                                                .get(position)
+                                                .ok_or(
+                                                    "stored-reference backing parameter is unavailable",
+                                                )?;
+                                            let carrier = leaf_type(
+                                                types,
+                                                parameter.structural_type,
+                                                &representative.path,
+                                            )
+                                            .ok_or(
+                                                "stored-reference destination carrier type is unavailable",
+                                            )?;
+                                            let StructuralTypeShape::Reference { access, .. } =
+                                                types
+                                                    .index
+                                                    .find(carrier)
+                                                    .ok_or("stored-reference destination carrier declaration is unavailable")?
+                                                    .shape
+                                            else {
+                                                return Err("stored-reference destination carrier is not a reference");
+                                            };
+                                            if !access_covers(source.access, access) {
+                                                return Err("stored-reference backing parameter access is insufficient");
+                                            }
+                                            sources.push(Source::Backing(StructuralArgument {
+                                                place: source.place,
+                                                path: projection.path.into(),
+                                                access,
+                                            }));
+                                        }
+                                        DescriptorStoredOrigin::Empty => {}
+                                        DescriptorStoredOrigin::Provider(provider) => {
+                                            sources.push(Source::Provider(
+                                                effects_read.provider_origin(&provider).ok_or(
+                                                    "stored-reference provider origin is unresolved",
+                                                )?,
+                                            ));
+                                        }
+                                        DescriptorStoredOrigin::Invocation { .. } => {
+                                            return Err("stored-reference invocation origin has no physical metadata conversion");
+                                        }
+                                        DescriptorStoredOrigin::IncomingSlot { .. }
+                                        | DescriptorStoredOrigin::IncomingContents { .. } => {
+                                            return Err("stored-reference captured incoming contents have no physical metadata conversion");
+                                        }
+                                        DescriptorStoredOrigin::OwnerBacking(_) => {
+                                            return Err("stored reference selects a loan inside an incoming activation");
+                                        }
+                                        DescriptorStoredOrigin::ProducedContents(_) => {
+                                            return Err("a generic call result has no concrete reference origin");
+                                        }
+                                        DescriptorStoredOrigin::Literal { .. } => {
+                                            return Err("stored-reference literal origin has no physical metadata conversion");
+                                        }
+                                        DescriptorStoredOrigin::NativeAddress {
+                                            machine,
+                                            operation,
+                                            carrier,
+                                            projection,
+                                            ..
+                                        } => {
+                                            if !projection.path.is_empty()
+                                                || projection.window.is_some()
+                                                || projection.indirect
+                                            {
+                                                return Err("stored native reference has an unresolved projection");
+                                            }
+                                            sources.push(Source::Native {
+                                                machine,
+                                                operation,
+                                                carrier,
+                                            });
+                                        }
+                                        DescriptorStoredOrigin::AccessFormation { .. } => {
+                                            return Err("stored-reference access formation has no physical metadata conversion");
+                                        }
+                                        DescriptorStoredOrigin::Carried { .. } => {
+                                            return Err("stored-reference carried sequence roster has no physical metadata conversion");
+                                        }
+                                    }
+                                }
+                                if sources.len() > 1 {
+                                    sources.sort();
+                                    sources.dedup();
+                                }
+                                Ok(Effect {
+                                    destinations,
+                                    sources,
+                                })
+                            })
+                            .collect()
+                    });
+                if let Err(reason) = &summary
+                    && trace_check_sites
+                {
+                    eprintln!(
+                        "CHECKSITE stored-reference-catalog machine={:?} result=unresolved reason={reason}",
+                        function.machine
+                    );
+                }
+                local_machines.push((function.machine, summary));
+            }
+            analysis.release_storage_snapshots_if_over(16_384);
         }
-        if observations_needed.contains(&machine.id) {
-            effects
-                .observations
-                .insert(machine.id, analysis.source_observations(machine.id));
-        }
-        let result = if has_access_views {
-            plan.function(machine.id).and_then(|function| {
-                let result = function.result.structural()?;
-                optimization_unit_semantics::descriptor_results::access_results::summarize(
-                    types.catalog,
-                    boundaries,
-                    &function.structural_parameters,
-                    result.structural_type,
-                    &analysis.result_slots(machine.id)?,
-                    |machine, operation| {
-                        unit.function(machine)?
-                            .operations()
-                            .find(|candidate| candidate.psi_operation() == Some(operation))
-                    },
-                )
-            })
-        } else {
-            None
-        };
-        if has_access_views || graph.len() == unit.functions.len() {
-            effects.access_results.insert(machine.id, result);
+        (
+            local_native_roots,
+            local_observations,
+            local_access_results,
+            local_machines,
+        )
+    };
+    let parts = if Workers::workers() <= 1 || work_items.len() <= 1 {
+        vec![process_chunk(&work_items)]
+    } else {
+        let ranges = optimization_unit::function_ranges::instruction_ranges(
+            work_items.iter().map(|item| item.weight),
+            Workers::workers(),
+        );
+        optimization_unit::function_ranges::ordered::<Workers, _, _>(
+            ranges.into_iter(),
+            |(range, _)| process_chunk(&work_items[range]),
+        )
+    };
+    let mut merged_native_roots = Vec::new();
+    let mut merged_observations = Vec::new();
+    let mut merged_access_results = Vec::new();
+    let mut merged_machines = Vec::new();
+    for (local_roots, local_obs, local_access, local_machines) in parts {
+        merged_native_roots.extend(local_roots);
+        merged_observations.extend(local_obs);
+        merged_access_results.extend(local_access);
+        merged_machines.extend(local_machines);
+    }
+    if !merged_native_roots.is_empty() {
+        effects.native_roots = merged_native_roots.into_iter().collect();
+    }
+    if !merged_observations.is_empty() {
+        effects.observations = merged_observations.into_iter().collect();
+    }
+    if has_access_views && !merged_access_results.is_empty() {
+        effects.access_results = merged_access_results.into_iter().collect();
+    }
+    if !merged_machines.is_empty() {
+        for (machine, summary) in merged_machines {
+            effects.machines.insert(machine, summary);
         }
     }
-    for function in candidates {
-        let summary = analysis
-        .stored_effects(function.machine)
-        .ok_or("callee stored-reference body replay is unresolved or invalidates contents")
-        .and_then(|rows| {
-        if trace_check_sites {
-            eprintln!("CHECKSITE stored-reference-catalog machine={:?} phase=replay rows={}", function.machine, rows.len());
-        }
-        rows.into_iter()
-            .map(|row| {
-                if trace_check_sites {
-                    eprintln!("CHECKSITE stored-reference-effect machine={:?} parameter={} steps={:?} origins={}", function.machine, row.parameter, row.steps, row.origins.len());
-                }
-                let parameter = function.structural_parameters.get(row.parameter)
-                    .ok_or("stored-reference destination parameter is unavailable")?;
-                let destinations = row.writable_paths(
-                    types.catalog, parameter.place, parameter.structural_type, parameter.access,
-                ).ok_or("stored-reference destination has no finite set of writable slots")?
-                    .iter().map(|path| {
-                        Ok(StructuralArgument {
-                            place: parameter.place,
-                            path: descriptor_path(types.catalog, parameter.structural_type, path)
-                                .ok_or("stored-reference destination path has no typed storage")?
-                                .into(),
-                            access: parameter.access,
-                        })
-                    }).collect::<Result<Vec<_>, &'static str>>()?;
-                let representative = destinations.first().ok_or("stored-reference write has no destination")?;
-                let mut sources = Vec::with_capacity(row.origins.len());
-                for origin in row.origins {
-                    if trace_check_sites {
-                        trace_origin(function.machine, &origin);
-                    }
-                    if let Some((position, path)) = origin.captured_entry_slot() {
-                        let parameter = function.structural_parameters.get(position)
-                            .ok_or("stored-reference incoming parameter is unavailable")?;
-                        sources.push(Source::Incoming(StructuralArgument {
-                            place: parameter.place,
-                            path: descriptor_path(
-                                types.catalog,
-                                parameter.structural_type,
-                                &path,
-                            )
-                            .ok_or("stored-reference incoming path has no typed storage")?
-                            .into(),
-                            access: parameter.access,
-                        }));
-                        continue;
-                    }
-                    match origin {
-                        DescriptorStoredOrigin::Parameter {
-                            position,
-                            projection,
-                        } => {
-                            if !projection.exact
-                                || projection.indirect
-                                || projection.window.is_some()
-                                || projection.captured_at.is_some()
-                            {
-                                return Err("stored-reference parameter projection is not direct current storage");
-                            }
-                            let source = function.structural_parameters.get(position)
-                                .ok_or("stored-reference backing parameter is unavailable")?;
-                            let carrier =
-                                leaf_type(types, parameter.structural_type, &representative.path)
-                                    .ok_or("stored-reference destination carrier type is unavailable")?;
-                            let StructuralTypeShape::Reference { access, .. } =
-                                types.index.find(carrier).ok_or("stored-reference destination carrier declaration is unavailable")?.shape
-                            else {
-                                return Err("stored-reference destination carrier is not a reference");
-                            };
-                            if !access_covers(source.access, access) {
-                                return Err("stored-reference backing parameter access is insufficient");
-                            }
-                            sources.push(Source::Backing(StructuralArgument {
-                                place: source.place,
-                                path: projection.path.into(),
-                                access,
-                            }));
-                        }
-                        DescriptorStoredOrigin::Empty => {}
-                        DescriptorStoredOrigin::Provider(provider) => {
-                            sources.push(Source::Provider(effects.provider_origin(&provider)
-                                .ok_or("stored-reference provider origin is unresolved")?));
-                        }
-                        DescriptorStoredOrigin::Invocation { .. } => return Err("stored-reference invocation origin has no physical metadata conversion"),
-                        DescriptorStoredOrigin::IncomingSlot { .. }
-                        | DescriptorStoredOrigin::IncomingContents { .. } => return Err("stored-reference captured incoming contents have no physical metadata conversion"),
-                        DescriptorStoredOrigin::OwnerBacking(_) => {
-                            return Err("stored reference selects a loan inside an incoming activation");
-                        }
-                        DescriptorStoredOrigin::ProducedContents(_) => return Err("a generic call result has no concrete reference origin"),
-                        DescriptorStoredOrigin::Literal { .. } => return Err("stored-reference literal origin has no physical metadata conversion"),
-                        DescriptorStoredOrigin::NativeAddress { machine, operation, carrier, projection, .. } => {
-                            if !projection.path.is_empty() || projection.window.is_some() || projection.indirect {
-                                return Err("stored native reference has an unresolved projection");
-                            }
-                            sources.push(Source::Native { machine, operation, carrier });
-                        }
-                        DescriptorStoredOrigin::AccessFormation { .. } => return Err("stored-reference access formation has no physical metadata conversion"),
-                        DescriptorStoredOrigin::Carried { .. } => return Err("stored-reference carried sequence roster has no physical metadata conversion"),
-                    }
-                }
-                if sources.len() > 1 {
-                    sources.sort();
-                    sources.dedup();
-                }
-                Ok(Effect {
-                    destinations,
-                    sources,
-                })
-            })
-            .collect()
-    });
-        if let Err(reason) = &summary
-            && trace_check_sites
-        {
-            eprintln!(
-                "CHECKSITE stored-reference-catalog machine={:?} result=unresolved reason={reason}",
-                function.machine
-            );
-        }
-        effects.machines.insert(function.machine, summary);
-    }
-    drop(analysis);
     (std::sync::Arc::new(effects), Some(reusable_graph))
 }
 

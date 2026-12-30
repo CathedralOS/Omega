@@ -16,29 +16,40 @@ pub(crate) struct BorrowedSource {
     pub(crate) placed: Option<target_operations::TargetAccessInterpretation>, // Access-view interpretation, if any.
 }
 
-pub(crate) fn borrowed_source_catalog(
-    functions: &DenseIdMap<
-        semantic_vocabulary::MachineId,
-        &optimization_unit::PsiOptimizationFunction,
-    >,
-    types: &StructuralTypeLookup<'_>,
+pub(crate) fn borrowed_source_catalog<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
+    functions: &[optimization_unit::PsiOptimizationFunction],
+    layouts: &calling_conventions::terminal_layout::StructuralLayouts<'_>,
 ) -> DenseIdMap<semantic_vocabulary::MachineId, BorrowedSources> {
-    functions
-        .values()
-        .filter_map(|function| {
+    let scan_slice = |slice: &[optimization_unit::PsiOptimizationFunction]| {
+        let mut entries = Vec::new();
+        for function in slice {
             let sources: DenseIdMap<_, _> = function
                 .block_structural_parameters()
                 .filter(|parameter| {
                     parameter.access != StructuralAccess::Owned
-                        && !types
+                        && !layouts
                             .get(parameter.structural_type)
                             .is_some_and(|declaration| declaration.shape.is_view_descriptor())
                 })
                 .map(|parameter| (parameter.place, None))
                 .collect();
-            (!sources.is_empty()).then(|| (function.machine, std::sync::Arc::new(sources)))
-        })
-        .collect()
+            if !sources.is_empty() {
+                entries.push((function.machine, std::sync::Arc::new(sources)));
+            }
+        }
+        entries
+    };
+    if Workers::workers() <= 1 || functions.len() < 64 {
+        scan_slice(functions).into_iter().collect()
+    } else {
+        let parts = optimization_core::function_ranges::map_ranges::<Workers, _>(
+            functions.len(),
+            |range| scan_slice(&functions[range]),
+        );
+        parts.into_iter().flatten().collect()
+    }
 }
 
 pub(crate) fn capture(

@@ -111,6 +111,18 @@ impl<'a> InstalledScopeIndex<'a> {
     }
 }
 
+#[derive(Clone)]
+struct CachedRootReach {
+    boundaries: std::sync::Arc<[BoundaryMachineId]>,
+    machines: std::sync::Arc<[MachineId]>,
+}
+
+#[derive(Clone)]
+struct CachedMachineAuthority {
+    pending_machines: std::sync::Arc<[MachineId]>,
+    checked_operations: std::sync::Arc<[ReachableCheckedOperation]>,
+}
+
 pub(crate) struct AuthorityGraph<'a> {
     input: &'a crate::AdmissionSource<'a>,
     functions: FunctionIndex<'a>, // Indexed by `MachineId`; zero-alloc when plan functions are already strictly sorted.
@@ -119,6 +131,8 @@ pub(crate) struct AuthorityGraph<'a> {
     installed_scopes: InstalledScopeIndex<'a>, // Indexed by `(MachineId, OperationId)` for O(log N) install-site lookup.
     has_install_boundary: bool, // Fast-path guard so we skip boundary-declaration lookups when no `Install` boundary exists.
     callback_targets: Vec<((MachineId, OperationId), MachineId)>, // Sorted unique `((registrar_machine, registrar_op), callback_body)` edges.
+    root_reach_cache: std::cell::RefCell<arena::FlatFnvMap<u64, CachedRootReach>>, // Memoized `from_root_with_callback_invocations` per unique root.
+    machine_authority_cache: std::cell::RefCell<arena::FlatFnvMap<u64, CachedMachineAuthority>>, // Memoized per-machine static authority edges across repeated reviews.
 }
 
 impl<'a> AuthorityGraph<'a> {
@@ -200,18 +214,46 @@ impl<'a> AuthorityGraph<'a> {
             installed_scopes,
             has_install_boundary,
             callback_targets,
+            root_reach_cache: std::cell::RefCell::new(arena::FlatFnvMap::default()),
+            machine_authority_cache: std::cell::RefCell::new(arena::FlatFnvMap::default()),
         })
     }
 
-    fn function(&self, machine: MachineId) -> Option<&'a AbstractFunction> {
-        self.functions.get(machine)
+    fn cached_root_reach(&self, root: MachineId) -> Result<CachedRootReach, String> {
+        let key = root.get();
+        if let Some(cached) = self.root_reach_cache.borrow().get(key) {
+            return Ok(cached.clone());
+        }
+        let (reached, _) = self.calls.from_root_with_callback_invocations(root)?;
+        let entry = CachedRootReach {
+            boundaries: std::sync::Arc::from(reached.boundaries),
+            machines: std::sync::Arc::from(
+                reached
+                    .machines
+                    .into_iter()
+                    .map(|terminal_machine| terminal_machine.id)
+                    .collect::<Vec<_>>(),
+            ),
+        };
+        self.root_reach_cache
+            .borrow_mut()
+            .insert(key, entry.clone());
+        Ok(entry)
     }
 
-    fn installed_scope(
-        &self,
-        operation: (MachineId, OperationId),
-    ) -> Option<&crate::AdmittedInstalledInterruptScope> {
-        self.installed_scopes.get(operation)
+    fn machine_scanner(&self) -> MachineAuthorityScanner<'a, '_> {
+        MachineAuthorityScanner {
+            input: self.input,
+            functions: &self.functions,
+            target_profile: self.target_profile,
+            installed_scopes: &self.installed_scopes,
+            has_install_boundary: self.has_install_boundary,
+            callback_targets: &self.callback_targets,
+        }
+    }
+
+    fn scan_machine_authority(&self, machine: MachineId) -> Result<CachedMachineAuthority, String> {
+        self.machine_scanner().scan(machine)
     }
 
     pub(crate) fn reachable_authority_edges(
@@ -224,6 +266,8 @@ impl<'a> AuthorityGraph<'a> {
         let mut seen_boundaries = IdSet::default();
         let mut boundaries = Vec::new();
         let mut checked_operations = Vec::new();
+        let workers = worker_budget::current_workers().max(1);
+        let module = self.input.module();
         while let Some(root) = pending.pop() {
             // This graph and its bindings are fixed for the review. A repeated
             // standalone root yields the same closure, whose boundaries and
@@ -236,13 +280,12 @@ impl<'a> AuthorityGraph<'a> {
             // Any concrete callback passed to an unresolved callable formal is
             // already pushed to `pending` when its caller's `SelectMachine` or
             // registrar site is visited below.
-            let (reached, _) = self.calls.from_root_with_callback_invocations(root)?;
-            for boundary in reached.boundaries {
+            let reached = self.cached_root_reach(root)?;
+            for &boundary in reached.boundaries.iter() {
                 if !seen_boundaries.insert(boundary) {
                     continue;
                 }
                 boundaries.push(boundary);
-                let module = self.input.module();
                 let declaration = module
                     .boundary_machine(boundary)
                     .ok_or("authority graph has no reached boundary")?;
@@ -271,394 +314,89 @@ impl<'a> AuthorityGraph<'a> {
                     pending.push(step.selected.entry_machine);
                 }
             }
-            for terminal_machine in reached.machines {
-                let machine = terminal_machine.id;
-                if !visited.insert(machine) {
-                    continue;
+            let mut new_machines = Vec::new();
+            for &machine in reached.machines.iter() {
+                if visited.insert(machine) {
+                    new_machines.push(machine);
                 }
-                let function = self.function(machine).ok_or_else(|| {
-                    format!("reachable internal call names absent machine {machine:?}")
-                })?;
-                let mut scalars = None;
-                for operation in function.operations() {
-                    if self.has_install_boundary
-                        && let AbstractOperation::BoundaryCall {
-                            boundary,
-                            psi_operation,
-                            ..
-                        } = operation
-                        && self
-                            .input
-                            .module()
-                            .boundary_machine(*boundary)
-                            .and_then(|row| row.declaration.as_ref())
-                            .and_then(|row| row.execution.static_interrupt_operation())
-                            == Some(
-                                language_core::static_interrupts::StaticInterruptOperation::Install,
-                            )
-                    {
-                        let scope = self
-                            .installed_scope((machine, *psi_operation))
-                            .filter(|scope| scope.boundary() == *boundary)
-                            .ok_or_else(|| {
-                                format!(
-                                    "installation {psi_operation:?} has no exact admitted authority inputs"
-                                )
-                            })?;
-                        let origin = TerminalAuthorityClosureLeafOrigin::CheckedIntrinsic {
+            }
+            if new_machines.is_empty() {
+                continue;
+            }
+            // Resolve any uncached machines in parallel when the newly reached
+            // wave is large, then apply results in exact traversal order so
+            // visitation and refusal order stay identical to serial execution.
+            let mut uncached_machines = Vec::new();
+            {
+                let cache = self.machine_authority_cache.borrow();
+                for &machine in &new_machines {
+                    if cache.get(machine.get()).is_none() {
+                        uncached_machines.push(machine);
+                    }
+                }
+            }
+            let mut scanned_outcomes: Vec<(MachineId, Result<CachedMachineAuthority, String>)> =
+                if workers <= 1 || uncached_machines.len() < 32 {
+                    uncached_machines
+                        .iter()
+                        .map(|&machine| (machine, self.scan_machine_authority(machine)))
+                        .collect()
+                } else {
+                    use worker_budget::prelude::*;
+                    // `scan_machine_authority` only borrows immutable fields;
+                    // extract a read-only view so `RefCell` caches stay out of
+                    // the parallel closure.
+                    let view = MachineAuthorityScanner {
+                        input: self.input,
+                        functions: &self.functions,
+                        target_profile: self.target_profile,
+                        installed_scopes: &self.installed_scopes,
+                        has_install_boundary: self.has_install_boundary,
+                        callback_targets: &self.callback_targets,
+                    };
+                    let chunk_size = uncached_machines.len().div_ceil(workers).max(1);
+                    let chunks = uncached_machines
+                        .par_chunks(chunk_size)
+                        .map(|chunk| {
+                            chunk
+                                .iter()
+                                .map(|&machine| (machine, view.scan(machine)))
+                                .collect::<Vec<_>>()
+                        })
+                        .collect_vec();
+                    let mut all = Vec::with_capacity(uncached_machines.len());
+                    for chunk in chunks {
+                        all.extend(chunk);
+                    }
+                    all
+                };
+            let mut scanned_cursor = 0usize;
+            for machine in new_machines {
+                let summary = if let Some(cached) = self
+                    .machine_authority_cache
+                    .borrow()
+                    .get(machine.get())
+                    .cloned()
+                {
+                    cached
+                } else {
+                    let (scanned_machine, outcome) = std::mem::replace(
+                        &mut scanned_outcomes[scanned_cursor],
+                        (
                             machine,
-                            operation: *psi_operation,
-                        };
-                        let mechanism =
-                            native_intrinsics::CompilerIntrinsicExecutionIdentity::StaticInterrupt(
-                                language_core::static_interrupts::StaticInterruptOperation::Install,
-                            )
-                            .into();
-                        record_checked_operation(
-                            &mut checked_operations,
-                            ReachableCheckedOperation {
-                                origin,
-                                service: scope.service(),
-                                mechanism,
-                            },
-                        )?;
-                        pending.extend([scope.validator(), scope.work()]);
-                    }
-                    // Selected runtime callbacks and registered callback applications
-                    // reachable from the entry bring their physical authorities into
-                    // the reviewed closure while dormant bodies stay excluded.
-                    match operation {
-                        AbstractOperation::SelectMachine { descriptor, .. } => {
-                            let selected = self
-                                .input
-                                .module()
-                                .execution
-                                .callables
-                                .descriptor(*descriptor)
-                                .ok_or_else(|| {
-                                    format!(
-                                        "reachable machine {machine:?} selects absent machine descriptor {descriptor:?}"
-                                    )
-                                })?;
-                            pending.push(selected.machine);
-                        }
-                        AbstractOperation::BoundaryCall { psi_operation, .. } => {
-                            if !self.callback_targets.is_empty() {
-                                let key = (machine, *psi_operation);
-                                let start = self
-                                    .callback_targets
-                                    .partition_point(|(site, _)| *site < key);
-                                for &(site, target) in &self.callback_targets[start..] {
-                                    if site != key {
-                                        break;
-                                    }
-                                    pending.push(target);
-                                }
-                            }
-                        }
-                        AbstractOperation::EstablishActivationClaim { .. }
-                        | AbstractOperation::ReleaseActivationClaim { .. }
-                        | AbstractOperation::SplitActivationClaim { .. }
-                        | AbstractOperation::MergeActivationClaim { .. }
-                        | AbstractOperation::EstablishNativeCodeLayout { .. }
-                        | AbstractOperation::MachineAddress { .. }
-                        | AbstractOperation::ActivateTaskRegister { .. }
-                        | AbstractOperation::ReloadSegmentDescriptors { .. }
-                        | AbstractOperation::ReadSegmentSelector { .. }
-                        | AbstractOperation::ReadTaskRegister { .. }
-                        | AbstractOperation::GlobalDescriptorTable { .. }
-                        | AbstractOperation::FxState { .. }
-                        | AbstractOperation::ObserveStorageLocation { .. }
-                        | AbstractOperation::EstablishScalarArray { .. }
-                        | AbstractOperation::EstablishStructuralArray { .. }
-                        | AbstractOperation::EstablishPrimitiveLocal { .. }
-                        | AbstractOperation::PrimitiveLocalStore { .. }
-                        | AbstractOperation::PrimitiveScalarRead { .. }
-                        | AbstractOperation::StructuralCaseMembership { .. }
-                        | AbstractOperation::ByteSequenceSubslice { .. }
-                        | AbstractOperation::ByteSequenceRead { .. }
-                        | AbstractOperation::ByteSequencePredicate { .. }
-                        | AbstractOperation::ByteSequenceEqual { .. }
-                        | AbstractOperation::ByteSequenceWrite { .. }
-                        | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
-                        | AbstractOperation::ByteSequenceStore { .. }
-                        | AbstractOperation::StructuralByteSequenceFieldStore { .. }
-                        | AbstractOperation::StructuralByteViewFieldStore { .. }
-                        | AbstractOperation::StructuralByteSequenceFieldRead { .. }
-                        | AbstractOperation::StructuralByteSequenceFieldLength { .. }
-                        | AbstractOperation::ByteSequenceLength { .. }
-                        | AbstractOperation::EstablishElementView { .. }
-                        | AbstractOperation::ElementViewLength { .. }
-                        | AbstractOperation::ElementViewRead { .. }
-                        | AbstractOperation::ElementViewWrite { .. }
-                        | AbstractOperation::ElementViewSubslice { .. }
-                        | AbstractOperation::ElementViewFixedArray { .. }
-                        | AbstractOperation::WriteOnlyPrimitiveStore { .. }
-                        | AbstractOperation::StructuralScalarFieldStore { .. }
-                        | AbstractOperation::MoveStructuralField { .. }
-                        | AbstractOperation::MoveStructuralValue { .. }
-                        | AbstractOperation::DecomposeStructuralValue { .. }
-                        | AbstractOperation::TransformContent { .. }
-                        | AbstractOperation::PackedIntegerUnary { .. }
-                        | AbstractOperation::PackedIntegerBinary { .. }
-                        | AbstractOperation::PackedFloatUnary { .. }
-                        | AbstractOperation::PackedFloatBinary { .. }
-                        | AbstractOperation::PackedIntegerTernary { .. }
-                        | AbstractOperation::PackedFloatTernary { .. }
-                        | AbstractOperation::StructuralLeafCopy { .. }
-                        | AbstractOperation::StoreStructuralField { .. }
-                        | AbstractOperation::AtomicEvent { .. }
-                        | AbstractOperation::EstablishCase { .. }
-                        | AbstractOperation::EstablishByteSequenceConcatenation { .. }
-                        | AbstractOperation::EstablishByteSequenceLiteral { .. }
-                        | AbstractOperation::EstablishTrivialAffineLocal { .. }
-                        | AbstractOperation::EstablishZeroedStructural { .. }
-                        | AbstractOperation::EstablishStructuralLocal { .. }
-                        | AbstractOperation::EstablishRecord { .. }
-                        | AbstractOperation::CallStructural { .. }
-                        | AbstractOperation::PortWrite { .. }
-                        | AbstractOperation::RegisterAccess { .. }
-                        | AbstractOperation::IntegerConstant { .. }
-                        | AbstractOperation::IeeeFloatConstant { .. }
-                        | AbstractOperation::FloatResultPolicy { .. }
-                        | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
-                        | AbstractOperation::IeeeFloatCompare { .. }
-                        | AbstractOperation::BooleanConstant { .. }
-                        | AbstractOperation::StructuralScalarFieldRead { .. }
-                        | AbstractOperation::BooleanNot { .. }
-                        | AbstractOperation::BooleanEqual { .. }
-                        | AbstractOperation::IntegerEqual { .. }
-                        | AbstractOperation::IntegerLessThan { .. }
-                        | AbstractOperation::IntegerLessOrEqual { .. }
-                        | AbstractOperation::IntegerBitwiseNot { .. }
-                        | AbstractOperation::IntegerBitOp { .. }
-                        | AbstractOperation::IntegerWiden { .. }
-                        | AbstractOperation::IntegerExactCast { .. }
-                        | AbstractOperation::ScalarRepresentationView { .. }
-                        | AbstractOperation::IntegerBitwiseAnd { .. }
-                        | AbstractOperation::IntegerBitwiseOr { .. }
-                        | AbstractOperation::IntegerBitwiseXor { .. }
-                        | AbstractOperation::IntegerShift { .. }
-                        | AbstractOperation::IntegerArithmetic { .. }
-                        | AbstractOperation::TrappingInteger { .. }
-                        | AbstractOperation::Jump { .. }
-                        | AbstractOperation::Conditional { .. }
-                        | AbstractOperation::StructuralCase { .. }
-                        | AbstractOperation::Return { .. }
-                        | AbstractOperation::ReturnUnit { .. }
-                        | AbstractOperation::ReturnStructural { .. }
-                        | AbstractOperation::EstablishAccessReference { .. }
-                        | AbstractOperation::BorrowAt { .. }
-                        | AbstractOperation::UpgradeMutability { .. }
-                        | AbstractOperation::EstablishReference { .. }
-                        | AbstractOperation::ReleaseReference { .. }
-                        | AbstractOperation::EliminateEmpty { .. }
-                        | AbstractOperation::InvokeNoNormal { .. }
-                        | AbstractOperation::ExternalCompletion { .. }
-                        | AbstractOperation::Crash { .. }
-                        | AbstractOperation::PrivilegeExit { .. } => {}
-                    }
-                    match physical_authority_use(operation) {
-                        PhysicalAuthorityUse::None => {}
-                        PhysicalAuthorityUse::CheckedPortWrite {
-                            service,
-                            port,
-                            operation,
-                        } => {
-                            if self.target_profile.native_target().architecture
-                                != target::Architecture::X86_64
-                            {
-                                return Err(format!(
-                                    "reachable machine {machine:?} uses x86 PortWrite on non-x86 target profile `{}`",
-                                    self.target_profile.target_name(),
-                                ));
-                            }
-                            let mechanism: TerminalMechanismIdentity =
-                                CheckedPhysicalTerminalMechanismIdentity::port_write(
-                                    self.target_profile,
-                                    port,
-                                )
-                                .into();
-                            let origin = TerminalAuthorityClosureLeafOrigin::CheckedPhysical {
-                                machine,
-                                operation,
-                            };
-                            record_checked_operation(
-                                &mut checked_operations,
-                                ReachableCheckedOperation {
-                                    origin,
-                                    service,
-                                    mechanism,
-                                },
-                            )?;
-                        }
-                        PhysicalAuthorityUse::CheckedRegister {
-                            service,
-                            register_operation,
-                            port_value,
-                            operation,
-                        } => {
-                            let target_architecture =
-                                self.target_profile.native_target().architecture;
-                            let portable_cpu_hint = matches!(
-                                register_operation,
-                                terminal_psi::RegisterOperation::CpuPause
-                                    | terminal_psi::RegisterOperation::CpuNop
-                                    | terminal_psi::RegisterOperation::PrefetchRead { .. }
-                            ) && matches!(
-                                target_architecture,
-                                target::Architecture::X86_64 | target::Architecture::Aarch64
-                            );
-                            if !portable_cpu_hint
-                                && !matches!(
-                                    (
-                                        register_operation.target_applicability(),
-                                        target_architecture,
-                                    ),
-                                    (
-                                        RegisterTargetApplicability::Aarch64,
-                                        target::Architecture::Aarch64
-                                    ) | (
-                                        RegisterTargetApplicability::X86_64,
-                                        target::Architecture::X86_64
-                                    )
-                                )
-                            {
-                                let architecture = register_operation
-                                    .target_applicability()
-                                    .architecture_name();
-                                return Err(format!(
-                                    "reachable machine {machine:?} uses {architecture} register access outside its target profile `{}`",
-                                    self.target_profile.target_name(),
-                                ));
-                            }
-                            if matches!(
-                                register_operation,
-                                terminal_psi::RegisterOperation::InterruptControl(_)
-                                    | terminal_psi::RegisterOperation::SystemRead(
-                                        terminal_psi::SystemRegister::Control(
-                                            language_core::inline_assembly::AsmControlRegister::Cr3
-                                        )
-                                    )
-                                    | terminal_psi::RegisterOperation::SystemWrite(
-                                        terminal_psi::SystemRegister::Control(
-                                            language_core::inline_assembly::AsmControlRegister::Cr3
-                                        )
-                                    )
-                            ) && self.target_profile != target::TargetProfile::UefiX64
-                            {
-                                return Err(format!(
-                                    "reachable machine {machine:?} uses privileged machine/interrupt control outside a privileged firmware target (`{}`)",
-                                    self.target_profile.target_name(),
-                                ));
-                            }
-                            if service.is_some() != register_operation.requires_service_authority()
-                            {
-                                return Err(format!(
-                                    "register access {operation:?} disagrees with catalog service authority"
-                                ));
-                            }
-                            let Some(service) = service else {
-                                continue;
-                            };
-                            // When a register `PortWrite` targets a compile-time
-                            // constant port, upgrade it to `CheckedPhysical` so
-                            // policies can classify specific ports (e.g. a NIC
-                            // TX port vs serial) instead of generic `PortIo`.
-                            if let Some(port_value) = port_value
-                                && matches!(
-                                    register_operation,
-                                    terminal_psi::RegisterOperation::PortWrite
-                                        | terminal_psi::RegisterOperation::PortWrite16
-                                        | terminal_psi::RegisterOperation::PortWrite32
-                                )
-                                && let Some((_, semantic_vocabulary::IntegerValue::Unsigned(raw))) =
-                                    scalars
-                                        .get_or_insert_with(|| {
-                                            terminal_semantics::MachineScalarIndex::new(
-                                                terminal_machine,
-                                            )
-                                        })
-                                        .constant_value(port_value)
-                                && let Ok(fixed_port) = u16::try_from(raw)
-                            {
-                                let mechanism: TerminalMechanismIdentity =
-                                    CheckedPhysicalTerminalMechanismIdentity::port_write(
-                                        self.target_profile,
-                                        fixed_port,
-                                    )
-                                    .into();
-                                let origin = TerminalAuthorityClosureLeafOrigin::CheckedPhysical {
-                                    machine,
-                                    operation,
-                                };
-                                record_checked_operation(
-                                    &mut checked_operations,
-                                    ReachableCheckedOperation {
-                                        origin,
-                                        service,
-                                        mechanism,
-                                    },
-                                )?;
-                                continue;
-                            }
-                            let intrinsic = native_intrinsics::CompilerIntrinsicExecutionIdentity::checked_register(register_operation)
-                                .ok_or_else(|| format!("register access {operation:?} has no admitted compiler catalog identity"))?;
-                            let origin = TerminalAuthorityClosureLeafOrigin::CheckedIntrinsic {
-                                machine,
-                                operation,
-                            };
-                            let mechanism = intrinsic.into();
-                            record_checked_operation(
-                                &mut checked_operations,
-                                ReachableCheckedOperation {
-                                    origin,
-                                    service,
-                                    mechanism,
-                                },
-                            )?;
-                        }
-                        PhysicalAuthorityUse::CheckedPrivilegeExit {
-                            machine_control,
-                            interrupt_control,
-                            kind,
-                            edge,
-                        } => {
-                            let register_operation =
-                                terminal_psi::RegisterOperation::PrivilegeExit(kind);
-                            if self.target_profile.native_target().architecture
-                                != target::Architecture::X86_64
-                            {
-                                return Err(format!(
-                                    "reachable machine {machine:?} uses x86_64 privilege exit outside its target profile `{}`",
-                                    self.target_profile.target_name(),
-                                ));
-                            }
-                            if self.target_profile != target::TargetProfile::UefiX64 {
-                                return Err(format!(
-                                    "reachable machine {machine:?} uses privilege exit outside a privileged firmware target (`{}`)",
-                                    self.target_profile.target_name(),
-                                ));
-                            }
-                            let _ = interrupt_control;
-                            let intrinsic = native_intrinsics::CompilerIntrinsicExecutionIdentity::checked_register(register_operation)
-                                .ok_or_else(|| format!("privilege exit {edge:?} has no admitted compiler catalog identity"))?;
-                            let origin = TerminalAuthorityClosureLeafOrigin::CheckedTerminator {
-                                machine,
-                                edge,
-                            };
-                            let mechanism = intrinsic.into();
-                            record_checked_operation(
-                                &mut checked_operations,
-                                ReachableCheckedOperation {
-                                    origin,
-                                    service: machine_control,
-                                    mechanism,
-                                },
-                            )?;
-                        }
-                    }
-                }
+                            Err("authority scan cursor already consumed".to_owned()),
+                        ),
+                    );
+                    debug_assert_eq!(scanned_machine, machine);
+                    scanned_cursor += 1;
+                    let summary = outcome?;
+                    self.machine_authority_cache
+                        .borrow_mut()
+                        .insert(machine.get(), summary.clone());
+                    summary
+                };
+                pending.extend(summary.pending_machines.iter().copied());
+                checked_operations.extend(summary.checked_operations.iter().cloned());
             }
         }
         if boundaries.len() > 1 && !boundaries.is_sorted() {
@@ -668,6 +406,402 @@ impl<'a> AuthorityGraph<'a> {
         Ok(ReachableAuthorityEdges {
             boundaries,
             checked_operations,
+        })
+    }
+}
+
+struct MachineAuthorityScanner<'a, 'b> {
+    input: &'a crate::AdmissionSource<'a>,
+    functions: &'b FunctionIndex<'a>,
+    target_profile: target::TargetProfile,
+    installed_scopes: &'b InstalledScopeIndex<'a>,
+    has_install_boundary: bool,
+    callback_targets: &'b [((MachineId, OperationId), MachineId)],
+}
+
+impl<'a> MachineAuthorityScanner<'a, '_> {
+    fn scan(&self, machine: MachineId) -> Result<CachedMachineAuthority, String> {
+        let function = self
+            .functions
+            .get(machine)
+            .ok_or_else(|| format!("reachable internal call names absent machine {machine:?}"))?;
+        let module = self.input.module();
+        let mut pending_machines = Vec::new();
+        let mut checked_operations = Vec::new();
+        let mut scalars = None;
+        for operation in function.operations() {
+            if self.has_install_boundary
+                && let AbstractOperation::BoundaryCall {
+                    boundary,
+                    psi_operation,
+                    ..
+                } = operation
+                && module
+                    .boundary_machine(*boundary)
+                    .and_then(|row| row.declaration.as_ref())
+                    .and_then(|row| row.execution.static_interrupt_operation())
+                    == Some(language_core::static_interrupts::StaticInterruptOperation::Install)
+            {
+                let scope = self
+                    .installed_scopes
+                    .get((machine, *psi_operation))
+                    .filter(|scope| scope.boundary() == *boundary)
+                    .ok_or_else(|| {
+                        format!(
+                            "installation {psi_operation:?} has no exact admitted authority inputs"
+                        )
+                    })?;
+                let origin = TerminalAuthorityClosureLeafOrigin::CheckedIntrinsic {
+                    machine,
+                    operation: *psi_operation,
+                };
+                let mechanism =
+                    native_intrinsics::CompilerIntrinsicExecutionIdentity::StaticInterrupt(
+                        language_core::static_interrupts::StaticInterruptOperation::Install,
+                    )
+                    .into();
+                record_checked_operation(
+                    &mut checked_operations,
+                    ReachableCheckedOperation {
+                        origin,
+                        service: scope.service(),
+                        mechanism,
+                    },
+                )?;
+                pending_machines.extend([scope.validator(), scope.work()]);
+            }
+            match operation {
+                AbstractOperation::SelectMachine { descriptor, .. } => {
+                    let selected = module
+                        .execution
+                        .callables
+                        .descriptor(*descriptor)
+                        .ok_or_else(|| {
+                            format!(
+                                "reachable machine {machine:?} selects absent machine descriptor {descriptor:?}"
+                            )
+                        })?;
+                    pending_machines.push(selected.machine);
+                }
+                AbstractOperation::BoundaryCall { psi_operation, .. } => {
+                    if !self.callback_targets.is_empty() {
+                        let key = (machine, *psi_operation);
+                        let start = self
+                            .callback_targets
+                            .partition_point(|(site, _)| *site < key);
+                        for &(site, target) in &self.callback_targets[start..] {
+                            if site != key {
+                                break;
+                            }
+                            pending_machines.push(target);
+                        }
+                    }
+                }
+                AbstractOperation::EstablishActivationClaim { .. }
+                | AbstractOperation::ReleaseActivationClaim { .. }
+                | AbstractOperation::SplitActivationClaim { .. }
+                | AbstractOperation::MergeActivationClaim { .. }
+                | AbstractOperation::EstablishNativeCodeLayout { .. }
+                | AbstractOperation::MachineAddress { .. }
+                | AbstractOperation::ActivateTaskRegister { .. }
+                | AbstractOperation::ReloadSegmentDescriptors { .. }
+                | AbstractOperation::ReadSegmentSelector { .. }
+                | AbstractOperation::ReadTaskRegister { .. }
+                | AbstractOperation::GlobalDescriptorTable { .. }
+                | AbstractOperation::FxState { .. }
+                | AbstractOperation::ObserveStorageLocation { .. }
+                | AbstractOperation::EstablishScalarArray { .. }
+                | AbstractOperation::EstablishStructuralArray { .. }
+                | AbstractOperation::EstablishPrimitiveLocal { .. }
+                | AbstractOperation::PrimitiveLocalStore { .. }
+                | AbstractOperation::PrimitiveScalarRead { .. }
+                | AbstractOperation::StructuralCaseMembership { .. }
+                | AbstractOperation::ByteSequenceSubslice { .. }
+                | AbstractOperation::ByteSequenceRead { .. }
+                | AbstractOperation::ByteSequencePredicate { .. }
+                | AbstractOperation::ByteSequenceEqual { .. }
+                | AbstractOperation::ByteSequenceWrite { .. }
+                | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
+                | AbstractOperation::ByteSequenceStore { .. }
+                | AbstractOperation::StructuralByteSequenceFieldStore { .. }
+                | AbstractOperation::StructuralByteViewFieldStore { .. }
+                | AbstractOperation::StructuralByteSequenceFieldRead { .. }
+                | AbstractOperation::StructuralByteSequenceFieldLength { .. }
+                | AbstractOperation::ByteSequenceLength { .. }
+                | AbstractOperation::EstablishElementView { .. }
+                | AbstractOperation::ElementViewLength { .. }
+                | AbstractOperation::ElementViewRead { .. }
+                | AbstractOperation::ElementViewWrite { .. }
+                | AbstractOperation::ElementViewSubslice { .. }
+                | AbstractOperation::ElementViewFixedArray { .. }
+                | AbstractOperation::WriteOnlyPrimitiveStore { .. }
+                | AbstractOperation::StructuralScalarFieldStore { .. }
+                | AbstractOperation::MoveStructuralField { .. }
+                | AbstractOperation::MoveStructuralValue { .. }
+                | AbstractOperation::DecomposeStructuralValue { .. }
+                | AbstractOperation::TransformContent { .. }
+                | AbstractOperation::PackedIntegerUnary { .. }
+                | AbstractOperation::PackedIntegerBinary { .. }
+                | AbstractOperation::PackedFloatUnary { .. }
+                | AbstractOperation::PackedFloatBinary { .. }
+                | AbstractOperation::PackedIntegerTernary { .. }
+                | AbstractOperation::PackedFloatTernary { .. }
+                | AbstractOperation::StructuralLeafCopy { .. }
+                | AbstractOperation::StoreStructuralField { .. }
+                | AbstractOperation::AtomicEvent { .. }
+                | AbstractOperation::EstablishCase { .. }
+                | AbstractOperation::EstablishByteSequenceConcatenation { .. }
+                | AbstractOperation::EstablishByteSequenceLiteral { .. }
+                | AbstractOperation::EstablishTrivialAffineLocal { .. }
+                | AbstractOperation::EstablishZeroedStructural { .. }
+                | AbstractOperation::EstablishStructuralLocal { .. }
+                | AbstractOperation::EstablishRecord { .. }
+                | AbstractOperation::CallStructural { .. }
+                | AbstractOperation::PortWrite { .. }
+                | AbstractOperation::RegisterAccess { .. }
+                | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::IeeeFloatConstant { .. }
+                | AbstractOperation::FloatResultPolicy { .. }
+                | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | AbstractOperation::IeeeFloatCompare { .. }
+                | AbstractOperation::BooleanConstant { .. }
+                | AbstractOperation::StructuralScalarFieldRead { .. }
+                | AbstractOperation::BooleanNot { .. }
+                | AbstractOperation::BooleanEqual { .. }
+                | AbstractOperation::IntegerEqual { .. }
+                | AbstractOperation::IntegerLessThan { .. }
+                | AbstractOperation::IntegerLessOrEqual { .. }
+                | AbstractOperation::IntegerBitwiseNot { .. }
+                | AbstractOperation::IntegerBitOp { .. }
+                | AbstractOperation::IntegerWiden { .. }
+                | AbstractOperation::IntegerExactCast { .. }
+                | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::IntegerBitwiseAnd { .. }
+                | AbstractOperation::IntegerBitwiseOr { .. }
+                | AbstractOperation::IntegerBitwiseXor { .. }
+                | AbstractOperation::IntegerShift { .. }
+                | AbstractOperation::IntegerArithmetic { .. }
+                | AbstractOperation::TrappingInteger { .. }
+                | AbstractOperation::Jump { .. }
+                | AbstractOperation::Conditional { .. }
+                | AbstractOperation::StructuralCase { .. }
+                | AbstractOperation::Return { .. }
+                | AbstractOperation::ReturnUnit { .. }
+                | AbstractOperation::ReturnStructural { .. }
+                | AbstractOperation::EstablishAccessReference { .. }
+                | AbstractOperation::BorrowAt { .. }
+                | AbstractOperation::UpgradeMutability { .. }
+                | AbstractOperation::EstablishReference { .. }
+                | AbstractOperation::ReleaseReference { .. }
+                | AbstractOperation::EliminateEmpty { .. }
+                | AbstractOperation::InvokeNoNormal { .. }
+                | AbstractOperation::ExternalCompletion { .. }
+                | AbstractOperation::Crash { .. }
+                | AbstractOperation::PrivilegeExit { .. } => {}
+            }
+            match physical_authority_use(operation) {
+                PhysicalAuthorityUse::None => {}
+                PhysicalAuthorityUse::CheckedPortWrite {
+                    service,
+                    port,
+                    operation,
+                } => {
+                    if self.target_profile.native_target().architecture
+                        != target::Architecture::X86_64
+                    {
+                        return Err(format!(
+                            "reachable machine {machine:?} uses x86 PortWrite on non-x86 target profile `{}`",
+                            self.target_profile.target_name(),
+                        ));
+                    }
+                    let mechanism: TerminalMechanismIdentity =
+                        CheckedPhysicalTerminalMechanismIdentity::port_write(
+                            self.target_profile,
+                            port,
+                        )
+                        .into();
+                    let origin =
+                        TerminalAuthorityClosureLeafOrigin::CheckedPhysical { machine, operation };
+                    record_checked_operation(
+                        &mut checked_operations,
+                        ReachableCheckedOperation {
+                            origin,
+                            service,
+                            mechanism,
+                        },
+                    )?;
+                }
+                PhysicalAuthorityUse::CheckedRegister {
+                    service,
+                    register_operation,
+                    port_value,
+                    operation,
+                } => {
+                    let target_architecture = self.target_profile.native_target().architecture;
+                    let portable_cpu_hint = matches!(
+                        register_operation,
+                        terminal_psi::RegisterOperation::CpuPause
+                            | terminal_psi::RegisterOperation::CpuNop
+                            | terminal_psi::RegisterOperation::PrefetchRead { .. }
+                    ) && matches!(
+                        target_architecture,
+                        target::Architecture::X86_64 | target::Architecture::Aarch64
+                    );
+                    if !portable_cpu_hint
+                        && !matches!(
+                            (
+                                register_operation.target_applicability(),
+                                target_architecture,
+                            ),
+                            (
+                                RegisterTargetApplicability::Aarch64,
+                                target::Architecture::Aarch64
+                            ) | (
+                                RegisterTargetApplicability::X86_64,
+                                target::Architecture::X86_64
+                            )
+                        )
+                    {
+                        let architecture = register_operation
+                            .target_applicability()
+                            .architecture_name();
+                        return Err(format!(
+                            "reachable machine {machine:?} uses {architecture} register access outside its target profile `{}`",
+                            self.target_profile.target_name(),
+                        ));
+                    }
+                    if matches!(
+                        register_operation,
+                        terminal_psi::RegisterOperation::InterruptControl(_)
+                            | terminal_psi::RegisterOperation::SystemRead(
+                                terminal_psi::SystemRegister::Control(
+                                    language_core::inline_assembly::AsmControlRegister::Cr3
+                                )
+                            )
+                            | terminal_psi::RegisterOperation::SystemWrite(
+                                terminal_psi::SystemRegister::Control(
+                                    language_core::inline_assembly::AsmControlRegister::Cr3
+                                )
+                            )
+                    ) && self.target_profile != target::TargetProfile::UefiX64
+                    {
+                        return Err(format!(
+                            "reachable machine {machine:?} uses privileged machine/interrupt control outside a privileged firmware target (`{}`)",
+                            self.target_profile.target_name(),
+                        ));
+                    }
+                    if service.is_some() != register_operation.requires_service_authority() {
+                        return Err(format!(
+                            "register access {operation:?} disagrees with catalog service authority"
+                        ));
+                    }
+                    let Some(service) = service else {
+                        continue;
+                    };
+                    if let Some(port_value) = port_value
+                        && matches!(
+                            register_operation,
+                            terminal_psi::RegisterOperation::PortWrite
+                                | terminal_psi::RegisterOperation::PortWrite16
+                                | terminal_psi::RegisterOperation::PortWrite32
+                        )
+                        && let Some(terminal_machine) = module.machine(machine)
+                        && let Some((_, semantic_vocabulary::IntegerValue::Unsigned(raw))) = scalars
+                            .get_or_insert_with(|| {
+                                terminal_semantics::MachineScalarIndex::new(terminal_machine)
+                            })
+                            .constant_value(port_value)
+                        && let Ok(fixed_port) = u16::try_from(raw)
+                    {
+                        let mechanism: TerminalMechanismIdentity =
+                            CheckedPhysicalTerminalMechanismIdentity::port_write(
+                                self.target_profile,
+                                fixed_port,
+                            )
+                            .into();
+                        let origin = TerminalAuthorityClosureLeafOrigin::CheckedPhysical {
+                            machine,
+                            operation,
+                        };
+                        record_checked_operation(
+                            &mut checked_operations,
+                            ReachableCheckedOperation {
+                                origin,
+                                service,
+                                mechanism,
+                            },
+                        )?;
+                        continue;
+                    }
+                    let intrinsic =
+                        native_intrinsics::CompilerIntrinsicExecutionIdentity::checked_register(
+                            register_operation,
+                        )
+                        .ok_or_else(|| {
+                            format!(
+                                "register access {operation:?} has no admitted compiler catalog identity"
+                            )
+                        })?;
+                    let origin =
+                        TerminalAuthorityClosureLeafOrigin::CheckedIntrinsic { machine, operation };
+                    let mechanism = intrinsic.into();
+                    record_checked_operation(
+                        &mut checked_operations,
+                        ReachableCheckedOperation {
+                            origin,
+                            service,
+                            mechanism,
+                        },
+                    )?;
+                }
+                PhysicalAuthorityUse::CheckedPrivilegeExit {
+                    machine_control,
+                    interrupt_control,
+                    kind,
+                    edge,
+                } => {
+                    let register_operation = terminal_psi::RegisterOperation::PrivilegeExit(kind);
+                    if self.target_profile.native_target().architecture
+                        != target::Architecture::X86_64
+                    {
+                        return Err(format!(
+                            "reachable machine {machine:?} uses x86_64 privilege exit outside its target profile `{}`",
+                            self.target_profile.target_name(),
+                        ));
+                    }
+                    if self.target_profile != target::TargetProfile::UefiX64 {
+                        return Err(format!(
+                            "reachable machine {machine:?} uses privilege exit outside a privileged firmware target (`{}`)",
+                            self.target_profile.target_name(),
+                        ));
+                    }
+                    let _ = interrupt_control;
+                    let intrinsic =
+                        native_intrinsics::CompilerIntrinsicExecutionIdentity::checked_register(
+                            register_operation,
+                        )
+                        .ok_or_else(|| {
+                            format!(
+                                "privilege exit {edge:?} has no admitted compiler catalog identity"
+                            )
+                        })?;
+                    let origin =
+                        TerminalAuthorityClosureLeafOrigin::CheckedTerminator { machine, edge };
+                    let mechanism = intrinsic.into();
+                    record_checked_operation(
+                        &mut checked_operations,
+                        ReachableCheckedOperation {
+                            origin,
+                            service: machine_control,
+                            mechanism,
+                        },
+                    )?;
+                }
+            }
+        }
+        Ok(CachedMachineAuthority {
+            pending_machines: std::sync::Arc::from(pending_machines),
+            checked_operations: std::sync::Arc::from(checked_operations),
         })
     }
 }

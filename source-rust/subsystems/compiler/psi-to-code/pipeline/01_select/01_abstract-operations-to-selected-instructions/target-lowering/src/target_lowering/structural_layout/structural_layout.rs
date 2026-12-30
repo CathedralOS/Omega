@@ -1085,7 +1085,7 @@ pub(crate) fn runtime_leaf_copy_projection_at(
         return runtime_leaf_copy_projection(root, path, expected, types);
     };
 
-    let geometry = leaf_copy_geometry(root, formal, path, expected, &types.projections)
+    let geometry = leaf_copy_geometry(root, formal, path, expected, types.projections())
         .filter(|geometry| geometry.readable)
         .ok_or_else(invalid)?;
     // The slice supplies the address. The selected field's storage declaration

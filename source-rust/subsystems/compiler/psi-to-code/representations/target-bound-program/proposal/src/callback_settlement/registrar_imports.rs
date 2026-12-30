@@ -26,15 +26,11 @@ pub fn settle_callback_registrar_imports(
     if callback_occurrences.clone().next().is_none() {
         return Ok(rows);
     }
-    let operations = CallbackTerminalOperations::new(
+    let operations = CallbackTerminalOperations::from_module(
         callback_occurrences
             .clone()
             .map(|occurrence| (occurrence.registrar_machine, occurrence.terminal_operation)),
-        terminal_module.machines.iter().flat_map(|machine| {
-            machine
-                .operations()
-                .map(move |operation| (machine.id, operation))
-        }),
+        terminal_module,
     );
     for occurrence in callback_occurrences {
         let placement = callback_placements

@@ -10,7 +10,7 @@ fn call_site_arguments_compatible(
     roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
     types: &[StructuralTypeDeclaration],
 ) -> bool {
-    let layouts = StructuralLayoutResolver::new(types).unwrap();
+    let layouts = StructuralLayouts::new(types).unwrap();
     let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(types);
     compatibility::plan_borrow_copies(callee, arguments, roots, types, &layouts).is_some_and(
         |copies| {
@@ -41,7 +41,7 @@ fn inline_entry_call(
     else {
         panic!("expected a structural call");
     };
-    let layouts = StructuralLayoutResolver::new(types).unwrap();
+    let layouts = StructuralLayouts::new(types).unwrap();
     let site = InlineSite {
         block_index: 0,
         operation_index: 0,
@@ -357,7 +357,7 @@ fn large_callers_only_extend_the_leaf_budget_for_storage_free_reads() {
         primitive_decl(&mut names, word, scalar_type),
         element_view_decl(&mut names, view, word, Some(StructuralAccess::SharedBorrow)),
     ];
-    let layouts = StructuralLayoutResolver::new(&types).unwrap();
+    let layouts = StructuralLayouts::new(&types).unwrap();
     let mut parameter = test_support::parameter_at(1, view);
     parameter.access = StructuralAccess::SharedBorrow;
     let mut operations = (1..=17)
@@ -448,7 +448,7 @@ fn inline_budget_counts_padded_record_array_locals_but_excludes_parameters() {
             buffer,
             primitive_decl(&mut names, byte, ScalarType::Integer(byte_scalar)),
         ];
-        let layouts = StructuralLayoutResolver::new(&types).unwrap();
+        let layouts = StructuralLayouts::new(&types).unwrap();
         let mut callee = test_support::function_with_body(
             vec![test_support::parameter_at(1, array)],
             vec![test_support::entry(
@@ -995,7 +995,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
         &large_roots,
         &types,
     ));
-    let layouts = StructuralLayoutResolver::new(&types).unwrap();
+    let layouts = StructuralLayouts::new(&types).unwrap();
     let copies = compatibility::plan_borrow_copies(
         &large_callee,
         std::slice::from_ref(&large_argument),
@@ -1056,7 +1056,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
     }
     operations.push(terminator);
     mixed.place_facts = compute_function_place_facts(&mixed, &mixed_types);
-    let mixed_layouts = StructuralLayoutResolver::new(&mixed_types).unwrap();
+    let mixed_layouts = StructuralLayouts::new(&mixed_types).unwrap();
     for (offset, expected) in [(8016, true), (8020, false)] {
         let mut facts = CalleeInlineFacts::default();
         copies
@@ -1114,7 +1114,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
         length: terminal_psi::ArrayExtent::Literal(33),
     };
     large_callee.place_facts = compute_function_place_facts(&large_callee, &oversized);
-    let padded_layouts = StructuralLayoutResolver::new(&oversized).unwrap();
+    let padded_layouts = StructuralLayouts::new(&oversized).unwrap();
     let padded = compatibility::plan_borrow_copies(
         &large_callee,
         &[large_argument],
@@ -1770,7 +1770,7 @@ fn feature_probe_branch_blocks_guard_only_dedicated_probe_arms() {
     caller.machine = MachineId::new(2).unwrap();
     assert!(CalleeInlineFacts::default().within_budget(
         &dispatcher,
-        &StructuralLayoutResolver::new(&[]).unwrap(),
+        &StructuralLayouts::new(&[]).unwrap(),
         2,
         InlineMode::FullAcyclic,
         CALLER_MAX_OPS,
@@ -2522,7 +2522,7 @@ fn compute_reachable_from_roots_retains_live_provider_candidates_and_prunes_dead
 
 #[test]
 fn hotness_scales_inlining_budget_for_cold_warm_and_hot_sites() {
-    let layouts = StructuralLayoutResolver::new(&[]).unwrap();
+    let layouts = StructuralLayouts::new(&[]).unwrap();
     let make_ops_callee = |count: usize| {
         let mut ops = Vec::with_capacity(count);
         for index in 1..count {
