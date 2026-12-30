@@ -168,6 +168,7 @@ fn statement(
 use super::context::SideTableContext;
 mod carrier_functions;
 mod fuel_unfolding;
+pub(super) mod implications;
 mod law_clauses;
 mod pointwise;
 mod proof_machines;

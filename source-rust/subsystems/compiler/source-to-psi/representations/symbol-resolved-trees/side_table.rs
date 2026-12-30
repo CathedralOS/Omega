@@ -857,6 +857,7 @@ pub enum IntrinsicDeclaration {
     BuildFacetMethod(language_core::build_operations::BuildFacetMethod),
     CompositionMode,
     TypeWitness,
+    UniverseLevel,
     Strict,
     Binary32,
     Binary64,

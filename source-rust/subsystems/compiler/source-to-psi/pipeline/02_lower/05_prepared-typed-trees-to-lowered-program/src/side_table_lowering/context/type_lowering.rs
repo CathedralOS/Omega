@@ -1218,6 +1218,7 @@ impl<'a> SideTableContext<'a> {
             Some(
                 symbol_resolved_trees::side_table::IntrinsicDeclaration::TypeWitness
                     | symbol_resolved_trees::side_table::IntrinsicDeclaration::Proposition
+                    | symbol_resolved_trees::side_table::IntrinsicDeclaration::UniverseLevel
                     | symbol_resolved_trees::side_table::IntrinsicDeclaration::Identity
                     | symbol_resolved_trees::side_table::IntrinsicDeclaration::Strict
             )

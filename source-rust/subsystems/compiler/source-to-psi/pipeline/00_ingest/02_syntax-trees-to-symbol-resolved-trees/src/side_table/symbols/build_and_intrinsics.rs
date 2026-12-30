@@ -342,9 +342,8 @@ impl SideTableSymbolIndex {
                     "f32" => Intrinsic::Binary32,
                     "f64" => Intrinsic::Binary64,
                     "Strict" => Intrinsic::Strict,
-                    "Squash" | "Box" | "Level" | "Prop" | "Proposition" | "Truth" => {
-                        Intrinsic::Proposition
-                    }
+                    "Level" => Intrinsic::UniverseLevel,
+                    "Squash" | "Box" | "Prop" | "Proposition" | "Truth" => Intrinsic::Proposition,
                     "Identity" => Intrinsic::Identity,
                     "Atomic" => Intrinsic::Atomic,
                     "bool" => Intrinsic::Boolean,

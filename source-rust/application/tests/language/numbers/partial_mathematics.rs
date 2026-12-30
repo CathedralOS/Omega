@@ -67,3 +67,36 @@ fn pointwise_citation_opens_a_stored_premise_only_for_its_strict_goal() {
         );
     }
 }
+
+#[test]
+fn proof_definitions_check_unused_bodies_against_the_declared_result() {
+    const IMPLICATION: &str =
+        include_str!("../../fixtures/partial_mathematics/pass/implication/main.omg");
+    for arguments in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(IMPLICATION, arguments);
+        assert!(output.status.success(), "{report}");
+
+        for (name, valid, invalid) in [
+            ("retain", "): Premise = witness", "): Other = witness"),
+            ("compose", "finish(step(initial))", "finish(initial)"),
+            ("via_helper", "retain(P, Q, p)", "retain(Q, P, p)"),
+            (
+                "at_level",
+                "): Goal = evidence_of_goal",
+                "): Other = evidence_of_goal",
+            ),
+            ("at_point", "at_level::<v>", "at_level::<u>"),
+            ("evaluate", "function(value)", "value"),
+            ("via_inference", "evaluate::<A, B>", "evaluate::<B, A>"),
+        ] {
+            let (output, report) = invoke(&IMPLICATION.replace(valid, invalid), arguments);
+            assert_eq!(output.status.code(), Some(1), "{report}");
+            assert!(
+                report.contains(&format!(
+                    "mathematical declaration `{name}` is not well formed"
+                )) && report.contains("TypeMismatch"),
+                "{report}"
+            );
+        }
+    }
+}

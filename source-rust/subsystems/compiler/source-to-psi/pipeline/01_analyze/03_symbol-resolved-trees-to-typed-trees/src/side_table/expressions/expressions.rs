@@ -266,6 +266,7 @@ impl<'input> SideTableTyper<'input> {
                         self.resolved.intrinsic(symbol.raw()),
                         Some(
                             IntrinsicDeclaration::Proposition
+                                | IntrinsicDeclaration::UniverseLevel
                                 | IntrinsicDeclaration::Strict
                                 | IntrinsicDeclaration::Identity
                                 | IntrinsicDeclaration::TypeWitness
