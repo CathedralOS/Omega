@@ -1,11 +1,18 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use obligations_test.omg as test;
+use minted_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_obligations" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "formation" }));
+    let services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/lowered-program" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "formation" }), @services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "obligation_checks" }));
     _ = builder.tests.group::<|test|::Stage06ObligationsTests::run>();
+    _ = builder.tests.group::<|minted_test|::MintedTests::run>();
 }

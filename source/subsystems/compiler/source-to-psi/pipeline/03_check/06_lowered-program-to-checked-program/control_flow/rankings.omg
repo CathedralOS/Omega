@@ -1,3 +1,11 @@
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/knowledge.omg as lp_know;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // Stage 06 natural integer ranking admission, Kahn's preserving-cycle check,
 // strict-to-preserving settlement, and lexicographic comparison goal formation.
 // 1:1 port of `06_lowered-program-to-checked-program/src/control_flow/rankings.rs`.
@@ -979,6 +987,1039 @@ machine build_lex_prefix(
                 false -> GoalBuildResult { ok: false, root_idx: 0u64, node_count: next_slot }
             }
         }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Symbolic ranking arena, normalization, storage-observation mutation guard,
+// cycle formation, well-foundedness, and comparison publication directly over
+// `W1-1` `SymbolicPropArena`, `SymbolicCatalog`, and `WaveCheckTables`.
+// 1:1 port of `control_flow/rankings.rs`.
+// ---------------------------------------------------------------------------
+
+public const RANK_SYM_OK: u8 = 0u8;
+public const RANK_SYM_ERR_UNRANKED_CYCLE: u8 = 1u8;
+public const RANK_SYM_ERR_NON_FINITE_CARRIER: u8 = 2u8;
+public const RANK_SYM_ERR_INVALID_OP: u8 = 3u8;
+public const RANK_SYM_ERR_STORAGE_MUTATED: u8 = 4u8;
+public const RANK_SYM_ERR_PRESERVING_CYCLE: u8 = 5u8;
+public const RANK_SYM_ERR_UNPROVED_DESCENT: u8 = 6u8;
+public const RANK_SYM_ERR_FOREIGN_IDENTITY: u8 = 7u8;
+public const RANK_SYM_ERR_ALLOC: u8 = 8u8;
+
+// `RankArena` node kinds (`rankings.rs:1072`).
+public const RANK_NODE_SCALAR: u8 = 0u8;
+public const RANK_NODE_INTEGER: u8 = 1u8;
+public const RANK_NODE_CAST: u8 = 2u8;
+public const RANK_NODE_TRAPPING_CONVERT: u8 = 3u8;
+public const RANK_NODE_BITWISE_NOT: u8 = 4u8;
+public const RANK_NODE_BINARY: u8 = 5u8;
+public const RANK_NODE_LENGTH: u8 = 6u8;
+public const RANK_NODE_SCALAR_FIELD: u8 = 7u8;
+public const RANK_NODE_CALL: u8 = 8u8;
+
+// Observed storage kinds for `DescriptorInterval` (`rankings.rs:131`).
+public const OBS_STORAGE_LENGTH: u8 = 0u8;
+public const OBS_STORAGE_FIELD_LENGTH: u8 = 1u8;
+public const OBS_STORAGE_SCALAR_FIELD: u8 = 2u8;
+
+public data DescriptorInterval [copy] {
+    place_id: u64;
+    block_id: u32;
+    from_op: u64;
+    until_op: u64;
+    storage_kind: u8;
+    is_target: bool8;
+}
+
+public data StorageWriteEvent [copy] {
+    place_id: u64;
+    block_id: u32;
+    op_position: u64;
+}
+
+public data RankNode [copy] {
+    kind: u8;
+    binary_op: u8;
+    a: u32;
+    b: u32;
+    place_id: u64;
+    int_value: u64;
+    has_interval: bool8;
+    interval: DescriptorInterval;
+}
+
+public data RankNodeLookup [copy] {
+    found: bool8;
+    node: RankNode;
+}
+
+public data RankArena [linear] {
+    nodes: |dynamic_buffer|::DynamicBuffer<RankNode>;
+}
+
+public data RankArenaCreateOutcome {
+    case Ok(arena: RankArena);
+    case Failed;
+}
+
+public data StorageObsOutcome [copy] {
+    ok: bool8;
+    status: u8;
+    resolved_place_id: u64;
+    has_interval: bool8;
+    interval: DescriptorInterval;
+}
+
+public data RankActualMapRow [copy] {
+    formal_value_id: u32;
+    actual_term_id: u32;
+    formal_place_id: u64;
+    actual_place_id: u64;
+}
+
+public data RankEdgeSpec [copy] {
+    edge_id: u32;
+    source_block: u32;
+    target_block: u32;
+    claimed_strict: bool8;
+    source_rank_term: u32;
+    target_rank_term: u32;
+}
+
+public data RankCheckOutcome [copy] {
+    ok: bool8;
+    status: u8;
+    failed_component_id: u64;
+    failed_edge_id: u32;
+    published_comparisons: u32;
+}
+
+machine empty_descriptor_interval(
+) -> DescriptorInterval
+    reaches none
+{
+    DescriptorInterval {
+        place_id: 0u64,
+        block_id: 0u32,
+        from_op: 0u64,
+        until_op: 0u64,
+        storage_kind: OBS_STORAGE_LENGTH,
+        is_target: false
+    }
+}
+
+machine empty_rank_node(
+) -> RankNode
+    reaches none
+{
+    RankNode {
+        kind: RANK_NODE_INTEGER,
+        binary_op: 0u8,
+        a: 0u32,
+        b: 0u32,
+        place_id: 0u64,
+        int_value: 0u64,
+        has_interval: false,
+        interval: empty_descriptor_interval()
+    }
+}
+
+public machine rank_arena_create(
+) -> RankArenaCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: RankArenaCreateOutcome = match |dynamic_buffer|::allocate::<RankNode>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> RankArenaCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes } -> RankArenaCreateOutcome::Ok { arena: RankArena { nodes: move nodes } }
+    };
+    outcome
+}
+
+public machine rank_arena_release(
+    arena: RankArena
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { nodes } = move arena;
+    |dynamic_buffer|::release::<RankNode>(move nodes);
+}
+
+public machine rank_arena_clear(
+    arena: @mutable RankArena
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<RankNode>(@mutable arena.nodes);
+}
+
+public machine rank_arena_push(
+    arena: @mutable RankArena,
+    node: RankNode
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = arena.nodes.length;
+    let outcome: u32 = match count < 4294967294u64 && |dynamic_buffer|::push_in_place::<RankNode>(@mutable arena.nodes, node) {
+        true -> (count + 1u64) as u32,
+        false -> 0u32
+    };
+    outcome
+}
+
+public machine rank_arena_get(
+    arena: @RankArena,
+    rank_id: u32
+) -> RankNodeLookup
+    reaches none
+{
+    let nodes: @[RankNode] = |dynamic_buffer|::as_slice::<RankNode>(@arena.nodes);
+    let outcome: RankNodeLookup = match rank_id == 0u32 {
+        true -> RankNodeLookup { found: false, node: empty_rank_node() },
+        false -> {
+            let slot: u64 = (rank_id - 1u32) as u64;
+            match slot < nodes.length {
+                true -> RankNodeLookup { found: true, node: nodes[slot] },
+                false -> RankNodeLookup { found: false, node: empty_rank_node() }
+            }
+        }
+    };
+    outcome
+}
+
+// Verifies that no storage write in `writes` mutates `interval.place_id` inside
+// `[interval.from_op, interval.until_op]` within `interval.block_id`.
+machine interval_has_mutation(
+    interval: DescriptorInterval,
+    writes: @[StorageWriteEvent],
+    cursor: u64
+) -> bool8
+    requires cursor <= writes.length
+    terminates by writes.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= writes.length {
+        true -> false,
+        false -> {
+            let w: StorageWriteEvent = writes[cursor];
+            let hits: bool8 = w.place_id == interval.place_id && w.block_id == interval.block_id && w.op_position >= interval.from_op && w.op_position <= interval.until_op;
+            match hits {
+                true -> true,
+                false -> interval_has_mutation(interval, writes, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine lookup_actual_place(
+    actuals: @[RankActualMapRow],
+    formal_place_id: u64,
+    cursor: u64
+) -> u64
+    requires cursor <= actuals.length
+    terminates by actuals.length - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor >= actuals.length {
+        true -> formal_place_id,
+        false ->
+            match actuals[cursor].formal_place_id == formal_place_id && actuals[cursor].actual_place_id != 0u64 {
+                true -> actuals[cursor].actual_place_id,
+                false -> lookup_actual_place(actuals, formal_place_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+// 1:1 port of `Normalize::normalize_storage_observation` (`rankings.rs:2283-2349`).
+// For target observations (`is_target == true`), checks that the observation happens
+// in `target_block` and that storage is NOT mutated on `[0, before_op - 1]`.
+// For source observations (`is_target == false`), checks that storage is NOT mutated
+// on `[before_op, edge_end_op]`. Fails closed with `RANK_SYM_ERR_STORAGE_MUTATED`!
+public machine normalize_storage_observation(
+    place_id: u64,
+    obs_block: u32,
+    obs_op_pos: u64,
+    is_target: bool8,
+    target_or_edge_block: u32,
+    edge_end_op: u64,
+    storage_kind: u8,
+    actuals: @[RankActualMapRow],
+    writes: @[StorageWriteEvent]
+) -> StorageObsOutcome
+    reaches none
+{
+    let outcome: StorageObsOutcome = match is_target {
+        true ->
+            match obs_block != target_or_edge_block {
+                true ->
+                    StorageObsOutcome {
+                        ok: false,
+                        status: RANK_SYM_ERR_STORAGE_MUTATED,
+                        resolved_place_id: place_id,
+                        has_interval: false,
+                        interval: empty_descriptor_interval()
+                    },
+                false -> {
+                    let until_pos: u64 = match obs_op_pos > 0u64 {
+                        true -> obs_op_pos - 1u64,
+                        false -> 0u64
+                    };
+                    let iv: DescriptorInterval = DescriptorInterval {
+                        place_id: place_id,
+                        block_id: target_or_edge_block,
+                        from_op: 0u64,
+                        until_op: until_pos,
+                        storage_kind: storage_kind,
+                        is_target: true
+                    };
+                    let mutated: bool8 = obs_op_pos > 0u64 && interval_has_mutation(iv, writes, 0u64);
+                    let resolved: u64 = lookup_actual_place(actuals, place_id, 0u64);
+                    match mutated {
+                        true ->
+                            StorageObsOutcome {
+                                ok: false,
+                                status: RANK_SYM_ERR_STORAGE_MUTATED,
+                                resolved_place_id: resolved,
+                                has_interval: true,
+                                interval: iv
+                            },
+                        false -> StorageObsOutcome {
+                                ok: true,
+                                status: RANK_SYM_OK,
+                                resolved_place_id: resolved,
+                                has_interval: true,
+                                interval: iv
+                            }
+                    }
+                }
+            },
+        false -> {
+            let same_blk: bool8 = obs_block == target_or_edge_block;
+            let iv: DescriptorInterval = DescriptorInterval {
+                place_id: place_id,
+                block_id: target_or_edge_block,
+                from_op: obs_op_pos,
+                until_op: edge_end_op,
+                storage_kind: storage_kind,
+                is_target: false
+            };
+            let mutated: bool8 = same_blk && obs_op_pos <= edge_end_op && interval_has_mutation(iv, writes, 0u64);
+            match mutated {
+                true -> StorageObsOutcome {
+                        ok: false,
+                        status: RANK_SYM_ERR_STORAGE_MUTATED,
+                        resolved_place_id: place_id,
+                        has_interval: same_blk,
+                        interval: iv
+                    },
+                false -> StorageObsOutcome {
+                        ok: true,
+                        status: RANK_SYM_OK,
+                        resolved_place_id: place_id,
+                        has_interval: same_blk,
+                        interval: iv
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Structural matching between normalized expected and actual `RankNode`s
+// (`match_rank_values` from `rankings.rs:1135`) using iterative `DynamicBuffer` stack.
+data RankPairWork [copy] {
+    expected_id: u32;
+    actual_id: u32;
+}
+
+machine match_rank_values_loop(
+    arena: @RankArena,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<RankPairWork>,
+    required: @mutable |dynamic_buffer|::DynamicBuffer<DescriptorInterval>,
+    remaining: u64
+) -> u8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match work.length == 0u64 {
+        true -> RANK_SYM_OK,
+        false ->
+            match remaining == 0u64 {
+                true -> RANK_SYM_ERR_FOREIGN_IDENTITY,
+                false -> {
+                    let top_idx: u64 = work.length - 1u64;
+                    let wslice: @[RankPairWork] = |dynamic_buffer|::as_slice::<RankPairWork>(@$work);
+                    let pair: RankPairWork = wslice[top_idx];
+                    |dynamic_buffer|::truncate::<RankPairWork>(work, top_idx);
+                    let exp_l: RankNodeLookup = rank_arena_get(arena, pair.expected_id);
+                    let act_l: RankNodeLookup = rank_arena_get(arena, pair.actual_id);
+                    match !exp_l.found || !act_l.found {
+                        true -> RANK_SYM_ERR_FOREIGN_IDENTITY,
+                        false -> {
+                            let e: RankNode = exp_l.node;
+                            let a: RankNode = act_l.node;
+                            match e.kind != a.kind {
+                                true -> RANK_SYM_ERR_FOREIGN_IDENTITY,
+                                false -> {
+                                    let step_status: u8 = match {
+                                        e.kind == RANK_NODE_SCALAR ->
+                                            match e.a == a.a {
+                                                true -> RANK_SYM_OK,
+                                                false -> RANK_SYM_ERR_FOREIGN_IDENTITY
+                                            },
+                                        e.kind == RANK_NODE_INTEGER ->
+                                            match e.int_value == a.int_value {
+                                                true -> RANK_SYM_OK,
+                                                false -> RANK_SYM_ERR_FOREIGN_IDENTITY
+                                            },
+                                        e.kind == RANK_NODE_CAST || e.kind == RANK_NODE_TRAPPING_CONVERT || e.kind == RANK_NODE_BITWISE_NOT ->
+                                            match |dynamic_buffer|::push_in_place::<RankPairWork>(work, RankPairWork { expected_id: e.a, actual_id: a.a }) {
+                                                true -> RANK_SYM_OK,
+                                                false -> RANK_SYM_ERR_ALLOC
+                                            },
+                                        e.kind == RANK_NODE_BINARY ->
+                                            match e.binary_op == a.binary_op && |dynamic_buffer|::push_in_place::<RankPairWork>(
+                                                    work,
+                                                    RankPairWork { expected_id: e.a, actual_id: a.a }
+                                                ) && |dynamic_buffer|::push_in_place::<RankPairWork>(work, RankPairWork { expected_id: e.b, actual_id: a.b }) {
+                                                true -> RANK_SYM_OK,
+                                                false -> RANK_SYM_ERR_FOREIGN_IDENTITY
+                                            },
+                                        e.kind == RANK_NODE_LENGTH || e.kind == RANK_NODE_SCALAR_FIELD ->
+                                            match e.place_id != a.place_id {
+                                                true -> RANK_SYM_ERR_FOREIGN_IDENTITY,
+                                                false ->
+                                                    match !a.has_interval {
+                                                        true -> RANK_SYM_ERR_STORAGE_MUTATED,
+                                                        false -> {
+                                                            let push_e: bool8 = match e.has_interval {
+                                                                false -> true,
+                                                                true -> |dynamic_buffer|::push_in_place::<DescriptorInterval>(required, e.interval)
+                                                            };
+                                                            match push_e && |dynamic_buffer|::push_in_place::<DescriptorInterval>(required, a.interval) {
+                                                                true -> RANK_SYM_OK,
+                                                                false -> RANK_SYM_ERR_ALLOC
+                                                            }
+                                                        }
+                                                    }
+                                            },
+                                        e.kind == RANK_NODE_CALL ->
+                                            match e.a == a.a {
+                                                true -> RANK_SYM_OK,
+                                                false -> RANK_SYM_ERR_FOREIGN_IDENTITY
+                                            },
+                                        _ -> RANK_SYM_ERR_FOREIGN_IDENTITY
+                                    };
+                                    match step_status != RANK_SYM_OK {
+                                        true -> step_status,
+                                        false -> match_rank_values_loop(arena, work, required, remaining - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine match_rank_values(
+    arena: @RankArena,
+    expected_id: u32,
+    actual_id: u32,
+    required: @mutable |dynamic_buffer|::DynamicBuffer<DescriptorInterval>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match |dynamic_buffer|::allocate::<RankPairWork>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> RANK_SYM_ERR_ALLOC,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } -> {
+            mutable work: |dynamic_buffer|::DynamicBuffer<RankPairWork> = move work_init;
+            let node_len: u64 = arena.nodes.length;
+            let budget: u64 = match node_len <= 18446744073709551615u64 - 16u64 {
+                true -> node_len + 16u64,
+                false -> 18446744073709551615u64
+            };
+            let st: u8 = match |dynamic_buffer|::push_in_place::<RankPairWork>(@mutable work, RankPairWork { expected_id: expected_id, actual_id: actual_id }) {
+                false -> RANK_SYM_ERR_ALLOC,
+                true -> match_rank_values_loop(arena, @mutable work, required, budget)
+            };
+            |dynamic_buffer|::release::<RankPairWork>(move work);
+            st
+        }
+    };
+    outcome
+}
+
+// Normalizes one scalar term from `SymbolicPropArena` into `RankArena`, rejecting
+// non-finite carriers (floats, unknown scalar kinds) fail-closed.
+public machine normalize_symbolic_rank_term(
+    sym_arena: @|sa|::SymbolicPropArena,
+    rank_arena: @mutable RankArena,
+    scalar_term_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(sym_arena, scalar_term_id);
+    let outcome: u32 = match sl.found {
+        false -> 0u32,
+        true -> {
+            let n: |sa|::ScalarTermNode = sl.node;
+            match {
+                n.kind == |st|::SCALAR_KIND_INTEGER ->
+                    rank_arena_push(
+                        rank_arena,
+                        RankNode {
+                            kind: RANK_NODE_INTEGER,
+                            binary_op: 0u8,
+                            a: n.a,
+                            b: 0u32,
+                            place_id: 0u64,
+                            int_value: (n.b as u64) | ((n.aux as u64) << 32u64),
+                            has_interval: false,
+                            interval: empty_descriptor_interval()
+                        }
+                    ),
+                n.kind == |st|::SCALAR_KIND_VALUE -> {
+                    // Reject non-finite (float / non-integer) carriers fail closed!
+                    let st_lookup: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(sym_arena, n.b);
+                    let is_finite_int: bool8 = st_lookup.found && st_lookup.row.kind == 1u8 && st_lookup.row.int_bits > 0u16 && st_lookup.row.int_bits <= 128u16;
+                    match is_finite_int {
+                        false -> 0u32,
+                        true ->
+                            rank_arena_push(
+                                rank_arena,
+                                RankNode {
+                                    kind: RANK_NODE_SCALAR,
+                                    binary_op: 0u8,
+                                    a: n.a,
+                                    b: n.b,
+                                    place_id: 0u64,
+                                    int_value: 0u64,
+                                    has_interval: false,
+                                    interval: empty_descriptor_interval()
+                                }
+                            )
+                    }
+                },
+                _ -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
+// Validates that every ranked cycle has valid finite integer ranks in `catalog`
+// (`form` from `rankings.rs:237`), and refuses unranked cycles when `!may_diverge`.
+machine check_catalog_ranks_step(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    rank_start: u64,
+    cursor: u64,
+    count: u64
+) -> u8
+    requires cursor <= count
+    terminates by count - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ranks: @[|sym_tables|::MachineRankRow] = |dynamic_buffer|::as_slice::<|sym_tables|::MachineRankRow>(@catalog.machine_ranks);
+    let outcome: u8 = match cursor >= count {
+        true -> RANK_SYM_OK,
+        false ->
+            match rank_start <= ranks.length && cursor < ranks.length - rank_start {
+                false -> RANK_SYM_ERR_FOREIGN_IDENTITY,
+                true -> {
+                    let row: |sym_tables|::MachineRankRow = ranks[rank_start + cursor];
+                    match rank_arena_create() {
+                        RankArenaCreateOutcome::Failed -> RANK_SYM_ERR_ALLOC,
+                        RankArenaCreateOutcome::Ok { arena as ra_init } -> {
+                            mutable ra: RankArena = move ra_init;
+                            let norm_id: u32 = normalize_symbolic_rank_term(@catalog.contract_props, @mutable ra, row.term_id);
+                            rank_arena_release(move ra);
+                            match norm_id == 0u32 {
+                                true -> RANK_SYM_ERR_NON_FINITE_CARRIER,
+                                false -> check_catalog_ranks_step(catalog, rank_start, cursor + 1u64, count)
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine form_rankings(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    contract_span: |sym_tables|::MachineContractSpan,
+    has_cyclic_blocks: bool8,
+    may_diverge: bool8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match !has_cyclic_blocks {
+        true -> RANK_SYM_OK,
+        false ->
+            match contract_span.rank_len == 0u32 {
+                true ->
+                    match may_diverge {
+                        true -> RANK_SYM_OK,
+                        false -> RANK_SYM_ERR_UNRANKED_CYCLE
+                    },
+                false -> check_catalog_ranks_step(catalog, contract_span.rank_start as u64, 0u64, contract_span.rank_len as u64)
+            }
+    };
+    outcome
+}
+
+// Well-foundedness check (`well_founded` from `rankings.rs:891`):
+// builds dynamic scratch arrays and calls `is_acyclic_rank_subgraph` on
+// non-strict (preserving) cycle edges, failing closed on any preserving cycle!
+machine fill_rank_blocks_1based(
+    rank_blocks: @mutable [u64],
+    cursor: u64
+) -> bool8
+    requires cursor <= rank_blocks.length && rank_blocks.length <= 4294967294u64
+    terminates by rank_blocks.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= rank_blocks.length {
+        true -> true,
+        false -> {
+            rank_blocks[cursor] = cursor + 1u64;
+            fill_rank_blocks_1based(rank_blocks, cursor + 1u64)
+        }
+    };
+    outcome
+}
+
+machine copy_rank_edges_and_mask(
+    specs: @[RankEdgeSpec],
+    out_edges: @mutable [RankEdgeRow],
+    out_mask: @mutable [u8],
+    cursor: u64
+) -> bool8
+    requires cursor <= specs.length && specs.length <= out_edges.length && specs.length <= out_mask.length
+    terminates by specs.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= specs.length {
+        true -> true,
+        false -> {
+            let s: RankEdgeSpec = specs[cursor];
+            let cmp: u8 = match s.claimed_strict {
+                true -> RANK_STRICT,
+                false -> RANK_PRESERVING
+            };
+            out_edges[cursor] = RankEdgeRow {
+                edge_id: s.edge_id as u64,
+                source_block: s.source_block as u64,
+                target_block: s.target_block as u64,
+                comparison: cmp
+            };
+            out_mask[cursor] = match s.claimed_strict {
+                true -> 0u8,
+                false -> 1u8
+            };
+            copy_rank_edges_and_mask(specs, out_edges, out_mask, cursor + 1u64)
+        }
+    };
+    outcome
+}
+
+data WellFoundedScratch [linear] {
+    rank_blocks: |dynamic_buffer|::DynamicBuffer<u64>;
+    edges: |dynamic_buffer|::DynamicBuffer<RankEdgeRow>;
+    edge_mask: |dynamic_buffer|::DynamicBuffer<u8>;
+    in_degree: |dynamic_buffer|::DynamicBuffer<u64>;
+    out_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    out_cursor: |dynamic_buffer|::DynamicBuffer<u64>;
+    out_targets: |dynamic_buffer|::DynamicBuffer<u64>;
+    queue: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data WellFoundedScratchOutcome {
+    case Ok(scratch: WellFoundedScratch);
+    case Failed;
+}
+
+machine wf_scratch_create(
+    block_count: u64,
+    edge_count: u64
+) -> WellFoundedScratchOutcome
+    requires block_count <= 4294967294u64
+    ensures result in WellFoundedScratchOutcome::Failed
+        || (result.scratch.rank_blocks.length == block_count && result.scratch.edges.length == edge_count && result.scratch.edge_mask.length == edge_count && result.scratch.in_degree.length == block_count && result.scratch.out_offsets.length == block_count + 1u64 && result.scratch.out_cursor.length == block_count && result.scratch.out_targets.length == edge_count && result.scratch.queue.length == block_count)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WellFoundedScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(block_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> WellFoundedScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as rank_blocks } ->
+            match |dynamic_buffer|::allocate_zeroed::<RankEdgeRow>(edge_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move rank_blocks);
+                    WellFoundedScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as edges } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(edge_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<RankEdgeRow>(move edges);
+                            |dynamic_buffer|::release::<u64>(move rank_blocks);
+                            WellFoundedScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as edge_mask } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(block_count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move edge_mask);
+                                    |dynamic_buffer|::release::<RankEdgeRow>(move edges);
+                                    |dynamic_buffer|::release::<u64>(move rank_blocks);
+                                    WellFoundedScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as in_degree } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(block_count + 1u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move in_degree);
+                                            |dynamic_buffer|::release::<u8>(move edge_mask);
+                                            |dynamic_buffer|::release::<RankEdgeRow>(move edges);
+                                            |dynamic_buffer|::release::<u64>(move rank_blocks);
+                                            WellFoundedScratchOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as out_offsets } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u64>(block_count) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move out_offsets);
+                                                    |dynamic_buffer|::release::<u64>(move in_degree);
+                                                    |dynamic_buffer|::release::<u8>(move edge_mask);
+                                                    |dynamic_buffer|::release::<RankEdgeRow>(move edges);
+                                                    |dynamic_buffer|::release::<u64>(move rank_blocks);
+                                                    WellFoundedScratchOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as out_cursor } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<u64>(edge_count) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u64>(move out_cursor);
+                                                            |dynamic_buffer|::release::<u64>(move out_offsets);
+                                                            |dynamic_buffer|::release::<u64>(move in_degree);
+                                                            |dynamic_buffer|::release::<u8>(move edge_mask);
+                                                            |dynamic_buffer|::release::<RankEdgeRow>(move edges);
+                                                            |dynamic_buffer|::release::<u64>(move rank_blocks);
+                                                            WellFoundedScratchOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as out_targets } ->
+                                                            match |dynamic_buffer|::allocate_zeroed::<u64>(block_count) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<u64>(move out_targets);
+                                                                    |dynamic_buffer|::release::<u64>(move out_cursor);
+                                                                    |dynamic_buffer|::release::<u64>(move out_offsets);
+                                                                    |dynamic_buffer|::release::<u64>(move in_degree);
+                                                                    |dynamic_buffer|::release::<u8>(move edge_mask);
+                                                                    |dynamic_buffer|::release::<RankEdgeRow>(move edges);
+                                                                    |dynamic_buffer|::release::<u64>(move rank_blocks);
+                                                                    WellFoundedScratchOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as queue } ->
+                                                                    WellFoundedScratchOutcome::Ok {
+                                                                        scratch: WellFoundedScratch {
+                                                                            rank_blocks: move rank_blocks,
+                                                                            edges: move edges,
+                                                                            edge_mask: move edge_mask,
+                                                                            in_degree: move in_degree,
+                                                                            out_offsets: move out_offsets,
+                                                                            out_cursor: move out_cursor,
+                                                                            out_targets: move out_targets,
+                                                                            queue: move queue
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine wf_scratch_release(
+    scratch: WellFoundedScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        rank_blocks,
+        edges,
+        edge_mask,
+        in_degree,
+        out_offsets,
+        out_cursor,
+        out_targets,
+        queue
+    } = move scratch;
+    |dynamic_buffer|::release::<u64>(move queue);
+    |dynamic_buffer|::release::<u64>(move out_targets);
+    |dynamic_buffer|::release::<u64>(move out_cursor);
+    |dynamic_buffer|::release::<u64>(move out_offsets);
+    |dynamic_buffer|::release::<u64>(move in_degree);
+    |dynamic_buffer|::release::<u8>(move edge_mask);
+    |dynamic_buffer|::release::<RankEdgeRow>(move edges);
+    |dynamic_buffer|::release::<u64>(move rank_blocks);
+}
+
+public machine well_founded_check(
+    component_id: u64,
+    block_count: u64,
+    cycle_edges: @[RankEdgeSpec]
+) -> RankCheckOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: RankCheckOutcome = match block_count == 0u64 || block_count > 4294967294u64 || cycle_edges.length == 0u64 {
+        true ->
+            RankCheckOutcome {
+                ok: false,
+                status: RANK_SYM_ERR_FOREIGN_IDENTITY,
+                failed_component_id: component_id,
+                failed_edge_id: 0u32,
+                published_comparisons: 0u32
+            },
+        false ->
+            match wf_scratch_create(block_count, cycle_edges.length) {
+                WellFoundedScratchOutcome::Failed ->
+                    RankCheckOutcome {
+                        ok: false,
+                        status: RANK_SYM_ERR_ALLOC,
+                        failed_component_id: component_id,
+                        failed_edge_id: 0u32,
+                        published_comparisons: 0u32
+                    },
+                WellFoundedScratchOutcome::Ok { scratch as sc_init } -> {
+                    mutable sc: WellFoundedScratch = move sc_init;
+                    _ = fill_rank_blocks_1based(|dynamic_buffer|::as_mut_slice::<u64>(@mutable sc.rank_blocks), 0u64);
+                    _ = copy_rank_edges_and_mask(
+                        cycle_edges,
+                        |dynamic_buffer|::as_mut_slice::<RankEdgeRow>(@mutable sc.edges),
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable sc.edge_mask),
+                        0u64
+                    );
+                    let acyclic_code: u8 = is_acyclic_rank_subgraph(
+                        block_count,
+                        |dynamic_buffer|::as_slice::<u64>(@sc.rank_blocks),
+                        cycle_edges.length,
+                        |dynamic_buffer|::as_slice::<RankEdgeRow>(@sc.edges),
+                        |dynamic_buffer|::as_slice::<u8>(@sc.edge_mask),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable sc.in_degree),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable sc.out_offsets),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable sc.out_cursor),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable sc.out_targets),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable sc.queue)
+                    );
+                    wf_scratch_release(move sc);
+                    match {
+                        acyclic_code == 1u8 ->
+                            RankCheckOutcome {
+                                ok: true,
+                                status: RANK_SYM_OK,
+                                failed_component_id: 0u64,
+                                failed_edge_id: 0u32,
+                                published_comparisons: 0u32
+                            },
+                        acyclic_code == 0u8 ->
+                            RankCheckOutcome {
+                                ok: false,
+                                status: RANK_SYM_ERR_PRESERVING_CYCLE,
+                                failed_component_id: component_id,
+                                failed_edge_id: 0u32,
+                                published_comparisons: 0u32
+                            },
+                        _ ->
+                            RankCheckOutcome {
+                                ok: false,
+                                status: RANK_SYM_ERR_FOREIGN_IDENTITY,
+                                failed_component_id: component_id,
+                                failed_edge_id: 0u32,
+                                published_comparisons: 0u32
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Checks whether a rank comparison goal `target < source` (strict) or
+// `target <= source` (preserving) is proved by `edge_facts` in `tables.body_props`.
+machine rank_fact_proves_goal(
+    arena: @|sa|::SymbolicPropArena,
+    fact_id: u32,
+    goal_id: u32,
+    target_term: u32,
+    source_term: u32,
+    strict: bool8
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match fact_id == goal_id {
+        true -> true,
+        false -> {
+            let fl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, fact_id);
+            match fl.found {
+                false -> false,
+                true ->
+                    match {
+                        fl.node.kind == |sa|::PROP_NODE_FALSEHOOD -> true,
+                        fl.node.kind == |sa|::PROP_NODE_LESS_THAN -> fl.node.a == target_term && fl.node.b == source_term,
+                        fl.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> !strict && fl.node.a == target_term && fl.node.b == source_term,
+                        fl.node.kind == |sa|::PROP_NODE_EQUAL ->
+                            !strict && ((fl.node.a == target_term && fl.node.b == source_term) || (fl.node.a == source_term && fl.node.b == target_term)),
+                        _ -> false
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine rank_facts_slice_proves(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[u32],
+    goal_id: u32,
+    target_term: u32,
+    source_term: u32,
+    strict: bool8,
+    cursor: u64
+) -> bool8
+    requires cursor <= facts.length
+    terminates by facts.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= facts.length {
+        true -> false,
+        false ->
+            match rank_fact_proves_goal(arena, facts[cursor], goal_id, target_term, source_term, strict) {
+                true -> true,
+                false -> rank_facts_slice_proves(arena, facts, goal_id, target_term, source_term, strict, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine publish_rank_edges_step(
+    component_id: u64,
+    cycle_edges: @[RankEdgeSpec],
+    edge_facts: @[u32],
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    cursor: u64,
+    published_so_far: u32
+) -> RankCheckOutcome
+    requires cursor <= cycle_edges.length
+    terminates by cycle_edges.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: RankCheckOutcome = match cursor >= cycle_edges.length {
+        true -> RankCheckOutcome {
+                ok: true,
+                status: RANK_SYM_OK,
+                failed_component_id: 0u64,
+                failed_edge_id: 0u32,
+                published_comparisons: published_so_far
+            },
+        false -> {
+            let e: RankEdgeSpec = cycle_edges[cursor];
+            let rel_kind: u8 = match e.claimed_strict {
+                true -> |sa|::PROP_NODE_LESS_THAN,
+                false -> |sa|::PROP_NODE_LESS_OR_EQUAL
+            };
+            let goal_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, rel_kind, e.target_rank_term, e.source_rank_term);
+            match goal_prop == |sa|::SYMBOLIC_NONE {
+                true ->
+                    RankCheckOutcome {
+                        ok: false,
+                        status: RANK_SYM_ERR_FOREIGN_IDENTITY,
+                        failed_component_id: component_id,
+                        failed_edge_id: e.edge_id,
+                        published_comparisons: published_so_far
+                    },
+                false -> {
+                    let refl_ok: bool8 = !e.claimed_strict && e.target_rank_term == e.source_rank_term;
+                    let proved: bool8 = refl_ok || rank_facts_slice_proves(
+                        @tables.body_props,
+                        edge_facts,
+                        goal_prop,
+                        e.target_rank_term,
+                        e.source_rank_term,
+                        e.claimed_strict,
+                        0u64
+                    );
+                    match !proved {
+                        true ->
+                            RankCheckOutcome {
+                                ok: false,
+                                status: RANK_SYM_ERR_UNPROVED_DESCENT,
+                                failed_component_id: component_id,
+                                failed_edge_id: e.edge_id,
+                                published_comparisons: published_so_far
+                            },
+                        false -> {
+                            let no_prems: [u32; 0] = [];
+                            let kid: u32 = |lp_know|::knowledge_table_push(
+                                @mutable tables.knowledge,
+                                goal_prop,
+                                |lp_obl|::ProgramPoint {
+                                    kind: |lp_obl|::PT_EDGE,
+                                    primary_id: e.edge_id as u64,
+                                    action_ordinal: 0u32
+                                },
+                                |lp_val|::Justification {
+                                    kind: |lp_val|::JUST_DERIVED,
+                                    primary_id: component_id,
+                                    clause_or_selected: e.edge_id as u64,
+                                    holds: true
+                                },
+                                @no_prems[..]
+                            );
+                            match kid == 0u32 {
+                                true ->
+                                    RankCheckOutcome {
+                                        ok: false,
+                                        status: RANK_SYM_ERR_ALLOC,
+                                        failed_component_id: component_id,
+                                        failed_edge_id: e.edge_id,
+                                        published_comparisons: published_so_far
+                                    },
+                                false -> {
+                                    let next_pub: u32 = match published_so_far < 4294967295u32 {
+                                        true -> published_so_far + 1u32,
+                                        false -> published_so_far
+                                    };
+                                    publish_rank_edges_step(component_id, cycle_edges, edge_facts, tables, cursor + 1u64, next_pub)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Verifies well-foundedness AND discharges + publishes every cycle edge rank
+// comparison directly into `WaveCheckTables.knowledge` (`publish_comparisons` 1:1).
+public machine publish_rank_comparisons(
+    component_id: u64,
+    block_count: u64,
+    cycle_edges: @[RankEdgeSpec],
+    edge_facts: @[u32],
+    tables: @mutable |sym_tables|::WaveCheckTables
+) -> RankCheckOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let wf: RankCheckOutcome = well_founded_check(component_id, block_count, cycle_edges);
+    let outcome: RankCheckOutcome = match !wf.ok {
+        true -> wf,
+        false -> publish_rank_edges_step(component_id, cycle_edges, edge_facts, tables, 0u64, 0u32)
     };
     outcome
 }

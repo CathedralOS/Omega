@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Stage 06 control-flow topology, virtual entries, cycle detection, and dominance.
 // 1:1 port of `06_lowered-program-to-checked-program/src/control_flow/graph/{graph.rs,roots.rs}`
@@ -2125,4 +2127,257 @@ public machine is_csr_acyclic(
 {
     zero_u8_prefix(color, node_count);
     scan_acyclic_roots_step(node_count, offsets, targets, 0u64, color, stack_node, stack_edge)
+}
+
+// ---------------------------------------------------------------------------
+// Vector-enablement control-register write reachability (`CR0`/`CR4`).
+// 1:1 port of `control_flow/graph/graph.rs:272-352` using dynamic `DynamicBuffer`
+// BFS/worklist (zero fixed capacity bounds; fails closed returning `true` when
+// `from_point` cannot be located or allocation fails).
+// ---------------------------------------------------------------------------
+
+public data VectorControlWriteSite [copy] {
+    block_slot: u64;
+    position: u64;
+}
+
+public machine has_vector_control_writes(
+    writes: @[VectorControlWriteSite]
+) -> bool8
+    reaches none
+{
+    writes.length > 0u64
+}
+
+machine any_write_in_range(
+    writes: @[VectorControlWriteSite],
+    block_slot: u64,
+    check_min: bool8,
+    min_exclusive: u64,
+    check_max: bool8,
+    max_inclusive: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= writes.length
+    terminates by writes.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= writes.length {
+        true -> false,
+        false -> {
+            let site: VectorControlWriteSite = writes[cursor];
+            let in_block: bool8 = site.block_slot == block_slot;
+            let after_min: bool8 = !check_min || site.position > min_exclusive;
+            let before_max: bool8 = !check_max || site.position <= max_inclusive;
+            match in_block && after_min && before_max {
+                true -> true,
+                false -> any_write_in_range(writes, block_slot, check_min, min_exclusive, check_max, max_inclusive, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine push_preds_to_worklist(
+    pred_blocks: @[u64],
+    cursor: u64,
+    end: u64,
+    block_count: u64,
+    visited: @mutable [u8],
+    worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    requires cursor <= end && end <= pred_blocks.length && block_count <= visited.length
+    terminates by end - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= end {
+        true -> true,
+        false -> {
+            let pred_slot: u64 = pred_blocks[cursor];
+            let pushed: bool8 = match pred_slot < block_count && visited[pred_slot] == 0u8 {
+                false -> true,
+                true -> {
+                    visited[pred_slot] = 1u8;
+                    |dynamic_buffer|::push_in_place::<u64>(worklist, pred_slot)
+                }
+            };
+            match pushed {
+                false -> false,
+                true -> push_preds_to_worklist(pred_blocks, cursor + 1u64, end, block_count, visited, worklist)
+            }
+        }
+    };
+    outcome
+}
+
+machine vector_write_walk_loop(
+    writes: @[VectorControlWriteSite],
+    pred_offsets: @[u64],
+    pred_blocks: @[u64],
+    block_count: u64,
+    from_slot: u64,
+    from_pos: u64,
+    visited: @mutable [u8],
+    worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    remaining_steps: u64
+) -> bool8
+    requires block_count <= visited.length && block_count < 18446744073709551615u64 && block_count + 1u64 <= pred_offsets.length
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match worklist.length == 0u64 {
+        true -> false,
+        false ->
+            match remaining_steps == 0u64 {
+                // Fail closed if traversal budget is exhausted.
+                true -> true,
+                false -> {
+                    let top_idx: u64 = worklist.length - 1u64;
+                    let wslice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@$worklist);
+                    let current_slot: u64 = wslice[top_idx];
+                    |dynamic_buffer|::truncate::<u64>(worklist, top_idx);
+                    match current_slot == from_slot {
+                        true ->
+                            match any_write_in_range(writes, from_slot, true, from_pos, false, 0u64, 0u64) {
+                                true -> true,
+                                false ->
+                                    vector_write_walk_loop(
+                                        writes,
+                                        pred_offsets,
+                                        pred_blocks,
+                                        block_count,
+                                        from_slot,
+                                        from_pos,
+                                        visited,
+                                        worklist,
+                                        remaining_steps - 1u64
+                                    )
+                            },
+                        false ->
+                            match any_write_in_range(writes, current_slot, false, 0u64, false, 0u64, 0u64) {
+                                true -> true,
+                                false ->
+                                    match current_slot < block_count {
+                                        false -> true,
+                                        true -> {
+                                            let p_start: u64 = pred_offsets[current_slot];
+                                            let p_end: u64 = pred_offsets[current_slot + 1u64];
+                                            match p_start <= p_end && p_end <= pred_blocks.length {
+                                                false -> true,
+                                                true ->
+                                                    match push_preds_to_worklist(pred_blocks, p_start, p_end, block_count, visited, worklist) {
+                                                        false -> true,
+                                                        true ->
+                                                            vector_write_walk_loop(
+                                                                writes,
+                                                                pred_offsets,
+                                                                pred_blocks,
+                                                                block_count,
+                                                                from_slot,
+                                                                from_pos,
+                                                                visited,
+                                                                worklist,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Returns `true` if any vector-enablement control-register write (`CR0`/`CR4`)
+// can execute on a path strictly after `from_point` and at or before
+// `(to_block_slot, to_pos)`. Fails closed (`true`) if `from_point` cannot be
+// located or if dynamic scratch allocation fails.
+public machine vector_control_write_between(
+    writes: @[VectorControlWriteSite],
+    from_point: ProgramPoint,
+    to_block_slot: u64,
+    to_pos: u64,
+    block_count: u64,
+    pred_offsets: @[u64],
+    pred_blocks: @[u64],
+    op_locations: @[OpLocation],
+    edges: @[EdgeRow],
+    cleanup_counts: @[u64],
+    block_ends: @[u64]
+) -> bool8
+    requires block_count <= block_ends.length && block_count < 18446744073709551615u64 && block_count + 1u64 <= pred_offsets.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match !has_vector_control_writes(writes) {
+        true -> false,
+        false -> {
+            let located: LocatedPoint = locate_program_point(from_point, block_count, op_locations, edges, cleanup_counts, block_ends);
+            match !located.ok || to_block_slot >= block_count {
+                // Fail closed when `from_point` or `to_block_slot` is invalid.
+                true -> true,
+                false -> {
+                    let from_slot: u64 = located.block_slot;
+                    let from_pos: u64 = located.pos;
+                    let same_blk_hit: bool8 = from_slot == to_block_slot && any_write_in_range(writes, to_block_slot, true, from_pos, true, to_pos, 0u64);
+                    let diff_blk_hit: bool8 = from_slot != to_block_slot && any_write_in_range(writes, to_block_slot, false, 0u64, true, to_pos, 0u64);
+                    match same_blk_hit || diff_blk_hit {
+                        true -> true,
+                        false ->
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(block_count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> true,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as visited_init } ->
+                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u8>(move visited_init);
+                                            true
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } -> {
+                                            mutable visited_buf: |dynamic_buffer|::DynamicBuffer<u8> = move visited_init;
+                                            mutable worklist: |dynamic_buffer|::DynamicBuffer<u64> = move work_init;
+                                            let p_start: u64 = pred_offsets[to_block_slot];
+                                            let p_end: u64 = pred_offsets[to_block_slot + 1u64];
+                                            let hit: bool8 = match p_start <= p_end && p_end <= pred_blocks.length {
+                                                false -> true,
+                                                true -> {
+                                                    let visited_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable visited_buf);
+                                                    let seeded: bool8 = push_preds_to_worklist(
+                                                        pred_blocks,
+                                                        p_start,
+                                                        p_end,
+                                                        block_count,
+                                                        visited_mut,
+                                                        @mutable worklist
+                                                    );
+                                                    match seeded {
+                                                        false -> true,
+                                                        true ->
+                                                            vector_write_walk_loop(
+                                                                writes,
+                                                                pred_offsets,
+                                                                pred_blocks,
+                                                                block_count,
+                                                                from_slot,
+                                                                from_pos,
+                                                                visited_mut,
+                                                                @mutable worklist,
+                                                                block_count + 1u64
+                                                            )
+                                                    }
+                                                }
+                                            };
+                                            |dynamic_buffer|::release::<u64>(move worklist);
+                                            |dynamic_buffer|::release::<u8>(move visited_buf);
+                                            hit
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }

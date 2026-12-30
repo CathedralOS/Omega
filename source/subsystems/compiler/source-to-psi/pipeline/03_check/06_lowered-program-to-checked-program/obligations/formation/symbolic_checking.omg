@@ -1,0 +1,580 @@
+// Module-wide symbolic contract formation checking over `W1-1`'s `SymbolicCatalog`
+// (`obligations/formation/{checking.rs, contract_checking.rs, formation.rs}`).
+//
+// Checks machine `requires` (at entry) and `ensures` (at completion, with entry
+// requires admitted), boundary contracts, data invariants, and domain predicates
+// in deterministic declaration order, preserving the first refusal across the module.
+
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use symbolic_scope.omg as fscope;
+
+public const DECL_KIND_NONE: u8 = 0u8;
+public const DECL_KIND_MACHINE_REQUIRES: u8 = 1u8;
+public const DECL_KIND_MACHINE_ENSURES: u8 = 2u8;
+public const DECL_KIND_BOUNDARY_REQUIRES: u8 = 3u8;
+public const DECL_KIND_BOUNDARY_ENSURES: u8 = 4u8;
+public const DECL_KIND_DATA_INVARIANT: u8 = 5u8;
+public const DECL_KIND_DOMAIN_PREDICATE: u8 = 6u8;
+
+public data FormedModuleSummary [copy] {
+    ok: bool8;
+    first_refusal_status: u8;
+    first_refusal_decl_kind: u8;
+    first_refusal_owner_id: u32;
+    first_refusal_clause_index: u32;
+    first_refusal_prop_id: u32;
+    formed_machines: u32;
+    formed_boundaries: u32;
+    formed_data_invariants: u32;
+    formed_domain_predicates: u32;
+    verified_proofs: u32;
+}
+
+public machine formed_module_summary_empty(
+) -> FormedModuleSummary
+    reaches none
+{
+    FormedModuleSummary {
+        ok: true,
+        first_refusal_status: |fscope|::FORM_OK,
+        first_refusal_decl_kind: DECL_KIND_NONE,
+        first_refusal_owner_id: 0u32,
+        first_refusal_clause_index: 0u32,
+        first_refusal_prop_id: |sa|::SYMBOLIC_NONE,
+        formed_machines: 0u32,
+        formed_boundaries: 0u32,
+        formed_data_invariants: 0u32,
+        formed_domain_predicates: 0u32,
+        verified_proofs: 0u32
+    }
+}
+
+machine collect_clause_props(
+    rows: @[|sym_tables|::ContractClauseRow],
+    start: u64,
+    end: u64,
+    cursor: u64,
+    out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    requires start <= end
+    requires end <= rows.length
+    requires cursor >= start
+    requires cursor <= end
+    terminates by end - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= end {
+        true -> true,
+        false ->
+            match |dynamic_buffer|::push_in_place::<u32>(out_props, rows[cursor].prop_id) {
+                false -> false,
+                true -> collect_clause_props(rows, start, end, cursor + 1u64, out_props)
+            }
+    };
+    outcome
+}
+
+machine register_roots_slice(
+    scope: @mutable |fscope|::FormationScope,
+    roots: @[|fscope|::FormationRoot],
+    cursor: u64
+) -> bool8
+    requires cursor <= roots.length
+    terminates by roots.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= roots.length {
+        true -> true,
+        false ->
+            match |fscope|::formation_scope_add_root(scope, roots[cursor]) {
+                false -> false,
+                true -> register_roots_slice(scope, roots, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine register_values_slice(
+    scope: @mutable |fscope|::FormationScope,
+    values: @[|fscope|::FormationValue],
+    cursor: u64
+) -> bool8
+    requires cursor <= values.length
+    terminates by values.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= values.length {
+        true -> true,
+        false ->
+            match |fscope|::formation_scope_register_value(scope, values[cursor]) {
+                false -> false,
+                true -> register_values_slice(scope, values, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+// Checks one machine's `requires` (at entry, `completion = false`) and `ensures`
+// (at completion, `completion = true`, inheriting the formed `requires` as
+// premises) directly from `SymbolicCatalog`.
+public machine check_machine_contract_formation(
+    catalog: @mutable |sym_tables|::SymbolicCatalog,
+    span: |sym_tables|::MachineContractSpan,
+    roots: @[|fscope|::FormationRoot],
+    values: @[|fscope|::FormationValue]
+) -> |fscope|::FormationOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let req_start: u64 = span.requires_start as u64;
+    let req_end: u64 = req_start + (span.requires_len as u64);
+    let ens_start: u64 = span.ensures_start as u64;
+    let ens_end: u64 = ens_start + (span.ensures_len as u64);
+    let req_rows_len: u64 = catalog.machine_requires.length;
+    let ens_rows_len: u64 = catalog.machine_ensures.length;
+    let spans_valid: bool8 = req_start <= req_end && req_end <= req_rows_len && ens_start <= ens_end && ens_end <= ens_rows_len;
+    let outcome: |fscope|::FormationOutcome = match spans_valid {
+        false -> |fscope|::formation_outcome_err(|fscope|::FORM_ERR_MALFORMED, 0u32, |sa|::SYMBOLIC_NONE),
+        true ->
+            match |fscope|::formation_scope_create(span.machine_id, false, true, span.machine_id, 1u32) {
+                |fscope|::FormationScopeCreateOutcome::Failed -> |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                |fscope|::FormationScopeCreateOutcome::Ok { scope as scope_init } -> {
+                    mutable scope: |fscope|::FormationScope = move scope_init;
+                    let seeded: bool8 = register_roots_slice(@mutable scope, roots, 0u64) && register_values_slice(@mutable scope, values, 0u64);
+                    let result: |fscope|::FormationOutcome = match seeded {
+                        false -> |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                        true ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as req_buf_init } -> {
+                                    mutable req_buf: |dynamic_buffer|::DynamicBuffer<u32> = move req_buf_init;
+                                    let req_rows: @[|sym_tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|sym_tables|::ContractClauseRow>(@catalog.machine_requires);
+                                    let copied_req: bool8 = collect_clause_props(req_rows, req_start, req_end, req_start, @mutable req_buf);
+                                    let req_outcome: |fscope|::FormationOutcome = match copied_req {
+                                        false -> |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                                        true ->
+                                            |fscope|::form_clauses(@mutable catalog.contract_props, @mutable scope, |dynamic_buffer|::as_slice::<u32>(@req_buf))
+                                    };
+                                    |dynamic_buffer|::release::<u32>(move req_buf);
+                                    match req_outcome.status != |fscope|::FORM_OK {
+                                        true -> req_outcome,
+                                        false -> {
+                                            // Switch to completion phase so `ensures` may inspect result roots
+                                            // while retaining all formed `requires` as ambient premises.
+                                            scope.completion = true;
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed ->
+                                                    |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as ens_buf_init } -> {
+                                                    mutable ens_buf: |dynamic_buffer|::DynamicBuffer<u32> = move ens_buf_init;
+                                                    let ens_rows: @[|sym_tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|sym_tables|::ContractClauseRow>(@catalog.machine_ensures);
+                                                    let copied_ens: bool8 = collect_clause_props(ens_rows, ens_start, ens_end, ens_start, @mutable ens_buf);
+                                                    let ens_outcome: |fscope|::FormationOutcome = match copied_ens {
+                                                        false -> |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                                                        true ->
+                                                            |fscope|::form_clauses(
+                                                                @mutable catalog.contract_props,
+                                                                @mutable scope,
+                                                                |dynamic_buffer|::as_slice::<u32>(@ens_buf)
+                                                            )
+                                                    };
+                                                    |dynamic_buffer|::release::<u32>(move ens_buf);
+                                                    match ens_outcome.status != |fscope|::FORM_OK {
+                                                        true -> ens_outcome,
+                                                        false ->
+                                                            |fscope|::formation_outcome_ok(
+                                                                |fscope|::sat_add_u32(req_outcome.verified_count, ens_outcome.verified_count),
+                                                                req_outcome.complete && ens_outcome.complete
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    };
+                    |fscope|::formation_scope_release(move scope);
+                    result
+                }
+            }
+    };
+    outcome
+}
+
+// Checks one data invariant or domain predicate against its single carrier root.
+public machine check_data_domain_formation(
+    arena: @mutable |sa|::SymbolicPropArena,
+    owner_id: u32,
+    carrier_type_id: u32,
+    binder_place_id: u32,
+    prop_id: u32
+) -> |fscope|::FormationOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |fscope|::FormationOutcome = match |fscope|::formation_scope_create(owner_id, false, true, owner_id, 1u32) {
+        |fscope|::FormationScopeCreateOutcome::Failed -> |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, prop_id),
+        |fscope|::FormationScopeCreateOutcome::Ok { scope as scope_init } -> {
+            mutable scope: |fscope|::FormationScope = move scope_init;
+            let subject_root: |fscope|::FormationRoot = |fscope|::FormationRoot {
+                place_id: binder_place_id as u64,
+                type_id: carrier_type_id,
+                access_kind: |fscope|::ACCESS_SHARED_BORROW,
+                has_param_position: true,
+                param_position: 0u32,
+                is_result: false,
+                is_erased: false
+            };
+            let added: bool8 = |fscope|::formation_scope_add_root(@mutable scope, subject_root);
+            |fscope|::formation_scope_set_subject(@mutable scope, binder_place_id as u64, 0u64);
+            let checked: |fscope|::FormationOutcome = match added {
+                false -> |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, prop_id),
+                true -> {
+                    let single_clause: [u32; 1] = [prop_id];
+                    |fscope|::form_clauses(arena, @mutable scope, @single_clause[..])
+                }
+            };
+            |fscope|::formation_scope_release(move scope);
+            checked
+        }
+    };
+    outcome
+}
+
+machine record_first_refusal(
+    summary: FormedModuleSummary,
+    decl_kind: u8,
+    owner_id: u32,
+    outcome: |fscope|::FormationOutcome
+) -> FormedModuleSummary
+    reaches none
+{
+    let next: FormedModuleSummary = match !summary.ok {
+        true -> summary,
+        false ->
+            FormedModuleSummary {
+                ok: false,
+                first_refusal_status: outcome.status,
+                first_refusal_decl_kind: decl_kind,
+                first_refusal_owner_id: owner_id,
+                first_refusal_clause_index: outcome.clause_index,
+                first_refusal_prop_id: outcome.prop_id,
+                formed_machines: summary.formed_machines,
+                formed_boundaries: summary.formed_boundaries,
+                formed_data_invariants: summary.formed_data_invariants,
+                formed_domain_predicates: summary.formed_domain_predicates,
+                verified_proofs: summary.verified_proofs
+            }
+    };
+    next
+}
+
+machine check_all_data_invariants_step(
+    catalog: @mutable |sym_tables|::SymbolicCatalog,
+    cursor: u64,
+    total: u64,
+    summary: FormedModuleSummary
+) -> FormedModuleSummary
+    requires cursor <= total
+    terminates by total - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: FormedModuleSummary = match cursor >= total {
+        true -> summary,
+        false -> {
+            let rows: @[|sym_tables|::DataInvariantRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DataInvariantRow>(@catalog.data_invariants);
+            match cursor >= rows.length {
+                true -> summary,
+                false -> {
+                    let row: |sym_tables|::DataInvariantRow = rows[cursor];
+                    let res: |fscope|::FormationOutcome = check_data_domain_formation(
+                        @mutable catalog.contract_props,
+                        row.type_id,
+                        row.type_id,
+                        1u32,
+                        row.prop_id
+                    );
+                    let updated: FormedModuleSummary = match res.status == |fscope|::FORM_OK {
+                        true ->
+                            FormedModuleSummary {
+                                ok: summary.ok,
+                                first_refusal_status: summary.first_refusal_status,
+                                first_refusal_decl_kind: summary.first_refusal_decl_kind,
+                                first_refusal_owner_id: summary.first_refusal_owner_id,
+                                first_refusal_clause_index: summary.first_refusal_clause_index,
+                                first_refusal_prop_id: summary.first_refusal_prop_id,
+                                formed_machines: summary.formed_machines,
+                                formed_boundaries: summary.formed_boundaries,
+                                formed_data_invariants: |fscope|::sat_add_u32(summary.formed_data_invariants, 1u32),
+                                formed_domain_predicates: summary.formed_domain_predicates,
+                                verified_proofs: |fscope|::sat_add_u32(summary.verified_proofs, res.verified_count)
+                            },
+                        false -> record_first_refusal(summary, DECL_KIND_DATA_INVARIANT, row.type_id, res)
+                    };
+                    check_all_data_invariants_step(catalog, cursor + 1u64, total, updated)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_all_domain_predicates_step(
+    catalog: @mutable |sym_tables|::SymbolicCatalog,
+    cursor: u64,
+    total: u64,
+    summary: FormedModuleSummary
+) -> FormedModuleSummary
+    requires cursor <= total
+    terminates by total - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: FormedModuleSummary = match cursor >= total {
+        true -> summary,
+        false -> {
+            let rows: @[|sym_tables|::DomainPredicateRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates);
+            match cursor >= rows.length {
+                true -> summary,
+                false -> {
+                    let row: |sym_tables|::DomainPredicateRow = rows[cursor];
+                    let res: |fscope|::FormationOutcome = check_data_domain_formation(
+                        @mutable catalog.contract_props,
+                        row.domain_id,
+                        row.carrier_type_id,
+                        row.binder_place_id,
+                        row.prop_id
+                    );
+                    let updated: FormedModuleSummary = match res.status == |fscope|::FORM_OK {
+                        true ->
+                            FormedModuleSummary {
+                                ok: summary.ok,
+                                first_refusal_status: summary.first_refusal_status,
+                                first_refusal_decl_kind: summary.first_refusal_decl_kind,
+                                first_refusal_owner_id: summary.first_refusal_owner_id,
+                                first_refusal_clause_index: summary.first_refusal_clause_index,
+                                first_refusal_prop_id: summary.first_refusal_prop_id,
+                                formed_machines: summary.formed_machines,
+                                formed_boundaries: summary.formed_boundaries,
+                                formed_data_invariants: summary.formed_data_invariants,
+                                formed_domain_predicates: |fscope|::sat_add_u32(summary.formed_domain_predicates, 1u32),
+                                verified_proofs: |fscope|::sat_add_u32(summary.verified_proofs, res.verified_count)
+                            },
+                        false -> record_first_refusal(summary, DECL_KIND_DOMAIN_PREDICATE, row.domain_id, res)
+                    };
+                    check_all_domain_predicates_step(catalog, cursor + 1u64, total, updated)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_all_boundaries_step(
+    catalog: @mutable |sym_tables|::SymbolicCatalog,
+    cursor: u64,
+    total: u64,
+    default_roots: @[|fscope|::FormationRoot],
+    default_values: @[|fscope|::FormationValue],
+    summary: FormedModuleSummary
+) -> FormedModuleSummary
+    requires cursor <= total
+    terminates by total - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: FormedModuleSummary = match cursor >= total {
+        true -> summary,
+        false -> {
+            let rows: @[|sym_tables|::BoundaryContractRow] = |dynamic_buffer|::as_slice::<|sym_tables|::BoundaryContractRow>(@catalog.boundary_contracts);
+            match cursor >= rows.length {
+                true -> summary,
+                false -> {
+                    let row: |sym_tables|::BoundaryContractRow = rows[cursor];
+                    let req_start: u64 = row.requires_start as u64;
+                    let req_end: u64 = req_start + (row.requires_len as u64);
+                    let ens_start: u64 = row.ensures_start as u64;
+                    let ens_end: u64 = ens_start + (row.ensures_len as u64);
+                    let clause_total: u64 = catalog.boundary_clauses.length;
+                    let valid_spans: bool8 = req_start <= req_end && req_end <= clause_total && ens_start <= ens_end && ens_end <= clause_total;
+                    let boundary_res: |fscope|::FormationOutcome = match valid_spans {
+                        false -> |fscope|::formation_outcome_err(|fscope|::FORM_ERR_MALFORMED, 0u32, |sa|::SYMBOLIC_NONE),
+                        true ->
+                            match |fscope|::formation_scope_create(row.boundary_id, false, true, row.boundary_id, 1u32) {
+                                |fscope|::FormationScopeCreateOutcome::Failed ->
+                                    |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                                |fscope|::FormationScopeCreateOutcome::Ok { scope as scope_init } -> {
+                                    mutable scope: |fscope|::FormationScope = move scope_init;
+                                    let seeded: bool8 = register_roots_slice(@mutable scope, default_roots, 0u64) && register_values_slice(
+                                        @mutable scope,
+                                        default_values,
+                                        0u64
+                                    );
+                                    let checked: |fscope|::FormationOutcome = match seeded {
+                                        false -> |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                                        true -> {
+                                            let req_ok: |fscope|::FormationOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed ->
+                                                    |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as req_tmp_init } -> {
+                                                    mutable req_tmp: |dynamic_buffer|::DynamicBuffer<u32> = move req_tmp_init;
+                                                    let clauses_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@catalog.boundary_clauses);
+                                                    let copied: bool8 = match req_start == req_end {
+                                                        true -> true,
+                                                        false ->
+                                                            |dynamic_buffer|::extend_from_slice_in_place::<u32>(
+                                                                @mutable req_tmp,
+                                                                @clauses_ro[req_start..req_end]
+                                                            )
+                                                    };
+                                                    let out: |fscope|::FormationOutcome = match copied {
+                                                        false -> |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                                                        true ->
+                                                            |fscope|::form_clauses(
+                                                                @mutable catalog.contract_props,
+                                                                @mutable scope,
+                                                                |dynamic_buffer|::as_slice::<u32>(@req_tmp)
+                                                            )
+                                                    };
+                                                    |dynamic_buffer|::release::<u32>(move req_tmp);
+                                                    out
+                                                }
+                                            };
+                                            match req_ok.status != |fscope|::FORM_OK {
+                                                true -> req_ok,
+                                                false -> {
+                                                    scope.completion = true;
+                                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed ->
+                                                            |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ens_tmp_init } -> {
+                                                            mutable ens_tmp: |dynamic_buffer|::DynamicBuffer<u32> = move ens_tmp_init;
+                                                            let clauses_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@catalog.boundary_clauses);
+                                                            let copied: bool8 = match ens_start == ens_end {
+                                                                true -> true,
+                                                                false ->
+                                                                    |dynamic_buffer|::extend_from_slice_in_place::<u32>(
+                                                                        @mutable ens_tmp,
+                                                                        @clauses_ro[ens_start..ens_end]
+                                                                    )
+                                                            };
+                                                            let out: |fscope|::FormationOutcome = match copied {
+                                                                false -> |fscope|::formation_outcome_err(|fscope|::FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                                                                true ->
+                                                                    |fscope|::form_clauses(
+                                                                        @mutable catalog.contract_props,
+                                                                        @mutable scope,
+                                                                        |dynamic_buffer|::as_slice::<u32>(@ens_tmp)
+                                                                    )
+                                                            };
+                                                            |dynamic_buffer|::release::<u32>(move ens_tmp);
+                                                            match out.status != |fscope|::FORM_OK {
+                                                                true -> out,
+                                                                false ->
+                                                                    |fscope|::formation_outcome_ok(
+                                                                        |fscope|::sat_add_u32(req_ok.verified_count, out.verified_count),
+                                                                        true
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    };
+                                    |fscope|::formation_scope_release(move scope);
+                                    checked
+                                }
+                            }
+                    };
+                    let updated: FormedModuleSummary = match boundary_res.status == |fscope|::FORM_OK {
+                        true ->
+                            FormedModuleSummary {
+                                ok: summary.ok,
+                                first_refusal_status: summary.first_refusal_status,
+                                first_refusal_decl_kind: summary.first_refusal_decl_kind,
+                                first_refusal_owner_id: summary.first_refusal_owner_id,
+                                first_refusal_clause_index: summary.first_refusal_clause_index,
+                                first_refusal_prop_id: summary.first_refusal_prop_id,
+                                formed_machines: summary.formed_machines,
+                                formed_boundaries: |fscope|::sat_add_u32(summary.formed_boundaries, 1u32),
+                                formed_data_invariants: summary.formed_data_invariants,
+                                formed_domain_predicates: summary.formed_domain_predicates,
+                                verified_proofs: |fscope|::sat_add_u32(summary.verified_proofs, boundary_res.verified_count)
+                            },
+                        false -> record_first_refusal(summary, DECL_KIND_BOUNDARY_REQUIRES, row.boundary_id, boundary_res)
+                    };
+                    check_all_boundaries_step(catalog, cursor + 1u64, total, default_roots, default_values, updated)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_all_machines_step(
+    catalog: @mutable |sym_tables|::SymbolicCatalog,
+    cursor: u64,
+    total: u64,
+    default_roots: @[|fscope|::FormationRoot],
+    default_values: @[|fscope|::FormationValue],
+    summary: FormedModuleSummary
+) -> FormedModuleSummary
+    requires cursor <= total
+    terminates by total - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: FormedModuleSummary = match cursor >= total {
+        true -> summary,
+        false -> {
+            let spans: @[|sym_tables|::MachineContractSpan] = |dynamic_buffer|::as_slice::<|sym_tables|::MachineContractSpan>(@catalog.machine_spans);
+            match cursor >= spans.length {
+                true -> summary,
+                false -> {
+                    let span: |sym_tables|::MachineContractSpan = spans[cursor];
+                    let res: |fscope|::FormationOutcome = check_machine_contract_formation(catalog, span, default_roots, default_values);
+                    let updated: FormedModuleSummary = match res.status == |fscope|::FORM_OK {
+                        true ->
+                            FormedModuleSummary {
+                                ok: summary.ok,
+                                first_refusal_status: summary.first_refusal_status,
+                                first_refusal_decl_kind: summary.first_refusal_decl_kind,
+                                first_refusal_owner_id: summary.first_refusal_owner_id,
+                                first_refusal_clause_index: summary.first_refusal_clause_index,
+                                first_refusal_prop_id: summary.first_refusal_prop_id,
+                                formed_machines: |fscope|::sat_add_u32(summary.formed_machines, 1u32),
+                                formed_boundaries: summary.formed_boundaries,
+                                formed_data_invariants: summary.formed_data_invariants,
+                                formed_domain_predicates: summary.formed_domain_predicates,
+                                verified_proofs: |fscope|::sat_add_u32(summary.verified_proofs, res.verified_count)
+                            },
+                        false -> record_first_refusal(summary, DECL_KIND_MACHINE_REQUIRES, span.machine_id, res)
+                    };
+                    check_all_machines_step(catalog, cursor + 1u64, total, default_roots, default_values, updated)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Prepares and checks contract formation across every declaration in `SymbolicCatalog`
+// (data invariants, domain predicates, boundary contracts, and machine contracts),
+// preserving the deterministic first refusal.
+public machine prepare_contract_checking(
+    catalog: @mutable |sym_tables|::SymbolicCatalog,
+    default_roots: @[|fscope|::FormationRoot],
+    default_values: @[|fscope|::FormationValue]
+) -> FormedModuleSummary
+    reaches |virtual_memory|::OsPageMemory
+{
+    let init_summary: FormedModuleSummary = formed_module_summary_empty();
+    let inv_count: u64 = catalog.data_invariants.length;
+    let after_invs: FormedModuleSummary = check_all_data_invariants_step(catalog, 0u64, inv_count, init_summary);
+    let dom_count: u64 = catalog.domain_predicates.length;
+    let after_doms: FormedModuleSummary = check_all_domain_predicates_step(catalog, 0u64, dom_count, after_invs);
+    let boundary_count: u64 = catalog.boundary_contracts.length;
+    let after_boundaries: FormedModuleSummary = check_all_boundaries_step(catalog, 0u64, boundary_count, default_roots, default_values, after_doms);
+    let machine_count: u64 = catalog.machine_spans.length;
+    check_all_machines_step(catalog, 0u64, machine_count, default_roots, default_values, after_boundaries)
+}

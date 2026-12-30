@@ -1,0 +1,317 @@
+// Positive and fail-closed negative twin tests for `control_flow/joins/joins.omg`:
+// - Single-loop fixed-point convergence across inferred joins with weakening
+// - Authored block invariant admission & strict fail-closed refusal on unproved arrival
+// - Simultaneous parameter swap in `arrival_goal`
+// - `join_residual`, `join_project`, `join_combine_arrivals`, `fit_inferred_predicate`,
+//   `try_recurrence_bounds` (within budget vs over budget), and `edge_arm_hint` lookup.
+
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/virtual_memory.omg;
+use joins.omg as sj;
+
+public trait SymbolicJoinsTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool8
+)
+    ensures cond
+    reaches none
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_joins_residual_project_recurrence_and_fit_twins()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(@mutable arena, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: 1u8,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let v1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_u64);
+            let v2: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, scalar_u64);
+            let v_out: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 99u32, scalar_u64);
+            let lit0: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, int_u64, 0u64, false);
+            let lit10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, int_u64, 10u64, false);
+
+            let p_common: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, lit0, v1);
+            let p_arm_a: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v1, lit10);
+            let p_arm_b: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v1, lit10);
+            let p_foreign: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, lit0, v_out);
+
+            // `join_project` keeps in-scope `p_common` and drops out-of-scope `p_foreign`.
+            let mixed_pair: [u32; 2] = [p_common, p_foreign];
+            let mixed_conj: u32 = |sj|::join_intern_conjunction(@mutable arena, @mixed_pair[..]);
+            let allowed: [u32; 2] = [1u32, 2u32];
+            let projected: u32 = |sj|::join_project(@mutable arena, mixed_conj, @allowed[..]);
+            require_ok(projected == p_common);
+
+            // `join_combine_arrivals` factors `p_common` out of both arms into `p_common && (p_arm_a || p_arm_b)`.
+            let arr_a_parts: [u32; 2] = [p_common, p_arm_a];
+            let arr_b_parts: [u32; 2] = [p_common, p_arm_b];
+            let arr_a: u32 = |sj|::join_intern_conjunction(@mutable arena, @arr_a_parts[..]);
+            let arr_b: u32 = |sj|::join_intern_conjunction(@mutable arena, @arr_b_parts[..]);
+            let arrivals: [u32; 2] = [arr_a, arr_b];
+            let joined: u32 = |sj|::join_combine_arrivals(@mutable arena, @arrivals[..]);
+            require_ok(|sj|::join_prop_atom_count(@arena, joined) == 3u32);
+
+            // `fit_inferred_predicate` with tight budget=1 drops the disjunction and keeps `p_common`!
+            let fitted: u32 = |sj|::fit_inferred_predicate(@mutable arena, joined, 1u32);
+            require_ok(fitted == p_common);
+
+            // `try_recurrence_bounds`: within budget adds `0 <= v2`; over budget leaves `existing` intact!
+            let rec_ok: u32 = |sj|::try_recurrence_bounds(@mutable arena, v2, lit0, true, p_common, 4u32);
+            require_ok(|sj|::join_prop_atom_count(@arena, rec_ok) == 2u32);
+            let rec_over: u32 = |sj|::try_recurrence_bounds(@mutable arena, v2, lit0, true, p_common, 1u32);
+            require_ok(rec_over == p_common);
+
+            // Simultaneous swap in `arrival_goal`: `v1 < v2` with `{1 -> v2, 2 -> v1}` becomes `v2 < v1`!
+            let v1_lt_v2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v1, v2);
+            let v2_lt_v1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v2, v1);
+            let swap_substs: [|sj|::ParamSubstitutionRow; 2] = [
+                |sj|::ParamSubstitutionRow { formal_value_id: 1u32, actual_term_id: v2 },
+                |sj|::ParamSubstitutionRow { formal_value_id: 2u32, actual_term_id: v1 }
+            ];
+            let swapped: u32 = |sj|::arrival_goal(@mutable arena, v1_lt_v2, @swap_substs[..]);
+            require_ok(swapped == v2_lt_v1);
+
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_joins_single_loop_fixed_point_and_authored_refusal_twins()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |sym_tables|::WaveCheckTables = move tables_init;
+            let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(@mutable tables.body_props, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable tables.body_props,
+                |sa|::ScalarTypeRow {
+                    kind: 1u8,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let v_p: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, 1u32, scalar_u64);
+            let v_extra: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, 2u32, scalar_u64);
+            let lit0: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, int_u64, 0u64, false);
+            let lit5: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, int_u64, 5u64, false);
+
+            // `p_shared` (`0 <= p`) holds in BOTH predecessor blocks 1 and 2.
+            // `p_only_b1` (`p < 5`) holds ONLY in block 1, NOT in block 2.
+            let p_shared: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, lit0, v_p);
+            let p_only_b1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_LESS_THAN, v_p, lit5);
+            let p_unproved: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_EQUAL, v_p, v_extra);
+
+            // 3 blocks: 1 (entry), 2 (branch), 3 (join header). idom = [0, 0, 0].
+            let idom: [u32; 3] = [0u32, 0u32, 0u32];
+
+            // Edges 1: (1 -> 3), 2: (2 -> 3) + arrival obligations 1 & 2.
+            let empty_disps: [|lp_edges|::Disposition; 0] = [];
+            let e1: u32 = |lp_edges|::edge_table_push(
+                @mutable tables.edges,
+                1u32,
+                |lp_edges|::Destination { kind: |lp_edges|::DEST_BLOCK, block_id: 3u64 },
+                @empty_disps[..],
+                1u32
+            );
+            let e2: u32 = |lp_edges|::edge_table_push(
+                @mutable tables.edges,
+                2u32,
+                |lp_edges|::Destination { kind: |lp_edges|::DEST_BLOCK, block_id: 3u64 },
+                @empty_disps[..],
+                2u32
+            );
+            let o1: u32 = |lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_ARRIVAL_INVARIANT,
+                    primary_id: e1 as u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_EDGE,
+                        primary_id: e1 as u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            );
+            let o2: u32 = |lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_ARRIVAL_INVARIANT,
+                    primary_id: e2 as u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_EDGE,
+                        primary_id: e2 as u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            );
+            require_ok(e1 == 1u32 && e2 == 2u32 && o1 == 1u32 && o2 == 2u32);
+
+            match |sj|::dominance_row_index_create() {
+                |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                    |sym_tables|::wave_check_tables_release(move tables);
+                    crash Trap;
+                },
+                |sj|::DominanceRowIndexCreateOutcome::Ok { index as dom_init } -> {
+                    mutable dom_index: |sj|::DominanceRowIndex = move dom_init;
+                    require_ok(|sj|::dominance_row_index_init(@mutable dom_index, 3u64));
+                    // Block 1 (slot 0) has `p_shared` (inherited by block 2 via idom=0) AND `p_only_b1` only on slot 0?
+                    // Put `p_shared` on slot 0 (dominates both 1 & 2); put `p_only_b1` on slot 1 (only block 2)!
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 0u64, p_shared));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 1u64, p_only_b1));
+
+                    // POSITIVE TWIN: inferred join seeded with over-strong `p_shared && p_only_b1`;
+                    // single fixed-point loop weakens ONLY the inferred conjunct `p_only_b1`,
+                    // keeps `p_shared`, and converges in 2 passes!
+                    match |sj|::join_plan_create() {
+                        |sj|::JoinPlanCreateOutcome::Failed -> {
+                            |sj|::dominance_row_index_release(move dom_index);
+                            |sym_tables|::wave_check_tables_release(move tables);
+                            crash Trap;
+                        },
+                        |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                            mutable plan: |sj|::JoinPlan = move plan_init;
+                            let allowed: [u32; 2] = [1u32, 2u32];
+                            let no_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+                            require_ok(|sj|::join_plan_add_block(@mutable plan, 3u32, false, |sa|::SYMBOLIC_NONE, @allowed[..]));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, e1, 1u32, 3u32, o1, @no_substs[..]));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, e2, 2u32, 3u32, o2, @no_substs[..]));
+                            require_ok(|sj|::join_plan_has_work(@plan) && |sj|::join_plan_obligation_count(@plan) == 2u64);
+
+                            // Seed an over-strong inferred predicate `(p_shared && p_only_b1)` on block 3.
+                            let strong_pair: [u32; 2] = [p_shared, p_only_b1];
+                            let strong_pred: u32 = |sj|::join_intern_conjunction(@mutable tables.body_props, @strong_pair[..]);
+                            require_ok(|sj|::block_predicates_record_inferred(@mutable plan.predicates, 3u32, strong_pred, 0u32));
+                            require_ok(|sj|::block_predicates_can_weaken(@plan.predicates, 3u32));
+
+                            let fp_ok: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable tables.body_props, @mutable plan, @dom_index, @idom[..]);
+                            require_ok(fp_ok.ok && fp_ok.status == |sj|::JOIN_OK);
+                            require_ok(fp_ok.weakened_steps == 1u32);
+                            require_ok(fp_ok.iterations == 2u32);
+                            require_ok(fp_ok.verified_arrivals == 2u32);
+                            let settled: |sj|::BlockPredicateLookup = |sj|::block_predicates_get(@plan.predicates, 3u32);
+                            require_ok(settled.found && settled.row.predicate_prop_id == p_shared);
+                            |sj|::join_plan_release(move plan);
+                        }
+                    };
+
+                    // NEGATIVE TWIN: authored invariant `p_unproved` MUST NEVER weaken and MUST fail closed!
+                    match |sj|::join_plan_create() {
+                        |sj|::JoinPlanCreateOutcome::Failed -> {
+                            |sj|::dominance_row_index_release(move dom_index);
+                            |sym_tables|::wave_check_tables_release(move tables);
+                            crash Trap;
+                        },
+                        |sj|::JoinPlanCreateOutcome::Ok { plan as auth_plan_init } -> {
+                            mutable auth_plan: |sj|::JoinPlan = move auth_plan_init;
+                            let allowed: [u32; 2] = [1u32, 2u32];
+                            let no_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+                            let inc_edges: [u32; 2] = [e1, e2];
+                            let inc_obls: [u32; 2] = [o1, o2];
+                            require_ok(|sj|::join_plan_admit_authored(
+                                @tables.body_props,
+                                @mutable auth_plan,
+                                @tables,
+                                1u32,
+                                3u32,
+                                p_unproved,
+                                @allowed[..],
+                                @inc_edges[..],
+                                @inc_obls[..]
+                            ) == |sj|::JOIN_OK);
+                            require_ok(!|sj|::block_predicates_can_weaken(@auth_plan.predicates, 3u32));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable auth_plan, e1, 1u32, 3u32, o1, @no_substs[..]));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable auth_plan, e2, 2u32, 3u32, o2, @no_substs[..]));
+
+                            let fp_refused: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(
+                                @mutable tables.body_props,
+                                @mutable auth_plan,
+                                @dom_index,
+                                @idom[..]
+                            );
+                            require_ok(!fp_refused.ok && fp_refused.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED);
+                            require_ok(fp_refused.failed_block_id == 3u32 && fp_refused.failed_edge_id == e1);
+
+                            // Also verify `admit_authored` refuses entry block (block 1) and out-of-scope values.
+                            require_ok(|sj|::join_plan_admit_authored(
+                                @tables.body_props,
+                                @mutable auth_plan,
+                                @tables,
+                                1u32,
+                                1u32,
+                                p_shared,
+                                @allowed[..],
+                                @inc_edges[..],
+                                @inc_obls[..]
+                            ) == |sj|::JOIN_ERR_INVALID_HEADER);
+                            let small_scope: [u32; 1] = [1u32];
+                            require_ok(|sj|::join_plan_admit_authored(
+                                @tables.body_props,
+                                @mutable auth_plan,
+                                @tables,
+                                1u32,
+                                3u32,
+                                p_unproved,
+                                @small_scope[..],
+                                @inc_edges[..],
+                                @inc_obls[..]
+                            ) == |sj|::JOIN_ERR_OUT_OF_SCOPE);
+
+                            |sj|::join_plan_release(move auth_plan);
+                        }
+                    };
+
+                    |sj|::dominance_row_index_release(move dom_index);
+                }
+            };
+
+            |sym_tables|::wave_check_tables_release(move tables);
+        }
+    };
+}
