@@ -14,6 +14,8 @@ const POLICY_ISSUANCE_RESTRICTED: u8 = 11u8;
 const TRAIT_REQUIRES_EXPLICIT_TRIVIAL: u8 = 20u8;
 const TRAIT_REQUIRES_NONE: u8 = 22u8;
 const CONF_REQUIRES_NONTRIVIAL: u8 = 23u8;
+const MACHINE_CONSERVES_CONTENT: u8 = 24u8;
+const CONF_REQUIRES_NONTRIVIAL_AND_CONSERVES: u8 = 25u8;
 
 machine has_deferred_plan_child(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -331,7 +333,10 @@ public machine conformance_requires_refinement_ok(
 ) -> bool8 {
     let symbol_id: u64 = machine_sym as u64;
     let outcome: bool8 = match symbol_id == 0u64 || symbol_id >(resolved.symbol_count as u64) || symbol_id > resolved.symbol_parent.length || symbol_id > resolved.symbol_name.length
-            || |prepared_syntax_side_table|::get_const_eval_state(prepared, machine_sym) != CONF_REQUIRES_NONTRIVIAL {
+            || (|prepared_syntax_side_table|::get_const_eval_state(prepared, machine_sym) != CONF_REQUIRES_NONTRIVIAL && |prepared_syntax_side_table|::get_const_eval_state(
+            prepared,
+            machine_sym
+        ) != CONF_REQUIRES_NONTRIVIAL_AND_CONSERVES) {
         true -> true,
         false -> {
             let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_id - 1u64);
@@ -445,8 +450,187 @@ public machine freeze_domain_access_states(
     }
 }
 
+machine has_recorded_route_pair(
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    owner_sym: u32,
+    route_sym: u32,
+    cursor: u64,
+    limit: u64
+) -> bool8
+    requires cursor <= limit
+    terminates by limit - cursor
+{
+    let outcome: bool8 = match cursor == limit || owner_sym == 0u32 || route_sym == 0u32 {
+        true -> false,
+        false -> {
+            let row: |prepared_syntax_side_table|::DomainIssuerRoute = |prepared_syntax_side_table|::domain_issuer_route_get(prepared, cursor);
+            match row.owner_sym == owner_sym && row.route_sym == route_sym {
+                true -> true,
+                false -> has_recorded_route_pair(prepared, owner_sym, route_sym, cursor + 1u64, limit)
+            }
+        }
+    };
+    outcome
+}
+
+machine is_callable_symbol(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    let symbol_id: u64 = symbol as u64;
+    let outcome: bool8 = match symbol_id > 0u64 && symbol_id <= (resolved.symbol_count as u64) && symbol_id <= resolved.symbol_kind.length {
+        false -> false,
+        true -> {
+            let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1u64);
+            kind == |resolved_syntax_side_table|::KIND_MACHINE || kind == |resolved_syntax_side_table|::KIND_STATE
+        }
+    };
+    outcome
+}
+
+machine is_local_symbol(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    let symbol_id: u64 = symbol as u64;
+    symbol_id > 0u64 && symbol_id <= (resolved.symbol_count as u64) && symbol_id <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+        resolved,
+        symbol_id - 1u64
+    ) == |resolved_syntax_side_table|::KIND_LOCAL
+}
+
+machine is_trait_requirement_symbol(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    let symbol_id: u64 = symbol as u64;
+    let outcome: bool8 = match symbol_id > 0u64 && symbol_id <= (resolved.symbol_count as u64) && symbol_id <= resolved.symbol_parent.length {
+        false -> false,
+        true -> {
+            let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_id - 1u64);
+            let parent_id: u64 = parent as u64;
+            parent_id > 0u64 && parent_id <= (resolved.symbol_count as u64) && parent_id <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+                resolved,
+                parent_id - 1u64
+            ) == |resolved_syntax_side_table|::KIND_TRAIT
+        }
+    };
+    outcome
+}
+
+machine callee_guarantees_domain(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target_domain: u32,
+    policy_sym: u32,
+    callee_sym: u32,
+    limit: u64
+) -> bool8 {
+    callee_sym != |resolved_syntax_side_table|::SYMBOL_NONE && is_callable_symbol(resolved, callee_sym) && has_recorded_route_pair(
+        prepared,
+        callee_sym,
+        target_domain,
+        0u64,
+        limit
+    ) && (is_trait_requirement_symbol(resolved, callee_sym) || enclosing_authorized_for_routes(
+        resolved,
+        prepared,
+        target_domain,
+        policy_sym,
+        callee_sym,
+        0u64,
+        limit
+    ) || enclosing_conserves_domain(resolved, prepared, callee_sym, target_domain, 8u64))
+}
+
+machine local_guarantees_domain(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target_domain: u32,
+    policy_sym: u32,
+    local_sym: u32,
+    cursor: u64,
+    limit: u64
+) -> bool8
+    requires cursor <= limit
+    terminates by limit - cursor
+{
+    let outcome: bool8 = match cursor == limit || local_sym == 0u32 {
+        true -> false,
+        false -> {
+            let row: |prepared_syntax_side_table|::DomainIssuerRoute = |prepared_syntax_side_table|::domain_issuer_route_get(prepared, cursor);
+            match row.owner_sym == local_sym && callee_guarantees_domain(resolved, prepared, target_domain, policy_sym, row.route_sym, limit) {
+                true -> true,
+                false -> local_guarantees_domain(resolved, prepared, target_domain, policy_sym, local_sym, cursor + 1u64, limit)
+            }
+        }
+    };
+    outcome
+}
+
+machine operand_has_guaranteed_domain(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target_domain: u32,
+    policy_sym: u32,
+    operand_handle: |relocation|::PageHandle
+) -> bool8 {
+    let slot: u64 = (operand_handle.arena_index as u64) -| 1u64;
+    let limit: u64 = |prepared_syntax_side_table|::domain_issuer_route_count(prepared);
+    let outcome: bool8 = match operand_handle.arena_index == 0u32 || target_domain == 0u32 || limit == 0u64 {
+        true -> false,
+        false -> {
+            let expr_sym: u32 = match slot < resolved.expr_syms.length {
+                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, slot),
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            };
+            let direct_ok: bool8 = match {
+                expr_sym == |resolved_syntax_side_table|::SYMBOL_NONE -> false,
+                is_local_symbol(resolved, expr_sym) -> local_guarantees_domain(resolved, prepared, target_domain, policy_sym, expr_sym, 0u64, limit),
+                _ -> callee_guarantees_domain(resolved, prepared, target_domain, policy_sym, expr_sym, limit)
+            };
+            match direct_ok {
+                true -> true,
+                false -> {
+                    let typed_call: u32 = match slot < typed.call_targets.length {
+                        true -> |typed_syntax_side_table|::call_targets_get(typed, slot),
+                        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                    };
+                    match callee_guarantees_domain(resolved, prepared, target_domain, policy_sym, typed_call, limit) {
+                        true -> true,
+                        false ->
+                            match slot < prepared.calls.length {
+                                false -> false,
+                                true -> {
+                                    let prep_sym: u32 = match |prepared_syntax_side_table|::calls_get(prepared, slot).target {
+                                        |prepared_syntax_side_table|::CallTarget::Machine { spec } ->
+                                            match spec > 0u32 && (spec as u64) <= prepared.specs.template_sym.length {
+                                                true -> |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, (spec - 1u32) as u64),
+                                                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                            },
+                                        |prepared_syntax_side_table|::CallTarget::Boundary { application } ->
+                                            match application > 0u32 && (application as u64) <= typed.boundary_count && (application as u64) <= typed.boundary_applications.length {
+                                                true -> |typed_syntax_side_table|::boundary_applications_get(typed, (application - 1u32) as u64).symbol,
+                                                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                            },
+                                        |prepared_syntax_side_table|::CallTarget::BoundaryContract { symbol,.. } -> symbol,
+                                        _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                    };
+                                    callee_guarantees_domain(resolved, prepared, target_domain, policy_sym, prep_sym, limit)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine machine_matches_issuer_route(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     enclosing_sym: u32,
     route_sym: u32,
     depth: u64
@@ -454,11 +638,12 @@ machine machine_matches_issuer_route(
     terminates by depth
 {
     let sym_id: u64 = enclosing_sym as u64;
+    let route_limit: u64 = |prepared_syntax_side_table|::domain_issuer_route_count(prepared);
     let outcome: bool8 = match depth == 0u64 || enclosing_sym == 0u32 || route_sym == 0u32 || sym_id >(resolved.symbol_count as u64) || sym_id > resolved.symbol_parent.length
             || sym_id > resolved.symbol_name.length {
         true -> false,
         false ->
-            match enclosing_sym == route_sym {
+            match enclosing_sym == route_sym || has_recorded_route_pair(prepared, enclosing_sym, route_sym, 0u64, route_limit) {
                 true -> true,
                 false -> {
                     let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, sym_id - 1u64);
@@ -490,11 +675,53 @@ machine machine_matches_issuer_route(
                             req_sym != |resolved_syntax_side_table|::SYMBOL_NONE && req_sym == route_sym
                         },
                         parent_kind == |resolved_syntax_side_table|::KIND_MACHINE || parent_kind == |resolved_syntax_side_table|::KIND_STATE ->
-                            machine_matches_issuer_route(resolved, parent, route_sym, depth - 1u64),
+                            machine_matches_issuer_route(resolved, prepared, parent, route_sym, depth - 1u64),
                         _ -> false
                     }
                 }
             }
+    };
+    outcome
+}
+
+machine enclosing_conserves_domain(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    enclosing_sym: u32,
+    target_domain: u32,
+    depth: u64
+) -> bool8
+    terminates by depth
+{
+    let sym_id: u64 = enclosing_sym as u64;
+    let route_limit: u64 = |prepared_syntax_side_table|::domain_issuer_route_count(prepared);
+    let outcome: bool8 = match depth == 0u64 || enclosing_sym == 0u32 || target_domain == 0u32 || sym_id >(resolved.symbol_count as u64) || sym_id > resolved.symbol_parent.length {
+        true -> false,
+        false -> {
+            let eval_state: u8 = |prepared_syntax_side_table|::get_const_eval_state(prepared, enclosing_sym);
+            let conserves_here: bool8 = (eval_state == MACHINE_CONSERVES_CONTENT || eval_state == CONF_REQUIRES_NONTRIVIAL_AND_CONSERVES) && has_recorded_route_pair(
+                prepared,
+                enclosing_sym,
+                target_domain,
+                0u64,
+                route_limit
+            );
+            match conserves_here {
+                true -> true,
+                false -> {
+                    let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, sym_id - 1u64);
+                    let parent_id: u64 = parent as u64;
+                    let parent_kind: u8 = match parent_id > 0u64 && parent_id <= (resolved.symbol_count as u64) && parent_id <= resolved.symbol_kind.length {
+                        true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, parent_id - 1u64),
+                        false -> 0u8
+                    };
+                    match parent_kind == |resolved_syntax_side_table|::KIND_MACHINE || parent_kind == |resolved_syntax_side_table|::KIND_STATE {
+                        true -> enclosing_conserves_domain(resolved, prepared, parent, target_domain, depth - 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
     };
     outcome
 }
@@ -516,7 +743,13 @@ machine enclosing_authorized_for_routes(
         false -> {
             let row: |prepared_syntax_side_table|::DomainIssuerRoute = |prepared_syntax_side_table|::domain_issuer_route_get(prepared, cursor);
             let owner_matches: bool8 = (row.owner_sym == domain_sym && domain_sym != 0u32) || (row.owner_sym == policy_sym && policy_sym != 0u32);
-            match owner_matches && !is_conformance_symbol(resolved, row.route_sym) && machine_matches_issuer_route(resolved, enclosing_sym, row.route_sym, 8u64) {
+            match owner_matches && !is_conformance_symbol(resolved, row.route_sym) && machine_matches_issuer_route(
+                    resolved,
+                    prepared,
+                    enclosing_sym,
+                    row.route_sym,
+                    8u64
+                ) {
                 true -> true,
                 false -> enclosing_authorized_for_routes(resolved, prepared, domain_sym, policy_sym, enclosing_sym, cursor + 1u64, limit)
             }
@@ -526,8 +759,11 @@ machine enclosing_authorized_for_routes(
 }
 
 // Authorize `value as + Domain` when `Domain` carries a restricted `AccessPolicy`
-// (`IssuedBy`, `IssuedByAny`, or custom `Issuance::Only`): requires either an
-// authorized establishment route or retained membership on the operand. Fails closed.
+// (`IssuedBy`, `IssuedByAny`, or custom `Issuance::Only`): requires an authorized
+// establishment route (including free-machine `satisfies Trait::req` realizations),
+// retained membership on the operand (static binding domain, callee `ensures result in Domain`,
+// or immutable call-initialized local), or a declared content-conservation law on the
+// enclosing machine. Fails closed otherwise.
 public machine domain_addition_allowed(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
@@ -551,8 +787,10 @@ public machine domain_addition_allowed(
                         state == POLICY_ISSUANCE_UNRESTRICTED -> true,
                         state == POLICY_ISSUANCE_UNKNOWN && is_deferred_unrestricted_core_policy(resolved, policy_sym) -> true,
                         operand_has_static_domain(resolved, typed, target_domain, operand_handle) -> true,
+                        operand_has_guaranteed_domain(resolved, typed, prepared, target_domain, policy_sym, operand_handle) -> true,
                         enclosing_authorized_for_routes(resolved, prepared, target_domain, policy_sym, enclosing_machine_sym, 0u64, |prepared_syntax_side_table|::domain_issuer_route_count(prepared)) ->
                             true,
+                        enclosing_conserves_domain(resolved, prepared, enclosing_machine_sym, target_domain, 8u64) -> true,
                         _ -> false
                     }
                 }

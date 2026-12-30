@@ -35,6 +35,8 @@ public const TRAIT_REQUIRES_EXPLICIT_TRIVIAL: u8 = 20u8;
 public const TRAIT_REQUIRES_NONTRIVIAL: u8 = 21u8;
 public const TRAIT_REQUIRES_NONE: u8 = 22u8;
 public const CONF_REQUIRES_NONTRIVIAL: u8 = 23u8;
+public const MACHINE_CONSERVES_CONTENT: u8 = 24u8;
+public const CONF_REQUIRES_NONTRIVIAL_AND_CONSERVES: u8 = 25u8;
 
 data RequiresSummary [copy] {
     saw_requires: bool8;
@@ -529,6 +531,34 @@ machine find_local_plan_initializer(
     outcome
 }
 
+machine statement_tail_expression(
+    tables: @|trees|::SyntaxTreeTables,
+    statement: |flow|::StatementNode,
+    generation: u32
+) -> |relocation|::PageHandle {
+    let outcome: |relocation|::PageHandle = match statement {
+        |flow|::StatementNode::Expression { expression } -> expression,
+        |flow|::StatementNode::Call { value } -> value.expression,
+        // A bare tail expression at the end of a machine body returns through
+        // a synthetic ordinary `Always` transition target.
+        |flow|::StatementNode::Transition { slot } ->
+            match (slot as u64) < (tables.statements.transition_count as u64) && (slot as u64) < tables.statements.transitions.length {
+                false -> |relocation|::PageHandle { .. },
+                true -> {
+                    let row: |flow|::TableTransition = |flow|::stmt_transitions_get(@tables.statements, slot as u64);
+                    let target_slot: u64 = (row.target.arena_index as u64) -| 1u64;
+                    match (row.guard in |flow|::TransitionGuardNode::Always) && (row.exit in |flow|::TransitionExit::Ordinary) && row.target.arena_index > 0u32
+                            && row.target.generation == generation && target_slot < (tables.statements.target_count as u64) && target_slot < tables.statements.targets.length {
+                        true -> |flow|::target_expression(|flow|::stmt_targets_get(@tables.statements, target_slot)),
+                        false -> |relocation|::PageHandle { .. }
+                    }
+                }
+            },
+        _ -> |relocation|::PageHandle { .. }
+    };
+    outcome
+}
+
 machine plan_body_is_unrestricted(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -547,9 +577,15 @@ machine plan_body_is_unrestricted(
                     match last_handle.arena_index > 0u32 && last_handle.generation == generation && last_slot < (tables.statements.count as u64)
                             && last_slot < tables.statements.statements.length {
                         false -> false,
-                        true ->
-                            match |flow|::stmt_statements_get(@tables.statements, last_slot) {
-                                |flow|::StatementNode::Expression { expression } -> {
+                        true -> {
+                            let tail_expr: |relocation|::PageHandle = statement_tail_expression(
+                                tables,
+                                |flow|::stmt_statements_get(@tables.statements, last_slot),
+                                generation
+                            );
+                            match tail_expr.arena_index > 0u32 {
+                                true -> {
+                                    let expression: |relocation|::PageHandle = tail_expr;
                                     let expr_slot: u64 = (expression.arena_index as u64) -| 1u64;
                                     match expression.arena_index > 0u32 && expr_slot < (tables.expressions.count as u64) && expr_slot < tables.expressions.nodes.length
                                             && |exprs|::expr_kind(@tables.expressions, expr_slot) == |exprs|::EXPR_NAME {
@@ -570,8 +606,9 @@ machine plan_body_is_unrestricted(
                                         false -> plan_expr_is_unrestricted(tables, resolved, expression)
                                     }
                                 },
-                                _ -> false
+                                false -> false
                             }
+                        }
                     }
                 }
             }
@@ -618,7 +655,7 @@ public machine record_access_policy_issuance(
                                     ).generation == stmt_gen
                                 }
                             };
-                            match body_loaded {
+                            match body_loaded && |prepared_syntax_side_table|::get_const_eval_state(prepared, parent) == POLICY_ISSUANCE_UNKNOWN {
                                 false -> {},
                                 true -> {
                                     let unrestricted: bool8 = plan_body_is_unrestricted(tables, resolved, declaration.statements);
@@ -707,6 +744,732 @@ machine classify_requires_clauses(
     outcome
 }
 
+machine is_domain_symbol(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    let symbol_id: u64 = symbol as u64;
+    symbol_id > 0u64 && symbol_id <= (resolved.symbol_count as u64) && symbol_id <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+        resolved,
+        symbol_id - 1u64
+    ) == |resolved_syntax_side_table|::KIND_DOMAIN
+}
+
+machine mark_machine_conserves_content(
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    machine_sym: u32
+) {
+    let current: u8 = |prepared_syntax_side_table|::get_const_eval_state(prepared, machine_sym);
+    match current == CONF_REQUIRES_NONTRIVIAL || current == CONF_REQUIRES_NONTRIVIAL_AND_CONSERVES {
+        true -> |prepared_syntax_side_table|::set_const_eval_state(prepared, machine_sym, CONF_REQUIRES_NONTRIVIAL_AND_CONSERVES),
+        false ->
+            match current == 0u8 || current == MACHINE_CONSERVES_CONTENT {
+                true -> |prepared_syntax_side_table|::set_const_eval_state(prepared, machine_sym, MACHINE_CONSERVES_CONTENT),
+                false -> {}
+            }
+    };
+}
+
+machine find_bytes_subslice(
+    haystack: @[u8],
+    needle: @[u8],
+    cursor: u64
+) -> bool8
+    requires cursor <= haystack.length
+    terminates by haystack.length - cursor
+{
+    let outcome: bool8 = match {
+        needle.length == 0u64 -> true,
+        cursor == haystack.length || haystack.length - cursor < needle.length -> false,
+        bytes_equal(safe_subslice(haystack, cursor, cursor + needle.length), needle, 0u64) -> true,
+        _ -> find_bytes_subslice(haystack, needle, cursor + 1u64)
+    };
+    outcome
+}
+
+machine expr_is_result_ident(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle
+) -> bool8 {
+    let generation: u32 = tables.text.sources[0].generation;
+    let slot: u64 = (handle.arena_index as u64) -| 1u64;
+    let outcome: bool8 = match handle.arena_index == 0u32 || handle.generation != generation || slot >= (tables.expressions.count as u64) || slot >= tables.expressions.nodes.length {
+        true -> false,
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Name { members, extra } if members.count <= 1u32 ->
+                    identifier_equals(tables, name_expr_last_identifier(tables, members, extra), "result"),
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine fact_span_is_result_membership(
+    tables: @|trees|::SyntaxTreeTables,
+    clauses: @|machines|::ClausePage,
+    fact_index: u64
+) -> bool8 {
+    let fact_span: |relocation|::SyntaxSourceSpan = |machines|::clause_fact_spans_get(clauses, fact_index);
+    let outcome: bool8 = match fact_span.span.end > fact_span.span.start {
+        false -> false,
+        true -> {
+            let raw: @[u8] = |spelling_pool|::spelling(@tables.spellings, fact_span.span.start as u64, fact_span.span.end as u64);
+            let start: u64 = skip_ascii_spaces(raw, 0u64);
+            let after_result: u64 = start +| 6u64;
+            match raw.length - start > 6u64 && after_result < raw.length && bytes_equal(safe_subslice(raw, start, after_result), "result", 0u64)
+                    && is_ascii_space(raw[after_result]) {
+                false -> false,
+                true -> {
+                    let in_start: u64 = skip_ascii_spaces(raw, after_result);
+                    let after_in: u64 = in_start +| 2u64;
+                    raw.length - in_start > 2u64 && after_in < raw.length && bytes_equal(safe_subslice(raw, in_start, after_in), "in", 0u64) && is_ascii_space(raw[after_in])
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine domain_symbol_matches_two_segments(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    item: |resolved_syntax_side_table|::MembershipDomain,
+    owner_bytes: @[u8],
+    leaf_bytes: @[u8]
+) -> bool8 {
+    let leaf_ok: bool8 = item.leaf_name != 0u32 && |resolved_syntax_side_table|::name_equals(@resolved.names, item.leaf_name, leaf_bytes);
+    let outcome: bool8 = match !leaf_ok {
+        true -> false,
+        false -> {
+            let owner_matches: bool8 = item.owner_name != 0u32 && |resolved_syntax_side_table|::name_equals(@resolved.names, item.owner_name, owner_bytes);
+            match owner_matches {
+                true -> true,
+                false -> {
+                    let sym_id: u64 = item.symbol as u64;
+                    match sym_id > 0u64 && sym_id <= (resolved.symbol_count as u64) && sym_id <= resolved.symbol_name.length {
+                        false -> false,
+                        true -> {
+                            let full: @[u8] = |resolved_syntax_side_table|::name_path(
+                                @resolved.names,
+                                |resolved_syntax_side_table|::symbol_name_get(resolved, sym_id - 1u64)
+                            );
+                            let sep: u64 = find_double_colon(full, 0u64);
+                            sep < full.length && bytes_equal(safe_subslice(full, 0u64, sep), owner_bytes, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_resolved_domains_for_membership(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    target_scope: u32,
+    has_owner: bool8,
+    owner_bytes: @[u8],
+    leaf_bytes: @[u8],
+    index: u64,
+    limit: u64,
+    best: u32
+) -> u32
+    requires index <= limit
+    terminates by limit - index
+{
+    let outcome: u32 = match index == limit {
+        true -> best,
+        false -> {
+            let item: |resolved_syntax_side_table|::MembershipDomain = |resolved_syntax_side_table|::domains_get(resolved, index);
+            let sym_id: u64 = item.symbol as u64;
+            let sym_parent: u32 = match sym_id > 0u64 && sym_id <= (resolved.symbol_count as u64) && sym_id <= resolved.symbol_parent.length {
+                true -> |resolved_syntax_side_table|::symbol_parent_get(resolved, sym_id - 1u64),
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            };
+            let scope_matches: bool8 = target_scope == |resolved_syntax_side_table|::SYMBOL_NONE || sym_parent == target_scope;
+            let leaf_matches: bool8 = item.leaf_name != 0u32 && |resolved_syntax_side_table|::name_equals(@resolved.names, item.leaf_name, leaf_bytes);
+            let matches: bool8 = is_domain_symbol(resolved, item.symbol) && leaf_matches && match has_owner {
+                true -> domain_symbol_matches_two_segments(resolved, item, owner_bytes, leaf_bytes),
+                false -> true
+            };
+            let next_best: u32 = match {
+                matches && scope_matches -> item.symbol,
+                matches && best == |resolved_syntax_side_table|::SYMBOL_NONE -> item.symbol,
+                _ -> best
+            };
+            match matches && scope_matches {
+                true -> item.symbol,
+                false -> scan_resolved_domains_for_membership(resolved, target_scope, has_owner, owner_bytes, leaf_bytes, index + 1u64, limit, next_best)
+            }
+        }
+    };
+    outcome
+}
+
+machine resolve_ensures_membership_domain(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    fact_index: u64,
+    machine_sym: u32,
+    domain_path: |relocation|::PageHandleSpan
+) -> u32 {
+    let direct: u32 = match fact_index < resolved.fact_syms.length {
+        true -> |resolved_syntax_side_table|::fact_syms_get(resolved, fact_index),
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+    };
+    let outcome: u32 = match direct != |resolved_syntax_side_table|::SYMBOL_NONE && is_domain_symbol(resolved, direct) {
+        true -> direct,
+        false -> {
+            let start_idx: u64 = (domain_path.start.arena_index as u64) -| 1u64;
+            let count: u64 = domain_path.count as u64;
+            let machine_module: u32 = find_enclosing_module(resolved, machine_sym, 8u64);
+            match domain_path.start.arena_index == 0u32 || count == 0u64 || count > tables.expressions.path_members.length || start_idx > tables.expressions.path_members.length - count
+                    || count >(tables.expressions.path_count as u64) || start_idx >(tables.expressions.path_count as u64) - count {
+                true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                false -> {
+                    let first_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, start_idx);
+                    let first_bytes: @[u8] = identifier_bytes(tables, first_ident);
+                    let prefix: ModulePrefix = split_module_prefix(first_bytes);
+                    let target_scope: u32 = match prefix.has_prefix {
+                        true ->
+                            lookup_file_alias_scope(
+                                resolved,
+                                first_ident.source_span.source_id as u64,
+                                safe_subslice(first_bytes, prefix.alias_start, prefix.alias_end)
+                            ),
+                        false -> machine_module
+                    };
+                    let limit: u64 = resolved.domain_count;
+                    match {
+                        count == 1u64 -> {
+                            let tail: @[u8] = match prefix.has_prefix {
+                                true -> safe_subslice(first_bytes, prefix.rest_start, prefix.rest_end),
+                                false -> first_bytes
+                            };
+                            let sep: u64 = find_double_colon(tail, 0u64);
+                            match {
+                                sep == tail.length ->
+                                    scan_resolved_domains_for_membership(
+                                        resolved,
+                                        target_scope,
+                                        false,
+                                        tail,
+                                        tail,
+                                        0u64,
+                                        limit,
+                                        |resolved_syntax_side_table|::SYMBOL_NONE
+                                    ),
+                                tail.length >= 2u64 && sep <= tail.length - 2u64 -> {
+                                    let leaf_start: u64 = skip_ascii_spaces(tail, sep + 2u64);
+                                    let owner_slice: @[u8] = safe_subslice(tail, 0u64, sep);
+                                    let leaf_slice: @[u8] = safe_subslice(tail, leaf_start, tail.length);
+                                    scan_resolved_domains_for_membership(
+                                        resolved,
+                                        target_scope,
+                                        true,
+                                        owner_slice,
+                                        leaf_slice,
+                                        0u64,
+                                        limit,
+                                        |resolved_syntax_side_table|::SYMBOL_NONE
+                                    )
+                                },
+                                _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+                            }
+                        },
+                        count == 2u64 -> {
+                            let second_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, start_idx + 1u64);
+                            let second_bytes: @[u8] = identifier_bytes(tables, second_ident);
+                            let owner_slice: @[u8] = match prefix.has_prefix {
+                                true -> safe_subslice(first_bytes, prefix.rest_start, prefix.rest_end),
+                                false -> first_bytes
+                            };
+                            let has_owner: bool8 = owner_slice.length > 0u64;
+                            scan_resolved_domains_for_membership(
+                                resolved,
+                                target_scope,
+                                has_owner,
+                                owner_slice,
+                                second_bytes,
+                                0u64,
+                                limit,
+                                |resolved_syntax_side_table|::SYMBOL_NONE
+                            )
+                        },
+                        _ -> {
+                            let owner_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, start_idx + (count - 2u64));
+                            let leaf_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, start_idx + (count - 1u64));
+                            let owner_bytes: @[u8] = identifier_bytes(tables, owner_ident);
+                            let leaf_bytes: @[u8] = identifier_bytes(tables, leaf_ident);
+                            scan_resolved_domains_for_membership(
+                                resolved,
+                                target_scope,
+                                owner_bytes.length > 0u64,
+                                owner_bytes,
+                                leaf_bytes,
+                                0u64,
+                                limit,
+                                |resolved_syntax_side_table|::SYMBOL_NONE
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_enclosing_module(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        sym: u32,
+        depth: u64
+    ) -> u32
+        terminates by depth
+    {
+        let sid: u64 = sym as u64;
+        let out: u32 = match depth == 0u64 || sid == 0u64 || sid >(resolved.symbol_count as u64) || sid > resolved.symbol_kind.length || sid > resolved.symbol_parent.length {
+            true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+            false ->
+                match |resolved_syntax_side_table|::symbol_kind_get(resolved, sid - 1u64) == |resolved_syntax_side_table|::KIND_MODULE {
+                    true -> sym,
+                    false -> find_enclosing_module(resolved, |resolved_syntax_side_table|::symbol_parent_get(resolved, sid - 1u64), depth - 1u64)
+                }
+        };
+        out
+    }
+}
+
+machine record_conservation_domains_from_fact_text(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    machine_sym: u32,
+    raw: @[u8],
+    index: u64,
+    limit: u64,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    requires index <= limit
+    terminates by limit - index
+{
+    match index == limit || !|prepared_syntax_side_table|::is_ok(prepared) {
+        true -> {},
+        false -> {
+            let item: |resolved_syntax_side_table|::MembershipDomain = |resolved_syntax_side_table|::domains_get(resolved, index);
+            match is_domain_symbol(resolved, item.symbol) && item.leaf_name != 0u32 {
+                false -> {},
+                true -> {
+                    let leaf: @[u8] = |resolved_syntax_side_table|::name_path(@resolved.names, item.leaf_name);
+                    match leaf.length > 0u64 && find_domain_content_call(raw, leaf, 0u64) {
+                        true -> {
+                            mark_machine_conserves_content(prepared, machine_sym);
+                            record_unique_domain_issuer_route(prepared, machine_sym, item.symbol);
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            record_conservation_domains_from_fact_text(resolved, machine_sym, raw, index + 1u64, limit, prepared)
+        }
+    };
+
+    machine is_ident_byte(
+        b: u8
+    ) -> bool8 {
+        (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
+    }
+
+    machine find_domain_content_call(
+        raw: @[u8],
+        leaf: @[u8],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= raw.length
+        terminates by raw.length - cursor
+    {
+        let tail_len: u64 = 10u64;
+        let remaining: u64 = raw.length - cursor;
+        let after_leaf: u64 = cursor +| leaf.length;
+        let after_tail: u64 = after_leaf +| tail_len;
+        let outcome: bool8 = match {
+            leaf.length == 0u64 || cursor == raw.length || remaining < tail_len || remaining - tail_len < leaf.length -> false,
+            bytes_equal(safe_subslice(raw, cursor, after_leaf), leaf, 0u64) && (cursor == 0u64 || !is_ident_byte(raw[cursor - 1u64])) && bytes_equal(safe_subslice(raw, after_leaf, after_tail), "::content(", 0u64) ->
+                true,
+            _ -> find_domain_content_call(raw, leaf, cursor + 1u64)
+        };
+        outcome
+    }
+}
+
+machine scan_ensures_domain_facts(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    machine_sym: u32,
+    facts: |relocation|::PageHandleSpan,
+    offset: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    requires offset <= facts.count
+    terminates by facts.count - offset
+{
+    match offset == facts.count || facts.start.arena_index == 0u32 || !|prepared_syntax_side_table|::is_ok(prepared) {
+        true -> {},
+        false -> {
+            let fact_index: u64 = ((facts.start.arena_index - 1u32) as u64) + (offset as u64);
+            match fact_index < clauses.facts.length && fact_index < (clauses.fact_count as u64) {
+                false -> {},
+                true ->
+                    match |machines|::clause_facts_get(clauses, fact_index) {
+                        |machines|::ProofFact::Membership { test } -> {
+                            let is_result: bool8 = expr_is_result_ident(tables, test.value) || fact_span_is_result_membership(tables, clauses, fact_index);
+                            match is_result {
+                                true -> {
+                                    let dom_sym: u32 = resolve_ensures_membership_domain(tables, resolved, fact_index, machine_sym, test.domain);
+                                    match dom_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                        true -> record_unique_domain_issuer_route(prepared, machine_sym, dom_sym),
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        |machines|::ProofFact::Expression { .. } -> {
+                            let fact_span: |relocation|::SyntaxSourceSpan = |machines|::clause_fact_spans_get(clauses, fact_index);
+                            match fact_span.span.end > fact_span.span.start {
+                                true -> {
+                                    let raw: @[u8] = |spelling_pool|::spelling(@tables.spellings, fact_span.span.start as u64, fact_span.span.end as u64);
+                                    match find_bytes_subslice(raw, "Identity", 0u64) && find_bytes_subslice(raw, "::content(", 0u64) && find_bytes_subslice(
+                                            raw,
+                                            "old(",
+                                            0u64
+                                        ) {
+                                        true -> record_conservation_domains_from_fact_text(resolved, machine_sym, raw, 0u64, resolved.domain_count, prepared),
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        }
+                    }
+            };
+            scan_ensures_domain_facts(tables, resolved, clauses, machine_sym, facts, offset + 1u32, prepared)
+        }
+    };
+}
+
+machine scan_ensures_clauses_for_domains(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    machine_sym: u32,
+    span: |relocation|::PageHandleSpan,
+    offset: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    requires offset <= span.count
+    terminates by span.count - offset
+{
+    match offset == span.count || !|prepared_syntax_side_table|::is_ok(prepared) {
+        true -> {},
+        false -> {
+            match |machines|::precondition_at(clauses, span, tables.text.sources[0].generation, offset) {
+                |machines|::Precondition::Ensures { facts } -> scan_ensures_domain_facts(tables, resolved, clauses, machine_sym, facts, 0u32, prepared),
+                |machines|::Precondition::Requires { .. } -> {},
+                |machines|::Precondition::CallbackDelegation { .. } -> {},
+                |machines|::Precondition::Other -> {},
+                |machines|::Precondition::Invalid -> {}
+            };
+            scan_ensures_clauses_for_domains(tables, resolved, clauses, machine_sym, span, offset + 1u32, prepared)
+        }
+    };
+}
+
+machine record_machine_satisfies_requirement(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) {
+    let clause_idx: u64 = declaration.satisfies_clause.arena_index as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    match clause_idx > 0u64 && declaration.satisfies_clause.generation == generation && clause_idx <= (clauses.realization_count as u64) && clause_idx <= clauses.realizations.length {
+        false -> {},
+        true -> {
+            let binding: |machines|::SatisfiesClause = |machines|::clause_realizations_get(clauses, clause_idx - 1u64);
+            let ref_idx: u64 = binding.trait_reference.arena_index as u64;
+            let trait_sym: u32 = match ref_idx > 0u64 && ref_idx <= resolved.type_syms.length {
+                true -> |resolved_syntax_side_table|::type_syms_get(resolved, ref_idx - 1u64),
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            };
+            let req_name_id: u32 = match binding.requirement.kind != |identifiers|::IDENT_KIND_MISSING {
+                true -> |resolved_syntax_side_table|::lookup_name_id(@resolved.names, identifier_bytes(tables, binding.requirement)),
+                false ->
+                    match (machine_sym as u64) > 0u64 && (machine_sym as u64) <= resolved.symbol_name.length {
+                        true -> |resolved_syntax_side_table|::symbol_name_get(resolved, (machine_sym as u64) - 1u64),
+                        false -> 0u32
+                    }
+            };
+            let req_sym: u32 = find_callable_child(resolved, trait_sym, req_name_id);
+            match req_sym != |resolved_syntax_side_table|::SYMBOL_NONE && req_sym != machine_sym {
+                true -> record_unique_domain_issuer_route(prepared, machine_sym, req_sym),
+                false -> {}
+            };
+        }
+    };
+}
+
+machine resolve_call_expr_callee_sym(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    expr_handle: |relocation|::PageHandle
+) -> u32 {
+    let generation: u32 = tables.text.sources[0].generation;
+    let slot: u64 = (expr_handle.arena_index as u64) -| 1u64;
+    let outcome: u32 = match expr_handle.arena_index == 0u32 || expr_handle.generation != generation || slot >= (tables.expressions.count as u64)
+            || slot >= tables.expressions.nodes.length || |exprs|::expr_kind(@tables.expressions, slot) != |exprs|::EXPR_CALL {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false -> {
+            let from_expr: u32 = match slot < resolved.expr_syms.length {
+                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, slot),
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            };
+            let from_prepared: u32 = match from_expr != |resolved_syntax_side_table|::SYMBOL_NONE && is_callable_symbol(resolved, from_expr) {
+                true -> from_expr,
+                false ->
+                    match slot < prepared.calls.length {
+                        false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                        true ->
+                            match |prepared_syntax_side_table|::calls_get(prepared, slot).target {
+                                |prepared_syntax_side_table|::CallTarget::Machine { spec } ->
+                                    match spec > 0u32 && (spec as u64) <= prepared.specs.template_sym.length {
+                                        true -> |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, (spec - 1u32) as u64),
+                                        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                    },
+                                |prepared_syntax_side_table|::CallTarget::BoundaryContract { symbol,.. } -> symbol,
+                                _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+                            }
+                    }
+            };
+            match from_prepared != |resolved_syntax_side_table|::SYMBOL_NONE && is_callable_symbol(resolved, from_prepared) {
+                true -> from_prepared,
+                false -> {
+                    let payload: u32 = |exprs|::expr_payload(@tables.expressions, slot);
+                    match (payload as u64) < tables.expressions.call_expressions.length {
+                        false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                        true -> {
+                            let call_value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, payload as u64);
+                            let callee_slot: u64 = (call_value.callee.arena_index as u64) -| 1u64;
+                            let callee_sym: u32 = match call_value.callee.arena_index > 0u32 && call_value.callee.generation == generation && callee_slot < resolved.expr_syms.length {
+                                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, callee_slot),
+                                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                            };
+                            match callee_sym != |resolved_syntax_side_table|::SYMBOL_NONE && is_callable_symbol(resolved, callee_sym) {
+                                true -> callee_sym,
+                                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_statements_for_call_locals(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    scope_sym: u32,
+    statements: |relocation|::PageHandleSpan,
+    offset: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    requires offset <= statements.count
+    terminates by statements.count - offset
+{
+    let generation: u32 = tables.text.sources[0].generation;
+    match offset == statements.count || statements.start.arena_index == 0u32 || statements.start.generation != generation || !|prepared_syntax_side_table|::is_ok(prepared) {
+        true -> {},
+        false -> {
+            let handle_idx: u64 = ((statements.start.arena_index - 1u32) as u64) + (offset as u64);
+            match handle_idx < tables.statements.handles.length && handle_idx < (tables.statements.handle_count as u64) {
+                false -> {},
+                true -> {
+                    let stmt_handle: |relocation|::PageHandle = |flow|::stmt_handles_get(@tables.statements, handle_idx);
+                    let stmt_slot: u64 = (stmt_handle.arena_index as u64) -| 1u64;
+                    match stmt_handle.arena_index > 0u32 && stmt_handle.generation == generation && stmt_slot < (tables.statements.count as u64)
+                            && stmt_slot < tables.statements.statements.length {
+                        false -> {},
+                        true ->
+                            match |flow|::stmt_statements_get(@tables.statements, stmt_slot) {
+                                |flow|::StatementNode::LocalData { slot as local_slot } ->
+                                    match (local_slot as u64) < tables.statements.local_data.length {
+                                        false -> {},
+                                        true -> {
+                                            let local_row: |flow|::TableLocalData = |flow|::stmt_local_data_get(@tables.statements, local_slot as u64);
+                                            match !local_row.is_mutable && local_row.initial_value.arena_index > 0u32 && stmt_slot <= 4294967295u64 {
+                                                false -> {},
+                                                true -> {
+                                                    let callee_sym: u32 = resolve_call_expr_callee_sym(tables, resolved, prepared, local_row.initial_value);
+                                                    match callee_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                                        false -> {},
+                                                        true -> {
+                                                            let local_sym: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                                                                resolved,
+                                                                scope_sym,
+                                                                stmt_slot as u32,
+                                                                |resolved_syntax_side_table|::KIND_LOCAL
+                                                            );
+                                                            match local_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                                                true -> record_unique_domain_issuer_route(prepared, local_sym, callee_sym),
+                                                                false -> {}
+                                                            };
+                                                        }
+                                                    };
+                                                }
+                                            };
+                                        }
+                                    },
+                                |flow|::StatementNode::AuthoredAssembly { .. } -> {},
+                                |flow|::StatementNode::ProofOutputBindingStatement { .. } -> {},
+                                |flow|::StatementNode::Dispatch { .. } -> {},
+                                |flow|::StatementNode::Transition { .. } -> {},
+                                |flow|::StatementNode::Assignment { .. } -> {},
+                                |flow|::StatementNode::Call { .. } -> {},
+                                |flow|::StatementNode::Expression { .. } -> {}
+                            }
+                    };
+                }
+            };
+            scan_statements_for_call_locals(tables, resolved, scope_sym, statements, offset + 1u32, prepared)
+        }
+    };
+}
+
+machine record_single_machine_domain_provenance(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) {
+    match machine_sym == |resolved_syntax_side_table|::SYMBOL_NONE || !|prepared_syntax_side_table|::is_ok(prepared) {
+        true -> {},
+        false -> {
+            record_machine_satisfies_requirement(tables, resolved, clauses, declaration, machine_sym, prepared);
+            match declaration.clauses.count > 0u32 {
+                true -> scan_ensures_clauses_for_domains(tables, resolved, clauses, machine_sym, declaration.clauses, 0u32, prepared),
+                false -> {}
+            };
+            match declaration.statements.count > 0u32 {
+                true -> scan_statements_for_call_locals(tables, resolved, machine_sym, declaration.statements, 0u32, prepared),
+                false -> {}
+            };
+        }
+    };
+}
+
+machine walk_nested_domain_provenance_leaf(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    parent_sym: u32,
+    nested_span: |relocation|::PageHandleSpan,
+    offset: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    requires offset <= nested_span.count
+    terminates by nested_span.count - offset
+{
+    match offset == nested_span.count || nested_span.start.arena_index == 0u32 || !|prepared_syntax_side_table|::is_ok(prepared) {
+        true -> {},
+        false -> {
+            let slot: u64 = ((nested_span.start.arena_index - 1u32) as u64) + (offset as u64);
+            match slot < tables.nested_machines.items.length && slot <= 4294967295u64 {
+                false -> {},
+                true -> {
+                    let nested_sym: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                        resolved,
+                        parent_sym,
+                        slot as u32,
+                        |resolved_syntax_side_table|::KIND_STATE
+                    );
+                    match nested_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
+                        true -> {
+                            let nested_decl: |machines|::Machine = |machines|::mach_items_get(@tables.nested_machines, slot);
+                            record_single_machine_domain_provenance(tables, resolved, clauses, nested_decl, nested_sym, prepared);
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            walk_nested_domain_provenance_leaf(tables, resolved, clauses, parent_sym, nested_span, offset + 1u32, prepared)
+        }
+    };
+}
+
+machine walk_nested_domain_provenance(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    parent_sym: u32,
+    nested_span: |relocation|::PageHandleSpan,
+    offset: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    requires offset <= nested_span.count
+    terminates by nested_span.count - offset
+{
+    match offset == nested_span.count || nested_span.start.arena_index == 0u32 || !|prepared_syntax_side_table|::is_ok(prepared) {
+        true -> {},
+        false -> {
+            let slot: u64 = ((nested_span.start.arena_index - 1u32) as u64) + (offset as u64);
+            match slot < tables.nested_machines.items.length && slot <= 4294967295u64 {
+                false -> {},
+                true -> {
+                    let nested_sym: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                        resolved,
+                        parent_sym,
+                        slot as u32,
+                        |resolved_syntax_side_table|::KIND_STATE
+                    );
+                    match nested_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
+                        true -> {
+                            let nested_decl: |machines|::Machine = |machines|::mach_items_get(@tables.nested_machines, slot);
+                            record_single_machine_domain_provenance(tables, resolved, clauses, nested_decl, nested_sym, prepared);
+                            match nested_decl.nested_machines.count > 0u32 && nested_decl.nested_machines.start.arena_index > 0u32 {
+                                true -> walk_nested_domain_provenance_leaf(tables, resolved, clauses, nested_sym, nested_decl.nested_machines, 0u32, prepared),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            walk_nested_domain_provenance(tables, resolved, clauses, parent_sym, nested_span, offset + 1u32, prepared)
+        }
+    };
+}
+
+machine record_machine_domain_provenance(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) {
+    record_single_machine_domain_provenance(tables, resolved, clauses, declaration, machine_sym, prepared);
+    match machine_sym != |resolved_syntax_side_table|::SYMBOL_NONE && |prepared_syntax_side_table|::is_ok(prepared) && declaration.nested_machines.count > 0u32
+            && declaration.nested_machines.start.arena_index > 0u32 {
+        true -> walk_nested_domain_provenance(tables, resolved, clauses, machine_sym, declaration.nested_machines, 0u32, prepared),
+        false -> {}
+    };
+}
+
 // Enforce behavioral subtyping on conformance member `requires` clauses:
 // a conformer may not strengthen a trait requirement that explicitly declares
 // `requires true` with a non-trivial `requires` predicate.
@@ -723,6 +1486,7 @@ public machine check_conformance_requires_refinement(
             && symbol_id <= resolved.symbol_name.length {
         false -> {},
         true -> {
+            record_machine_domain_provenance(tables, resolved, clauses, declaration, machine_sym, prepared);
             let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_id - 1u64);
             let parent_id: u64 = parent as u64;
             let parent_kind: u8 = match parent_id > 0u64 && parent_id <= (resolved.symbol_count as u64) && parent_id <= resolved.symbol_kind.length {
@@ -749,7 +1513,12 @@ public machine check_conformance_requires_refinement(
                     };
                     match parent_kind == |resolved_syntax_side_table|::KIND_CONFORMANCE && summary.saw_nontrivial {
                         true -> {
-                            |prepared_syntax_side_table|::set_const_eval_state(prepared, machine_sym, CONF_REQUIRES_NONTRIVIAL);
+                            let prev_state: u8 = |prepared_syntax_side_table|::get_const_eval_state(prepared, machine_sym);
+                            let next_conf_state: u8 = match prev_state == MACHINE_CONSERVES_CONTENT || prev_state == CONF_REQUIRES_NONTRIVIAL_AND_CONSERVES {
+                                true -> CONF_REQUIRES_NONTRIVIAL_AND_CONSERVES,
+                                false -> CONF_REQUIRES_NONTRIVIAL
+                            };
+                            |prepared_syntax_side_table|::set_const_eval_state(prepared, machine_sym, next_conf_state);
                             let trait_sym: u32 = resolve_conformance_trait_sym(resolved, parent);
                             let member_name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, symbol_id - 1u64);
                             let state_req: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
@@ -1151,7 +1920,17 @@ machine resolve_callable_route_target(
                 false -> |resolved_syntax_side_table|::SYMBOL_NONE,
                 true -> {
                     let call_value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, payload as u64);
-                    let callee_is_callable: bool8 = callee_expr_is_callable(tables, resolved, call_value.callee, generation);
+                    let target_spelled: @[u8] = identifier_bytes(tables, call_value.target);
+                    let target_prefix: ModulePrefix = split_module_prefix(target_spelled);
+                    let target_alias: @[u8] = safe_subslice(target_spelled, target_prefix.alias_start, target_prefix.alias_end);
+                    let target_rest: @[u8] = safe_subslice(target_spelled, target_prefix.rest_start, target_prefix.rest_end);
+                    let target_is_callable: bool8 = bytes_equal(target_spelled, "callable", 0u64) || (target_prefix.has_prefix && target_alias.length > 0u64
+                        && bytes_equal(target_rest, "callable", 0u64) && alias_admits_callable_wrapper(
+                        resolved,
+                        call_value.target.source_span.source_id as u64,
+                        target_alias
+                    ));
+                    let callee_is_callable: bool8 = callee_expr_is_callable(tables, resolved, call_value.callee, generation) || target_is_callable;
                     match !callee_is_callable || call_value.arguments.count != 1u32 || call_value.arguments.start.arena_index == 0u32 || call_value.arguments.start.generation != generation {
                         true -> |resolved_syntax_side_table|::SYMBOL_NONE,
                         false -> {
@@ -1209,21 +1988,53 @@ machine resolve_callable_route_target(
                 match {
                     spelled.length == 0u64 -> |resolved_syntax_side_table|::SYMBOL_NONE,
                     !prefix.has_prefix -> {
-                        let name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, spelled);
-                        match name_id == 0u32 {
-                            true -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                            false -> {
-                                let found: u32 = |resolved_syntax_side_table|::lookup_lexical(
-                                    resolved,
-                                    scope_sym,
-                                    name_id,
-                                    |resolved_syntax_side_table|::NS_VALUE
-                                );
-                                match is_callable_symbol(resolved, found) {
-                                    true -> found,
-                                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                        let sep_pos: u64 = find_double_colon(spelled, 0u64);
+                        match sep_pos == spelled.length {
+                            true -> {
+                                let name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, spelled);
+                                match name_id == 0u32 {
+                                    true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                    false -> {
+                                        let found: u32 = |resolved_syntax_side_table|::lookup_lexical(
+                                            resolved,
+                                            scope_sym,
+                                            name_id,
+                                            |resolved_syntax_side_table|::NS_VALUE
+                                        );
+                                        match is_callable_symbol(resolved, found) {
+                                            true -> found,
+                                            false -> find_callable_child(resolved, scope_sym, name_id)
+                                        }
+                                    }
                                 }
-                            }
+                            },
+                            false ->
+                                match spelled.length >= 2u64 && sep_pos <= spelled.length - 2u64 {
+                                    false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                    true -> {
+                                        let member_start: u64 = skip_ascii_spaces(spelled, sep_pos + 2u64);
+                                        let owner_slice: @[u8] = safe_subslice(spelled, 0u64, sep_pos);
+                                        let member_slice: @[u8] = safe_subslice(spelled, member_start, spelled.length);
+                                        let owner_name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, owner_slice);
+                                        let member_name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, member_slice);
+                                        let direct_owner: u32 = find_owner_in_module(resolved, scope_sym, owner_name_id);
+                                        let owner_type_sym: u32 = match direct_owner != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                            true -> direct_owner,
+                                            false ->
+                                                match owner_name_id != 0u32 {
+                                                    true ->
+                                                        |resolved_syntax_side_table|::lookup_lexical(
+                                                            resolved,
+                                                            scope_sym,
+                                                            owner_name_id,
+                                                            |resolved_syntax_side_table|::NS_TYPE | |resolved_syntax_side_table|::NS_CONFORMANCE
+                                                        ),
+                                                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                                }
+                                        };
+                                        find_callable_child(resolved, owner_type_sym, member_name_id)
+                                    }
+                                }
                         }
                     },
                     prefix.has_prefix && prefix.rest_start < prefix.rest_end -> {
@@ -1287,15 +2098,24 @@ machine resolve_callable_route_target(
                             },
                             !prefix.has_prefix -> {
                                 let owner_name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, first_bytes);
-                                let owner_type_sym: u32 = match owner_name_id != 0u32 {
-                                    true ->
-                                        |resolved_syntax_side_table|::lookup_lexical(
-                                            resolved,
-                                            scope_sym,
-                                            owner_name_id,
-                                            |resolved_syntax_side_table|::NS_TYPE | |resolved_syntax_side_table|::NS_CONFORMANCE
-                                        ),
-                                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                let direct_owner: u32 = find_owner_in_module(resolved, scope_sym, owner_name_id);
+                                let active_owner: u32 = match direct_owner != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                    true -> direct_owner,
+                                    false -> find_owner_in_module(resolved, resolved.active_module, owner_name_id)
+                                };
+                                let owner_type_sym: u32 = match active_owner != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                    true -> active_owner,
+                                    false ->
+                                        match owner_name_id != 0u32 {
+                                            true ->
+                                                |resolved_syntax_side_table|::lookup_lexical(
+                                                    resolved,
+                                                    scope_sym,
+                                                    owner_name_id,
+                                                    |resolved_syntax_side_table|::NS_TYPE | |resolved_syntax_side_table|::NS_CONFORMANCE
+                                                ),
+                                            false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                        }
                                 };
                                 find_callable_child(resolved, owner_type_sym, second_name_id)
                             },
@@ -1569,10 +2389,11 @@ machine record_plan_body_only_routes(
                             && last_slot < tables.statements.statements.length {
                         false -> {},
                         true -> {
-                            let expression: |relocation|::PageHandle = match |flow|::stmt_statements_get(@tables.statements, last_slot) {
-                                |flow|::StatementNode::Expression { expression as expr_h } -> expr_h,
-                                _ -> |relocation|::PageHandle { .. }
-                            };
+                            let expression: |relocation|::PageHandle = statement_tail_expression(
+                                tables,
+                                |flow|::stmt_statements_get(@tables.statements, last_slot),
+                                generation
+                            );
                             match expression.arena_index > 0u32 {
                                 false -> {},
                                 true -> {
@@ -2468,7 +3289,8 @@ public machine check_all_conformance_requires_refinements(
             true -> {},
             false -> {
                 let sym: u32 = (slot + 1u64) as u32;
-                match |prepared_syntax_side_table|::get_const_eval_state(prepared, sym) == CONF_REQUIRES_NONTRIVIAL && slot < resolved.symbol_parent.length
+                let sym_eval_state: u8 = |prepared_syntax_side_table|::get_const_eval_state(prepared, sym);
+                match (sym_eval_state == CONF_REQUIRES_NONTRIVIAL || sym_eval_state == CONF_REQUIRES_NONTRIVIAL_AND_CONSERVES) && slot < resolved.symbol_parent.length
                         && slot < resolved.symbol_name.length {
                     true -> {
                         let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, slot);
