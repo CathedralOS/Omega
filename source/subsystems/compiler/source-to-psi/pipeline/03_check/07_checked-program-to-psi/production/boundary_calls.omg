@@ -515,6 +515,29 @@ public machine valid_member_arguments(
     }
 }
 
+machine requirement_declaring_owner_ok(
+    resolved: @|symbols|::Publication,
+    symbol_slot: u64,
+    owner: u32
+) -> bool8 {
+    let declaring_parent: u32 = |symbols|::symbol_parent_at(resolved, symbol_slot);
+    let outcome: bool8 = match declaring_parent == owner {
+        true -> true,
+        false -> {
+            let parent_slot: u64 = (declaring_parent as u64) -| 1u64;
+            match declaring_parent == 0u32 || declaring_parent > resolved.symbol_count || parent_slot >= resolved.symbol_kind.length || parent_slot >= resolved.symbol_parent.length {
+                true -> false,
+                false ->
+                    |symbols|::symbol_kind_at(resolved, parent_slot) == |symbols|::KIND_TRAIT && declaration_scope(
+                        resolved,
+                        |symbols|::symbol_parent_at(resolved, parent_slot)
+                    )
+            }
+        }
+    };
+    outcome
+}
+
 // Only a closed, nonwaiting signature can use a plain trait declaration.
 // An invocation carrying designated operands also needs selection custody.
 machine owner_of(
@@ -524,6 +547,7 @@ machine owner_of(
     row: |types|::BoundaryApplication,
     applied: bool8,
     caller_may_block: bool8,
+    caller_may_suspend: bool8,
     shape: |machine_results|::Shape,
     input: @|codec|::CanonicalPublishInput
 ) -> u32 {
@@ -543,7 +567,7 @@ machine owner_of(
         |types|::waiting_at(typed, symbol_id - 1).block_modality == |semantics|::MODALITY_MUST -> 0,
         |types|::waiting_at(typed, symbol_id - 1).block_modality != |semantics|::MODALITY_NEVER && !caller_may_block -> 0,
         |types|::waiting_at(typed, symbol_id - 1).suspend_modality == |semantics|::MODALITY_MUST -> 0,
-        |types|::waiting_at(typed, symbol_id - 1).suspend_modality != |semantics|::MODALITY_NEVER && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, row.receiver, program.boundary_provider_selection_count)) ->
+        |types|::waiting_at(typed, symbol_id - 1).suspend_modality != |semantics|::MODALITY_NEVER && !caller_may_suspend && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, row.receiver, program.boundary_provider_selection_count)) ->
             0,
         core_memory ->
             match |types|::boundary_owner_at(typed, symbol_id - 1) == 0 && declaration_scope(resolved, |symbols|::symbol_parent_at(resolved, symbol_id - 1)) {
@@ -559,7 +583,7 @@ machine owner_of(
                 row.receiver == 0 && |symbols|::parameter_count_at(resolved, index) != 0 -> 0,
                 row.receiver != 0 && (|types|::type_kind(@typed.pool, row.receiver) != |types|::TY_KIND_GENERIC_INSTANCE || |types|::type_data_a(@typed.pool, row.receiver) != owner || |symbols|::parameter_count_at(resolved, index) != |types|::type_data_c(@typed.pool, row.receiver)) ->
                     0,
-                (primitive && service != owner) || (!primitive && |symbols|::symbol_parent_at(resolved, symbol_id - 1) != owner) || !declaration_scope(resolved, |symbols|::symbol_parent_at(resolved, index)) ->
+                (primitive && service != owner) || (!primitive && !requirement_declaring_owner_ok(resolved, symbol_id - 1, owner)) || !declaration_scope(resolved, |symbols|::symbol_parent_at(resolved, index)) ->
                     0,
                 |symbols|::symbol_kind_at(resolved, index) != |symbols|::KIND_TRAIT || !|symbols|::symbol_flag_at(resolved, index, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) ->
                     0,
@@ -738,6 +762,20 @@ public machine declare_process_exit(
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
+    declare_process_exit_with_waiting(resolved, typed, program, slot, caller_may_block, false, map, catalog, input)
+}
+
+public machine declare_process_exit_with_waiting(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    program: @|lowered_program|::LoweredProgram,
+    slot: u64,
+    caller_may_block: bool8,
+    caller_may_suspend: bool8,
+    map: @mutable |storage|::TypeMap,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64 {
     let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
     let application: u64 = instruction.arg_a as u64;
     let signature: u32 = |types|::applied_boundary_signature(typed, instruction.arg_a);
@@ -756,7 +794,7 @@ public machine declare_process_exit(
         _ -> {
             let row: |types|::BoundaryApplication = |types|::boundary_application_at(typed, application - 1);
             let shape: |machine_results|::Shape = |machine_results|::describe(resolved, typed, program, signature_return, map, input);
-            let owner: u32 = owner_of(resolved, typed, program, row, false, caller_may_block, shape, input);
+            let owner: u32 = owner_of(resolved, typed, program, row, false, caller_may_block, caller_may_suspend, shape, input);
             let parameter_slot: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
             let parameter_type: u32 = match parameter_slot < typed.pool.args.length && parameter_slot < (typed.pool.args_count as u64) {
                 true -> |types|::pool_arg_at(@typed.pool, parameter_slot),
@@ -767,6 +805,15 @@ public machine declare_process_exit(
             let scalars: u64 = input.boundary_scalar_param_count;
             let structural: u64 = input.boundary_struct_param_count;
             let may_block: bool8 = row.symbol > 0 && |semantics|::modality_is_possible(|types|::waiting_at(typed, (row.symbol - 1) as u64).block_modality);
+            let exit_bound_nonwaiting: bool8 = program.boundary_provider_selection_count <= program.boundary_provider_selections.length && bound_nonwaiting_provider(
+                typed,
+                program,
+                row.symbol,
+                row.receiver,
+                program.boundary_provider_selection_count
+            );
+            let may_suspend: bool8 = row.symbol > 0 && |semantics|::modality_is_possible(|types|::waiting_at(typed, (row.symbol - 1) as u64).suspend_modality)
+                && !exit_bound_nonwaiting;
             let is_primitive: bool8 = row.symbol != 0 && owner != 0 && owner == |primitives|::owner(@resolved.primitives, row.symbol);
             let existing_exit: u64 = match is_primitive {
                 true -> catalog.exit_primitive,
@@ -794,6 +841,7 @@ public machine declare_process_exit(
                         scalars,
                         structural,
                         may_block,
+                        may_suspend,
                         0u8,
                         catalog,
                         input
@@ -813,6 +861,7 @@ public machine emit(
     machine_id: u64,
     operation: u64,
     caller_may_block: bool8,
+    caller_may_suspend: bool8,
     result: |scalar|::ScalarValue,
     shape: |machine_results|::Shape,
     values: @[u64],
@@ -857,7 +906,7 @@ public machine emit(
             let selecting: bool8 = !(provider in |providers|::Action::Absent);
             let recording: bool8 = !(locator in |native|::Action::Absent);
             let applied: bool8 = (provider in |providers|::Action::Option) || (locator in |native|::Action::Commit);
-            let owner: u32 = owner_of(resolved, typed, program, row, applied, caller_may_block, shape, input);
+            let owner: u32 = owner_of(resolved, typed, program, row, applied, caller_may_block, caller_may_suspend, shape, input);
             let selected: bool8 = owner != 0 && owner == resolved.selection_protocol;
             let binding: bool8 = selected && catalog.collect_requests && |requests|::path_binding(resolved, typed, instruction.selection, instruction.arg_a);
             let grouping: bool8 = selected && catalog.collect_requests && |requests|::test_group(
@@ -934,6 +983,15 @@ public machine emit(
                     |call_arguments|::Emitted { .. },
                 _ -> {
                     let may_block: bool8 = row.symbol > 0 && |semantics|::modality_is_possible(|types|::waiting_at(typed, (row.symbol - 1) as u64).block_modality);
+                    let bound_nonwaiting: bool8 = program.boundary_provider_selection_count <= program.boundary_provider_selections.length && bound_nonwaiting_provider(
+                        typed,
+                        program,
+                        row.symbol,
+                        row.receiver,
+                        program.boundary_provider_selection_count
+                    );
+                    let may_suspend: bool8 = row.symbol > 0 && |semantics|::modality_is_possible(|types|::waiting_at(typed, (row.symbol - 1) as u64).suspend_modality)
+                        && !bound_nonwaiting;
                     let crash_mask: u8 = match row.symbol > 0u32 && (row.symbol as u64) <= |types|::LOWERED_SYMBOL_HANDLE_LIMIT {
                         true -> |types|::boundary_crash_at(typed, (row.symbol - 1u32) as u64) & (|types|::BOUNDARY_CRASH_TRAP | |types|::BOUNDARY_CRASH_ABORT),
                         false -> 0u8
@@ -952,6 +1010,7 @@ public machine emit(
                                 scalars,
                                 rows.first_param,
                                 may_block,
+                                may_suspend,
                                 crash_mask,
                                 catalog,
                                 input
@@ -1130,6 +1189,7 @@ machine declare(
     scalars: u64,
     structural: u64,
     may_block: bool8,
+    may_suspend: bool8,
     crash_mask: u8,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
@@ -1215,6 +1275,7 @@ machine declare(
                             execution: |execution|::Execution { tag: operation_entry, operation: execution_operation, .. },
                             package_key: package,
                             may_block: may_block,
+                            may_suspend: may_suspend,
                             ..
                         },
                         id: entry_position + 1,

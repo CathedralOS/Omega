@@ -99,6 +99,7 @@ machine apply_next_state(
     state.pending_views = next.pending_views;
     state.entry_block = next.entry_block;
     state.caller_may_block = next.caller_may_block;
+    state.caller_may_suspend = next.caller_may_suspend;
     state.exit_boundary_id = next.exit_boundary_id;
     state.exit_arg_val = next.exit_arg_val;
     state.forwarded_return = next.forwarded_return;
@@ -2232,12 +2233,13 @@ machine emit_process_exit_call(
                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                 },
                 false -> {
-                    let exit_id: u64 = |boundary_calls|::declare_process_exit(
+                    let exit_id: u64 = |boundary_calls|::declare_process_exit_with_waiting(
                         resolved,
                         typed,
                         program,
                         inst_slot,
                         state.caller_may_block,
+                        state.caller_may_suspend,
                         @mutable arenas.storage_types,
                         @mutable workspace.boundaries,
                         @mutable workspace.input
@@ -2345,6 +2347,7 @@ machine emit_machine_call(
                 state.machine_id,
                 state.next_op_id,
                 state.caller_may_block,
+                state.caller_may_suspend,
                 output,
                 result_shape,
                 |dynamic_buffer|::as_slice::<u64>(@arenas.val_remap),

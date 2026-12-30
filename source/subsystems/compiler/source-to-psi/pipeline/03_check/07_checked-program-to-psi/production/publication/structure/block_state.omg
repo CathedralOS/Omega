@@ -9,6 +9,7 @@ public data MachineBlockState [copy] {
     pending_views: u64;
     entry_block: bool8;
     caller_may_block: bool8;
+    caller_may_suspend: bool8;
     forwarded_return: u32;
     transferred_view: u32;
     machine_id: u64;

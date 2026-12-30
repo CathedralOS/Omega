@@ -553,6 +553,7 @@ machine translate_machines(
             let spec: |canonical_publish|::PublishedMachineSpec = workspace.input.machines[destination];
             let declared_mask: u8 = spec.promises.crash_mask;
             let machine_may_block: bool8 = spec.may_block;
+            let machine_may_suspend: bool8 = spec.may_suspend;
             let declared_result_id: u64 = spec.result.id;
             let return_scalar_type: |scalar_body|::ScalarType = spec.result.scalar_type;
             let return_is_unit: bool8 = |value_bindings|::is_unit_scalar(return_scalar_type);
@@ -641,6 +642,7 @@ machine translate_machines(
                                                 pending_views: 0,
                                                 entry_block: local_entry_block == 1,
                                                 caller_may_block: machine_may_block,
+                                                caller_may_suspend: machine_may_suspend,
                                                 exit_boundary_id: 0u64,
                                                 exit_arg_val: 0u64,
                                                 forwarded_return: 0,
@@ -720,8 +722,13 @@ machine translate_machines(
                                                         spec.declared_must_crash,
                                                         first_output_block,
                                                         emitted_blocks,
+                                                        |boolean_edges|::block_id(@arenas.layout, local_entry_block),
+                                                        first_extension,
                                                         workspace.input.block_ext_count -| first_extension,
-                                                        @mutable workspace.input
+                                                        first_place,
+                                                        workspace.input.structural_place_count -| first_place,
+                                                        @mutable workspace.input,
+                                                        @mutable workspace.scratch
                                                     )
                                             };
                                             match {

@@ -277,7 +277,8 @@ machine append(
         app.member_arguments != 0u32 || app.signature == 0u32 || app.signature != expected_signature -> false,
         implementation == 0u32 || implementation > resolved.symbol_count || body >= resolved.symbol_parent.length || body >= typed.sym_types.length -> false,
         member >= resolved.symbol_name.length || body >= resolved.symbol_name.length -> false,
-        |types|::sym_type_at(typed, body) != app.signature || |symbols|::symbol_name_at(resolved, member) != |symbols|::symbol_name_at(resolved, body) -> false,
+        !|selected|::signatures_match(typed, |types|::sym_type_at(typed, body), app.signature) || |symbols|::symbol_name_at(resolved, member) != |symbols|::symbol_name_at(resolved, body) ->
+            false,
         candidate == 0u64 || candidate > input.machine_count || index >= input.boundary_machine_count -> false,
         _ -> {
             let owner: u32 = |types|::boundary_owner_at(typed, member);

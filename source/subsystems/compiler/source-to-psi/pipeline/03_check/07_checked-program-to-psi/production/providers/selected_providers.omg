@@ -49,10 +49,13 @@ machine name(
 }
 
 // Synthesized prelude requirements have no source declaration.
+// Unwrap domain-refined scalar types (`u64 in Domain`) to their runtime carrier.
 machine spelling(
+    typed: @|types|::LoweredTypes,
     id: u32
 ) -> @[u8] {
-    transition id {
+    let carrier_id: u32 = |types|::runtime_carrier(typed, id);
+    transition carrier_id {
         |types|::TYPE_BOOL -> "bool",
         |types|::TYPE_U8 -> "u8",
         |types|::TYPE_U16 -> "u16",
@@ -68,6 +71,97 @@ machine spelling(
         |types|::TYPE_UNIT -> "unit",
         |types|::TYPE_NEVER -> "Never",
         _ -> ""
+    }
+}
+
+machine signature_slot_types_match(
+    typed: @|types|::LoweredTypes,
+    actual_type: u32,
+    expected_type: u32
+) -> bool8 {
+    let outcome: bool8 = match actual_type == expected_type {
+        true -> true,
+        false -> {
+            let actual_is_policy: bool8 = |types|::type_kind(@typed.pool, actual_type) == |types|::TY_KIND_POLICY_INTEGER;
+            let expected_is_policy: bool8 = |types|::type_kind(@typed.pool, expected_type) == |types|::TY_KIND_POLICY_INTEGER;
+            match !actual_is_policy && !expected_is_policy {
+                true -> false,
+                false -> {
+                    let actual_carrier: u32 = |types|::runtime_carrier(typed, actual_type);
+                    let expected_carrier: u32 = |types|::runtime_carrier(typed, expected_type);
+                    let carriers_match: bool8 = actual_carrier != |types|::TYPE_NONE && actual_carrier == expected_carrier;
+                    match actual_is_policy && expected_is_policy {
+                        true -> carriers_match && |types|::type_data_b(@typed.pool, actual_type) == |types|::type_data_b(@typed.pool, expected_type),
+                        false -> carriers_match
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Structural machine signature comparison for boundary providers and candidates:
+// accepts domain-refined scalar parameters/results matching their runtime carrier
+// (and identical domain when both sides are domain-refined), while failing closed
+// on any carrier, domain, arity, or non-policy mismatch.
+public machine signatures_match(
+    typed: @|types|::LoweredTypes,
+    actual_signature: u32,
+    expected_signature: u32
+) -> bool8 {
+    let outcome: bool8 = match actual_signature == expected_signature {
+        true -> true,
+        false -> {
+            let actual_is_machine: bool8 = actual_signature != |types|::TYPE_NONE && |types|::type_kind(@typed.pool, actual_signature) == |types|::TY_KIND_MACHINE;
+            let expected_is_machine: bool8 = expected_signature != |types|::TYPE_NONE && |types|::type_kind(@typed.pool, expected_signature) == |types|::TY_KIND_MACHINE;
+            match !actual_is_machine || !expected_is_machine {
+                true -> false,
+                false -> {
+                    let actual_count: u64 = |types|::type_data_b(@typed.pool, actual_signature) as u64;
+                    let expected_count: u64 = |types|::type_data_b(@typed.pool, expected_signature) as u64;
+                    let actual_start: u64 = |types|::type_data_a(@typed.pool, actual_signature) as u64;
+                    let expected_start: u64 = |types|::type_data_a(@typed.pool, expected_signature) as u64;
+                    let args_limit: u64 = typed.pool.args_count as u64;
+                    let ranges_ok: bool8 = actual_count == expected_count && actual_start <= args_limit && actual_count <= args_limit - actual_start
+                        && expected_start <= args_limit && expected_count <= args_limit - expected_start && actual_start <= typed.pool.args.length
+                        && actual_count <= typed.pool.args.length - actual_start && expected_start <= typed.pool.args.length && expected_count <= typed.pool.args.length - expected_start;
+                    match !ranges_ok || !signature_slot_types_match(
+                            typed,
+                            |types|::type_data_c(@typed.pool, actual_signature),
+                            |types|::type_data_c(@typed.pool, expected_signature)
+                        ) {
+                        true -> false,
+                        false -> match_params(typed, actual_start, expected_start, actual_count, 0u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine match_params(
+        typed: @|types|::LoweredTypes,
+        actual_start: u64,
+        expected_start: u64,
+        param_count: u64,
+        param_index: u64
+    ) -> bool8
+        requires param_index <= param_count
+        terminates by param_count - param_index
+    {
+        let matched: bool8 = match param_index == param_count {
+            true -> true,
+            false -> {
+                let actual_param: u32 = |types|::pool_arg_at(@typed.pool, actual_start +| param_index);
+                let expected_param: u32 = |types|::pool_arg_at(@typed.pool, expected_start +| param_index);
+                match signature_slot_types_match(typed, actual_param, expected_param) {
+                    false -> false,
+                    true -> match_params(typed, actual_start, expected_start, param_count, param_index + 1u64)
+                }
+            }
+        };
+        matched
     }
 }
 
@@ -271,7 +365,7 @@ public machine format_receiver_name(
                         }
                     },
                     _ -> {
-                        let primitive_text: @[u8] = spelling(type_id);
+                        let primitive_text: @[u8] = spelling(typed, type_id);
                         match primitive_text.length > 0u64 {
                             true -> {
                                 let next_position: u64 = append_bytes_buf(out_buf, position, primitive_text);
@@ -342,6 +436,7 @@ machine declared(
 }
 
 machine arguments(
+    typed: @|types|::LoweredTypes,
     pool: @|types|::BoundaryTypes,
     args: @[u32],
     names: @[|syntax|::Range],
@@ -354,16 +449,16 @@ machine arguments(
     requires index <= args.length
     terminates by args.length - index
 {
-    let outcome: bool8 = match {
-        index == args.length -> true,
-        _ -> {
+    let outcome: bool8 = match index == args.length {
+        true -> true,
+        false -> {
             let added: bool8 = match index < names.length {
                 true -> |surface|::append_parameter(work, decl_text, decl_methods, decl_params, declared(pool, names[index])),
-                false -> |surface|::append_parameter(work, decl_text, decl_methods, decl_params, spelling(args[index]))
+                false -> |surface|::append_parameter(work, decl_text, decl_methods, decl_params, spelling(typed, args[index]))
             };
             match added {
                 false -> false,
-                true -> arguments(pool, args, names, work, decl_text, decl_methods, decl_params, index + 1)
+                true -> arguments(typed, pool, args, names, work, decl_text, decl_methods, decl_params, index + 1)
             }
         }
     };
@@ -403,7 +498,7 @@ machine method(
                 |types|::DeclaredBoundary::Absent -> {
                     let pool_args_s: @[u32] = |types|::pool_args_slice(@typed.pool);
                     let bt_params_s: @[|syntax|::Range] = |types|::boundary_spellings_slice(@typed.boundary_types);
-                    let text: @[u8] = spelling(result);
+                    let text: @[u8] = spelling(typed, result);
                     (result == |types|::TYPE_UNIT || text.length > 0) && |surface|::begin_method(
                         @mutable work.declaration,
                         decl_text,
@@ -413,6 +508,7 @@ machine method(
                         contract,
                         text
                     ) && arguments(
+                        typed,
                         @typed.boundary_types,
                         @pool_args_s[offset..offset + count],
                         @bt_params_s[..0],
@@ -437,6 +533,7 @@ machine method(
                             let pool_args_s: @[u32] = |types|::pool_args_slice(@typed.pool);
                             let bt_params_s: @[|syntax|::Range] = |types|::boundary_spellings_slice(@typed.boundary_types);
                             arguments(
+                                typed,
                                 @typed.boundary_types,
                                 @pool_args_s[offset..offset + count],
                                 @bt_params_s[start..start + count],
@@ -476,8 +573,9 @@ machine provider_of(
             match {
                 implementation == 0 || implementation > resolved.symbol_count || body >= resolved.symbol_parent.length || body >= typed.sym_types.length -> 0,
                 body >= resolved.symbol_name.length || |syntax|::symbol_name_at(resolved, body) != |syntax|::symbol_name_at(resolved, slot) -> 0,
-                receiver == 0u32 && |types|::sym_type_at(typed, body) != |types|::sym_type_at(typed, slot) -> 0,
-                receiver != 0u32 && expected_signature != |types|::TYPE_NONE && |types|::sym_type_at(typed, body) != expected_signature -> 0,
+                receiver == 0u32 && !signatures_match(typed, |types|::sym_type_at(typed, body), |types|::sym_type_at(typed, slot)) -> 0,
+                receiver != 0u32 && expected_signature != |types|::TYPE_NONE && !signatures_match(typed, |types|::sym_type_at(typed, body), expected_signature) ->
+                    0,
                 _ -> |syntax|::symbol_parent_at(resolved, body)
             }
         }
@@ -689,6 +787,133 @@ machine publish_one(
     };
     outcome
 
+    machine inherited_members(
+        program: @|lowered_program|::LoweredProgram,
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
+        rows: @[|lowered_program|::BoundaryProviderSelection],
+        lookup: @|lookup|::Index,
+        boundaries: @[u32],
+        applications: @[u32],
+        owner: u32,
+        receiver: u32,
+        service_name: @[u8],
+        provider: u32,
+        work: @mutable Workspace,
+        decl_text: @mutable [u8],
+        decl_methods: @mutable [|surface|::Method],
+        decl_params: @mutable [|surface|::TextSpan],
+        row_index: u64
+    ) -> bool8
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        let outcome: bool8 = match row_index == rows.length {
+            true -> true,
+            false -> {
+                let row: |lowered_program|::BoundaryProviderSelection = rows[row_index];
+                let member: u32 = row.requirement_member;
+                let slot: u64 = (member as u64) -| 1u64;
+                let is_inherited_row: bool8 = member != 0u32 && row.receiver == receiver && slot < resolved.symbol_parent.length && slot < resolved.symbol_kind.length
+                    && |syntax|::symbol_kind_at(resolved, slot) == |symbols|::KIND_STATE && |syntax|::symbol_parent_at(resolved, slot) != owner
+                    && |types|::boundary_owner_at(typed, slot) == owner && |lookup|::find(lookup, member, receiver) == row_index;
+                match !is_inherited_row {
+                    true ->
+                        inherited_members(
+                            program,
+                            resolved,
+                            typed,
+                            rows,
+                            lookup,
+                            boundaries,
+                            applications,
+                            owner,
+                            receiver,
+                            service_name,
+                            provider,
+                            work,
+                            decl_text,
+                            decl_methods,
+                            decl_params,
+                            row_index + 1u64
+                        ),
+                    false -> {
+                        let boundary_id: u64 = match row_index < boundaries.length {
+                            true -> boundaries[row_index] as u64,
+                            false -> 0u64
+                        };
+                        match boundary_id == 0u64 {
+                            true ->
+                                inherited_members(
+                                    program,
+                                    resolved,
+                                    typed,
+                                    rows,
+                                    lookup,
+                                    boundaries,
+                                    applications,
+                                    owner,
+                                    receiver,
+                                    service_name,
+                                    provider,
+                                    work,
+                                    decl_text,
+                                    decl_methods,
+                                    decl_params,
+                                    row_index + 1u64
+                                ),
+                            false -> {
+                                let app_id: u32 = match boundary_id <= applications.length {
+                                    true -> applications[boundary_id - 1u64],
+                                    false -> 0u32
+                                };
+                                let application_signature: u32 = match receiver == 0u32 {
+                                    true -> |types|::boundary_signature(typed, member),
+                                    false -> |types|::applied_boundary_signature(typed, app_id)
+                                };
+                                match provider_of(program, resolved, typed, member, receiver, row.provider_machine, application_signature) != provider
+                                        || !method(
+                                        resolved,
+                                        typed,
+                                        member,
+                                        service_name,
+                                        application_signature,
+                                        boundary_id,
+                                        work,
+                                        decl_text,
+                                        decl_methods,
+                                        decl_params
+                                    ) {
+                                    true -> false,
+                                    false ->
+                                        inherited_members(
+                                            program,
+                                            resolved,
+                                            typed,
+                                            rows,
+                                            lookup,
+                                            boundaries,
+                                            applications,
+                                            owner,
+                                            receiver,
+                                            service_name,
+                                            provider,
+                                            work,
+                                            decl_text,
+                                            decl_methods,
+                                            decl_params,
+                                            row_index + 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
     // Fast path (~2.75 KiB stack vs 176 KiB): covers ordinary providers with zero syscalls.
     machine publish_small(
         program: @|lowered_program|::LoweredProgram,
@@ -711,25 +936,48 @@ machine publish_one(
         mutable declaration_text: [u8; SMALL_TEXT_BYTES];
         mutable declaration_methods: [|surface|::Method; SMALL_METHODS];
         mutable declaration_parameters: [|surface|::TextSpan; SMALL_PARAMS];
-        let outcome: bool8 = match members(
-                program,
-                resolved,
-                typed,
-                rows,
-                lookup,
-                boundaries,
-                applications,
-                owner,
-                receiver,
-                service_name,
-                provider,
-                work,
-                @mutable declaration_text[..],
-                @mutable declaration_methods[..],
-                @mutable declaration_parameters[..],
-                |symbols|::first_child_symbol(resolved, owner),
-                resolved.symbol_count
-            ) {
+        let direct_built: bool8 = members(
+            program,
+            resolved,
+            typed,
+            rows,
+            lookup,
+            boundaries,
+            applications,
+            owner,
+            receiver,
+            service_name,
+            provider,
+            work,
+            @mutable declaration_text[..],
+            @mutable declaration_methods[..],
+            @mutable declaration_parameters[..],
+            |symbols|::first_child_symbol(resolved, owner),
+            resolved.symbol_count
+        );
+        let all_built: bool8 = match direct_built {
+            false -> false,
+            true ->
+                inherited_members(
+                    program,
+                    resolved,
+                    typed,
+                    rows,
+                    lookup,
+                    boundaries,
+                    applications,
+                    owner,
+                    receiver,
+                    service_name,
+                    provider,
+                    work,
+                    @mutable declaration_text[..],
+                    @mutable declaration_methods[..],
+                    @mutable declaration_parameters[..],
+                    0u64
+                )
+        };
+        let outcome: bool8 = match all_built {
             false -> false,
             true -> {
                 mutable declaration_indices: [u32; SMALL_PARAMS];
@@ -796,7 +1044,7 @@ machine publish_one(
                                     |dynamic_buffer|::CreateOutcome::Failed -> false,
                                     |dynamic_buffer|::CreateOutcome::Ok { buffer as idx_buf } -> {
                                         mutable d_idx: |dynamic_buffer|::DynamicBuffer<u32> = move idx_buf;
-                                        let built: bool8 = members(
+                                        let direct_built: bool8 = members(
                                             program,
                                             resolved,
                                             typed,
@@ -815,6 +1063,28 @@ machine publish_one(
                                             |symbols|::first_child_symbol(resolved, owner),
                                             resolved.symbol_count
                                         );
+                                        let built: bool8 = match direct_built {
+                                            false -> false,
+                                            true ->
+                                                inherited_members(
+                                                    program,
+                                                    resolved,
+                                                    typed,
+                                                    rows,
+                                                    lookup,
+                                                    boundaries,
+                                                    applications,
+                                                    owner,
+                                                    receiver,
+                                                    service_name,
+                                                    provider,
+                                                    work,
+                                                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable d_text),
+                                                    |dynamic_buffer|::as_mut_slice::<|surface|::Method>(@mutable d_meth),
+                                                    |dynamic_buffer|::as_mut_slice::<|surface|::TextSpan>(@mutable d_param),
+                                                    0u64
+                                                )
+                                        };
                                         let published: bool8 = match built {
                                             false -> false,
                                             true ->
@@ -907,8 +1177,15 @@ public machine publish(
                     _ -> {
                         let owner: u32 = |types|::boundary_owner_at(typed, member);
                         let slot: u64 = (owner as u64) -| 1;
+                        let declaring_parent: u32 = match member < resolved.symbol_parent.length {
+                            true -> |syntax|::symbol_parent_at(resolved, member),
+                            false -> 0u32
+                        };
+                        let parent_slot: u64 = (declaring_parent as u64) -| 1u64;
+                        let declaring_owner_ok: bool8 = declaring_parent == owner || (declaring_parent != 0u32 && declaring_parent <= resolved.symbol_count
+                            && parent_slot < resolved.symbol_kind.length && |syntax|::symbol_kind_at(resolved, parent_slot) == |symbols|::KIND_TRAIT);
                         match {
-                            member >= resolved.symbol_parent.length || |syntax|::symbol_parent_at(resolved, member) != owner || member >= resolved.symbol_kind.length || |syntax|::symbol_kind_at(resolved, member) != |symbols|::KIND_STATE ->
+                            member >= resolved.symbol_parent.length || !declaring_owner_ok || member >= resolved.symbol_kind.length || |syntax|::symbol_kind_at(resolved, member) != |symbols|::KIND_STATE ->
                                 false,
                             owner == 0 || slot >= resolved.symbol_flags.length || !|symbols|::symbol_flag_at(resolved, slot, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) ->
                                 false,
