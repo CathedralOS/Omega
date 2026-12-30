@@ -21,9 +21,11 @@ use {stage01_data_and_domain_declarations}/imports.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {syntax_trees_text}/names/identifiers.omg as syntax_ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
+use {symbol_table}/imported_interfaces.omg as imported;
 use {symbol_table}/source_selection.omg as selected;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {symbol_table}/boundary_primitives.omg as primitives;
+use {syntax_trees_to_symbol_resolved_trees}/prelude/imported_interface_loader.omg as imported_loader;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 use {syntax_trees_to_symbol_resolved_trees}/lookup/spelled_integers.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -36,10 +38,39 @@ public machine resolve_parsed_file(
 )
     reaches |virtual_memory|::OsPageMemory
 {
+    let no_interfaces: [|imported|::ImportedInterfaceHeader; 0] = [];
+    let no_declarations: [|imported|::ImportedPublicDeclaration; 0] = [];
+    let no_machines: [|imported|::ImportedMachineSummary; 0] = [];
+    let empty_view: |imported|::ImportedInterfaceView = |imported|::ImportedInterfaceView {
+        interfaces: @no_interfaces[..],
+        declarations: @no_declarations[..],
+        name_bytes: "",
+        machines: @no_machines[..]
+    };
+    resolve_parsed_file_with_imported_interfaces(source, roots, @empty_view, resolved);
+}
+
+public machine resolve_parsed_file_with_imported_interfaces(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    imported_interfaces: @|imported|::ImportedInterfaceView,
+    resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
     |stage02_resolve|::init_side_table(resolved);
     |dynamic_buffer|::clear::<u32>(@mutable resolved.occurrence_symbols);
-    |resolved_syntax_side_table|::begin_page(resolved, roots.tables.expressions.count, syntax_extent(roots));
-    resolve_file(source, roots, false, resolved);
+    let imported_ok: bool8 = match imported_interfaces.interfaces.length == 0u64 {
+        true -> true,
+        false -> |imported_loader|::load_imported_interface_view(resolved, imported_interfaces).ok && |resolved_syntax_side_table|::is_ok(resolved)
+    };
+    match imported_ok {
+        false -> {},
+        true -> {
+            |resolved_syntax_side_table|::begin_page(resolved, roots.tables.expressions.count, syntax_extent(roots));
+            resolve_file(source, roots, false, resolved);
+        }
+    };
 }
 
 // Leave bodies for the streaming pass and export the declarations to
@@ -2492,6 +2523,51 @@ public machine resolve_imported_with_entry_gated(
     outcome
 }
 
+public machine resolve_imported_with_entry_and_interfaces(
+    entry: @[u8],
+    entry_file: |custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    additional: |packed|::View,
+    selection: |selected|::SourceRoots,
+    gate: |selected|::DeferralGate,
+    imports: @[|selected|::SourceImportBinding],
+    imported_interfaces: @|imported|::ImportedInterfaceView,
+    entry_binding: @mutable ResolvedPage,
+    bindings: @mutable [ResolvedPage],
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable
+) -> ModuleResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ModuleResult = match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed ->
+            module_capacity(resolved, entry_file.source_id.index, |resolved_syntax_side_table|::CapacityTable::ParsedText, 0, 1),
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
+            mutable scratch: |syntax|::ParsedText = move created_scratch;
+            let result: ModuleResult = resolve_import_view_with_imported_interfaces(
+                entry,
+                entry_file,
+                roots,
+                bytes,
+                additional,
+                |selected|::root_view(@selection),
+                gate,
+                imports,
+                imported_interfaces,
+                entry_binding,
+                bindings,
+                resolved,
+                false,
+                "",
+                @mutable scratch
+            );
+            |syntax|::parsed_text_release(move scratch);
+            result
+        }
+    };
+    outcome
+}
+
 // A Build description reads declarations without demanding executable
 // bodies. Preserve the same page order, scope selection and signatures.
 // Every selected machine still needs a header, even on imported pages.
@@ -2693,6 +2769,51 @@ public machine resolve_import_view_gated(
     owner_name: @[u8],
     scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
+    let no_interfaces: [|imported|::ImportedInterfaceHeader; 0] = [];
+    let no_declarations: [|imported|::ImportedPublicDeclaration; 0] = [];
+    let no_machines: [|imported|::ImportedMachineSummary; 0] = [];
+    let empty_view: |imported|::ImportedInterfaceView = |imported|::ImportedInterfaceView {
+        interfaces: @no_interfaces[..],
+        declarations: @no_declarations[..],
+        name_bytes: "",
+        machines: @no_machines[..]
+    };
+    resolve_import_view_with_imported_interfaces(
+        entry,
+        entry_file,
+        roots,
+        bytes,
+        additional,
+        selection,
+        gate,
+        imports,
+        @empty_view,
+        entry_binding,
+        bindings,
+        resolved,
+        headers_only,
+        owner_name,
+        scratch
+    )
+}
+
+public machine resolve_import_view_with_imported_interfaces(
+    entry: @[u8],
+    entry_file: |custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    additional: |packed|::View,
+    selection: |selected|::RootView,
+    gate: |selected|::DeferralGate,
+    imports: @[|selected|::SourceImportBinding],
+    imported_interfaces: @|imported|::ImportedInterfaceView,
+    entry_binding: @mutable ResolvedPage,
+    bindings: @mutable [ResolvedPage],
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    headers_only: bool8,
+    owner_name: @[u8],
+    scratch: @mutable |syntax|::ParsedText
+) -> ModuleResult {
     let count: u64 = |packed|::length(additional);
     transition count <= bindings.length {
         false -> module_capacity(resolved, entry_file.source_id.index, |resolved_syntax_side_table|::CapacityTable::SourcePages, bindings.length, count),
@@ -2706,6 +2827,7 @@ public machine resolve_import_view_gated(
                 selection,
                 gate,
                 imports,
+                imported_interfaces,
                 entry_binding,
                 @mutable bindings[..count],
                 resolved,
@@ -2871,6 +2993,7 @@ machine resolve_exact(
     selection: |selected|::RootView,
     gate: |selected|::DeferralGate,
     imports: @[|selected|::SourceImportBinding],
+    imported_interfaces: @|imported|::ImportedInterfaceView,
     entry_binding: @mutable ResolvedPage,
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -2881,8 +3004,16 @@ machine resolve_exact(
     let entry_id: u64 = entry_file.source_id.index;
     |stage02_resolve|::init_side_table(resolved);
     |dynamic_buffer|::clear::<u32>(@mutable resolved.occurrence_symbols);
-    let aliases_ready: bool8 = |resolved_syntax_side_table|::ensure_file_alias_len(resolved, imports.length);
+    let imported_ok: bool8 = match imported_interfaces.interfaces.length == 0u64 {
+        true -> true,
+        false -> |imported_loader|::load_imported_interface_view(resolved, imported_interfaces).ok && |resolved_syntax_side_table|::is_ok(resolved)
+    };
+    let aliases_ready: bool8 = match imported_ok {
+        false -> false,
+        true -> |resolved_syntax_side_table|::ensure_file_alias_len(resolved, imports.length)
+    };
     let outcome: ModuleResult = match {
+        !imported_ok -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
         !aliases_ready || imports.length > resolved.file_aliases.length ->
             module_capacity(
                 resolved,
