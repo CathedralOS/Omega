@@ -1,6 +1,5 @@
 use occurrence_and_acceptance.omg as acceptance;
 use lockfile_target_validation.omg as validation;
-use target_and_acceptance.omg as facade;
 
 public trait LockfileTargetAndAcceptanceTests {
     machine run()
@@ -457,15 +456,15 @@ public machine test_package_lock_multi_target_validation_and_lookup()
     assert_true(|acceptance|::validate_policy_occurrence_in_slice(occurrence_with_binding, @bad_native_bindings[..]) == |acceptance|::ERR_OCCURRENCE_COVERAGE);
 }
 
-public machine test_wired_target_and_acceptance_entrypoints()
+public machine test_target_lookup_and_initial_decisions()
     satisfies LockfileTargetAndAcceptanceTests::run
     crashes? Trap
 {
     let targets: [|validation|::LockTargetSummary; 1] = [make_target_summary(7u64, 1u64, 1u64, 0u64, 0u64, 0u64)];
-    assert_true(|facade|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 1u64, 7u64) == 0u64);
-    assert_true(|facade|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 1u64, 99u64) == |validation|::LOCK_TARGET_NOT_FOUND);
-    assert_true(|facade|::target_and_acceptance_row_initial_requires_decision(|acceptance|::ROW_KIND_CAPABILITY) == 1u64);
-    assert_true(|facade|::target_and_acceptance_row_initial_requires_decision(|acceptance|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 1u64, 7u64) == 0u64);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 1u64, 99u64) == |validation|::LOCK_TARGET_NOT_FOUND);
+    assert_true(|acceptance|::row_initial_requires_decision(|acceptance|::ROW_KIND_CAPABILITY) == 1u64);
+    assert_true(|acceptance|::row_initial_requires_decision(|acceptance|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
 }
 
 machine fill_unsorted_rows_loop(
@@ -537,7 +536,7 @@ public machine test_project_acceptance_rows_in_slice_40_rows()
     mutable rows: [|acceptance|::AcceptanceRow; 40];
     fill_unsorted_rows_loop(@mutable rows[..], 40u64, 0u64);
 
-    let projection: |acceptance|::AcceptanceProjectSummary = |facade|::target_and_acceptance_project_acceptance_rows_in_slice(@mutable rows[..], 40u64);
+    let projection: |acceptance|::AcceptanceProjectSummary = |acceptance|::project_acceptance_rows_in_slice(@mutable rows[..], 40u64);
     // 10 rows of each kind (0..=3); kinds 1 (CAPABILITY) and 3 (RUNTIME_CONSENT) -> 20 consents
     assert_true(projection.status == |acceptance|::LOCK_OK && projection.row_count == 40u64 && projection.sort_runs == 1u64 && projection.runtime_consent_count == 20u64);
     assert_true(verify_rows_sorted_loop(@rows[..], 40u64, 0u64));
@@ -556,7 +555,7 @@ public machine test_project_acceptance_rows_in_slice_40_rows()
         0u64,
         0u64
     );
-    assert_true(|facade|::target_and_acceptance_validate_policy_occurrence_in_slice(occurrence, @native_bindings[..]) == |acceptance|::LOCK_OK);
+    assert_true(|acceptance|::validate_policy_occurrence_in_slice(occurrence, @native_bindings[..]) == |acceptance|::LOCK_OK);
 }
 
 machine fill_lock_target_40_loop(
@@ -618,7 +617,7 @@ public machine test_validate_lock_target_with_scratch_40_items()
         0u64
     );
 
-    let success_result: |validation|::LockTargetValidationResult = |facade|::target_and_acceptance_validate_lock_target_with_scratch(
+    let success_result: |validation|::LockTargetValidationResult = |validation|::validate_lock_target_with_scratch(
         @catalogs[..],
         40u64,
         @roster[..],
@@ -637,7 +636,7 @@ public machine test_validate_lock_target_with_scratch_40_items()
     assert_true(success_result.status == |acceptance|::LOCK_OK && success_result.identity_index_builds == 1u64 && success_result.binding_binary_searches == 40u64);
 
     // Undersized scratch fails closed with ERR_COUNT_LIMIT_EXCEEDED
-    let capacity_result: |validation|::LockTargetValidationResult = |facade|::target_and_acceptance_validate_lock_target_with_scratch(
+    let capacity_result: |validation|::LockTargetValidationResult = |validation|::validate_lock_target_with_scratch(
         @catalogs[..],
         40u64,
         @roster[..],
@@ -657,7 +656,7 @@ public machine test_validate_lock_target_with_scratch_40_items()
 
     // Absent semantic binding fails closed with ERR_SOURCE_COVERAGE
     semantic_bindings[27u64] = 999999u64;
-    let miss_result: |validation|::LockTargetValidationResult = |facade|::target_and_acceptance_validate_lock_target_with_scratch(
+    let miss_result: |validation|::LockTargetValidationResult = |validation|::validate_lock_target_with_scratch(
         @catalogs[..],
         40u64,
         @roster[..],
@@ -701,16 +700,12 @@ public machine test_validate_and_lookup_package_lock_in_slice_40_targets()
     fill_sorted_targets_loop(@mutable targets[..], 40u64, 0u64);
 
     let limits: |validation|::PackageLockLimits = make_lock_limits(64u64, 1000u64, 1000u64, 1000u64);
-    let validation_result: |validation|::PackageLockValidationResult = |facade|::target_and_acceptance_validate_package_lock_in_slice(
-        @targets[..],
-        40u64,
-        limits
-    );
+    let validation_result: |validation|::PackageLockValidationResult = |validation|::validate_package_lock_in_slice(@targets[..], 40u64, limits);
     assert_true(validation_result.status == |acceptance|::LOCK_OK && validation_result.same_graph_checks == 39u64 && validation_result.total_packages == 80u64
         && validation_result.total_requests == 160u64 && validation_result.total_decisions == 40u64);
 
-    assert_true(|facade|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 100u64) == 0u64);
-    assert_true(|facade|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 2400u64) == 23u64);
-    assert_true(|facade|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 4000u64) == 39u64);
-    assert_true(|facade|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 2450u64) == |validation|::LOCK_TARGET_NOT_FOUND);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 40u64, 100u64) == 0u64);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 40u64, 2400u64) == 23u64);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 40u64, 4000u64) == 39u64);
+    assert_true(|validation|::lookup_lock_target_in_slice(@targets[..], 40u64, 2450u64) == |validation|::LOCK_TARGET_NOT_FOUND);
 }

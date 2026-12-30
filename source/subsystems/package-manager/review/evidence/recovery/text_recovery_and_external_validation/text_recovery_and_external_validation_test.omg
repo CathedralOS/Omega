@@ -1,6 +1,4 @@
 use text_framing_scanner.omg;
-use external_lifetime_partition.omg;
-use text_recovery_and_external_validation.omg;
 
 public trait TextRecoveryAndExternalValidationTests {
     machine run()
@@ -110,47 +108,10 @@ public machine test_quoted_escape_decoding_labels_digest_and_scope_bitset()
     require_true(|text_framing_scanner|::scope_close(@mutable scopes) == 1u8 && scopes.depth == 1025u64);
 }
 
-public machine test_external_lifetime_partition_validation()
+public machine test_hex_nibble_requires_lowercase()
     satisfies TextRecoveryAndExternalValidationTests::run
     crashes? Trap
 {
-    let arguments: [u32; 4] = [2u32, 0u32, 2u32, 1u32];
-    let part_ok: [u32; 4] = [0u32, 1u32, 0u32, 2u32];
-    let part_bad: [u32; 4] = [0u32, 1u32, 1u32, 2u32];
-    let part_short: [u32; 3] = [0u32, 1u32, 0u32];
-    mutable seen: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-
-    require_true(|external_lifetime_partition|::validate_external_lifetime_partition(3u64, @arguments[..], @part_ok[..], @mutable seen[..]) == 0u8);
-    // Lifetime ordinal 2 escapes telescope of size 2 -> status 1.
-    require_true(|external_lifetime_partition|::validate_external_lifetime_partition(2u64, @arguments[..], @part_ok[..], @mutable seen[..]) == 1u8);
-    // Partition mismatch -> status 2 without mutating seen_scratch.
-    seen[0u64] = 99u32;
-    require_true(|external_lifetime_partition|::validate_external_lifetime_partition(3u64, @arguments[..], @part_bad[..], @mutable seen[..]) == 2u8
-        && seen[0u64] == 99u32);
-    // Length mismatch -> status 2.
-    require_true(|external_lifetime_partition|::validate_external_lifetime_partition(3u64, @arguments[..], @part_short[..], @mutable seen[..]) == 2u8);
-}
-
-public machine test_wired_text_recovery_and_external_validation_entrypoints()
-    satisfies TextRecoveryAndExternalValidationTests::run
-    crashes? Trap
-{
-    let arguments: [u32; 2] = [0u32, 1u32];
-    let part_ok: [u32; 2] = [0u32, 1u32];
-    mutable seen: [u32; 2];
-    require_true(|text_recovery_and_external_validation|::text_recovery_validate_external_lifetime_partition(
-        2u64,
-        @arguments[..],
-        @part_ok[..],
-        @mutable seen[..]
-    ) == 0u8);
-    require_true(|text_recovery_and_external_validation|::text_recovery_validate_external_lifetime_partition(
-        1u64,
-        @arguments[..],
-        @part_ok[..],
-        @mutable seen[..]
-    ) == 1u8);
-
-    require_true(|text_recovery_and_external_validation|::text_recovery_hex_nibble(97u8) == 10u8);
-    require_true(|text_recovery_and_external_validation|::text_recovery_hex_nibble(65u8) > 15u8);
+    require_true(|text_framing_scanner|::hex_nibble(97u8) == 10u8);
+    require_true(|text_framing_scanner|::hex_nibble(65u8) > 15u8);
 }

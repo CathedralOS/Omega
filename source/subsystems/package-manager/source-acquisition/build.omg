@@ -5,7 +5,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "source_acquisition_selection" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "captured-tree-and-snapshot" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/batch-protocol" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/cache-lifecycle-and-custody" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/commit-and-tree-auth" }));
@@ -23,11 +22,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "git/workspace-session-and-declarations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "identity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "local" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "snapshot-construction-and-modes" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/bundled-artifact-store-and-storage" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/cache-custody-and-snapshot-address" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/cache-custody-locks-and-platform" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/recovery-and-staging" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/snapshot-publication" }));
     _ = builder.tests.group::<|test|::SourceSelectionTests::run>();
 }

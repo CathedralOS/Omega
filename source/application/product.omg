@@ -136,7 +136,6 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/source-acquisition/git/request-and-command-policy" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/dependencies/build-source-acquisition" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/dependencies/declarations-edit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/dependencies/declarations-projection" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/dependencies/reviewed-host-packages" }));

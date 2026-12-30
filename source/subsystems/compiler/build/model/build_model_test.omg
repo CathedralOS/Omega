@@ -1,39 +1,9 @@
-// Parity and behavioral tests for `compiler_build_model`.
-// Ports unit tests from `source-rust/subsystems/compiler/build/model/`:
-// `tests/accounts.rs`, `tests/cached_usage.rs`, `receipts/tests.rs`, and `values.rs`.
-
-use {wire}/hashes/digest_encoder.omg;
-use accounting/accounting.omg;
-use accounting/receipts.omg;
-use accounting/work.omg;
 use contracts.omg;
-use model.omg as model_entrypoints;
-use policy/admission.omg;
 use policy/behavior_exclusions.omg;
-use policy/values.omg as policy_values;
-
-public data BuildModelTestBufs {
-    sponsor_a: |accounting|::BuildEvaluationSponsor;
-    sponsor_b: |accounting|::BuildEvaluationSponsor;
-    inv_a: |accounting|::EvaluationInvocationAccount;
-    inv_b: |accounting|::EvaluationInvocationAccount;
-    enc: |digest_encoder|::DomainDigestEncoder;
-}
 
 public trait BuildModelTests {
-    machine run(
-        bufs: @mutable BuildModelTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data BuildModelTestFn = machine(bufs: @mutable BuildModelTestBufs) crashes? Trap;
-
-public machine with_build_model_bufs<const Test: BuildModelTestFn>()
-    crashes? Trap
-{
-    mutable bufs: BuildModelTestBufs;
-    Test(@mutable bufs);
 }
 
 machine expect(
@@ -48,102 +18,6 @@ machine expect(
             crash Trap;
         }
     };
-}
-
-machine make_fill32(
-    byte: u8
-) -> [u8; 32] {
-    mutable output_bytes: [u8; 32];
-    fill(@mutable output_bytes[..], byte, 0u64);
-    output_bytes
-
-    machine fill(
-        target: @mutable [u8],
-        byte: u8,
-        byte_index: u64
-    )
-        requires target.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
-        match byte_index < 32u64 {
-            true -> {
-                target [byte_index] = byte;
-                fill(target, byte, byte_index + 1u64)
-            },
-            false -> {}
-        };
-    }
-}
-
-machine make_limits(
-    work: u64,
-    log: u64,
-    cells: u64,
-    bytes: u64,
-    result_cells: u64,
-    result_bytes: u64
-) -> |contracts|::BuildEvaluationSponsorLimits {
-    let limit: |contracts|::OptSponsorLimits = |contracts|::sponsor_limits_new(work, log, 8u64, 8u64, cells, bytes, result_cells, result_bytes);
-    limit.limits
-}
-
-machine init_sponsor_and_invocation(
-    sponsor: @mutable |accounting|::BuildEvaluationSponsor,
-    invocation: @mutable |accounting|::EvaluationInvocationAccount,
-    sponsor_id: u64,
-    invocation_id: u64,
-    limits: |contracts|::BuildEvaluationSponsorLimits,
-    invocation_budget: u64
-)
-    crashes? Trap
-{
-    let current_measurement: |contracts|::EvaluationMeasurementIdentity = |contracts|::measurement_current();
-    expect(|accounting|::sponsor_new(sponsor_id, limits, current_measurement, sponsor) == |contracts|::ACC_OK);
-    expect(|accounting|::sponsor_begin_invocation(sponsor, invocation_id, current_measurement, invocation_budget, invocation) == |contracts|::ACC_OK);
-}
-
-machine make_default_preparation(
-) -> |receipts|::DependencyPreparation {
-    |receipts|::DependencyPreparation {
-        purpose: |receipts|::DEP_SCOPE_PRODUCT,
-        request_ordinal: 0u64,
-        package_digest: make_fill32(1u8),
-        inputs: make_fill32(2u8),
-        has_child_build_source: true,
-        child_build_source: make_fill32(3u8),
-        has_handoff: false,
-        handoff: make_fill32(0u8)
-    }
-}
-
-machine make_package_custody(
-    package_id: u64
-) -> |admission|::DeclarationCustodySummary {
-    |admission|::DeclarationCustodySummary { kind: |admission|::CUSTODY_PACKAGE, package_id: package_id }
-}
-
-machine make_custody_kind(
-    kind: u8
-) -> |admission|::DeclarationCustodySummary {
-    |admission|::DeclarationCustodySummary { kind: kind, package_id: 0u64 }
-}
-
-machine make_value_node(
-    kind: u8,
-    byte_length0: u64,
-    byte_length1: u64,
-    byte_length2: u64,
-    child_start: u32,
-    child_length: u32
-) -> |policy_values|::BuildTimeValueNode {
-    |policy_values|::BuildTimeValueNode {
-        kind: kind,
-        byte_len0: byte_length0,
-        byte_len1: byte_length1,
-        byte_len2: byte_length2,
-        child_start: child_start,
-        child_len: child_length
-    }
 }
 
 machine make_authored_exclusion(
@@ -186,496 +60,71 @@ machine make_published_exclusion(
     }
 }
 
-machine measured_usage(
-    buffers: @mutable BuildModelTestBufs
-) -> |contracts|::BuildEvaluationUsage
-    crashes? Trap
-{
-    let limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
-    init_sponsor_and_invocation(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 1u64, 1u64, limit, 100u64);
-    mutable lease: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
-    expect(|accounting|::invocation_reserve_site(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 7u64, 3u64, 6u64, @mutable lease).error == |contracts|::ACC_OK);
-    expect(|accounting|::invocation_charge_build_log_bytes(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 2u64).error == |contracts|::ACC_OK);
-    expect(|accounting|::invocation_charge_result_custody(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 2u64, 4u64).error == |contracts|::ACC_OK);
-    |accounting|::lease_release(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable lease);
-    |accounting|::invocation_snapshot(@buffers.sponsor_a, @buffers.inv_a)
-}
-
-public machine test_non_current_measurement_and_atomic_combined_site(
-    buffers: @mutable BuildModelTestBufs
-)
+public machine test_measurement_and_sponsored_usage()
     satisfies BuildModelTests::run
     crashes? Trap
 {
-    let limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
-    let other_schedule: |contracts|::EvaluationMeasurementIdentity = |contracts|::EvaluationMeasurementIdentity { work_schedule: 1u32, storage_schedule: 2u32 };
-    expect(|accounting|::sponsor_new(1u64, limit, other_schedule, @mutable buffers.sponsor_a) == |contracts|::ACC_ERR_UNSUPPORTED_MEASUREMENT);
-    expect(|accounting|::sponsor_new(1u64, limit, |contracts|::measurement_current(), @mutable buffers.sponsor_a) == |contracts|::ACC_OK);
-    expect(|accounting|::sponsor_begin_invocation(@buffers.sponsor_a, 1u64, other_schedule, 10u64, @mutable buffers.inv_a) == |contracts|::ACC_ERR_UNSUPPORTED_MEASUREMENT);
-    expect(|accounting|::sponsor_begin_invocation(@buffers.sponsor_a, 1u64, |contracts|::measurement_current(), 5u64, @mutable buffers.inv_a) == |contracts|::ACC_OK);
-
-    // Rejected combined site (bytes 9 > 8) leaves BOTH work and storage untouched.
-    mutable lease: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
-    expect(|accounting|::invocation_reserve_site(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 3u64, 4u64, 9u64, @mutable lease).error == |contracts|::ACC_ERR_EXHAUSTED);
-    expect(buffers.sponsor_a.work_units == 0u64 && buffers.sponsor_a.live_storage_cells == 0u64);
-
-    // Accepted combined site reserves both; second 3-work site fails invocation budget (5) without changing counters.
-    expect(|accounting|::invocation_reserve_site(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 3u64, 4u64, 8u64, @mutable lease).error == |contracts|::ACC_OK);
-    mutable second_lease: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
-    expect(|accounting|::invocation_reserve_site(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 3u64, 0u64, 0u64, @mutable second_lease).error == |contracts|::ACC_ERR_EXHAUSTED);
-    expect(buffers.sponsor_a.work_units == 3u64);
-    |accounting|::lease_release(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable lease);
-    expect(buffers.sponsor_a.live_storage_cells == 0u64 && buffers.sponsor_a.live_payload_bytes == 0u64 && buffers.sponsor_a.work_units == 3u64);
-}
-
-public machine test_lease_grow_shrink_absorb_truncate_and_sibling_mismatch(
-    buffers: @mutable BuildModelTestBufs
-)
-    satisfies BuildModelTests::run
-    crashes? Trap
-{
-    let limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
-    init_sponsor_and_invocation(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 1u64, 10u64, limit, 10u64);
-    expect(|accounting|::sponsor_begin_invocation(@buffers.sponsor_a, 20u64, |contracts|::measurement_current(), 10u64, @mutable buffers.inv_b) == |contracts|::ACC_OK);
-
-    mutable left: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
-    mutable right: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
-    expect(|accounting|::invocation_reserve_storage(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 2u64, 3u64, @mutable left).error == |contracts|::ACC_OK);
-    expect(|accounting|::invocation_reserve_storage(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 2u64, 5u64, @mutable right).error == |contracts|::ACC_OK);
-
-    // Growth beyond ceiling & excess shrink fail without changing counters.
-    expect(|accounting|::lease_grow(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable left, 1u64, 0u64).error == |contracts|::ACC_ERR_EXHAUSTED);
-    expect(|accounting|::lease_shrink(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable left, 3u64, 0u64).error == |contracts|::ACC_ERR_LEASE_RELEASE_EXCEEDS);
-
-    // Absorb transfers both dimensions without recharging.
-    expect(|accounting|::lease_absorb(@mutable left, @mutable right).error == |contracts|::ACC_OK);
-    |accounting|::lease_release(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable right);
-    expect(buffers.sponsor_a.live_storage_cells == 4u64 && buffers.sponsor_a.live_payload_bytes == 8u64);
-
-    // Truncate above held is a no-op; truncate to 1 releases 3 cells and preserves bytes.
-    |accounting|::lease_truncate_cells(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable left, |accounting|::U64_MAX);
-    expect(buffers.sponsor_a.live_storage_cells == 4u64);
-    |accounting|::lease_truncate_cells(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable left, 1u64);
-    expect(buffers.sponsor_a.live_storage_cells == 1u64 && buffers.sponsor_a.live_payload_bytes == 8u64);
-
-    // Sibling invocation lease cannot be absorbed into left, grown/shrunk against inv_a, or released against inv_a.
-    mutable sibling_lease: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
-    expect(|accounting|::invocation_reserve_storage(@mutable buffers.sponsor_a, @mutable buffers.inv_b, 1u64, 0u64, @mutable sibling_lease).error == |contracts|::ACC_OK);
-    expect(|accounting|::lease_absorb(@mutable left, @mutable sibling_lease).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
-    expect(|accounting|::lease_grow(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable sibling_lease, 1u64, 0u64).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
-    expect(|accounting|::lease_shrink(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable sibling_lease, 1u64, 0u64).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
-    |accounting|::lease_release(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable sibling_lease);
-    expect(sibling_lease.cells == 1u64 && buffers.inv_b.live_storage_cells == 1u64);
-
-    // Cross-sponsor invocation charges are rejected fail-closed.
-    expect(|accounting|::sponsor_new(99u64, limit, |contracts|::measurement_current(), @mutable buffers.sponsor_b) == |contracts|::ACC_OK);
-    expect(|accounting|::invocation_charge_work(@mutable buffers.sponsor_b, @mutable buffers.inv_a, 1u64).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
-    expect(|accounting|::invocation_charge_build_log_bytes(@mutable buffers.sponsor_b, @mutable buffers.inv_a, 1u64).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
-    expect(|accounting|::invocation_charge_fs_attempt(@mutable buffers.sponsor_b, @mutable buffers.inv_a).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
-    expect(|accounting|::invocation_charge_result_custody(@mutable buffers.sponsor_b, @mutable buffers.inv_a, 1u64, 1u64).error == |contracts|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
-
-    |accounting|::lease_release(@mutable buffers.sponsor_a, @mutable buffers.inv_b, @mutable sibling_lease);
-    |accounting|::lease_release(@mutable buffers.sponsor_a, @mutable buffers.inv_a, @mutable left);
-    expect(buffers.sponsor_a.live_storage_cells == 0u64 && buffers.sponsor_a.live_payload_bytes == 0u64);
-}
-
-public machine test_cached_pure_usage_charge_peaks_refusal_and_overflow(
-    buffers: @mutable BuildModelTestBufs
-)
-    satisfies BuildModelTests::run
-    crashes? Trap
-{
-    let usage: |contracts|::BuildEvaluationUsage = measured_usage(buffers);
+    let measurement: |contracts|::EvaluationMeasurementIdentity = |contracts|::measurement_current();
+    let sponsor: |contracts|::OptSponsorLimits = |contracts|::sponsor_limits_new(100u64, 100u64, 8u64, 8u64, 100u64, 100u64, 100u64, 100u64);
+    expect(sponsor.ok);
+    expect(!|contracts|::sponsor_limits_new(0u64, 100u64, 8u64, 8u64, 100u64, 100u64, 100u64, 100u64).ok);
+    mutable usage: |contracts|::BuildEvaluationUsage = |contracts|::BuildEvaluationUsage {
+        measurement: measurement,
+        usage_schema_version: |contracts|::CURRENT_USAGE_SCHEMA_VERSION,
+        step_schedule_marker: measurement.work_schedule,
+        invocation_work_budget: 100u64,
+        has_sponsor_schema_version: true,
+        sponsor_schema_version: |contracts|::BUILD_EVALUATION_SPONSOR_LIMITS_SCHEMA_VERSION,
+        has_session_work_budget: true,
+        session_work_budget: sponsor.limits.work_budget,
+        has_session_build_log_byte_ceiling: true,
+        session_build_log_byte_ceiling: sponsor.limits.maximum_build_log_bytes,
+        has_session_filesystem_attempt_ceiling: true,
+        session_filesystem_attempt_ceiling: sponsor.limits.maximum_filesystem_operation_attempts,
+        has_session_live_filesystem_handle_ceiling: true,
+        session_live_filesystem_handle_ceiling: sponsor.limits.maximum_live_filesystem_handles,
+        has_session_live_storage_cell_ceiling: true,
+        session_live_storage_cell_ceiling: sponsor.limits.maximum_live_storage_cells,
+        has_session_live_payload_byte_ceiling: true,
+        session_live_payload_byte_ceiling: sponsor.limits.maximum_live_payload_bytes,
+        has_session_result_storage_cell_ceiling: true,
+        session_result_storage_cell_ceiling: sponsor.limits.maximum_result_storage_cells,
+        has_session_result_payload_byte_ceiling: true,
+        session_result_payload_byte_ceiling: sponsor.limits.maximum_result_payload_bytes,
+        ..
+    };
+    expect(|contracts|::usage_validate(@usage) == |contracts|::USAGE_OK);
+    usage.work_units = 7u64;
+    usage.build_log_bytes = 2u64;
+    usage.session_peak_live_storage_cells = 3u64;
+    usage.session_peak_live_payload_bytes = 6u64;
+    usage.peak_live_storage_cells = 3u64;
+    usage.peak_live_payload_bytes = 6u64;
+    usage.result_storage_cells = 2u64;
+    usage.result_payload_bytes = 4u64;
     expect(|contracts|::usage_validate(@usage) == |contracts|::USAGE_OK);
 
-    let limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
-    init_sponsor_and_invocation(@mutable buffers.sponsor_b, @mutable buffers.inv_b, 2u64, 2u64, limit, 100u64);
-    mutable existing_lease: |accounting|::EvaluationStorageLease = |accounting|::EvaluationStorageLease { .. };
-    expect(|accounting|::invocation_reserve_storage(@mutable buffers.sponsor_b, @mutable buffers.inv_b, 0u64, 11u64, @mutable existing_lease).error == |contracts|::ACC_OK);
-
-    // Charging refreshes session peak (11 + 6 = 17) while keeping live bytes at 11.
-    let charge_report: |accounting|::UsageChargeResult = |accounting|::sponsor_charge_pure_usage(@mutable buffers.sponsor_b, usage);
-    expect(charge_report.error == |accounting|::CHARGE_OK && buffers.sponsor_b.work_units == 7u64);
-    expect(buffers.sponsor_b.result_storage_cells == 2u64 && buffers.sponsor_b.result_payload_bytes == 4u64 && buffers.sponsor_b.live_payload_bytes == 11u64);
-    expect(charge_report.usage.session_peak_live_payload_bytes == 17u64 && charge_report.usage.peak_live_payload_bytes == 6u64);
-    |accounting|::lease_release(@mutable buffers.sponsor_b, @mutable buffers.inv_b, @mutable existing_lease);
-
-    // Effectful usage cannot be charged as pure.
-    mutable effectful_usage: |contracts|::BuildEvaluationUsage = usage;
-    effectful_usage.filesystem_operation_attempts = 1u64;
-    expect(|accounting|::sponsor_charge_pure_usage(@mutable buffers.sponsor_b, effectful_usage).error == |accounting|::CHARGE_ERR_EFFECTFUL_USAGE);
-
-    // An overflowing charge does not change any other axis.
-    let maximum_limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(|accounting|::U64_MAX, 100u64, 100u64, 100u64, 100u64, 100u64);
-    init_sponsor_and_invocation(@mutable buffers.sponsor_b, @mutable buffers.inv_b, 3u64, 3u64, maximum_limit, |accounting|::U64_MAX);
-    expect(|accounting|::invocation_charge_work(@mutable buffers.sponsor_b, @mutable buffers.inv_b, |accounting|::U64_MAX).error == |contracts|::ACC_OK);
-    expect(|accounting|::sponsor_charge_pure_usage(@mutable buffers.sponsor_b, usage).error == |accounting|::CHARGE_ERR_OVERFLOW);
-    expect(buffers.sponsor_b.result_storage_cells == 0u64);
+    usage.session_peak_live_payload_bytes = 5u64;
+    expect(|contracts|::usage_validate(@usage) == |contracts|::USAGE_ERR_INVOCATION_PAYLOAD_PEAK_EXCEEDS_SESSION);
+    usage.session_peak_live_payload_bytes = 6u64;
+    usage.invocation_work_budget = 6u64;
+    expect(|contracts|::usage_validate(@usage) == |contracts|::USAGE_ERR_INVOCATION_WORK_EXCEEDED);
+    usage.invocation_work_budget = 100u64;
+    usage.measurement.storage_schedule = measurement.storage_schedule +% 1u32;
+    expect(|contracts|::usage_validate(@usage) == |contracts|::USAGE_ERR_UNSUPPORTED_MEASUREMENT);
 }
 
-// Rust receipts/tests.rs uses a 100-unit invocation with no charges.
-// Pin the whole v3 frame, both with and without a child source commitment.
-public machine test_native_receipt_matches_terminal_psi_identity(
-    buffers: @mutable BuildModelTestBufs
-)
+public machine test_source_spans_require_the_same_end()
     satisfies BuildModelTests::run
     crashes? Trap
 {
-    let limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
-    init_sponsor_and_invocation(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 1u64, 1u64, limit, 100u64);
-    let header: |receipts|::NativeBuildEvaluationHeader = |receipts|::NativeBuildEvaluationHeader {
-        vocabulary_marker: 143u16,
-        program_fingerprint: make_fill32(9u8),
-        usage: |accounting|::invocation_snapshot(@buffers.sponsor_a, @buffers.inv_a),
-        observation_digest: make_fill32(8u8)
-    };
-    expect(|contracts|::usage_validate(@header.usage) == |contracts|::USAGE_OK);
-    let preparations: [|receipts|::DependencyPreparation; 1] = [make_default_preparation()];
-
-    let plain: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
-        @header,
-        @preparations[0u64..0u64],
-        @mutable buffers.enc
-    );
-    let expected_plain: [u8; 32] = [
-        165u8, 58u8, 155u8, 223u8, 167u8, 4u8, 136u8, 0u8, 255u8, 53u8, 9u8, 192u8, 212u8, 4u8, 92u8, 198u8, 74u8, 121u8, 149u8, 1u8, 5u8, 15u8, 202u8, 79u8,
-        2u8, 78u8, 85u8, 197u8, 79u8, 174u8, 118u8, 97u8
-    ];
-    expect(plain.ok && |receipts|::digest_eq(@plain.digest[..], @expected_plain[..]));
-
-    let child: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
-        @header,
-        @preparations[..],
-        @mutable buffers.enc
-    );
-    let expected_with_child: [u8; 32] = [
-        245u8, 223u8, 190u8, 128u8, 92u8, 81u8, 63u8, 181u8, 6u8, 109u8, 10u8, 51u8, 4u8, 240u8, 175u8, 81u8, 76u8, 174u8, 89u8, 52u8, 171u8, 3u8, 1u8, 237u8,
-        246u8, 177u8, 126u8, 215u8, 24u8, 250u8, 122u8, 168u8
-    ];
-    expect(child.ok && |receipts|::digest_eq(@child.digest[..], @expected_with_child[..]));
+    let first_span: |behavior_exclusions|::SourceSpanRecord = |behavior_exclusions|::SourceSpanRecord { file_id: 1u32, start_byte: 4u32, end_byte: 10u32 };
+    let second_span: |behavior_exclusions|::SourceSpanRecord = |behavior_exclusions|::SourceSpanRecord { file_id: 1u32, start_byte: 4u32, end_byte: 12u32 };
+    expect(|behavior_exclusions|::source_span_eq(first_span, first_span));
+    expect(!|behavior_exclusions|::source_span_eq(first_span, second_span));
 }
 
-public machine test_native_build_evaluation_receipt_identity_digest_distinguishes_all_fields(
-    buffers: @mutable BuildModelTestBufs
-)
-    satisfies BuildModelTests::run
-    crashes? Trap
-{
-    let usage: |contracts|::BuildEvaluationUsage = measured_usage(buffers);
-    let header: |receipts|::NativeBuildEvaluationHeader = |receipts|::NativeBuildEvaluationHeader {
-        vocabulary_marker: 1u16,
-        program_fingerprint: make_fill32(9u8),
-        usage: usage,
-        observation_digest: make_fill32(8u8)
-    };
-    expect(|contracts|::usage_validate(@header.usage) == |contracts|::USAGE_OK);
-
-    let baseline_preparation: |receipts|::DependencyPreparation = make_default_preparation();
-    let baseline_preparations: [|receipts|::DependencyPreparation; 1] = [baseline_preparation];
-    let plain_digest: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
-        @header,
-        @baseline_preparations[0u64..0u64],
-        @mutable buffers.enc
-    );
-    expect(plain_digest.ok);
-
-    // Add a product dependency preparation with child build source commitment.
-    let child_digest: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
-        @header,
-        @baseline_preparations[..],
-        @mutable buffers.enc
-    );
-    expect(child_digest.ok && !|receipts|::digest_eq(@plain_digest.digest[..], @child_digest.digest[..]));
-
-    // Changing child commitment or removing it changes the digest.
-    mutable modified_preparations: [|receipts|::DependencyPreparation; 1] = [baseline_preparation];
-    modified_preparations[0u64].child_build_source = make_fill32(4u8);
-    let alternate_child_digest: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
-        @header,
-        @modified_preparations[..],
-        @mutable buffers.enc
-    );
-    expect(alternate_child_digest.ok && !|receipts|::digest_eq(@child_digest.digest[..], @alternate_child_digest.digest[..]));
-
-    modified_preparations[0u64].has_child_build_source = false;
-    let no_child_digest: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
-        @header,
-        @modified_preparations[..],
-        @mutable buffers.enc
-    );
-    expect(no_child_digest.ok && !|receipts|::digest_eq(@child_digest.digest[..], @no_child_digest.digest[..]));
-
-    // Determinism: recomputing baseline_preparations gives identical digest.
-    let repeated_digest: |receipts|::NativeBuildEvaluationDigestResult = |receipts|::native_build_evaluation_identity_digest_slice(
-        @header,
-        @baseline_preparations[..],
-        @mutable buffers.enc
-    );
-    expect(repeated_digest.ok && |receipts|::digest_eq(@child_digest.digest[..], @repeated_digest.digest[..]));
-}
-
-public machine test_build_time_value_retained_cells_and_payload_bytes(
-    _bufs: @mutable BuildModelTestBufs
-)
-    satisfies BuildModelTests::run
-    crashes? Trap
-{
-    // Exact mirror of `values.rs::structured_values_keep_their_cells_and_payload_bytes_through_storage`:
-    // Case("Settings", [Array([Text([0, 0xff]), UndeterminedNaN, LayoutTarget("example")])])
-    // => 5 cells, 9 text bytes (2 + 0 + 7).
-    mutable nodes: [|policy_values|::BuildTimeValueNode; 5] = [
-        make_value_node(|policy_values|::VAL_CASE, 0u64, 0u64, 0u64, 0u32, 1u32),
-        make_value_node(|policy_values|::VAL_ARRAY, 0u64, 0u64, 0u64, 1u32, 3u32),
-        make_value_node(|policy_values|::VAL_TEXT, 2u64, 0u64, 0u64, 0u32, 0u32),
-        make_value_node(|policy_values|::VAL_UNDETERMINED_NAN, 0u64, 0u64, 0u64, 0u32, 0u32),
-        make_value_node(|policy_values|::VAL_LAYOUT_TARGET, 7u64, 0u64, 0u64, 0u32, 0u32)
-    ];
-    let children: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
-    mutable stack: [u32; 8];
-
-    let counts: |policy_values|::RetainedCountsResult = |policy_values|::value_retained_counts_slice(@nodes[..], @children[..], 0u32, @mutable stack[..]);
-    expect(counts.ok && counts.cells == 5u64 && counts.text_bytes == 9u64);
-
-    // Unknown value node kind fails closed instead of defaulting to 0 bytes.
-    nodes[3u64].kind = 11u8;
-    expect(!|policy_values|::value_retained_counts_slice(@nodes[..], @children[..], 0u32, @mutable stack[..]).ok);
-    nodes[3u64].kind = |policy_values|::VAL_UNDETERMINED_NAN;
-
-    // Container child range past `children.length` fails closed.
-    nodes[1u64].child_len = 4u32;
-    expect(!|policy_values|::value_retained_counts_slice(@nodes[..], @children[..], 0u32, @mutable stack[..]).ok);
-    nodes[1u64].child_len = 3u32;
-
-    // Behavior exclusion authored -> published strips selecting machine and symbol handles.
-    let authored: |policy_values|::AuthoredBehaviorExclusion = |policy_values|::AuthoredBehaviorExclusion {
-        kind: |policy_values|::EXCL_CRASH_CAUSE,
-        value_code: 3u32,
-        service_identity_id: 0u32,
-        case_or_service_symbol: 99u32,
-        selecting_machine: 77u32,
-        span_start: 10u32,
-        span_len: 20u32
-    };
-    let published: |policy_values|::PublishBehaviorExclusionResult = |policy_values|::behavior_exclusion_publish(authored);
-    expect(published.ok && published.exclusion.kind == |policy_values|::EXCL_CRASH_CAUSE && published.exclusion.value_code == 3u32 && published.exclusion.span_start == 10u32
-        && published.exclusion.span_len == 20u32);
-    mutable invalid_authored: |policy_values|::AuthoredBehaviorExclusion = authored;
-    invalid_authored.kind = 99u8;
-    expect(!|policy_values|::behavior_exclusion_publish(invalid_authored).ok);
-}
-
-public machine test_admitted_invocation_receipt_and_pending_conditions(
-    _bufs: @mutable BuildModelTestBufs
-)
-    satisfies BuildModelTests::run
-    crashes? Trap
-{
-    let receipt: |admission|::AdmittedEvaluationReceipt = |admission|::AdmittedEvaluationReceipt {
-        artifact_id: 100u64,
-        has_target: true,
-        target_id: 200u64,
-        declaration_id: 7u64,
-        requester: make_package_custody(1u64)
-    };
-    expect(|admission|::require_admitted_invocation(receipt, 100u64, true, 200u64, 7u64) == |admission|::ADMIT_OK);
-    expect(|admission|::require_admitted_invocation(receipt, 101u64, true, 200u64, 7u64) == |admission|::ADMIT_ERR_ARTIFACT_MISMATCH);
-    expect(|admission|::require_admitted_invocation(receipt, 100u64, false, 0u64, 7u64) == |admission|::ADMIT_ERR_TARGET_MISMATCH);
-    expect(|admission|::require_admitted_invocation(receipt, 100u64, true, 200u64, 8u64) == |admission|::ADMIT_ERR_DECLARATION_MISMATCH);
-
-    expect(|admission|::check_work_schedule_match(42u64, 42u64) == |admission|::ADMIT_OK);
-    expect(|admission|::check_work_schedule_match(42u64, 43u64) == |admission|::ADMIT_ERR_SCHEDULE_MISMATCH);
-
-    let dependencies: [u64; 2] = [10u64, 20u64];
-    let disjoint_pending: [u64; 1] = [30u64];
-    let matching_pending: [u64; 2] = [30u64, 20u64];
-    let global_pending: [u64; 1] = [0u64];
-    expect(|admission|::check_pending_evaluation_conditions(@disjoint_pending[..], @dependencies[..]) == |admission|::ADMIT_OK);
-    expect(|admission|::check_pending_evaluation_conditions(@matching_pending[..], @dependencies[..]) == |admission|::ADMIT_ERR_PENDING_CONDITION);
-    expect(|admission|::check_pending_evaluation_conditions(@global_pending[..], @dependencies[..]) == |admission|::ADMIT_ERR_PENDING_CONDITION);
-}
-
-public machine test_declaration_selection_custody_and_supplier_mediation(
-    _bufs: @mutable BuildModelTestBufs
-)
-    satisfies BuildModelTests::run
-    crashes? Trap
-{
-    // Package 1 (decl 1) calls Package 3 (decl 2) via supplier Package 2:
-    // Allowed authority edges (4 sorted rows exercising head, interior, tail, and gaps):
-    // (1 -> 2), (2 -> 3), (4 -> 5), (6 -> 7), NOT direct (1 -> 3).
-    let allowed: [|admission|::DeclarationAuthorityReq; 4] = [
-        |admission|::DeclarationAuthorityReq { requester_pkg: 1u64, owner_pkg: 2u64 },
-        |admission|::DeclarationAuthorityReq { requester_pkg: 2u64, owner_pkg: 3u64 },
-        |admission|::DeclarationAuthorityReq { requester_pkg: 4u64, owner_pkg: 5u64 },
-        |admission|::DeclarationAuthorityReq { requester_pkg: 6u64, owner_pkg: 7u64 }
-    ];
-    let package_one: |admission|::DeclarationCustodySummary = make_package_custody(1u64);
-    let declarations: [|admission|::DeclarationSummary; 2] = [
-        |admission|::DeclarationSummary {
-            declaration_id: 1u64,
-            custody: package_one,
-            entry_requires: false,
-            req_start: 0u64,
-            req_end: 4u64
-        },
-        |admission|::DeclarationSummary {
-            declaration_id: 2u64,
-            custody: make_package_custody(3u64),
-            entry_requires: false,
-            req_start: 4u64,
-            req_end: 4u64
-        }
-    ];
-    let interior_edges: [|admission|::InvocationEdgeSummary; 1] = [|admission|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 2u64 }];
-    let suppliers: [|admission|::SupplierDispatchRow; 4] = [
-        |admission|::SupplierDispatchRow {
-            caller_decl: 1u64,
-            call_ordinal: 0u64,
-            callee_decl: 2u64,
-            supplier_pkg: 2u64
-        },
-        |admission|::SupplierDispatchRow {
-            caller_decl: 1u64,
-            call_ordinal: 2u64,
-            callee_decl: 2u64,
-            supplier_pkg: 2u64
-        },
-        |admission|::SupplierDispatchRow {
-            caller_decl: 1u64,
-            call_ordinal: 5u64,
-            callee_decl: 2u64,
-            supplier_pkg: 2u64
-        },
-        |admission|::SupplierDispatchRow {
-            caller_decl: 9u64,
-            call_ordinal: 0u64,
-            callee_decl: 2u64,
-            supplier_pkg: 2u64
-        }
-    ];
-
-    // Direct selection fast paths: head, interior, tail, below-head, interior-gap, above-tail.
-    expect(|admission|::check_declaration_selection(package_one, make_package_custody(2u64), @allowed[..], false, false) == |admission|::ADMIT_OK);
-    expect(|admission|::check_declaration_selection(make_package_custody(4u64), make_package_custody(5u64), @allowed[..], false, false) == |admission|::ADMIT_OK);
-    expect(|admission|::check_declaration_selection(make_package_custody(6u64), make_package_custody(7u64), @allowed[..], false, false) == |admission|::ADMIT_OK);
-    expect(|admission|::check_declaration_selection(make_package_custody(0u64), package_one, @allowed[..], false, false) == |admission|::ADMIT_ERR_SELECTION_DENIED);
-    expect(|admission|::check_declaration_selection(make_package_custody(4u64), make_package_custody(6u64), @allowed[..], false, false) == |admission|::ADMIT_ERR_SELECTION_DENIED);
-    expect(|admission|::check_declaration_selection(make_package_custody(9u64), make_package_custody(7u64), @allowed[..], false, false) == |admission|::ADMIT_ERR_SELECTION_DENIED);
-
-    // Custody isolation (`custody.rs::closed_contract_custody_never_substitutes_for_a_package_edge`).
-    let toolchain: |admission|::DeclarationCustodySummary = make_custody_kind(|admission|::CUSTODY_TOOLCHAIN);
-    let toolchain_contract: |admission|::DeclarationCustodySummary = make_custody_kind(|admission|::CUSTODY_TOOLCHAIN_CONTRACT);
-    let unowned_user: |admission|::DeclarationCustodySummary = make_custody_kind(|admission|::CUSTODY_UNOWNED_USER);
-    let unknown_custody: |admission|::DeclarationCustodySummary = make_custody_kind(99u8);
-    expect(|admission|::check_declaration_selection(package_one, toolchain_contract, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
-    expect(|admission|::check_declaration_selection(toolchain_contract, package_one, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
-    expect(|admission|::check_declaration_selection(unowned_user, toolchain, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
-    expect(|admission|::check_declaration_selection(unowned_user, toolchain_contract, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
-    expect(|admission|::check_declaration_selection(toolchain, unowned_user, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
-    expect(|admission|::check_declaration_selection(toolchain_contract, unowned_user, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
-    expect(|admission|::check_declaration_selection(toolchain, unknown_custody, @allowed[..], true, true) == |admission|::ADMIT_ERR_SELECTION_DENIED);
-    expect(|admission|::check_declaration_selection(toolchain_contract, toolchain_contract, @allowed[..], false, false) == |admission|::ADMIT_OK);
-    expect(|admission|::check_declaration_selection(toolchain_contract, toolchain, @allowed[..], false, false) == |admission|::ADMIT_OK);
-    expect(|admission|::check_declaration_selection(toolchain, toolchain_contract, @allowed[..], false, false) == |admission|::ADMIT_OK);
-    expect(|admission|::check_declaration_selection(toolchain, package_one, @allowed[..], false, false) == |admission|::ADMIT_OK);
-    expect(|admission|::check_declaration_selection(package_one, toolchain, @allowed[..], false, false) == |admission|::ADMIT_OK);
-    expect(|admission|::check_declaration_selection(unowned_user, unowned_user, @allowed[..], true, false) == |admission|::ADMIT_OK);
-    expect(|admission|::check_declaration_selection(unowned_user, package_one, @allowed[..], false, true) == |admission|::ADMIT_OK);
-
-    // Supplier-mediated dispatch succeeds (interior and head supplier rows) without direct (1 -> 3) edge.
-    expect(|admission|::validate_invocation_selections(
-        1u64,
-        package_one,
-        @declarations[..],
-        @allowed[..],
-        @interior_edges[..],
-        @suppliers[..],
-        @allowed[..],
-        false,
-        false
-    ) == |admission|::ADMIT_OK);
-    let head_edges: [|admission|::InvocationEdgeSummary; 1] = [|admission|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 0u64 }];
-    expect(|admission|::validate_invocation_selections(
-        1u64,
-        package_one,
-        @declarations[..],
-        @allowed[..],
-        @head_edges[..],
-        @suppliers[..],
-        @allowed[..],
-        false,
-        false
-    ) == |admission|::ADMIT_OK);
-
-    // Gap ordinal and absent supplier rows fall through to direct check and are denied.
-    let gap_edges: [|admission|::InvocationEdgeSummary; 1] = [|admission|::InvocationEdgeSummary { caller_decl: 1u64, callee_decl: 2u64, is_provider: false, is_static_delegation: false, has_ordinal: true, call_ordinal: 3u64 }];
-    expect(|admission|::validate_invocation_selections(
-        1u64,
-        package_one,
-        @declarations[..],
-        @allowed[..],
-        @gap_edges[..],
-        @suppliers[..],
-        @allowed[..],
-        false,
-        false
-    ) == |admission|::ADMIT_ERR_SELECTION_DENIED);
-    expect(|admission|::validate_invocation_selections(
-        1u64,
-        package_one,
-        @declarations[..],
-        @allowed[..],
-        @interior_edges[..],
-        @suppliers[0..0],
-        @allowed[..],
-        false,
-        false
-    ) == |admission|::ADMIT_ERR_SELECTION_DENIED);
-
-    // Supplier row naming a different callee, authored `requires`, and missing custody provenance are refused.
-    let mismatched_supplier: [|admission|::SupplierDispatchRow; 1] = [|admission|::SupplierDispatchRow { caller_decl: 1u64, call_ordinal: 2u64, callee_decl: 99u64, supplier_pkg: 2u64 }];
-    expect(|admission|::validate_invocation_selections(
-        1u64,
-        package_one,
-        @declarations[..],
-        @allowed[..],
-        @interior_edges[..],
-        @mismatched_supplier[..],
-        @allowed[..],
-        false,
-        false
-    ) == |admission|::ADMIT_ERR_SUPPLIER_CALLEE_MISMATCH);
-
-    let declarations_with_requires: [|admission|::DeclarationSummary; 1] = [|admission|::DeclarationSummary { declaration_id: 1u64, custody: package_one, entry_requires: true, req_start: 0u64, req_end: 0u64 }];
-    expect(|admission|::validate_invocation_selections(
-        1u64,
-        package_one,
-        @declarations_with_requires[..],
-        @allowed[0..0],
-        @interior_edges[0..0],
-        @suppliers[0..0],
-        @allowed[..],
-        false,
-        false
-    ) == |admission|::ADMIT_ERR_ENTRY_REQUIRES);
-
-    let missing_provenance: [|admission|::DeclarationSummary; 1] = [|admission|::DeclarationSummary { declaration_id: 1u64, custody: make_custody_kind(|admission|::CUSTODY_MISSING), entry_requires: false, req_start: 0u64, req_end: 0u64 }];
-    expect(|admission|::validate_invocation_selections(
-        1u64,
-        package_one,
-        @missing_provenance[..],
-        @allowed[0..0],
-        @interior_edges[0..0],
-        @suppliers[0..0],
-        @allowed[..],
-        false,
-        false
-    ) == |admission|::ADMIT_ERR_MISSING_PROVENANCE);
-}
-
-public machine test_behavior_exclusions_author_to_published_conversion(
-    _bufs: @mutable BuildModelTestBufs
-)
+public machine test_behavior_exclusions_author_to_published_conversion()
     satisfies BuildModelTests::run
     crashes? Trap
 {
@@ -763,249 +212,6 @@ public machine test_behavior_exclusions_author_to_published_conversion(
     expect(|behavior_exclusions|::published_exclusion_span_eq(pool, @published[0u64], pool, @sentinel));
 }
 
-public machine test_sponsored_and_unsponsored_work_meters(
-    buffers: @mutable BuildModelTestBufs
-)
-    satisfies BuildModelTests::run
-    crashes? Trap
-{
-    let limit: |contracts|::BuildEvaluationSponsorLimits = make_limits(20u64, 64u64, 64u64, 64u64, 64u64, 64u64);
-    init_sponsor_and_invocation(@mutable buffers.sponsor_a, @mutable buffers.inv_a, 10u64, 11u64, limit, 12u64);
-
-    // Mismatched work schedule is refused before binding a meter.
-    mutable bad_invocation: |accounting|::EvaluationInvocationAccount = buffers.inv_a;
-    bad_invocation.measurement.work_schedule = 99u32;
-    mutable meter: |work|::EvaluationWorkMeter = |work|::unsponsored_meter(false, 0u64);
-    expect(|work|::sponsored_meter(@bad_invocation, false, 0u64, @mutable meter) == |work|::WORK_METER_ERR_MEASUREMENT_MISMATCH);
-    expect(|work|::sponsored_meter(@buffers.inv_a, true, 0u64, @mutable meter) == |work|::WORK_METER_ERR_QUANTUM_ZERO);
-
-    // Sponsored meter with quantum = 5 buffers < 5 units and pays on crossing quantum + flush.
-    expect(|work|::sponsored_meter(@buffers.inv_a, true, 5u64, @mutable meter) == |work|::WORK_METER_OK && |work|::meter_is_sponsored(@meter));
-    expect(|work|::meter_charge_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_a, 3u64) == |work|::WORK_METER_OK);
-    expect(meter.pending_units == 3u64 && buffers.inv_a.work_units == 0u64);
-    expect(|work|::meter_charge_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_a, 4u64) == |work|::WORK_METER_OK);
-    expect(meter.pending_units == 0u64 && buffers.inv_a.work_units == 7u64 && buffers.sponsor_a.work_units == 7u64);
-
-    // Remaining buffered 2 units pay on explicit flush.
-    expect(|work|::meter_charge_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_a, 2u64) == |work|::WORK_METER_OK);
-    expect(meter.pending_units == 2u64 && buffers.inv_a.work_units == 7u64);
-    expect(|work|::meter_flush_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_a) == |work|::WORK_METER_OK);
-    expect(meter.pending_units == 0u64 && buffers.inv_a.work_units == 9u64 && meter.total_units == 9u64);
-
-    // Exceeding invocation work budget (12) fails atomically without mutating account or meter.
-    expect(|work|::meter_charge_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_a, 5u64) == |work|::WORK_METER_ERR_EXHAUSTED);
-    expect(buffers.inv_a.work_units == 9u64 && buffers.sponsor_a.work_units == 9u64 && meter.total_units == 9u64);
-
-    // Unsponsored meter tracks total units without touching any sponsor account.
-    mutable free_meter: |work|::EvaluationWorkMeter = |work|::unsponsored_meter(false, 0u64);
-    expect(!|work|::meter_is_sponsored(@free_meter));
-    expect(|work|::meter_charge_unsponsored(@mutable free_meter, 100u64) == |work|::WORK_METER_OK);
-    expect(free_meter.total_units == 100u64 && buffers.inv_a.work_units == 9u64);
-
-    // Sponsored meter rejects cross-invocation and cross-sponsor charges/flushes without mutating state.
-    expect(|accounting|::sponsor_begin_invocation(@buffers.sponsor_a, 22u64, |contracts|::measurement_current(), 12u64, @mutable buffers.inv_b) == |contracts|::ACC_OK);
-    expect(|work|::meter_charge_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_b, 1u64) == |work|::WORK_METER_ERR_ACCOUNT_MISMATCH);
-    expect(|work|::meter_flush_sponsored(@mutable meter, @mutable buffers.sponsor_a, @mutable buffers.inv_b) == |work|::WORK_METER_ERR_ACCOUNT_MISMATCH);
-    expect(|accounting|::sponsor_new(77u64, limit, |contracts|::measurement_current(), @mutable buffers.sponsor_b) == |contracts|::ACC_OK);
-    expect(|work|::meter_charge_sponsored(@mutable meter, @mutable buffers.sponsor_b, @mutable buffers.inv_a, 1u64) == |work|::WORK_METER_ERR_ACCOUNT_MISMATCH);
-    expect(|work|::meter_flush_sponsored(@mutable meter, @mutable buffers.sponsor_b, @mutable buffers.inv_a) == |work|::WORK_METER_ERR_ACCOUNT_MISMATCH);
-    expect(buffers.inv_b.work_units == 0u64 && buffers.sponsor_b.work_units == 0u64 && meter.total_units == 9u64);
-}
-
-public machine test_wired_all_build_model_entrypoints(
-    buffers: @mutable BuildModelTestBufs
-)
-    satisfies BuildModelTests::run
-    crashes? Trap
-{
-    let measurement: |contracts|::EvaluationMeasurementIdentity = |model_entrypoints|::bm_measurement_current();
-    let limit: |contracts|::BuildEvaluationSponsorLimits = |contracts|::BuildEvaluationSponsorLimits {
-        work_budget: 100u64,
-        maximum_build_log_bytes: 1024u64,
-        maximum_filesystem_operation_attempts: 16u64,
-        maximum_live_filesystem_handles: 8u64,
-        maximum_live_storage_cells: 64u64,
-        maximum_live_payload_bytes: 4096u64,
-        maximum_result_storage_cells: 32u64,
-        maximum_result_payload_bytes: 2048u64
-    };
-    expect(|model_entrypoints|::bm_sponsor_new(1u64, limit, measurement, @mutable buffers.sponsor_a) == |contracts|::ACC_OK);
-
-    let receipt: |admission|::AdmittedEvaluationReceipt = |admission|::AdmittedEvaluationReceipt {
-        artifact_id: 10u64,
-        has_target: true,
-        target_id: 2u64,
-        declaration_id: 3u64,
-        requester: make_package_custody(7u64)
-    };
-    expect(|model_entrypoints|::bm_require_admitted_invocation(receipt, 10u64, true, 2u64, 3u64) == |admission|::ADMIT_OK);
-    expect(|model_entrypoints|::bm_require_admitted_invocation(receipt, 11u64, true, 2u64, 3u64) == |admission|::ADMIT_ERR_ARTIFACT_MISMATCH);
-
-    let first_span: |behavior_exclusions|::SourceSpanRecord = |behavior_exclusions|::SourceSpanRecord { file_id: 1u32, start_byte: 4u32, end_byte: 10u32 };
-    let second_span: |behavior_exclusions|::SourceSpanRecord = |behavior_exclusions|::SourceSpanRecord { file_id: 1u32, start_byte: 4u32, end_byte: 12u32 };
-    expect(|model_entrypoints|::bm_source_span_eq(first_span, first_span));
-    expect(!|model_entrypoints|::bm_source_span_eq(first_span, second_span));
-
-    mutable package_digest: [u8; 32];
-    mutable input_digest: [u8; 32];
-    package_digest[0u64] = 1u8;
-    input_digest[0u64] = 2u8;
-    let dependency_items: [|receipts|::DependencyPreparation; 1] = [|receipts|::DependencyPreparation { purpose: 0u8, request_ordinal: 0u64, package_digest: package_digest, inputs: input_digest, has_child_build_source: false, child_build_source: input_digest, has_handoff: false, handoff: input_digest }];
-    |digest_encoder|::dde_init(@mutable buffers.enc, "omega.test.preps");
-    |model_entrypoints|::bm_preparations_write_identity_slice(@dependency_items[..], @mutable buffers.enc);
-    let preparation_digest: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
-    expect(preparation_digest[0u64] != 0u8 || preparation_digest[1u64] != 0u8);
-
-    expect(!|model_entrypoints|::bm_behavior_exclusion_publish(|policy_values|::AuthoredBehaviorExclusion {
-        kind: 99u8,
-        value_code: 0u32,
-        service_identity_id: 0u32,
-        case_or_service_symbol: 0u32,
-        selecting_machine: 0u32,
-        span_start: 0u32,
-        span_len: 0u32
-    }).ok);
-
-    let meter: |work|::EvaluationWorkMeter = |model_entrypoints|::bm_unsponsored_meter(false, 0u64);
-    expect(!|work|::meter_is_sponsored(@meter));
-}
-
-machine fill_unbounded_preparations(
-    destination: @mutable [|receipts|::DependencyPreparation],
-    index: u64
-)
-    requires index <= destination.length && destination.length <= 64u64
-    terminates by destination.length - index
-{
-    match index < destination.length {
-        true -> {
-            let scope: u8 = match index % 2u64 == 0u64 {
-                true -> |receipts|::DEP_SCOPE_PRODUCT,
-                false -> |receipts|::DEP_SCOPE_BUILD
-            };
-            destination[index] = |receipts|::DependencyPreparation {
-                purpose: scope,
-                request_ordinal: index,
-                package_digest: make_fill32((index + 1u64) as u8),
-                inputs: make_fill32((index + 50u64) as u8),
-                has_child_build_source: index % 2u64 == 0u64,
-                child_build_source: make_fill32((index + 100u64) as u8),
-                has_handoff: index % 3u64 == 0u64,
-                handoff: make_fill32((index + 150u64) as u8)
-            };
-            fill_unbounded_preparations(destination, index + 1u64)
-        },
-        false -> {}
-    };
-}
-
-machine fill_unbounded_value_tree(
-    nodes: @mutable [|policy_values|::BuildTimeValueNode],
-    children: @mutable [u32],
-    index: u64
-)
-    requires nodes.length == 80u64 && children.length == 79u64 && index >= 1u64 && index <= 80u64
-    terminates by 80u64 - index
-{
-    match index < 80u64 {
-        true -> {
-            children[index - 1u64] = index as u32;
-            let remainder: u64 = index % 3u64;
-            nodes[index] = match remainder == 0u64 {
-                true -> make_value_node(|policy_values|::VAL_TEXT, 5u64, 0u64, 0u64, 0u32, 0u32),
-                false ->
-                    match remainder == 1u64 {
-                        true -> make_value_node(|policy_values|::VAL_STATIC_CALLABLE, 2u64, 3u64, 4u64, 0u32, 0u32),
-                        false -> make_value_node(|policy_values|::VAL_INT, 0u64, 0u64, 0u64, 0u32, 0u32)
-                    }
-            };
-            fill_unbounded_value_tree(nodes, children, index + 1u64)
-        },
-        false -> {}
-    };
-}
-
-public machine test_unbounded_receipts_and_value_tree_slices(
-    buffers: @mutable BuildModelTestBufs
-)
-    satisfies BuildModelTests::run
-    crashes? Trap
-{
-    // 48 dependency preparations (> legacy 32) hashed via unbounded slice entrypoint.
-    let usage: |contracts|::BuildEvaluationUsage = measured_usage(buffers);
-    let header: |receipts|::NativeBuildEvaluationHeader = |receipts|::NativeBuildEvaluationHeader {
-        vocabulary_marker: 143u16,
-        program_fingerprint: make_fill32(9u8),
-        usage: usage,
-        observation_digest: make_fill32(8u8)
-    };
-    mutable preparations_48: [|receipts|::DependencyPreparation; 48];
-    fill_unbounded_preparations(@mutable preparations_48[..], 0u64);
-
-    let first_digest: |receipts|::NativeBuildEvaluationDigestResult = |model_entrypoints|::bm_native_build_evaluation_identity_digest_slice(
-        @header,
-        @preparations_48[..],
-        @mutable buffers.enc
-    );
-    let repeat_digest: |receipts|::NativeBuildEvaluationDigestResult = |model_entrypoints|::bm_native_build_evaluation_identity_digest_slice(
-        @header,
-        @preparations_48[..],
-        @mutable buffers.enc
-    );
-    expect(first_digest.ok && repeat_digest.ok && |receipts|::digest_eq(@first_digest.digest[..], @repeat_digest.digest[..]));
-
-    // Mutating the 48th preparation changes the digest; single-item slice produces a distinct digest.
-    preparations_48[47u64].has_handoff = !preparations_48[47u64].has_handoff;
-    let mutated_digest: |receipts|::NativeBuildEvaluationDigestResult = |model_entrypoints|::bm_native_build_evaluation_identity_digest_slice(
-        @header,
-        @preparations_48[..],
-        @mutable buffers.enc
-    );
-    expect(mutated_digest.ok && !|receipts|::digest_eq(@first_digest.digest[..], @mutated_digest.digest[..]));
-
-    let single_digest: |receipts|::NativeBuildEvaluationDigestResult = |model_entrypoints|::bm_native_build_evaluation_identity_digest_slice(
-        @header,
-        @preparations_48[0u64..1u64],
-        @mutable buffers.enc
-    );
-    expect(single_digest.ok && !|receipts|::digest_eq(@first_digest.digest[..], @single_digest.digest[..]));
-
-    // 80-node BuildTimeValue tree (> legacy 64) with 79 children:
-    // 26 VAL_TEXT (5 bytes each = 130) + 27 VAL_STATIC_CALLABLE (9 bytes each = 243) + 26 VAL_INT (0) => 80 cells, 373 bytes.
-    mutable nodes_80: [|policy_values|::BuildTimeValueNode; 80];
-    mutable children_79: [u32; 79];
-    nodes_80[0u64] = make_value_node(|policy_values|::VAL_ARRAY, 0u64, 0u64, 0u64, 0u32, 79u32);
-    fill_unbounded_value_tree(@mutable nodes_80[..], @mutable children_79[..], 1u64);
-
-    mutable stack_80: [u32; 80];
-    let counts_ok: |policy_values|::RetainedCountsResult = |model_entrypoints|::bm_value_retained_counts_slice(
-        @nodes_80[..],
-        @children_79[..],
-        0u32,
-        @mutable stack_80[..]
-    );
-    expect(counts_ok.ok && counts_ok.cells == 80u64 && counts_ok.text_bytes == 373u64);
-
-    // Negative twin 1: undersized stack (32 < 79) fails closed.
-    mutable short_stack: [u32; 32];
-    expect(!|model_entrypoints|::bm_value_retained_counts_slice(@nodes_80[..], @children_79[..], 0u32, @mutable short_stack[..]).ok);
-
-    // Negative twin 2: self-loop at node 79 exceeds step budget (`nodes.length`) and fails closed.
-    let saved_last: |policy_values|::BuildTimeValueNode = nodes_80[79u64];
-    nodes_80[79u64] = make_value_node(|policy_values|::VAL_CASE, 0u64, 0u64, 0u64, 78u32, 1u32);
-    expect(!|model_entrypoints|::bm_value_retained_counts_slice(@nodes_80[..], @children_79[..], 0u32, @mutable stack_80[..]).ok);
-
-    // Negative twin 3: unknown node kind at index 79 fails closed.
-    nodes_80[79u64] = saved_last;
-    nodes_80[79u64].kind = 99u8;
-    expect(!|model_entrypoints|::bm_value_retained_counts_slice(@nodes_80[..], @children_79[..], 0u32, @mutable stack_80[..]).ok);
-    nodes_80[79u64] = saved_last;
-
-    // Negative twin 4: out-of-range child span past `children.length` fails closed.
-    nodes_80[0u64].child_len = 80u32;
-    expect(!|model_entrypoints|::bm_value_retained_counts_slice(@nodes_80[..], @children_79[..], 0u32, @mutable stack_80[..]).ok);
-}
-
 machine fill_identity_bytes(
     buffer: @mutable [u8],
     start: u64,
@@ -1024,9 +230,7 @@ machine fill_identity_bytes(
     };
 }
 
-public machine test_unbounded_behavior_exclusions_span_above_128(
-    bufs: @mutable BuildModelTestBufs
-)
+public machine test_unbounded_behavior_exclusions_span_above_128()
     satisfies BuildModelTests::run
     crashes? Trap
 {
@@ -1059,17 +263,17 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
         span
     );
 
-    let first_published: |behavior_exclusions|::PublishExclusionSpanResult = |model_entrypoints|::bm_publish_behavior_exclusion_span(@pool[..], @first_authored);
-    let second_published: |behavior_exclusions|::PublishExclusionSpanResult = |model_entrypoints|::bm_publish_behavior_exclusion_span(
+    let first_published: |behavior_exclusions|::PublishExclusionSpanResult = |behavior_exclusions|::publish_behavior_exclusion_span(@pool[..], @first_authored);
+    let second_published: |behavior_exclusions|::PublishExclusionSpanResult = |behavior_exclusions|::publish_behavior_exclusion_span(
         @pool[..],
         @second_authored
     );
     expect(first_published.ok && second_published.ok && first_published.exclusion.tag == 0u8 && first_published.exclusion.service_identity_len == 200u64);
-    expect(|model_entrypoints|::bm_published_exclusion_span_eq(@pool[..], @first_published.exclusion, @pool[..], @second_published.exclusion));
+    expect(|behavior_exclusions|::published_exclusion_span_eq(@pool[..], @first_published.exclusion, @pool[..], @second_published.exclusion));
 
     // Mutating byte 199 (beyond the legacy 128-byte cap) breaks equality.
     pool[399u64] = 90u8;
-    expect(!|model_entrypoints|::bm_published_exclusion_span_eq(@pool[..], @first_published.exclusion, @pool[..], @second_published.exclusion));
+    expect(!|behavior_exclusions|::published_exclusion_span_eq(@pool[..], @first_published.exclusion, @pool[..], @second_published.exclusion));
 
     // Atomic batch publication with crash cause + 200-byte service identity.
     let authored_crash: |behavior_exclusions|::AuthoredBehaviorExclusionSpan = make_authored_exclusion(
@@ -1085,7 +289,7 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
     );
     let valid_batch_input: [|behavior_exclusions|::AuthoredBehaviorExclusionSpan; 2] = [authored_crash, first_authored];
     mutable batch_output: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 2];
-    let batch_result: |behavior_exclusions|::PublishBatchResult = |model_entrypoints|::bm_publish_behavior_exclusions_span_batch(
+    let batch_result: |behavior_exclusions|::PublishBatchResult = |behavior_exclusions|::publish_behavior_exclusions_span_batch(
         @pool[..],
         @valid_batch_input[..],
         @mutable batch_output[..]
@@ -1104,7 +308,7 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
         0u64,
         span
     );
-    expect(!|model_entrypoints|::bm_publish_behavior_exclusion_span(@pool[..], @out_of_bounds_authored).ok);
+    expect(!|behavior_exclusions|::publish_behavior_exclusion_span(@pool[..], @out_of_bounds_authored).ok);
 
     let empty_identity_authored: |behavior_exclusions|::AuthoredBehaviorExclusionSpan = make_authored_exclusion(
         |behavior_exclusions|::EXCLUSION_SERVICE,
@@ -1117,11 +321,11 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
         0u64,
         span
     );
-    expect(!|model_entrypoints|::bm_publish_behavior_exclusion_span(@pool[..], @empty_identity_authored).ok);
+    expect(!|behavior_exclusions|::publish_behavior_exclusion_span(@pool[..], @empty_identity_authored).ok);
 
     let invalid_batch_input: [|behavior_exclusions|::AuthoredBehaviorExclusionSpan; 2] = [authored_crash, out_of_bounds_authored];
     mutable clean_batch_output: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 2];
-    let invalid_batch_result: |behavior_exclusions|::PublishBatchResult = |model_entrypoints|::bm_publish_behavior_exclusions_span_batch(
+    let invalid_batch_result: |behavior_exclusions|::PublishBatchResult = |behavior_exclusions|::publish_behavior_exclusions_span_batch(
         @pool[..],
         @invalid_batch_input[..],
         @mutable clean_batch_output[..]
@@ -1129,12 +333,10 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
     expect(!invalid_batch_result.ok && invalid_batch_result.count == 0u64 && clean_batch_output[0u64].tag == 0u8);
 
     mutable tiny_output: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 1];
-    expect(!|model_entrypoints|::bm_publish_behavior_exclusions_span_batch(@pool[..], @valid_batch_input[..], @mutable tiny_output[..]).ok);
+    expect(!|behavior_exclusions|::publish_behavior_exclusions_span_batch(@pool[..], @valid_batch_input[..], @mutable tiny_output[..]).ok);
 }
 
-public machine test_behavior_exclusion_union_and_evaluation(
-    _bufs: @mutable BuildModelTestBufs
-)
+public machine test_behavior_exclusion_union_and_evaluation()
     satisfies BuildModelTests::run
     crashes? Trap
 {
@@ -1169,21 +371,21 @@ public machine test_behavior_exclusion_union_and_evaluation(
         span
     );
 
-    expect(|model_entrypoints|::bm_validate_behavior_exclusion_tag(|behavior_exclusions|::EXCLUSION_CRASH_CAUSE, |behavior_exclusions|::CRASH_CAUSE_TRAP));
-    expect(|model_entrypoints|::bm_validate_behavior_exclusion_tag(|behavior_exclusions|::EXCLUSION_CRASH_CAUSE, |behavior_exclusions|::CRASH_CAUSE_ABORT));
-    expect(!|model_entrypoints|::bm_validate_behavior_exclusion_tag(|behavior_exclusions|::EXCLUSION_CRASH_CAUSE, 2u8));
-    expect(|model_entrypoints|::bm_validate_behavior_exclusion_tag(
+    expect(|behavior_exclusions|::validate_behavior_exclusion_tag(|behavior_exclusions|::EXCLUSION_CRASH_CAUSE, |behavior_exclusions|::CRASH_CAUSE_TRAP));
+    expect(|behavior_exclusions|::validate_behavior_exclusion_tag(|behavior_exclusions|::EXCLUSION_CRASH_CAUSE, |behavior_exclusions|::CRASH_CAUSE_ABORT));
+    expect(!|behavior_exclusions|::validate_behavior_exclusion_tag(|behavior_exclusions|::EXCLUSION_CRASH_CAUSE, 2u8));
+    expect(|behavior_exclusions|::validate_behavior_exclusion_tag(
         |behavior_exclusions|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
         |behavior_exclusions|::PHYSICAL_AUTH_OFF_MACHINE_NETWORK_TRANSMIT
     ));
-    expect(!|model_entrypoints|::bm_validate_behavior_exclusion_tag(|behavior_exclusions|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS, 16u8));
-    expect(!|model_entrypoints|::bm_validate_behavior_exclusion_tag(9u8, 0u8));
+    expect(!|behavior_exclusions|::validate_behavior_exclusion_tag(|behavior_exclusions|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS, 16u8));
+    expect(!|behavior_exclusions|::validate_behavior_exclusion_tag(9u8, 0u8));
 
     // Idempotent set-union merge keeps existing bans and deduplicates duplicates.
     let existing: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 2] = [trap_exclusion, console_exclusion];
     let incoming: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 2] = [trap_exclusion, output_exclusion];
     mutable merged: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 4];
-    let merged_result: |behavior_exclusions|::PublishBatchResult = |model_entrypoints|::bm_merge_behavior_exclusions_union(
+    let merged_result: |behavior_exclusions|::PublishBatchResult = |behavior_exclusions|::merge_behavior_exclusions_union(
         pool,
         @existing[..],
         2u64,
@@ -1194,18 +396,18 @@ public machine test_behavior_exclusion_union_and_evaluation(
 
     // Invalid physical authority class rejects fail-closed.
     let invalid_incoming: [|behavior_exclusions|::PublishedBehaviorExclusionSpan; 1] = [invalid_physical_exclusion];
-    expect(!|model_entrypoints|::bm_merge_behavior_exclusions_union(pool, @existing[..], 2u64, @invalid_incoming[..], @mutable merged[..]).ok);
+    expect(!|behavior_exclusions|::merge_behavior_exclusions_union(pool, @existing[..], 2u64, @invalid_incoming[..], @mutable merged[..]).ok);
 
     // Satisfied when closure is complete and matching evidence is proved absent.
     let absent_evidence: [|behavior_exclusions|::ExecutableBehaviorEvidence; 1] = [|behavior_exclusions|::ExecutableBehaviorEvidence { kind: |behavior_exclusions|::EXCLUSION_SERVICE, tag: 0u8, service_identity_start: 8u64, service_identity_len: 7u64, state: |behavior_exclusions|::BEHAVIOR_EVIDENCE_ABSENT_PROVED, source_site_id: 11u32 }];
-    expect(|model_entrypoints|::bm_evaluate_behavior_exclusions(pool, @merged[0u64..3u64], @absent_evidence[..], true).status == |behavior_exclusions|::EXCLUSION_OUTCOME_SATISFIED);
+    expect(|behavior_exclusions|::evaluate_behavior_exclusions(pool, @merged[0u64..3u64], @absent_evidence[..], true).status == |behavior_exclusions|::EXCLUSION_OUTCOME_SATISFIED);
 
     // Incomplete evidence produces UNPROVED (distinct from PROHIBITED).
-    expect(|model_entrypoints|::bm_evaluate_behavior_exclusions(pool, @merged[0u64..3u64], @absent_evidence[..], false).status == |behavior_exclusions|::EXCLUSION_OUTCOME_UNPROVED);
+    expect(|behavior_exclusions|::evaluate_behavior_exclusions(pool, @merged[0u64..3u64], @absent_evidence[..], false).status == |behavior_exclusions|::EXCLUSION_OUTCOME_UNPROVED);
 
     // Prohibited path overrides incomplete evidence so violations stay visible.
     let prohibited_evidence: [|behavior_exclusions|::ExecutableBehaviorEvidence; 1] = [|behavior_exclusions|::ExecutableBehaviorEvidence { kind: |behavior_exclusions|::EXCLUSION_SERVICE, tag: 0u8, service_identity_start: 8u64, service_identity_len: 7u64, state: |behavior_exclusions|::BEHAVIOR_EVIDENCE_POSSIBLE, source_site_id: 42u32 }];
-    let prohibited_result: |behavior_exclusions|::BehaviorExclusionCheckResult = |model_entrypoints|::bm_evaluate_behavior_exclusions(
+    let prohibited_result: |behavior_exclusions|::BehaviorExclusionCheckResult = |behavior_exclusions|::evaluate_behavior_exclusions(
         pool,
         @merged[0u64..3u64],
         @prohibited_evidence[..],

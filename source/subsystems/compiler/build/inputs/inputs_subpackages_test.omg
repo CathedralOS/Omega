@@ -1,4 +1,9 @@
-use inputs_subpackages.omg as sub;
+use {build_inputs_declarations_and_library}/build_declarations.omg;
+use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg;
+use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg;
+use {build_inputs_import_resolution}/import_bindings.omg;
+use {compiler_build_inputs_source_consumption}/source_provenance.omg;
+use {build_inputs_source_snapshot}/source_snapshot_core.omg as snapshot;
 
 public trait BuildInputsSubpackagesTests {
     machine run()
@@ -18,93 +23,25 @@ machine assert_true(
     }
 }
 
-public machine test_all_23_build_inputs_nested_subpackages()
+public machine test_build_input_selection_and_source_validation()
     satisfies BuildInputsSubpackagesTests::run
     crashes? Trap
 {
-    // build-observations
-    assert_true(|sub|::inputs_snapshot_capture_mode(true) != |sub|::inputs_snapshot_capture_mode(false));
+    assert_true(|build_declarations|::build_declaration_canonical_tag(0u8) != |build_declarations|::build_declaration_canonical_tag(1u8));
 
-    // completed-outputs
-    let inputs_completed_content_identity_result: [u8; 32] = |sub|::inputs_completed_content_identity("alpha");
-    let inputs_completed_content_identity_result_2: [u8; 32] = |sub|::inputs_completed_content_identity("beta");
-    assert_true(inputs_completed_content_identity_result[0u64] != inputs_completed_content_identity_result_2[0u64] || inputs_completed_content_identity_result[1u64] != inputs_completed_content_identity_result_2[1u64]);
+    assert_true(|package_selection_and_contracts|::contract_closure_len(0u8) >= 1u64);
+    assert_true(|package_selection_and_contracts|::contract_closure_len(255u8) == 0u64);
 
-    // filesystem-runtime
-    assert_true(|sub|::inputs_map_errno_to_io_kind(2i32) != |sub|::inputs_map_errno_to_io_kind(13i32));
+    assert_true(|canonical_fs|::check_metadata_row_ceiling(10u64, 4u64));
+    assert_true(!|canonical_fs|::check_metadata_row_ceiling(100000000u64, 4u64));
 
-    // filesystem-scope
-    assert_true(|sub|::inputs_directory_provider_kind(2u8) != |sub|::inputs_directory_provider_kind(0u8));
+    assert_true(|import_bindings|::scope_order(0u8) != |import_bindings|::scope_order(1u8));
 
-    // output-custody-and-obligations
-    assert_true(|sub|::inputs_paths_collide("out/a.bin", "out/a.bin"));
-    assert_true(!|sub|::inputs_paths_collide("out/a.bin", "out/b.bin"));
+    assert_true(|source_provenance|::is_valid_unit_kind(0u8));
+    assert_true(!|source_provenance|::is_valid_unit_kind(255u8));
 
-    // product-queries
-    assert_true(|sub|::inputs_validate_frontier_entry(true, false, false, false, false) == 0u8);
-    assert_true(|sub|::inputs_validate_frontier_entry(false, false, false, false, true) != 0u8);
-
-    // program-launch
-    assert_true(|sub|::inputs_validate_logical_dir("/pkg/sub"));
-    assert_true(!|sub|::inputs_validate_logical_dir("../escape"));
-
-    // declarations/build-declarations-and-library
-    assert_true(|sub|::inputs_declaration_canonical_tag(0u8) != |sub|::inputs_declaration_canonical_tag(1u8));
-
-    // package/bundled-record
-    assert_true(|sub|::inputs_package_error_category(0u8) != |sub|::inputs_package_error_category(255u8));
-
-    // package/compilation-inputs
-    assert_true(|sub|::inputs_package_name_spans_equal("foo:foo", 0u64, 3u64, 4u64, 3u64));
-    assert_true(!|sub|::inputs_package_name_spans_equal("foo:bar", 0u64, 3u64, 4u64, 3u64));
-
-    // package/entries-and-bindings
-    assert_true(|sub|::inputs_resolve_binding_metadata_source(true, false) != |sub|::inputs_resolve_binding_metadata_source(false, true));
-
-    // package/provider-and-native-bindings
-    assert_true(|sub|::inputs_collect_single_provider_seed(10u32, 20u32, true, true) == 2u64);
-    assert_true(|sub|::inputs_collect_single_provider_seed(10u32, 10u32, false, false) == 0u64);
-
-    // package/provider-identity-and-defaults
-    assert_true(|sub|::inputs_encode_decl_kind_tag(0u8) != |sub|::inputs_encode_decl_kind_tag(1u8));
-
-    // package/selection-and-generated
-    assert_true(|sub|::inputs_contract_closure_len(0u8) >= 1u64);
-    assert_true(|sub|::inputs_contract_closure_len(255u8) == 0u64);
-
-    // source/anonymous-owner
-    assert_true(|sub|::inputs_anon_metadata_row_ceiling_ok(10u64, 4u64));
-    assert_true(!|sub|::inputs_anon_metadata_row_ceiling_ok(100000000u64, 4u64));
-
-    // source/core-artifact-store
-    let profs: [u8; 4] = [1u8, 2u8, 1u8, 3u8];
-    assert_true(|sub|::inputs_dedup_target_profiles_count(@profs[..]) == 3u64);
-
-    // source/import-resolution
-    assert_true(|sub|::inputs_import_scope_order(0u8) != |sub|::inputs_import_scope_order(1u8));
-
-    // source/logical-inventory-and-assembly
-    assert_true(|sub|::inputs_has_omg_extension("main.omg", 0u64, 8u64));
-    assert_true(!|sub|::inputs_has_omg_extension("main.txt", 0u64, 8u64));
-
-    // source/source-consumption
-    assert_true(|sub|::inputs_is_valid_source_unit_kind(0u8));
-    assert_true(!|sub|::inputs_is_valid_source_unit_kind(255u8));
-
-    // source/source-entry-and-canonical-fs
-    assert_true(|sub|::inputs_entry_metadata_row_ceiling(10u64, 4u64) == 0u8);
-    assert_true(|sub|::inputs_entry_metadata_row_ceiling(100000000u64, 4u64) != 0u8);
-
-    // source/source-frontier-and-file-read
-    let roots: [u64; 3] = [10u64, 20u64, 30u64];
-    assert_true(|sub|::inputs_registered_root_has_build_file(@roots[..], 20u64));
-    assert_true(!|sub|::inputs_registered_root_has_build_file(@roots[..], 25u64));
-
-    // source/source-imports
-    assert_true(|sub|::inputs_contains_sorted_build_file("build.omg:other.omg", 0u64, 9u64, 0u64, 9u64));
-    assert_true(!|sub|::inputs_contains_sorted_build_file("build.omg:other.omg", 0u64, 9u64, 10u64, 9u64));
-
-    // source/source-snapshot
-    assert_true(|sub|::inputs_snapshot_compare_spans("a.omg:b.omg", 0u64, 5u64, 6u64, 5u64) < 0i8);
-    assert_true(|sub|::inputs_snapshot_compare_spans("a.omg:a.omg", 0u64, 5u64, 6u64, 5u64) == 0i8);
+    let first: |snapshot|::NameSpan = |snapshot|::NameSpan { offset: 0u64, len: 5u64 };
+    let second: |snapshot|::NameSpan = |snapshot|::NameSpan { offset: 6u64, len: 5u64 };
+    assert_true(|snapshot|::compare_spans("a.omg:b.omg", first, second) < 0i8);
+    assert_true(|snapshot|::compare_spans("a.omg:a.omg", first, second) == 0i8);
 }

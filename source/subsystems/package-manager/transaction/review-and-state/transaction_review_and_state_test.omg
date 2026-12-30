@@ -1,6 +1,5 @@
 use change_decisions_render.omg as decisions_render;
 use publication_journal.omg as journal;
-use review_and_state.omg as review_state;
 use source_review_render.omg as source_render;
 use transaction_review_and_state.omg as state_core;
 
@@ -559,23 +558,23 @@ public machine test_change_decisions_report_and_state_paths()
     require_true(assemble_decisions(@missing_targets[..], @audits[..], pool, true, false, 1000u64, @mutable report_buffer[..], @mutable tiny_buffer[..]).status == |decisions_render|::CD_ERR_CAPACITY);
 }
 
-public machine test_unified_review_and_state_entrypoints()
+public machine test_review_documents_and_publication_journal()
     satisfies TransactionReviewAndStateTests::run
     crashes? Trap
 {
     mutable name_buffer: [u8; 64];
     mutable tiny_buffer: [u8; 4];
-    require_true(|review_state|::format_review_document_name("linux_x86_64", @mutable name_buffer[..]).ok);
-    require_true(!|review_state|::format_review_document_name("linux_x86_64", @mutable tiny_buffer[..]).ok);
-    require_true(|review_state|::discard_review_report_bytes(true).length > 0u64);
+    require_true(|decisions_render|::format_review_document_name("linux_x86_64", @mutable name_buffer[..]).ok);
+    require_true(!|decisions_render|::format_review_document_name("linux_x86_64", @mutable tiny_buffer[..]).ok);
+    require_true(|decisions_render|::discard_review_report_bytes(true).length > 0u64);
 
     let empty_journal: [u8; 0] = [];
-    require_true(|review_state|::recover_publication_journal(@empty_journal[..], 4096u64, 4096u64).status != |journal|::JOURNAL_OK);
+    require_true(|journal|::recover_publication_journal(@empty_journal[..], 4096u64, 4096u64).status != |journal|::JOURNAL_OK);
 
     let empty_rows: [|source_render|::SourceReviewPackageRow; 0] = [];
     mutable document_buffer: [u8; 256];
     mutable report_buffer: [u8; 256];
-    require_true(|review_state|::assemble_source_review(
+    require_true(|source_render|::assemble_source_review(
         @empty_rows[..],
         "",
         true,
@@ -584,7 +583,7 @@ public machine test_unified_review_and_state_entrypoints()
         @mutable document_buffer[..],
         @mutable report_buffer[..]
     ).status == |source_render|::SOURCE_REVIEW_OK);
-    require_true(|review_state|::assemble_source_review(@empty_rows[..], "", true, "review.txt", 256u64, @mutable tiny_buffer[..], @mutable report_buffer[..]).status == |source_render|::SOURCE_REVIEW_ERR_CAPACITY);
+    require_true(|source_render|::assemble_source_review(@empty_rows[..], "", true, "review.txt", 256u64, @mutable tiny_buffer[..], @mutable report_buffer[..]).status == |source_render|::SOURCE_REVIEW_ERR_CAPACITY);
 
     let valid_recovery: |state_core|::OldSourceRecoveryInput = |state_core|::OldSourceRecoveryInput {
         candidate_matches_resolution: true,
@@ -599,8 +598,8 @@ public machine test_unified_review_and_state_entrypoints()
         resolution_kind: |state_core|::RES_LOCAL,
         ..
     };
-    require_true(|review_state|::plan_old_source_recovery(valid_recovery).status == |state_core|::STATUS_OK);
-    require_true(|review_state|::plan_old_source_recovery(missing_recovery).status != |state_core|::STATUS_OK);
+    require_true(|state_core|::plan_old_source_recovery(valid_recovery).status == |state_core|::STATUS_OK);
+    require_true(|state_core|::plan_old_source_recovery(missing_recovery).status != |state_core|::STATUS_OK);
 }
 
 public machine test_prepare_decisions_and_source_diff_budget_in_slice_40_rows()
@@ -609,20 +608,20 @@ public machine test_prepare_decisions_and_source_diff_budget_in_slice_40_rows()
 {
     mutable review_rows: [|state_core|::TargetReviewRow; 40];
     fill_review_rows_loop(@mutable review_rows[..], 40u64, 0u64);
-    let accepted_outcome: |state_core|::DecisionsOutcome = |review_state|::prepare_change_decisions_in_slice(@review_rows[..], 40u64, false, 8192u64);
+    let accepted_outcome: |state_core|::DecisionsOutcome = |state_core|::prepare_change_decisions_in_slice(@review_rows[..], 40u64, false, 8192u64);
     require_true(accepted_outcome.status == |state_core|::STATUS_OK && !accepted_outcome.blocked && accepted_outcome.total_bytes == 4000u64 && accepted_outcome.resolutions_count == 40u64
         && accepted_outcome.reads_count == 40u64);
 
-    let over_budget: |state_core|::DecisionsOutcome = |review_state|::prepare_change_decisions_in_slice(@review_rows[..], 40u64, false, 3950u64);
+    let over_budget: |state_core|::DecisionsOutcome = |state_core|::prepare_change_decisions_in_slice(@review_rows[..], 40u64, false, 3950u64);
     require_true(over_budget.status == |state_core|::ERR_BYTE_LIMIT_EXCEEDED && over_budget.reads_count == 39u64);
-    require_true(|review_state|::prepare_change_decisions_in_slice(@review_rows[..], 41u64, false, 8192u64).status == |state_core|::ERR_INVALID_INPUT);
+    require_true(|state_core|::prepare_change_decisions_in_slice(@review_rows[..], 41u64, false, 8192u64).status == |state_core|::ERR_INVALID_INPUT);
 
     mutable diff_rows: [|state_core|::SourceDiffPatchRow; 40];
     fill_diff_rows_loop(@mutable diff_rows[..], 40u64, 0u64);
-    let diff_outcome: |state_core|::SourceDiffBudgetOutcome = |review_state|::budget_source_diff_document_in_slice(1000u64, @diff_rows[..], 40u64, 5000u64);
+    let diff_outcome: |state_core|::SourceDiffBudgetOutcome = |state_core|::budget_source_diff_document_in_slice(1000u64, @diff_rows[..], 40u64, 5000u64);
     require_true(diff_outcome.status == |state_core|::STATUS_OK && diff_outcome.document_bytes == 5000u64 && diff_outcome.appended_patches == 20u64
         && diff_outcome.fallback_count == 20u64);
-    require_true(|review_state|::budget_source_diff_document_in_slice(1000u64, @diff_rows[..], 41u64, 5000u64).status == |state_core|::ERR_INVALID_INPUT);
+    require_true(|state_core|::budget_source_diff_document_in_slice(1000u64, @diff_rows[..], 41u64, 5000u64).status == |state_core|::ERR_INVALID_INPUT);
 }
 
 public machine test_review_and_journal_output_atomicity()

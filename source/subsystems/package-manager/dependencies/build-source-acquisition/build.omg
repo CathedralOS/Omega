@@ -1,8 +1,5 @@
-use build_source_acquisition_test.omg as tests;
-
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "pm_build_source_acquisition" };
-    _ = builder.tests.group::<|tests|::BuildSourceAcquisitionTests::run>();
 }

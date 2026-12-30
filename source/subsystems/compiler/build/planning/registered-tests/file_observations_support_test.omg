@@ -1,8 +1,6 @@
 // Package-private test support for registered-tests file observations and assessment suites.
 
-use bindings_inventory.omg;
 use file_observations.omg;
-use orchestration_contracts.omg;
 use plan_and_wasm.omg;
 use result_assessment.omg;
 
@@ -126,13 +124,6 @@ machine compare_linux_observations_without_files(
         |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         true
     )
-}
-
-machine stage_native_test(
-    has_retained_native: bool8,
-    temp_directory_ok: bool8
-) -> |orchestration_contracts|::StagedTestOutcome {
-    |orchestration_contracts|::stage_native_or_wasm_test(false, has_retained_native, false, false, 0u64, temp_directory_ok, true, true, true)
 }
 
 machine assert_format_description_text(
@@ -289,46 +280,4 @@ machine assert_format_compare_simple_verdict(
         @empty_bytes[..],
         expected_message
     );
-}
-
-machine fill_reverse_bindings(
-    rows: @mutable [|bindings_inventory|::BindingInventoryRow],
-    entry_index: u64
-)
-    requires rows.length == 32u64 && entry_index <= 32u64
-    terminates by 32u64 - entry_index
-{
-    match entry_index < 32u64 {
-        false -> {},
-        true -> {
-            let reverse_index: u64 = 31u64 - entry_index;
-            rows[entry_index] = |bindings_inventory|::BindingInventoryRow {
-                program_fingerprint: reverse_index / 4u64,
-                boundary_id: (reverse_index % 4u64) as u32,
-                mechanism: |bindings_inventory|::BINDING_PROVIDER_MACHINE,
-                target_id: reverse_index * 10u64,
-                secondary_id: reverse_index
-            };
-            fill_reverse_bindings(rows, entry_index + 1u64)
-        }
-    };
-}
-
-machine verify_sorted_bindings(
-    rows: @[|bindings_inventory|::BindingInventoryRow],
-    entry_index: u64
-) -> bool8
-    requires rows.length == 32u64 && entry_index <= 32u64
-    terminates by 32u64 - entry_index
-{
-    let outcome: bool8 = match entry_index < 32u64 {
-        false -> true,
-        true ->
-            match rows[entry_index].program_fingerprint == entry_index / 4u64 && rows[entry_index].boundary_id == (entry_index % 4u64) as u32
-                    && rows[entry_index].target_id == entry_index * 10u64 {
-                false -> false,
-                true -> verify_sorted_bindings(rows, entry_index + 1u64)
-            }
-    };
-    outcome
 }

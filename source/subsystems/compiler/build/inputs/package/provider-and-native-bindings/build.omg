@@ -1,8 +1,0 @@
-use provider_and_native_bindings_test.omg as pnbtest;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "provider_and_native_bindings" };
-    _ = builder.tests.group::<|pnbtest|::ProviderAndNativeBindingsTests::run>();
-}

@@ -1,33 +1,9 @@
-// Unit tests for `source/subsystems/package-manager/review/decision/`.
-// Validates 1:1 parity with `review/decision/decision.rs` and
-// `review/compare/{limits.rs, merge.rs, replacements.rs}`.
-
-use decision.omg;
-use diff/compare.omg;
-use diff/paths.omg;
 use document/document.omg;
-use document/render.omg;
 use model/decision_model.omg;
-use {pm_policy_decisions_and_bindings}/decisions_and_bindings.omg;
-
-public data ReviewDecisionTestBufs {
-    pad: u64;
-}
 
 public trait PackageReviewDecisionTests {
-    machine run(
-        bufs: @mutable ReviewDecisionTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data ReviewDecisionTestFn = machine(bufs: @mutable ReviewDecisionTestBufs) crashes? Trap;
-
-public machine with_review_decision_bufs<const Test: ReviewDecisionTestFn>()
-    crashes? Trap
-{
-    mutable bufs: ReviewDecisionTestBufs;
-    Test(@mutable bufs);
 }
 
 machine require_true(
@@ -73,72 +49,6 @@ machine make_decision(
     |decision_model|::PackagePolicyDecision { subject: subject, disposition: disposition }
 }
 
-machine bytes_equal_loop(
-    left_slice: @[u8],
-    right_slice: @[u8],
-    byte_index: u64
-) -> bool8
-    requires left_slice.length == right_slice.length && byte_index <= left_slice.length
-    reaches none
-    terminates by left_slice.length - byte_index
-{
-    let outcome: bool8 = match byte_index < left_slice.length {
-        false -> true,
-        true ->
-            match left_slice[byte_index] == right_slice[byte_index] {
-                true -> bytes_equal_loop(left_slice, right_slice, byte_index + 1u64),
-                false -> false
-            }
-    };
-    outcome
-}
-
-machine test_bytes_eq(
-    left: @[u8],
-    right: @[u8]
-) -> bool8
-    reaches none
-{
-    let same_length: bool8 = left.length == right.length;
-    transition same_length {
-        true -> bytes_equal_loop(left, right, 0u64),
-        false -> false
-    }
-}
-
-machine test_contains_subslice(
-    haystack: @[u8],
-    needle: @[u8]
-) -> bool8
-    reaches none
-{
-    scan(haystack, needle, 0u64)
-
-    machine scan(
-        haystack: @[u8],
-        needle: @[u8],
-        offset: u64
-    ) -> bool8
-        requires offset <= haystack.length
-        reaches none
-        terminates by haystack.length - offset
-    {
-        let outcome: bool8 = match needle.length <= haystack.length - offset {
-            false -> false,
-            true ->
-                match test_bytes_eq(@haystack[offset..offset + needle.length], needle) {
-                    true -> true,
-                    false ->
-                        match offset < haystack.length {
-                            true -> scan(haystack, needle, offset + 1u64),
-                            false -> false
-                        }
-                }
-        };
-        outcome
-    }
-}
-
 machine copy_bytes_loop(
     destination: @mutable [u8],
     base: u64,
@@ -156,108 +66,6 @@ machine copy_bytes_loop(
             copy_bytes_loop(destination, base, source, byte_index + 1u64)
         }
     };
-}
-
-machine copy_pool_text(
-    pool: @mutable [u8],
-    offset: u64,
-    source: @[u8]
-) -> |render|::TextSpan
-    requires offset <= pool.length && source.length <= pool.length - offset
-    ensures result.offset == offset && result.length == source.length
-    reaches none
-{
-    copy_bytes_loop(pool, offset, source, 0u64);
-    |render|::TextSpan { offset: offset, length: source.length }
-}
-
-machine replace_pending_in_doc(
-    source: @[u8],
-    destination: @mutable [u8],
-    source_position: u64,
-    destination_position: u64,
-    occurrence_index: u64,
-    first_choice: @[u8],
-    second_choice: @[u8],
-    third_choice: @[u8]
-) -> u64
-    requires source_position <= source.length && destination_position <= destination.length
-    ensures result <= destination.length
-    reaches none
-    terminates by source.length - source_position
-{
-    let outcome: u64 = match source_position < source.length {
-        false -> destination_position,
-        true -> {
-            let is_pending: bool8 = source.length - source_position >= 9u64 && test_bytes_eq(@source[source_position..source_position + 9u64], " pending\n");
-            match is_pending {
-                true -> {
-                    let copied_length: u64 = match occurrence_index {
-                        0u64 ->
-                            match first_choice.length <= destination.length - destination_position {
-                                true -> {
-                                    _ = copy_pool_text(destination, destination_position, first_choice);
-                                    first_choice.length
-                                },
-                                false -> 0u64
-                            },
-                        1u64 ->
-                            match second_choice.length <= destination.length - destination_position {
-                                true -> {
-                                    _ = copy_pool_text(destination, destination_position, second_choice);
-                                    second_choice.length
-                                },
-                                false -> 0u64
-                            },
-                        _ ->
-                            match third_choice.length <= destination.length - destination_position {
-                                true -> {
-                                    _ = copy_pool_text(destination, destination_position, third_choice);
-                                    third_choice.length
-                                },
-                                false -> 0u64
-                            }
-                    };
-                    let next_occurrence: u64 = match occurrence_index < 3u64 {
-                        true -> occurrence_index + 1u64,
-                        false -> 3u64
-                    };
-                    match copied_length > 0u64 {
-                        true ->
-                            replace_pending_in_doc(
-                                source,
-                                destination,
-                                source_position + 9u64,
-                                destination_position + copied_length,
-                                next_occurrence,
-                                first_choice,
-                                second_choice,
-                                third_choice
-                            ),
-                        false -> destination_position
-                    }
-                },
-                false ->
-                    match destination_position < destination.length {
-                        true -> {
-                            destination[destination_position] = source[source_position];
-                            replace_pending_in_doc(
-                                source,
-                                destination,
-                                source_position + 1u64,
-                                destination_position + 1u64,
-                                occurrence_index,
-                                first_choice,
-                                second_choice,
-                                third_choice
-                            )
-                        },
-                        false -> destination_position
-                    }
-            }
-        }
-    };
-    outcome
 }
 
 machine run_streaming_two_choice_case(
@@ -285,49 +93,10 @@ machine run_streaming_two_choice_case(
     |document|::finish_streaming_recovery_into(@verifier, @scanned[..], document_text, fingerprint, subject_specs, sorted_specs, output_decisions)
 }
 
-machine assert_render_lineage_equals(
-    pool: @[u8],
-    lineage: |render|::ReviewLineage,
-    git_fields_mode: u8,
-    expected_text: @[u8],
-    output_buffer: @mutable [u8]
-)
-    crashes? Trap
-{
-    let outcome: |render|::RenderDocumentResult = |decision|::dec_render_build_lineage(pool, lineage, git_fields_mode, output_buffer.length, output_buffer);
-    require_true(outcome.status == |document|::DOC_OK && outcome.written_bytes <= output_buffer.length);
-    require_true(test_bytes_eq(@output_buffer[0u64..outcome.written_bytes], expected_text));
-}
-
-machine assert_render_build_request_equals(
-    pool: @[u8],
-    request_paths: @[|render|::TextSpan],
-    grants: @[|render|::ReviewBuildGrant],
-    request: |render|::ReviewBuildRequest,
-    expected_text: @[u8],
-    output_buffer: @mutable [u8]
-)
-    crashes? Trap
-{
-    let outcome: |render|::RenderDocumentResult = |decision|::dec_render_build_request(
-        pool,
-        request_paths,
-        grants,
-        request,
-        output_buffer.length,
-        output_buffer
-    );
-    require_true(outcome.status == |document|::DOC_OK && outcome.written_bytes <= output_buffer.length);
-    require_true(test_bytes_eq(@output_buffer[0u64..outcome.written_bytes], expected_text));
-}
-
-public machine test_resolve_policy_decisions_and_refusals(
-    buffers: @mutable ReviewDecisionTestBufs
-)
+public machine test_resolve_policy_decisions_and_refusals()
     satisfies PackageReviewDecisionTests::run
     crashes? Trap
 {
-    buffers.pad = 1u64;
     let fingerprint: [u8; 32] = make_digest(1u8);
     let wrong_fingerprint: [u8; 32] = make_digest(2u8);
     let root_subject: |decision_model|::PackagePolicyDecisionSubject = |decision_model|::zero_subject();
@@ -499,260 +268,10 @@ public machine test_resolve_policy_decisions_and_refusals(
     ).error == |decision_model|::DECISION_ERR_UNKNOWN_SUBJECT);
 }
 
-public machine test_compare_rows_replacements_and_budget(
-    buffers: @mutable ReviewDecisionTestBufs
-)
+public machine test_recover_review_document_and_tamper_refusals()
     satisfies PackageReviewDecisionTests::run
     crashes? Trap
 {
-    buffers.pad = 1u64;
-    let limits: |compare|::PackagePolicyChangeLimits = |compare|::default_change_limits();
-    mutable budget: |compare|::ChangeBudget = |compare|::new_change_budget(limits);
-
-    let baseline_rows: [|compare|::AcceptanceRowSummary; 3] = [
-        |compare|::AcceptanceRowSummary {
-            kind: 1u8,
-            key_hi: 0u64,
-            key_lo: 10u64,
-            content_hash: 100u64,
-            owned_bytes: 32u64,
-            update_requires_decision: true,
-            initial_requires_decision: true,
-            audit_recommended_on_change: false
-        },
-        |compare|::AcceptanceRowSummary {
-            kind: 1u8,
-            key_hi: 0u64,
-            key_lo: 20u64,
-            content_hash: 200u64,
-            owned_bytes: 40u64,
-            update_requires_decision: false,
-            initial_requires_decision: false,
-            audit_recommended_on_change: true
-        },
-        |compare|::AcceptanceRowSummary {
-            kind: 2u8,
-            key_hi: 0u64,
-            key_lo: 30u64,
-            content_hash: 300u64,
-            owned_bytes: 24u64,
-            update_requires_decision: true,
-            initial_requires_decision: false,
-            audit_recommended_on_change: false
-        }
-    ];
-    let candidate_rows: [|compare|::AcceptanceRowSummary; 3] = [
-        baseline_rows[0u64],
-        |compare|::AcceptanceRowSummary {
-            kind: 2u8,
-            key_hi: 0u64,
-            key_lo: 30u64,
-            content_hash: 301u64,
-            owned_bytes: 28u64,
-            update_requires_decision: true,
-            initial_requires_decision: false,
-            audit_recommended_on_change: true
-        },
-        |compare|::AcceptanceRowSummary {
-            kind: 3u8,
-            key_hi: 0u64,
-            key_lo: 40u64,
-            content_hash: 400u64,
-            owned_bytes: 16u64,
-            update_requires_decision: false,
-            initial_requires_decision: true,
-            audit_recommended_on_change: false
-        }
-    ];
-
-    mutable merged_rows: [|compare|::PackagePolicyRowChange; 8];
-    let merged: |compare|::MergeRowsSliceResult = |compare|::merge_acceptance_rows_into(
-        @baseline_rows[..],
-        @candidate_rows[..],
-        true,
-        true,
-        1u64,
-        true,
-        1u64,
-        @mutable budget,
-        @mutable merged_rows[..]
-    );
-    require_true(merged.status == |compare|::COMPARE_OK && merged.len == 3u64);
-    require_true(merged_rows[0u64].change_kind == |compare|::CHANGE_REMOVED && merged_rows[0u64].key_lo == 20u64 && merged_rows[0u64].audit_recommended);
-    require_true(merged_rows[1u64].change_kind == |compare|::CHANGE_MODIFIED && merged_rows[1u64].requires_decision && merged_rows[1u64].audit_recommended);
-    require_true(merged_rows[2u64].change_kind == |compare|::CHANGE_ADDED && merged_rows[2u64].key_lo == 40u64 && !merged_rows[2u64].requires_decision);
-
-    // When occurrence context changes, even identical row key 10 stays visible.
-    let merged_context: |compare|::MergeRowsSliceResult = |compare|::merge_acceptance_rows_into(
-        @baseline_rows[..],
-        @candidate_rows[..],
-        true,
-        true,
-        1u64,
-        true,
-        2u64,
-        @mutable budget,
-        @mutable merged_rows[..]
-    );
-    require_true(merged_context.status == |compare|::COMPARE_OK && merged_context.len == 4u64);
-    require_true(merged_rows[0u64].change_kind == |compare|::CHANGE_MODIFIED && merged_rows[0u64].baseline_context == 1u64 && merged_rows[0u64].candidate_context == 2u64);
-
-    let baseline_bindings: [|compare|::BindingSelection; 3] = [
-        |compare|::BindingSelection {
-            requester: 1u64,
-            purpose: 0u8,
-            alias_id: 1u64,
-            selected_key: 100u64
-        },
-        |compare|::BindingSelection {
-            requester: 1u64,
-            purpose: 0u8,
-            alias_id: 2u64,
-            selected_key: 200u64
-        },
-        |compare|::BindingSelection {
-            requester: 2u64,
-            purpose: 1u8,
-            alias_id: 1u64,
-            selected_key: 300u64
-        }
-    ];
-    let candidate_bindings: [|compare|::BindingSelection; 3] = [
-        |compare|::BindingSelection {
-            requester: 1u64,
-            purpose: 0u8,
-            alias_id: 1u64,
-            selected_key: 100u64
-        },
-        |compare|::BindingSelection {
-            requester: 1u64,
-            purpose: 0u8,
-            alias_id: 2u64,
-            selected_key: 201u64
-        },
-        |compare|::BindingSelection {
-            requester: 3u64,
-            purpose: 0u8,
-            alias_id: 1u64,
-            selected_key: 400u64
-        }
-    ];
-    mutable replacement_items: [|compare|::SourceReplacement; 8];
-    let replacements: |compare|::ReplacementsSliceResult = |compare|::compare_source_replacements_into(
-        true,
-        10u64,
-        11u64,
-        @baseline_bindings[..],
-        @candidate_bindings[..],
-        @mutable budget,
-        @mutable replacement_items[..]
-    );
-    require_true(replacements.status == |compare|::COMPARE_OK && replacements.len == 2u64);
-    require_true(replacement_items[0u64].is_root && replacement_items[0u64].baseline_key == 10u64 && replacement_items[0u64].candidate_key == 11u64);
-    require_true(!replacement_items[1u64].is_root && replacement_items[1u64].alias_id == 2u64 && replacement_items[1u64].candidate_key == 201u64);
-
-    mutable tight_limits: |compare|::PackagePolicyChangeLimits = limits;
-    tight_limits.maximum_changed_rows = 1u64;
-    mutable tight_budget: |compare|::ChangeBudget = |compare|::new_change_budget(tight_limits);
-    require_true(|compare|::compare_source_replacements_into(
-        true,
-        10u64,
-        11u64,
-        @baseline_bindings[..],
-        @candidate_bindings[..],
-        @mutable tight_budget,
-        @mutable replacement_items[..]
-    ).status == |compare|::COMPARE_ERR_LIMIT_CHANGED_ROWS);
-}
-
-public machine test_shortest_dependency_paths_and_limits(
-    buffers: @mutable ReviewDecisionTestBufs
-)
-    satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
-    buffers.pad = 2u64;
-    let limits: |compare|::PackagePolicyChangeLimits = |compare|::default_change_limits();
-    mutable budget: |compare|::ChangeBudget = |compare|::new_change_budget(limits);
-
-    let edges: [|paths|::DependencyEdge; 4] = [
-        |paths|::DependencyEdge {
-            requester_idx: 0u32,
-            selected_idx: 1u32,
-            purpose: 0u8,
-            dependency_index: 0u32,
-            alias_id: 10u64,
-            alias_bytes: 5u64
-        },
-        |paths|::DependencyEdge {
-            requester_idx: 0u32,
-            selected_idx: 2u32,
-            purpose: 0u8,
-            dependency_index: 1u32,
-            alias_id: 20u64,
-            alias_bytes: 5u64
-        },
-        |paths|::DependencyEdge {
-            requester_idx: 1u32,
-            selected_idx: 3u32,
-            purpose: 1u8,
-            dependency_index: 0u32,
-            alias_id: 30u64,
-            alias_bytes: 6u64
-        },
-        |paths|::DependencyEdge {
-            requester_idx: 2u32,
-            selected_idx: 3u32,
-            purpose: 0u8,
-            dependency_index: 0u32,
-            alias_id: 40u64,
-            alias_bytes: 6u64
-        }
-    ];
-    mutable parents: [|paths|::ParentLink; 8];
-    mutable queue: [u32; 8];
-    mutable steps: [|paths|::DependencyPathStep; 8];
-    require_true(|paths|::build_shortest_path_tree_into(5u64, 0u32, @edges[..], @mutable budget, @mutable parents[..], @mutable queue[..]) == |paths|::PATH_OK);
-
-    let root_path: |paths|::ExtractedPathSliceResult = |paths|::extract_dependency_path_into(
-        0u32,
-        5u64,
-        @parents[..],
-        @edges[..],
-        0u32,
-        @mutable budget,
-        @mutable steps[..]
-    );
-    require_true(root_path.status == |paths|::PATH_OK && root_path.steps_len == 0u64);
-
-    let diamond_path: |paths|::ExtractedPathSliceResult = |paths|::extract_dependency_path_into(
-        0u32,
-        5u64,
-        @parents[..],
-        @edges[..],
-        3u32,
-        @mutable budget,
-        @mutable steps[..]
-    );
-    require_true(diamond_path.status == |paths|::PATH_OK && diamond_path.steps_len == 2u64);
-    require_true(steps[0u64].requester_idx == 0u32 && steps[0u64].target_idx == 1u32 && steps[0u64].alias_id == 10u64);
-    require_true(steps[1u64].requester_idx == 1u32 && steps[1u64].target_idx == 3u32 && steps[1u64].alias_id == 30u64);
-
-    require_true(|paths|::extract_dependency_path_into(0u32, 5u64, @parents[..], @edges[..], 4u32, @mutable budget, @mutable steps[..]).status == |paths|::PATH_ERR_INVALID_SOURCE_PATH);
-
-    mutable tight_limit: |compare|::PackagePolicyChangeLimits = limits;
-    tight_limit.maximum_dependency_path_steps = 1u64;
-    mutable tight_budget: |compare|::ChangeBudget = |compare|::new_change_budget(tight_limit);
-    require_true(|paths|::extract_dependency_path_into(0u32, 5u64, @parents[..], @edges[..], 3u32, @mutable tight_budget, @mutable steps[..]).status == |paths|::PATH_ERR_LIMIT_STEPS);
-}
-
-public machine test_recover_review_document_and_tamper_refusals(
-    buffers: @mutable ReviewDecisionTestBufs
-)
-    satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
-    buffers.pad = 3u64;
     let fingerprint: [u8; 32] = make_digest(7u8);
     let root_subject: |decision_model|::PackagePolicyDecisionSubject = |decision_model|::zero_subject();
     let row_subject: |decision_model|::PackagePolicyDecisionSubject = make_subject(|decision_model|::SUBJECT_ROW, 42u8);
@@ -857,13 +376,10 @@ public machine test_recover_review_document_and_tamper_refusals(
     ).status == |document|::DOC_ERR_CHANGED_FINDINGS);
 }
 
-public machine test_streaming_review_document_recovery(
-    buffers: @mutable ReviewDecisionTestBufs
-)
+public machine test_streaming_review_document_recovery()
     satisfies PackageReviewDecisionTests::run
     crashes? Trap
 {
-    buffers.pad = 4u64;
     let fingerprint: [u8; 32] = make_digest(7u8);
     let root_subject: |decision_model|::PackagePolicyDecisionSubject = |decision_model|::zero_subject();
     let row_subject: |decision_model|::PackagePolicyDecisionSubject = make_subject(|decision_model|::SUBJECT_ROW, 42u8);
@@ -932,671 +448,6 @@ public machine test_streaming_review_document_recovery(
     require_true(extra_result.status == |document|::DOC_ERR_CHANGED_FINDINGS);
 }
 
-public machine test_wired_review_decision_subpackages(
-    buffers: @mutable ReviewDecisionTestBufs
-)
-    satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
-    buffers.pad = 0u64;
-    require_true(|decision|::dec_candidate_permission_action(true, 0u8, 1u8) == 1u8);
-    require_true(|decision|::dec_candidate_permission_action(false, 0u8, 1u8) == 2u8);
-    require_true(|decision|::dec_classify_native_execution(true, true) == 3u8);
-    require_true(|decision|::dec_classify_native_execution(false, false) == 0u8);
-}
-
-public machine test_render_build_lineage_and_build_request(
-    buffers: @mutable ReviewDecisionTestBufs
-)
-    satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
-    buffers.pad = 1u64;
-    mutable pool: [u8; 512];
-    mutable output_buffer: [u8; 2048];
-    let span_user: |render|::TextSpan = copy_pool_text(@mutable pool[..], 0u64, "git");
-    let span_host: |render|::TextSpan = copy_pool_text(@mutable pool[..], 16u64, "example.com");
-    let span_repo: |render|::TextSpan = copy_pool_text(@mutable pool[..], 48u64, "team/kernel.git");
-    let span_owner: |render|::TextSpan = copy_pool_text(@mutable pool[..], 80u64, "CathedralOS");
-    let span_name: |render|::TextSpan = copy_pool_text(@mutable pool[..], 112u64, "Omega");
-    let span_dir: |render|::TextSpan = copy_pool_text(@mutable pool[..], 128u64, "packages/core");
-    let span_call: |render|::TextSpan = copy_pool_text(@mutable pool[..], 160u64, "build'main");
-    let span_program: |render|::TextSpan = copy_pool_text(@mutable pool[..], 192u64, "/tools/gen");
-    let span_read: |render|::TextSpan = copy_pool_text(@mutable pool[..], 224u64, "/src");
-    let span_write: |render|::TextSpan = copy_pool_text(@mutable pool[..], 240u64, "/out");
-    let span_required_output: |render|::TextSpan = copy_pool_text(@mutable pool[..], 256u64, "generated.omg");
-    let span_profile: |render|::TextSpan = copy_pool_text(@mutable pool[..], 288u64, "linux_x86_64");
-
-    // 1. Git, GitHub, and Bundled lineages.
-    let git_lineage: |render|::ReviewLineage = |render|::ReviewLineage {
-        kind: |render|::LINEAGE_GIT,
-        git_transport: |render|::GIT_TRANSPORT_SSH_URL,
-        has_git_user: true,
-        git_user: span_user,
-        primary: span_host,
-        secondary: span_repo,
-        has_git_port: true,
-        git_port: 2222u16,
-        ..
-    };
-    assert_render_lineage_equals(
-        @pool[..],
-        git_lineage,
-        |render|::GIT_FIELDS_POSITIONAL,
-        "git ssh Some(\"git\") \"example.com\" Some(2222) \"team/kernel.git\"\n",
-        @mutable output_buffer[..]
-    );
-    assert_render_lineage_equals(
-        @pool[..],
-        git_lineage,
-        |render|::GIT_FIELDS_LABELLED,
-        "git ssh user Some(\"git\") host \"example.com\" port Some(2222) path \"team/kernel.git\"\n",
-        @mutable output_buffer[..]
-    );
-    require_true(|decision|::dec_render_build_lineage(@pool[..], git_lineage, |render|::GIT_FIELDS_POSITIONAL, 8u64, @mutable output_buffer[..]).status == |document|::DOC_ERR_BYTE_LIMIT);
-
-    let github_lineage: |render|::ReviewLineage = |render|::ReviewLineage {
-        kind: |render|::LINEAGE_GITHUB,
-        primary: span_owner,
-        secondary: span_name,
-        ..
-    };
-    assert_render_lineage_equals(@pool[..], github_lineage, |render|::GIT_FIELDS_POSITIONAL, "github \"CathedralOS\" \"Omega\"\n", @mutable output_buffer[..]);
-
-    let bundled_lineage: |render|::ReviewLineage = |render|::ReviewLineage {
-        kind: |render|::LINEAGE_BUNDLED,
-        primary: span_dir,
-        library_digest: make_digest(0xabu8),
-        ..
-    };
-    assert_render_lineage_equals(
-        @pool[..],
-        bundled_lineage,
-        |render|::GIT_FIELDS_POSITIONAL,
-        "bundled \"packages/core\" library ab000000000000000000000000000000000000000000000000000000000000ab\n",
-        @mutable output_buffer[..]
-    );
-
-    // 2. render_build_request: ProgramLaunch & SendDatagram.
-    let request_paths: [|render|::TextSpan; 3] = [span_read, span_write, span_required_output];
-    let grants: [|render|::ReviewBuildGrant; 2] = [
-        |render|::ReviewBuildGrant {
-            root_kind: |render|::GRANT_ROOT_SOURCE_INVENTORY,
-            other_identity: 0u64,
-            narrowed: true,
-            has_captured: true,
-            captured_entries: 4u64,
-            captured_file_bytes: 128u64
-        },
-        |render|::ReviewBuildGrant {
-            root_kind: |render|::GRANT_ROOT_OTHER,
-            other_identity: 7u64,
-            ..
-        }
-    ];
-    let program_request: |render|::ReviewBuildRequest = |render|::ReviewBuildRequest {
-        operation_kind: |render|::BUILD_OP_PROGRAM_LAUNCH,
-        has_call_path: true,
-        call_path: span_call,
-        program_logical_path: span_program,
-        program_image_blake3: make_digest(0x11u8),
-        program_timeout_ms: 5000u64,
-        program_read_offset: 0u64,
-        program_read_count: 1u64,
-        program_write_offset: 1u64,
-        program_write_count: 1u64,
-        read_grant_offset: 0u64,
-        read_grant_count: 1u64,
-        write_grant_offset: 1u64,
-        write_grant_count: 1u64,
-        has_fs_sponsor: true,
-        fs_maximum_entries: 64u64,
-        fs_maximum_total_logical_bytes: 8192u64,
-        fs_maximum_object_extent: 4096u64,
-        has_eval_sponsor: true,
-        eval_work_budget: 10000u64,
-        eval_maximum_build_log_bytes: 2048u64,
-        eval_maximum_fs_attempts: 32u64,
-        eval_maximum_live_fs_handles: 8u64,
-        eval_maximum_live_cells: 16u64,
-        eval_maximum_live_text_bytes: 512u64,
-        eval_maximum_result_cells: 4u64,
-        eval_maximum_result_text_bytes: 256u64,
-        required_output_offset: 2u64,
-        required_output_count: 1u64,
-        artifact_only: true,
-        has_build_profile: true,
-        build_profile: span_profile,
-        ..
-    };
-    assert_render_build_request_equals(
-        @pool[..],
-        @request_paths[..],
-        @grants[..],
-        program_request,
-        "build-request program-launch\ncall-path build\\'main\nprogram \"/tools/gen\" sha256 1100000000000000000000000000000000000000000000000000000000000011 timeout-ms 5000\nprogram-read \"/src\"\nprogram-write \"/out\"\nread source-inventory narrowed captured entries=4 bytes=128\nwrite grant-root-7\nbounds filesystem-sponsor entries=64 logical-bytes=8192 extent=4096\nbounds evaluation-sponsor work=10000 log-bytes=2048 filesystem-attempts=32 filesystem-handles=8 live-cells=16 live-text-bytes=512 result-cells=4 result-text-bytes=256\nrequired-output generated.omg\nartifact-only true\nbuild-profile linux_x86_64\ntarget none\nend-build-request\n",
-        @mutable output_buffer[..]
-    );
-
-    let datagram_request: |render|::ReviewBuildRequest = |render|::ReviewBuildRequest {
-        operation_kind: |render|::BUILD_OP_SEND_DATAGRAM,
-        has_target_profile: true,
-        target_profile: span_profile,
-        ..
-    };
-    assert_render_build_request_equals(
-        @pool[..],
-        @request_paths[..],
-        @grants[..],
-        datagram_request,
-        "build-request send-datagram\nphysical-authority HostNetworkStack\nphysical-authority OffMachineNetworkTransmit\nbounds filesystem-sponsor none\nbounds evaluation-sponsor none\nartifact-only false\nbuild-profile none\ntarget linux_x86_64\nend-build-request\n",
-        @mutable output_buffer[..]
-    );
-}
-
-public machine test_render_and_stream_recover_omega_package_review_v1(
-    buffers: @mutable ReviewDecisionTestBufs
-)
-    satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
-    buffers.pad = 2u64;
-    mutable pool: [u8; 512];
-    let span_root: |render|::TextSpan = copy_pool_text(@mutable pool[..], 0u64, "app");
-    let span_workspace_root: |render|::TextSpan = copy_pool_text(@mutable pool[..], 16u64, ".");
-    let span_dependency: |render|::TextSpan = copy_pool_text(@mutable pool[..], 32u64, "dep");
-    let span_dependency_dir: |render|::TextSpan = copy_pool_text(@mutable pool[..], 48u64, "dep");
-    let span_alias: |render|::TextSpan = copy_pool_text(@mutable pool[..], 64u64, "dep_alias");
-    let span_target: |render|::TextSpan = copy_pool_text(@mutable pool[..], 96u64, "linux_x86_64");
-    let span_row_old: |render|::TextSpan = copy_pool_text(@mutable pool[..], 128u64, "line1\nline2\n");
-    let span_row_new: |render|::TextSpan = copy_pool_text(@mutable pool[..], 160u64, "line1\nline3\n");
-
-    let comparison_digest: [u8; 32] = make_digest(0x10u8);
-    let baseline_subject: [u8; 32] = make_digest(0x20u8);
-    let candidate_subject: [u8; 32] = make_digest(0x30u8);
-    let root_id: [u8; 32] = make_digest(0x40u8);
-    let dependency_old_id: [u8; 32] = make_digest(0x50u8);
-    let dependency_new_id: [u8; 32] = make_digest(0x51u8);
-    let replacement_fingerprint: [u8; 32] = make_digest(0x60u8);
-    let row_fingerprint: [u8; 32] = make_digest(0x70u8);
-    let nonblocking_row_fingerprint: [u8; 32] = make_digest(0x71u8);
-
-    let root_key: |render|::ReviewPackageKey = |render|::ReviewPackageKey {
-        name: span_root,
-        identity: root_id,
-        lineage: |render|::ReviewLineage {
-            kind: |render|::LINEAGE_WORKSPACE,
-            primary: span_workspace_root,
-            ..
-        }
-    };
-    let dependency_old_key: |render|::ReviewPackageKey = |render|::ReviewPackageKey {
-        name: span_dependency,
-        identity: dependency_old_id,
-        lineage: |render|::ReviewLineage {
-            kind: |render|::LINEAGE_WORKSPACE,
-            primary: span_dependency_dir,
-            ..
-        }
-    };
-    let dependency_new_key: |render|::ReviewPackageKey = |render|::ReviewPackageKey {
-        name: span_dependency,
-        identity: dependency_new_id,
-        lineage: |render|::ReviewLineage {
-            kind: |render|::LINEAGE_EXTERNAL_LOCAL,
-            primary: span_dependency_dir,
-            ..
-        }
-    };
-    let header: |render|::ReviewChangeSetHeader = |render|::ReviewChangeSetHeader {
-        comparison: comparison_digest,
-        has_baseline_source_subject: true,
-        baseline_source_subject: baseline_subject,
-        candidate_source_subject: candidate_subject,
-        audit_recommended: true,
-        root_role_change: |render|::ReviewRootRoleChange {
-            present: true,
-            broken_contract: |render|::ROOT_CONTRACT_DEPENDENCY_COMPATIBILITY,
-            root: root_key,
-            baseline_role: |render|::ROLE_PACKAGE,
-            candidate_role: |render|::ROLE_APPLICATION
-        },
-        ..
-    };
-    let replacements: [|render|::ReviewSourceReplacement; 1] = [|render|::ReviewSourceReplacement { site_kind: |render|::REPLACEMENT_SITE_DEPENDENCY, requester: root_key, purpose: |render|::PURPOSE_PRODUCT, binding_alias: span_alias, baseline: dependency_old_key, candidate: dependency_new_key, fingerprint: replacement_fingerprint }];
-    let steps: [|render|::ReviewPathStep; 1] = [|render|::ReviewPathStep { alias: span_alias, target_identity: dependency_new_id }];
-    let product_context: |render|::ReviewCheckedContext = |render|::ReviewCheckedContext {
-        purpose: |render|::PURPOSE_PRODUCT,
-        target_profile: span_target,
-        ..
-    };
-    let contexts: [|render|::ReviewCheckedContext; 1] = [product_context];
-    let empty_spans: [|render|::TextSpan; 0] = [];
-    let empty_grants: [|render|::ReviewBuildGrant; 0] = [];
-    let empty_requests: [|render|::ReviewBuildRequest; 0] = [];
-    let rows: [|render|::ReviewPolicyRowChange; 2] = [
-        |render|::ReviewPolicyRowChange {
-            row_kind: 18u8,
-            change_kind: |render|::CHANGE_KIND_CHANGED,
-            has_baseline_context: true,
-            baseline_context: product_context,
-            has_candidate_context: true,
-            candidate_context: product_context,
-            audit_recommended: true,
-            has_baseline_text: true,
-            baseline_text: span_row_old,
-            has_candidate_text: true,
-            candidate_text: span_row_new,
-            requires_decision: true,
-            fingerprint: row_fingerprint
-        },
-        |render|::ReviewPolicyRowChange {
-            row_kind: 0u8,
-            change_kind: |render|::CHANGE_KIND_ADDED,
-            baseline_context: product_context,
-            has_candidate_context: true,
-            candidate_context: product_context,
-            has_candidate_text: true,
-            candidate_text: span_row_new,
-            fingerprint: nonblocking_row_fingerprint,
-            ..
-        }
-    ];
-    let packages: [|render|::ReviewPackageChange; 1] = [|render|::ReviewPackageChange { key: dependency_new_key, baseline_resolution: |render|::ReviewResolution { kind: |render|::RESOLUTION_NONE,.. }, candidate_resolution: |render|::ReviewResolution { kind: |render|::RESOLUTION_EXTERNAL_LOCAL, content: make_digest(0x88u8),.. }, baseline_path: |render|::ReviewDependencyPath { .. }, candidate_path: |render|::ReviewDependencyPath { present: true, root_identity: root_id, step_offset: 0u64, step_count: 1u64 }, candidate_context_count: 1u64, occurrence_contexts_changed: true, source_changed: true, source_association_changed: true, audit_recommended: true, row_count: 2u64,.. }];
-    let subjects: [|decision_model|::PackagePolicyChangeSubjectSpec; 4] = [
-        |decision_model|::PackagePolicyChangeSubjectSpec {
-            subject: |decision_model|::zero_subject(),
-            requires_decision: true
-        },
-        |decision_model|::PackagePolicyChangeSubjectSpec {
-            subject: |decision_model|::PackagePolicyDecisionSubject {
-                kind: |decision_model|::SUBJECT_SOURCE_REPLACEMENT,
-                digest: replacement_fingerprint
-            },
-            requires_decision: true
-        },
-        |decision_model|::PackagePolicyChangeSubjectSpec {
-            subject: |decision_model|::PackagePolicyDecisionSubject { kind: |decision_model|::SUBJECT_ROW, digest: row_fingerprint },
-            requires_decision: true
-        },
-        |decision_model|::PackagePolicyChangeSubjectSpec {
-            subject: |decision_model|::PackagePolicyDecisionSubject {
-                kind: |decision_model|::SUBJECT_ROW,
-                digest: nonblocking_row_fingerprint
-            },
-            requires_decision: false
-        }
-    ];
-
-    mutable template_buffer: [u8; 4096];
-    let rendered_initial: |render|::RenderDocumentResult = |decision|::dec_render_package_policy_review(
-        header,
-        @pool[..],
-        @replacements[..],
-        @steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        4096u64,
-        @mutable template_buffer[..]
-    );
-    require_true(rendered_initial.status == |document|::DOC_OK && rendered_initial.written_bytes > 0u64 && rendered_initial.written_bytes <= 4096u64);
-    require_true(|decision|::dec_render_package_policy_review(
-        header,
-        @pool[..],
-        @replacements[..],
-        @steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        64u64,
-        @mutable template_buffer[..]
-    ).status == |document|::DOC_ERR_BYTE_LIMIT);
-
-    // Positive: SharedLibraryExports root-role contract renders `shared-library-exports` and `shared_library`.
-    mutable shared_header: |render|::ReviewChangeSetHeader = header;
-    shared_header.root_role_change.broken_contract = |render|::ROOT_CONTRACT_SHARED_LIBRARY_EXPORTS;
-    shared_header.root_role_change.baseline_role = |render|::ROLE_SHARED_LIBRARY;
-    shared_header.root_role_change.candidate_role = |render|::ROLE_PACKAGE;
-    let rendered_shared: |render|::RenderDocumentResult = |decision|::dec_render_package_policy_review(
-        shared_header,
-        @pool[..],
-        @replacements[..],
-        @steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        4096u64,
-        @mutable template_buffer[..]
-    );
-    require_true(rendered_shared.status == |document|::DOC_OK && rendered_shared.written_bytes > 0u64 && rendered_shared.written_bytes <= 4096u64);
-    let shared_template: @[u8] = @template_buffer[0u64..rendered_shared.written_bytes];
-    require_true(test_contains_subslice(shared_template, "root-role-change shared-library-exports\n"));
-    require_true(test_contains_subslice(shared_template, "- role shared_library\n+ role package\n"));
-
-    let rendered: |render|::RenderDocumentResult = |decision|::dec_render_package_policy_review(
-        header,
-        @pool[..],
-        @replacements[..],
-        @steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        4096u64,
-        @mutable template_buffer[..]
-    );
-    require_true(rendered.status == |document|::DOC_OK && rendered.written_bytes >= 34u64 && rendered.written_bytes <= 4096u64);
-    let template_slice: @[u8] = @template_buffer[0u64..rendered.written_bytes];
-    require_true(test_bytes_eq(@template_slice[0u64..23u64], "omega-package-review 1\n"));
-
-    mutable recovered_scanned: [|decision_model|::PackagePolicyDecision; 4];
-    mutable recovered_sorted: [|decision_model|::PackagePolicyChangeSubjectSpec; 4];
-    mutable recovered_decisions: [|decision_model|::PackagePolicyDecision; 4];
-
-    // Negative 2: unmodified template fails with DOC_ERR_UNRESOLVED_DECISION on RootRole.
-    let pending_recovery: |document|::DocumentRecoverySliceResult = |decision|::dec_recover_package_policy_review_from_changes(
-        header,
-        @pool[..],
-        @replacements[..],
-        @steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        @subjects[..],
-        template_slice,
-        4096u64,
-        @mutable recovered_scanned[..],
-        @mutable recovered_sorted[..],
-        @mutable recovered_decisions[..]
-    );
-    require_true(pending_recovery.status == |document|::DOC_ERR_UNRESOLVED_DECISION && pending_recovery.unresolved_subject.kind == |decision_model|::SUBJECT_ROOT_ROLE);
-
-    // Positive: edit all 3 decisions to accept / reject / accept and stream-recover directly.
-    mutable edited_buffer: [u8; 4096];
-    let edited_length: u64 = replace_pending_in_doc(template_slice, @mutable edited_buffer[..], 0u64, 0u64, 0u64, " accept\n", " reject\n", " accept\n");
-    require_true(edited_length > 36u64 && edited_length <= 4096u64);
-    let accepted_recovery: |document|::DocumentRecoverySliceResult = |decision|::dec_recover_package_policy_review_from_changes(
-        header,
-        @pool[..],
-        @replacements[..],
-        @steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        @subjects[..],
-        @edited_buffer[0u64..edited_length],
-        4096u64,
-        @mutable recovered_scanned[..],
-        @mutable recovered_sorted[..],
-        @mutable recovered_decisions[..]
-    );
-    require_true(accepted_recovery.status == |document|::DOC_OK && accepted_recovery.resolution.decisions_len == 3u64);
-    require_true(recovered_decisions[0u64].subject.kind == |decision_model|::SUBJECT_ROOT_ROLE && recovered_decisions[0u64].disposition == |decision_model|::DISPOSITION_ACCEPT);
-    require_true(recovered_decisions[1u64].subject.kind == |decision_model|::SUBJECT_SOURCE_REPLACEMENT && recovered_decisions[1u64].disposition == |decision_model|::DISPOSITION_REJECT);
-    require_true(recovered_decisions[2u64].subject.kind == |decision_model|::SUBJECT_ROW && recovered_decisions[2u64].disposition == |decision_model|::DISPOSITION_ACCEPT);
-
-    // Negative 3: invalid decision token -> DOC_ERR_INVALID_DECISION.
-    mutable invalid_token_buffer: [u8; 4096];
-    let invalid_token_length: u64 = replace_pending_in_doc(
-        template_slice,
-        @mutable invalid_token_buffer[..],
-        0u64,
-        0u64,
-        0u64,
-        " maybe\n",
-        " accept\n",
-        " accept\n"
-    );
-    require_true(|decision|::dec_recover_package_policy_review_from_changes(
-        header,
-        @pool[..],
-        @replacements[..],
-        @steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        @subjects[..],
-        @invalid_token_buffer[0u64..invalid_token_length],
-        4096u64,
-        @mutable recovered_scanned[..],
-        @mutable recovered_sorted[..],
-        @mutable recovered_decisions[..]
-    ).status == |document|::DOC_ERR_INVALID_DECISION);
-
-    // Negative 4: tampered comparison digest -> DOC_ERR_DECISION_FAILED + DECISION_ERR_WRONG_COMPARISON.
-    edited_buffer[35u64] = 102u8;
-    let wrong_comparison: |document|::DocumentRecoverySliceResult = |decision|::dec_recover_package_policy_review_from_changes(
-        header,
-        @pool[..],
-        @replacements[..],
-        @steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        @subjects[..],
-        @edited_buffer[0u64..edited_length],
-        4096u64,
-        @mutable recovered_scanned[..],
-        @mutable recovered_sorted[..],
-        @mutable recovered_decisions[..]
-    );
-    require_true(wrong_comparison.status == |document|::DOC_ERR_DECISION_FAILED && wrong_comparison.decision_error == |decision_model|::DECISION_ERR_WRONG_COMPARISON);
-
-    // Negative 5: tampered header line -> DOC_ERR_CHANGED_FINDINGS.
-    edited_buffer[0u64] = 88u8;
-    require_true(|decision|::dec_recover_package_policy_review_from_changes(
-        header,
-        @pool[..],
-        @replacements[..],
-        @steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        @subjects[..],
-        @edited_buffer[0u64..edited_length],
-        4096u64,
-        @mutable recovered_scanned[..],
-        @mutable recovered_sorted[..],
-        @mutable recovered_decisions[..]
-    ).status == |document|::DOC_ERR_CHANGED_FINDINGS);
-}
-
-public machine test_unified_decision_compare_and_paths_entrypoints(
-    bufs: @mutable ReviewDecisionTestBufs
-)
-    satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
-    let limits: |compare|::PackagePolicyChangeLimits = |decision|::dec_default_change_limits();
-    mutable budget: |compare|::ChangeBudget = |decision|::dec_new_change_budget(limits);
-    require_true(|decision|::dec_budget_charge_context(@mutable budget, 1u64) == |compare|::COMPARE_OK);
-    let tiny_limits: |compare|::PackagePolicyChangeLimits = |compare|::PackagePolicyChangeLimits {
-        maximum_packages: 1u64,
-        maximum_rows: 1u64,
-        maximum_projection_owned_bytes: 1u64,
-        maximum_projection_elements: 1u64,
-        maximum_changed_rows: 1u64,
-        maximum_changed_owned_bytes: 1u64,
-        maximum_dependency_path_steps: 1u64,
-        maximum_context_bytes: 1u64
-    };
-    mutable tight_budget: |compare|::ChangeBudget = |decision|::dec_new_change_budget(tiny_limits);
-    require_true(|decision|::dec_budget_charge_context(@mutable tight_budget, 2u64) != |compare|::COMPARE_OK);
-
-    let edges: [|paths|::DependencyEdge; 1] = [|paths|::DependencyEdge { requester_idx: 0u32, selected_idx: 1u32, purpose: 0u8, dependency_index: 0u32, alias_id: 1u64, alias_bytes: 4u64 }];
-    mutable parents: [|paths|::ParentLink; 4];
-    mutable queue: [u32; 4];
-    mutable steps: [|paths|::DependencyPathStep; 4];
-    require_true(|decision|::dec_build_shortest_path_tree_into(3u64, 0u32, @edges[..], @mutable budget, @mutable parents[..], @mutable queue[..]) == |paths|::PATH_OK);
-    let found_path: |paths|::ExtractedPathSliceResult = |decision|::dec_extract_dependency_path_into(
-        0u32,
-        3u64,
-        @parents[..],
-        @edges[..],
-        1u32,
-        @mutable budget,
-        @mutable steps[..]
-    );
-    let missing_path: |paths|::ExtractedPathSliceResult = |decision|::dec_extract_dependency_path_into(
-        0u32,
-        3u64,
-        @parents[..],
-        @edges[..],
-        2u32,
-        @mutable budget,
-        @mutable steps[..]
-    );
-    require_true(found_path.status == |paths|::PATH_OK && found_path.steps_len == 1u64);
-    require_true(missing_path.status == |paths|::PATH_ERR_INVALID_SOURCE_PATH);
-}
-
-machine fill_chain_edges(
-    edges: @mutable [|paths|::DependencyEdge],
-    index: u64,
-    count: u64
-)
-    requires count <= edges.length && count <= 1024u64 && index <= count
-    reaches none
-    terminates by count - index
-{
-    match index < count {
-        false -> {},
-        true -> {
-            edges[index] = |paths|::DependencyEdge {
-                requester_idx: index as u32,
-                selected_idx: (index + 1u64) as u32,
-                purpose: 0u8,
-                dependency_index: 0u32,
-                alias_id: index + 100u64,
-                alias_bytes: 2u64
-            };
-            fill_chain_edges(edges, index + 1u64, count)
-        }
-    };
-}
-
-public machine test_unbounded_shortest_path_bfs_and_in_place_extraction(
-    bufs: @mutable ReviewDecisionTestBufs
-)
-    satisfies PackageReviewDecisionTests::run
-    crashes? Trap
-{
-    mutable edges: [|paths|::DependencyEdge; 65];
-    edges[0u64] = |paths|::DependencyEdge {
-        requester_idx: 0u32,
-        selected_idx: 0u32,
-        purpose: 0u8,
-        dependency_index: 0u32,
-        alias_id: 900u64,
-        alias_bytes: 1u64
-    };
-    edges[1u64] = |paths|::DependencyEdge {
-        requester_idx: 0u32,
-        selected_idx: 1u32,
-        purpose: 0u8,
-        dependency_index: 1u32,
-        alias_id: 100u64,
-        alias_bytes: 2u64
-    };
-    edges[2u64] = |paths|::DependencyEdge {
-        requester_idx: 0u32,
-        selected_idx: 40u32,
-        purpose: 1u8,
-        dependency_index: 2u32,
-        alias_id: 999u64,
-        alias_bytes: 3u64
-    };
-    fill_chain_edges(@mutable edges[2u64..], 1u64, 63u64);
-
-    let limits: |compare|::PackagePolicyChangeLimits = |decision|::dec_default_change_limits();
-    mutable budget: |compare|::ChangeBudget = |decision|::dec_new_change_budget(limits);
-    mutable parents: [|paths|::ParentLink; 64];
-    mutable queue_items: [u32; 64];
-    require_true(|decision|::dec_build_shortest_path_tree_into(64u64, 0u32, @edges[..], @mutable budget, @mutable parents[..], @mutable queue_items[..]) == |paths|::PATH_OK);
-
-    mutable steps: [|paths|::DependencyPathStep; 64];
-    let shortcut_path: |paths|::ExtractedPathSliceResult = |decision|::dec_extract_dependency_path_into(
-        0u32,
-        64u64,
-        @parents[..],
-        @edges[..],
-        63u32,
-        @mutable budget,
-        @mutable steps[..]
-    );
-    require_true(shortcut_path.status == |paths|::PATH_OK && shortcut_path.steps_len == 24u64);
-    require_true(steps[0u64].requester_idx == 0u32 && steps[0u64].target_idx == 40u32 && steps[0u64].alias_id == 999u64);
-    require_true(steps[23u64].requester_idx == 62u32 && steps[23u64].target_idx == 63u32);
-
-    let long_path: |paths|::ExtractedPathSliceResult = |decision|::dec_extract_dependency_path_into(
-        0u32,
-        64u64,
-        @parents[..],
-        @edges[..],
-        39u32,
-        @mutable budget,
-        @mutable steps[..]
-    );
-    require_true(long_path.status == |paths|::PATH_OK && long_path.steps_len == 39u64);
-    require_true(steps[0u64].requester_idx == 0u32 && steps[0u64].target_idx == 1u32 && steps[38u64].requester_idx == 38u32 && steps[38u64].target_idx == 39u32);
-
-    mutable small_steps: [|paths|::DependencyPathStep; 10];
-    let small_steps_result: |paths|::ExtractedPathSliceResult = |decision|::dec_extract_dependency_path_into(
-        0u32,
-        64u64,
-        @parents[..],
-        @edges[..],
-        63u32,
-        @mutable budget,
-        @mutable small_steps[..]
-    );
-    require_true(small_steps_result.status == |paths|::PATH_ERR_ALLOCATION_FAILED && small_steps_result.steps_len == 0u64);
-
-    mutable short_parents: [|paths|::ParentLink; 16];
-    require_true(|decision|::dec_build_shortest_path_tree_into(64u64, 0u32, @edges[..], @mutable budget, @mutable short_parents[..], @mutable queue_items[..]) == |paths|::PATH_ERR_ALLOCATION_FAILED);
-
-    mutable step_limits: |compare|::PackagePolicyChangeLimits = limits;
-    step_limits.maximum_dependency_path_steps = 20u64;
-    mutable step_budget: |compare|::ChangeBudget = |decision|::dec_new_change_budget(step_limits);
-    let over_steps: |paths|::ExtractedPathSliceResult = |decision|::dec_extract_dependency_path_into(
-        0u32,
-        64u64,
-        @parents[..],
-        @edges[..],
-        63u32,
-        @mutable step_budget,
-        @mutable steps[..]
-    );
-    require_true(over_steps.status == |paths|::PATH_ERR_LIMIT_STEPS && over_steps.steps_len == 0u64);
-}
-
 machine fill_unbounded_subjects_and_decisions(
     specs: @mutable [|decision_model|::PackagePolicyChangeSubjectSpec],
     decisions: @mutable [|decision_model|::PackagePolicyDecision],
@@ -1618,91 +469,19 @@ machine fill_unbounded_subjects_and_decisions(
     };
 }
 
-machine fill_unbounded_acceptance_rows(
-    baseline: @mutable [|compare|::AcceptanceRowSummary],
-    candidate: @mutable [|compare|::AcceptanceRowSummary],
-    index: u64,
-    count: u64
-)
-    requires count <= baseline.length && count <= candidate.length && count <= 200u64 && index <= count
-    reaches none
-    terminates by count - index
-{
-    match index < count {
-        false -> {},
-        true -> {
-            baseline[index] = |compare|::AcceptanceRowSummary {
-                kind: 1u8,
-                key_hi: 0u64,
-                key_lo: index * 2u64,
-                content_hash: 100u64 + index,
-                owned_bytes: 16u64,
-                update_requires_decision: true,
-                initial_requires_decision: true,
-                audit_recommended_on_change: false
-            };
-            candidate[index] = |compare|::AcceptanceRowSummary {
-                kind: 1u8,
-                key_hi: 0u64,
-                key_lo: index * 2u64 + (index % 2u64),
-                content_hash: 500u64 + index,
-                owned_bytes: 24u64,
-                update_requires_decision: true,
-                initial_requires_decision: false,
-                audit_recommended_on_change: true
-            };
-            fill_unbounded_acceptance_rows(baseline, candidate, index + 1u64, count)
-        }
-    };
-}
-
-machine fill_unbounded_bindings(
-    baseline_bindings: @mutable [|compare|::BindingSelection],
-    candidate_bindings: @mutable [|compare|::BindingSelection],
-    index: u64,
-    count: u64
-)
-    requires count <= baseline_bindings.length && count <= candidate_bindings.length && count <= 200u64 && index <= count
-    reaches none
-    terminates by count - index
-{
-    match index < count {
-        false -> {},
-        true -> {
-            baseline_bindings[index] = |compare|::BindingSelection {
-                requester: 1u64,
-                purpose: 0u8,
-                alias_id: index,
-                selected_key: 1000u64 + index
-            };
-            candidate_bindings[index] = |compare|::BindingSelection {
-                requester: 1u64,
-                purpose: 0u8,
-                alias_id: index,
-                selected_key: 2000u64 + index
-            };
-            fill_unbounded_bindings(baseline_bindings, candidate_bindings, index + 1u64, count)
-        }
-    };
-}
-
-public machine test_unbounded_decision_and_compare_solvers(
-    buffers: @mutable ReviewDecisionTestBufs
-)
+public machine test_resolution_with_48_decisions_and_short_output()
     satisfies PackageReviewDecisionTests::run
     crashes? Trap
 {
-    buffers.pad = 2u64;
     let fingerprint: [u8; 32] = make_digest(7u8);
 
-    // 1. Policy decision resolution with 48 subjects/decisions.
     mutable specs: [|decision_model|::PackagePolicyChangeSubjectSpec; 48];
     mutable decisions: [|decision_model|::PackagePolicyDecision; 48];
     fill_unbounded_subjects_and_decisions(@mutable specs[..], @mutable decisions[..], 0u64, 48u64);
 
     mutable sorted_subjects: [|decision_model|::PackagePolicyChangeSubjectSpec; 48];
     mutable output_decisions: [|decision_model|::PackagePolicyDecision; 48];
-    let resolved_ok: |decision_model|::PackagePolicySliceResolution = |decision|::dec_resolve_package_policy_decisions_into(
+    let resolved_ok: |decision_model|::PackagePolicySliceResolution = |decision_model|::resolve_package_policy_decisions_into(
         fingerprint,
         @specs[..],
         fingerprint,
@@ -1712,10 +491,10 @@ public machine test_unbounded_decision_and_compare_solvers(
     );
     require_true(resolved_ok.error == |decision_model|::DECISION_OK && resolved_ok.decisions_len == 48u64);
     require_true(output_decisions[0u64].subject.digest[0u64] == 1u8 && output_decisions[47u64].subject.digest[0u64] == 48u8);
-    require_true(|decision|::dec_all_decisions_accepted(resolved_ok.error, @output_decisions[..], resolved_ok.decisions_len));
+    require_true(|decision_model|::all_decisions_accepted(resolved_ok.error, @output_decisions[..], resolved_ok.decisions_len));
 
     decisions[20u64].disposition = |decision_model|::DISPOSITION_REJECT;
-    let rejected_result: |decision_model|::PackagePolicySliceResolution = |decision|::dec_resolve_package_policy_decisions_into(
+    let rejected_result: |decision_model|::PackagePolicySliceResolution = |decision_model|::resolve_package_policy_decisions_into(
         fingerprint,
         @specs[..],
         fingerprint,
@@ -1723,7 +502,7 @@ public machine test_unbounded_decision_and_compare_solvers(
         @mutable sorted_subjects[..],
         @mutable output_decisions[..]
     );
-    require_true(rejected_result.error == |decision_model|::DECISION_OK && rejected_result.decisions_len == 48u64 && !|decision|::dec_all_decisions_accepted(
+    require_true(rejected_result.error == |decision_model|::DECISION_OK && rejected_result.decisions_len == 48u64 && !|decision_model|::all_decisions_accepted(
         rejected_result.error,
         @output_decisions[..],
         rejected_result.decisions_len
@@ -1731,7 +510,7 @@ public machine test_unbounded_decision_and_compare_solvers(
     decisions[20u64].disposition = |decision_model|::DISPOSITION_ACCEPT;
 
     mutable short_output_decisions: [|decision_model|::PackagePolicyDecision; 16];
-    let short_decision_result: |decision_model|::PackagePolicySliceResolution = |decision|::dec_resolve_package_policy_decisions_into(
+    let short_decision_result: |decision_model|::PackagePolicySliceResolution = |decision_model|::resolve_package_policy_decisions_into(
         fingerprint,
         @specs[..],
         fingerprint,
@@ -1740,83 +519,9 @@ public machine test_unbounded_decision_and_compare_solvers(
         @mutable short_output_decisions[..]
     );
     require_true(short_decision_result.error == |decision_model|::DECISION_ERR_ALLOCATION_FAILED && short_decision_result.decisions_len == 0u64);
-
-    // 2. Acceptance row merge with 48 baseline + 48 candidate rows = 72 changes.
-    mutable baseline_rows: [|compare|::AcceptanceRowSummary; 48];
-    mutable candidate_rows: [|compare|::AcceptanceRowSummary; 48];
-    fill_unbounded_acceptance_rows(@mutable baseline_rows[..], @mutable candidate_rows[..], 0u64, 48u64);
-
-    let limits: |compare|::PackagePolicyChangeLimits = |decision|::dec_default_change_limits();
-    mutable budget: |compare|::ChangeBudget = |decision|::dec_new_change_budget(limits);
-    mutable merged_output: [|compare|::PackagePolicyRowChange; 80];
-    let merge_ok: |compare|::MergeRowsSliceResult = |decision|::dec_merge_acceptance_rows_into(
-        @baseline_rows[..],
-        @candidate_rows[..],
-        true,
-        true,
-        1u64,
-        true,
-        1u64,
-        @mutable budget,
-        @mutable merged_output[..]
-    );
-    require_true(merge_ok.status == |compare|::COMPARE_OK && merge_ok.len == 72u64);
-    require_true(merged_output[0u64].change_kind == |compare|::CHANGE_MODIFIED && merged_output[0u64].key_lo == 0u64);
-    require_true(merged_output[1u64].change_kind == |compare|::CHANGE_REMOVED && merged_output[1u64].key_lo == 2u64);
-    require_true(merged_output[2u64].change_kind == |compare|::CHANGE_ADDED && merged_output[2u64].key_lo == 3u64);
-
-    mutable short_merged: [|compare|::PackagePolicyRowChange; 40];
-    mutable budget_short_merge: |compare|::ChangeBudget = |decision|::dec_new_change_budget(limits);
-    let merge_short: |compare|::MergeRowsSliceResult = |decision|::dec_merge_acceptance_rows_into(
-        @baseline_rows[..],
-        @candidate_rows[..],
-        true,
-        true,
-        1u64,
-        true,
-        1u64,
-        @mutable budget_short_merge,
-        @mutable short_merged[..]
-    );
-    require_true(merge_short.status == |compare|::COMPARE_ERR_ALLOCATION_FAILED && merge_short.len == 0u64);
-
-    // 3. Source replacement comparison with root change + 48 binding changes = 49 items.
-    mutable baseline_bindings: [|compare|::BindingSelection; 48];
-    mutable candidate_bindings: [|compare|::BindingSelection; 48];
-    fill_unbounded_bindings(@mutable baseline_bindings[..], @mutable candidate_bindings[..], 0u64, 48u64);
-
-    mutable replacement_output: [|compare|::SourceReplacement; 50];
-    mutable budget_replacements: |compare|::ChangeBudget = |decision|::dec_new_change_budget(limits);
-    let replacements_ok: |compare|::ReplacementsSliceResult = |decision|::dec_compare_source_replacements_into(
-        true,
-        10u64,
-        20u64,
-        @baseline_bindings[..],
-        @candidate_bindings[..],
-        @mutable budget_replacements,
-        @mutable replacement_output[..]
-    );
-    require_true(replacements_ok.status == |compare|::COMPARE_OK && replacements_ok.len == 49u64);
-    require_true(replacement_output[0u64].is_root && replacement_output[0u64].baseline_key == 10u64 && replacement_output[0u64].candidate_key == 20u64);
-    require_true(!replacement_output[48u64].is_root && replacement_output[48u64].alias_id == 47u64 && replacement_output[48u64].candidate_key == 2047u64);
-
-    mutable short_replacements: [|compare|::SourceReplacement; 32];
-    mutable budget_short_replacements: |compare|::ChangeBudget = |decision|::dec_new_change_budget(limits);
-    let replacements_short: |compare|::ReplacementsSliceResult = |decision|::dec_compare_source_replacements_into(
-        true,
-        10u64,
-        20u64,
-        @baseline_bindings[..],
-        @candidate_bindings[..],
-        @mutable budget_short_replacements,
-        @mutable short_replacements[..]
-    );
-    require_true(replacements_short.status == |compare|::COMPARE_ERR_ALLOCATION_FAILED && replacements_short.len == 0u64);
 }
 
-public machine test_document_recovery_unbounded_slices(
-    _bufs: @mutable ReviewDecisionTestBufs
-)
+public machine test_document_recovery_unbounded_slices()
     satisfies PackageReviewDecisionTests::run
     crashes? Trap
 {
@@ -1837,7 +542,7 @@ public machine test_document_recovery_unbounded_slices(
     mutable scanned_48: [|decision_model|::PackagePolicyDecision; 48];
     mutable sorted_48: [|decision_model|::PackagePolicyChangeSubjectSpec; 48];
     mutable output_48: [|decision_model|::PackagePolicyDecision; 48];
-    let batch_ok: |document|::DocumentRecoverySliceResult = |decision|::dec_recover_package_policy_review_into(
+    let batch_ok: |document|::DocumentRecoverySliceResult = |document|::recover_package_policy_review_into(
         fingerprint,
         @specs_48[..],
         @template_buffer[..],
@@ -1850,9 +555,9 @@ public machine test_document_recovery_unbounded_slices(
     );
     require_true(batch_ok.status == |document|::DOC_OK && batch_ok.decision_error == |decision_model|::DECISION_OK && batch_ok.resolution.error == |decision_model|::DECISION_OK
         && batch_ok.resolution.decisions_len == 48u64);
-    require_true(|decision|::dec_all_decisions_accepted(batch_ok.resolution.error, @output_48[..], batch_ok.resolution.decisions_len));
+    require_true(|decision_model|::all_decisions_accepted(batch_ok.resolution.error, @output_48[..], batch_ok.resolution.decisions_len));
 
-    require_true(|decision|::dec_recover_package_policy_review_into(
+    require_true(|document|::recover_package_policy_review_into(
         fingerprint,
         @specs_48[..],
         @template_buffer[..],
@@ -1863,7 +568,7 @@ public machine test_document_recovery_unbounded_slices(
         @mutable sorted_48[..],
         @mutable output_48[..]
     ).status == |document|::DOC_ERR_ALLOCATION_FAILED);
-    let short_sort: |document|::DocumentRecoverySliceResult = |decision|::dec_recover_package_policy_review_into(
+    let short_sort: |document|::DocumentRecoverySliceResult = |document|::recover_package_policy_review_into(
         fingerprint,
         @specs_48[..],
         @template_buffer[..],
@@ -1877,10 +582,10 @@ public machine test_document_recovery_unbounded_slices(
     require_true(short_sort.status == |document|::DOC_ERR_DECISION_FAILED && short_sort.decision_error == |decision_model|::DECISION_ERR_ALLOCATION_FAILED);
 
     // 2. Streaming recovery over all 48 choices succeeds; undersized 32-entry slice fails closed.
-    mutable verifier: |document|::StreamingRecoveryVerifierHeader = |decision|::dec_begin_streaming_recovery_header(@actual_buffer[..], 4096u64);
-    |decision|::dec_verify_streaming_line_header(@mutable verifier, @actual_buffer[..], "comparison deadbeef");
+    mutable verifier: |document|::StreamingRecoveryVerifierHeader = |document|::begin_streaming_recovery_header(@actual_buffer[..], 4096u64);
+    |document|::verify_streaming_line_header(@mutable verifier, @actual_buffer[..], "comparison deadbeef");
     stream_48_choices(@mutable verifier, @mutable scanned_48[..], @actual_buffer[..], @subjects_48[..], 0u64);
-    let stream_ok: |document|::DocumentRecoverySliceResult = |decision|::dec_finish_streaming_recovery_into(
+    let stream_ok: |document|::DocumentRecoverySliceResult = |document|::finish_streaming_recovery_into(
         @verifier,
         @scanned_48[..],
         @actual_buffer[..],
@@ -1889,16 +594,16 @@ public machine test_document_recovery_unbounded_slices(
         @mutable sorted_48[..],
         @mutable output_48[..]
     );
-    require_true(stream_ok.status == |document|::DOC_OK && stream_ok.resolution.decisions_len == 48u64 && |decision|::dec_all_decisions_accepted(
+    require_true(stream_ok.status == |document|::DOC_OK && stream_ok.resolution.decisions_len == 48u64 && |decision_model|::all_decisions_accepted(
         stream_ok.resolution.error,
         @output_48[..],
         stream_ok.resolution.decisions_len
     ));
 
-    mutable verifier_short: |document|::StreamingRecoveryVerifierHeader = |decision|::dec_begin_streaming_recovery_header(@actual_buffer[..], 4096u64);
-    |decision|::dec_verify_streaming_line_header(@mutable verifier_short, @actual_buffer[..], "comparison deadbeef");
+    mutable verifier_short: |document|::StreamingRecoveryVerifierHeader = |document|::begin_streaming_recovery_header(@actual_buffer[..], 4096u64);
+    |document|::verify_streaming_line_header(@mutable verifier_short, @actual_buffer[..], "comparison deadbeef");
     stream_48_choices(@mutable verifier_short, @mutable scanned_48[0u64..32u64], @actual_buffer[..], @subjects_48[..], 0u64);
-    require_true(|decision|::dec_finish_streaming_recovery_into(
+    require_true(|document|::finish_streaming_recovery_into(
         @verifier_short,
         @scanned_48[0u64..32u64],
         @actual_buffer[..],
@@ -1964,20 +669,17 @@ public machine test_document_recovery_unbounded_slices(
                 mutable prefix: [u8; 13] = "decision s00 ";
                 prefix[10u64] = (48u64 + (index / 10u64)) as u8;
                 prefix[11u64] = (48u64 + (index % 10u64)) as u8;
-                |decision|::dec_verify_streaming_choice_into(verifier, decisions, actual_bytes, @prefix[..], subjects[index]);
+                |document|::verify_streaming_choice_into(verifier, decisions, actual_bytes, @prefix[..], subjects[index]);
                 stream_48_choices(verifier, decisions, actual_bytes, subjects, index + 1u64)
             }
         };
     }
 }
 
-public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
-    buffers: @mutable ReviewDecisionTestBufs
-)
+public machine test_sorting_and_duplicates_in_interleaved_decisions()
     satisfies PackageReviewDecisionTests::run
     crashes? Trap
 {
-    buffers.pad = 3u64;
     let fingerprint: [u8; 32] = make_digest(42u8);
 
     mutable raw_specs: [|decision_model|::PackagePolicyChangeSubjectSpec; 96];
@@ -1986,7 +688,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
 
     mutable sorted_specs: [|decision_model|::PackagePolicyChangeSubjectSpec; 96];
     mutable output_decisions: [|decision_model|::PackagePolicyDecision; 64];
-    let unsorted_result: |decision_model|::PackagePolicySliceResolution = |decision|::dec_resolve_package_policy_decisions_into(
+    let unsorted_result: |decision_model|::PackagePolicySliceResolution = |decision_model|::resolve_package_policy_decisions_into(
         fingerprint,
         @raw_specs[..],
         fingerprint,
@@ -1995,7 +697,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         @mutable output_decisions[..]
     );
     require_true(unsorted_result.error == |decision_model|::DECISION_OK && unsorted_result.decisions_len == 64u64 && output_decisions[0u64].subject.kind == |decision_model|::SUBJECT_ROOT_ROLE);
-    require_true(verify_sorted_decisions(@output_decisions[..], 0u64) && |decision|::dec_all_decisions_accepted(
+    require_true(verify_sorted_decisions(@output_decisions[..], 0u64) && |decision_model|::all_decisions_accepted(
         unsorted_result.error,
         @output_decisions[..],
         unsorted_result.decisions_len
@@ -2003,7 +705,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
 
     mutable fast_specs: [|decision_model|::PackagePolicyChangeSubjectSpec; 96];
     mutable fast_decisions: [|decision_model|::PackagePolicyDecision; 64];
-    let fast_result: |decision_model|::PackagePolicySliceResolution = |decision|::dec_resolve_package_policy_decisions_into(
+    let fast_result: |decision_model|::PackagePolicySliceResolution = |decision_model|::resolve_package_policy_decisions_into(
         fingerprint,
         @sorted_specs[..],
         fingerprint,
@@ -2020,7 +722,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
     // Distant duplicate decision and distant duplicate comparison subject.
     let saved_decision: |decision_model|::PackagePolicyDecision = raw_decisions[63u64];
     raw_decisions[63u64] = raw_decisions[0u64];
-    let duplicate_decision: |decision_model|::PackagePolicySliceResolution = |decision|::dec_resolve_package_policy_decisions_into(
+    let duplicate_decision: |decision_model|::PackagePolicySliceResolution = |decision_model|::resolve_package_policy_decisions_into(
         fingerprint,
         @raw_specs[..],
         fingerprint,
@@ -2036,7 +738,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
 
     let saved_spec: |decision_model|::PackagePolicyChangeSubjectSpec = raw_specs[94u64];
     raw_specs[94u64] = raw_specs[0u64];
-    let duplicate_subject: |decision_model|::PackagePolicySliceResolution = |decision|::dec_resolve_package_policy_decisions_into(
+    let duplicate_subject: |decision_model|::PackagePolicySliceResolution = |decision_model|::resolve_package_policy_decisions_into(
         fingerprint,
         @raw_specs[..],
         fingerprint,
@@ -2048,39 +750,6 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         duplicate_subject.error_subject,
         raw_specs[0u64].subject
     ));
-    raw_specs[94u64] = saved_spec;
-
-    // Indexed semantic bindings facade over 60 interleaved bindings on dirty prime scratch.
-    mutable binding_inputs: [|decisions_and_bindings|::SemanticBindingInput; 60];
-    fill_bindings_60(@mutable binding_inputs[..], 0u64);
-    mutable seen_roles: [|decisions_and_bindings|::RoleKey; 60];
-    mutable role_slots: [u64; 67];
-    mutable groups: [|decisions_and_bindings|::ConsumerGroup; 20];
-    mutable group_slots: [u64; 29];
-    dirty_slots(@mutable role_slots[..], 0u64);
-    dirty_slots(@mutable group_slots[..], 0u64);
-    let bindings_ok: |decisions_and_bindings|::BindingsValidationResult = |decision|::dec_semantic_bindings_by_consumer_indexed(
-        @binding_inputs[..],
-        10u32,
-        true,
-        20u32,
-        @mutable seen_roles[..],
-        @mutable role_slots[..],
-        @mutable groups[..],
-        @mutable group_slots[..]
-    );
-    require_true(bindings_ok.err == |decisions_and_bindings|::BIND_OK && bindings_ok.group_count == 20u64 && groups[0u64].binding_count == 3u64
-        && groups[19u64].binding_count == 3u64);
-    require_true(|decision|::dec_semantic_bindings_by_consumer_indexed(
-        @binding_inputs[..],
-        10u32,
-        true,
-        20u32,
-        @mutable seen_roles[..],
-        @mutable role_slots[..],
-        @mutable groups[..],
-        @mutable group_slots[0u64..19u64]
-    ).err == |decisions_and_bindings|::ERR_CAPACITY);
 
     machine fill_interleaved_specs_96(
         specs: @mutable [|decision_model|::PackagePolicyChangeSubjectSpec],
@@ -2167,189 +836,13 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         };
         outcome
     }
-
-    machine fill_bindings_60(
-        inputs: @mutable [|decisions_and_bindings|::SemanticBindingInput],
-        index: u64
-    )
-        requires inputs.length == 60u64 && index <= 60u64
-        terminates by 60u64 - index
-    {
-        match index < 60u64 {
-            false -> {},
-            true -> {
-                let role: u8 = (index / 20u64) as u8;
-                let group_ordinal: u64 = index % 20u64;
-                let purpose: u8 = (group_ordinal % 2u64) as u8;
-                let target_id: u32 = match purpose == |decisions_and_bindings|::PURPOSE_PRODUCT {
-                    true -> 10u32,
-                    false -> 20u32
-                };
-                inputs[index] = |decisions_and_bindings|::SemanticBindingInput {
-                    consumer_id: 500u64 + (group_ordinal / 2u64),
-                    has_custody: true,
-                    in_roster: true,
-                    purpose: purpose,
-                    target_id: target_id,
-                    has_build_exec_profile: true,
-                    build_exec_profile: 20u32,
-                    role: role
-                };
-                fill_bindings_60(inputs, index + 1u64)
-            }
-        };
-    }
-
-    machine dirty_slots(
-        slots: @mutable [u64],
-        index: u64
-    )
-        requires index <= slots.length
-        terminates by slots.length - index
-    {
-        match index < slots.length {
-            false -> {},
-            true -> {
-                slots[index] = ((index % 11u64) * 5u64) % 11u64;
-                dirty_slots(slots, index + 1u64)
-            }
-        };
-    }
 }
 
-public machine test_review_decision_and_render_atomicity_and_u64_max_limit(
-    buffers: @mutable ReviewDecisionTestBufs
-)
+public machine test_review_decision_atomicity_and_u64_max_limit()
     satisfies PackageReviewDecisionTests::run
     crashes? Trap
 {
-    buffers.pad = 1u64;
-
-    // 1. render_build_lineage, render_build_request, and render_package_policy_review atomicity.
-    let pool: @[u8] = "octocathello-world";
-    let lineage: |render|::ReviewLineage = |render|::ReviewLineage {
-        kind: |render|::LINEAGE_GITHUB,
-        primary: |render|::TextSpan { offset: 0u64, length: 7u64 },
-        secondary: |render|::TextSpan { offset: 7u64, length: 11u64 },
-        ..
-    };
-    mutable lineage_full: [u8; 128] = zero_value::<[u8; 128]>();
-    let lineage_full_result: |render|::RenderDocumentResult = |render|::render_build_lineage(
-        pool,
-        lineage,
-        |render|::GIT_FIELDS_POSITIONAL,
-        128u64,
-        @mutable lineage_full[..]
-    );
-    let lineage_length: u64 = lineage_full_result.written_bytes;
-    require_true(lineage_full_result.status == |document|::DOC_OK && lineage_length > 4u64 && lineage_length <= lineage_full.length);
-    mutable lineage_buffer: [u8; 128] = zero_value::<[u8; 128]>();
-    lineage_buffer[0u64] = 0xA5u8;
-    lineage_buffer[lineage_length - 2u64] = 0x5Au8;
-    let lineage_short: |render|::RenderDocumentResult = |render|::render_build_lineage(
-        pool,
-        lineage,
-        |render|::GIT_FIELDS_POSITIONAL,
-        128u64,
-        @mutable lineage_buffer[0u64..lineage_length - 1u64]
-    );
-    require_true(lineage_short.status == |document|::DOC_ERR_BYTE_LIMIT && lineage_short.written_bytes == 0u64 && lineage_buffer[0u64] == 0xA5u8
-        && lineage_buffer[lineage_length - 2u64] == 0x5Au8);
-    let lineage_exact: |render|::RenderDocumentResult = |render|::render_build_lineage(
-        pool,
-        lineage,
-        |render|::GIT_FIELDS_POSITIONAL,
-        lineage_length,
-        @mutable lineage_buffer[0u64..lineage_length]
-    );
-    require_true(lineage_exact.status == |document|::DOC_OK && lineage_exact.written_bytes == lineage_length);
-
-    let empty_spans: [|render|::TextSpan; 0] = [];
-    let empty_grants: [|render|::ReviewBuildGrant; 0] = [];
-    let empty_request: |render|::ReviewBuildRequest = zero_value::<|render|::ReviewBuildRequest>();
-    mutable request_full: [u8; 512] = zero_value::<[u8; 512]>();
-    let request_full_result: |render|::RenderDocumentResult = |render|::render_build_request(
-        pool,
-        @empty_spans[..],
-        @empty_grants[..],
-        empty_request,
-        512u64,
-        @mutable request_full[..]
-    );
-    let request_length: u64 = request_full_result.written_bytes;
-    require_true(request_full_result.status == |document|::DOC_OK && request_length > 4u64 && request_length <= request_full.length);
-    mutable request_buffer: [u8; 512] = zero_value::<[u8; 512]>();
-    request_buffer[0u64] = 0xB4u8;
-    request_buffer[request_length - 2u64] = 0x4Bu8;
-    let request_short: |render|::RenderDocumentResult = |render|::render_build_request(
-        pool,
-        @empty_spans[..],
-        @empty_grants[..],
-        empty_request,
-        request_length - 1u64,
-        @mutable request_buffer[..]
-    );
-    require_true(request_short.status == |document|::DOC_ERR_BYTE_LIMIT && request_short.written_bytes == 0u64 && request_buffer[0u64] == 0xB4u8
-        && request_buffer[request_length - 2u64] == 0x4Bu8);
-    let request_exact: |render|::RenderDocumentResult = |render|::render_build_request(
-        pool,
-        @empty_spans[..],
-        @empty_grants[..],
-        empty_request,
-        request_length,
-        @mutable request_buffer[0u64..request_length]
-    );
-    require_true(request_exact.status == |document|::DOC_OK && request_exact.written_bytes == request_length);
-
-    let review_header: |render|::ReviewChangeSetHeader = |render|::ReviewChangeSetHeader {
-        comparison: make_digest(7u8),
-        candidate_source_subject: make_digest(8u8),
-        ..
-    };
-    let empty_replacements: [|render|::ReviewSourceReplacement; 0] = [];
-    let empty_steps: [|render|::ReviewPathStep; 0] = [];
-    let empty_contexts: [|render|::ReviewCheckedContext; 0] = [];
-    let empty_requests: [|render|::ReviewBuildRequest; 0] = [];
-    let empty_rows: [|render|::ReviewPolicyRowChange; 0] = [];
-    let empty_packages: [|render|::ReviewPackageChange; 0] = [];
-    mutable document_full: [u8; 1024] = zero_value::<[u8; 1024]>();
-    let document_full_result: |render|::RenderDocumentResult = |render|::render_package_policy_review(
-        review_header,
-        pool,
-        @empty_replacements[..],
-        @empty_steps[..],
-        @empty_contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @empty_rows[..],
-        @empty_packages[..],
-        1024u64,
-        @mutable document_full[..]
-    );
-    let document_length: u64 = document_full_result.written_bytes;
-    require_true(document_full_result.status == |document|::DOC_OK && document_length > 16u64 && document_length <= document_full.length);
-    mutable document_buffer: [u8; 1024] = zero_value::<[u8; 1024]>();
-    document_buffer[0u64] = 0xC3u8;
-    document_buffer[document_length - 2u64] = 0x3Cu8;
-    let document_short: |render|::RenderDocumentResult = |render|::render_package_policy_review(
-        review_header,
-        pool,
-        @empty_replacements[..],
-        @empty_steps[..],
-        @empty_contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @empty_rows[..],
-        @empty_packages[..],
-        1024u64,
-        @mutable document_buffer[0u64..document_length - 1u64]
-    );
-    require_true(document_short.status == |document|::DOC_ERR_BYTE_LIMIT && document_short.written_bytes == 0u64 && document_buffer[0u64] == 0xC3u8
-        && document_buffer[document_length - 2u64] == 0x3Cu8);
-
-    // 2. resolve_package_policy_decisions_into preserves out_decisions on errors and picks canonical smallest duplicate.
+    // Resolution preserves the output and reports the smallest duplicate.
     let fingerprint: [u8; 32] = make_digest(11u8);
     let root_subject: |decision_model|::PackagePolicyDecisionSubject = |decision_model|::zero_subject();
     let replacement_subject: |decision_model|::PackagePolicyDecisionSubject = make_subject(|decision_model|::SUBJECT_SOURCE_REPLACEMENT, 12u8);
@@ -2408,7 +901,7 @@ public machine test_review_decision_and_render_atomicity_and_u64_max_limit(
     ));
     require_true(output_decisions[0u64].disposition == 88u8 && output_decisions[0u64].subject.kind == 77u8);
 
-    // 3. recover_package_policy_review_into preserves scanned_decisions and out_decisions when a later line fails.
+    // A later line failure must leave both decision buffers unchanged.
     let template_subjects: [|decision_model|::PackagePolicyDecisionSubject; 1] = [root_subject];
     let single_spec: [|decision_model|::PackagePolicyChangeSubjectSpec; 1] = [|decision_model|::PackagePolicyChangeSubjectSpec { subject: root_subject, requires_decision: true }];
     mutable scanned_decisions: [|decision_model|::PackagePolicyDecision; 2] = [sentinel_decision, sentinel_decision];
@@ -2425,7 +918,7 @@ public machine test_review_decision_and_render_atomicity_and_u64_max_limit(
     );
     require_true(tampered_result.status == |document|::DOC_ERR_CHANGED_FINDINGS && scanned_decisions[0u64].disposition == 88u8 && output_decisions[0u64].disposition == 88u8);
 
-    // 4. Streaming recovery verifier accepts maximum_bytes == u64::MAX (no artificial 1 GiB cap).
+    // Streaming recovery accepts the full u64 byte limit.
     let accepted_actual: @[u8] = "omega-package-review 1\ndecision root-role accept\nend-review\n";
     mutable streaming_header: |document|::StreamingRecoveryVerifierHeader = |document|::begin_streaming_recovery_header(
         accepted_actual,
@@ -2446,267 +939,69 @@ public machine test_review_decision_and_render_atomicity_and_u64_max_limit(
     require_true(finished_result.status == |document|::DOC_OK && finished_result.resolution.decisions_len == 1u64 && output_decisions[0u64].disposition == |decision_model|::DISPOSITION_ACCEPT);
 }
 
-machine fill_byte_range_loop(
+machine fill_bytes_loop(
     buffer: @mutable [u8],
     index: u64,
-    end: u64,
     value: u8
 )
-    requires index <= end && end <= buffer.length
-    terminates by end - index
+    requires index <= buffer.length
+    terminates by buffer.length - index
 {
-    match index < end {
+    match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = value;
-            fill_byte_range_loop(buffer, index + 1u64, end, value)
+            fill_bytes_loop(buffer, index + 1u64, value)
         }
     };
 }
 
-machine match_bytes_at_loop(
-    haystack: @[u8],
-    offset: u64,
-    needle: @[u8],
-    index: u64
-) -> bool8
-    requires offset <= haystack.length && needle.length <= haystack.length - offset && index <= needle.length
-    terminates by needle.length - index
-{
-    let outcome: bool8 = match index >= needle.length {
-        true -> true,
-        false ->
-            match haystack[offset + index] == needle[index] {
-                true -> match_bytes_at_loop(haystack, offset, needle, index + 1u64),
-                false -> false
-            }
-    };
-    outcome
-}
-
-machine find_substring_loop(
-    haystack: @[u8],
-    needle: @[u8],
-    offset: u64
-) -> u64
-    requires offset <= haystack.length
-    ensures result <= haystack.length
-    terminates by haystack.length - offset
-{
-    let outcome: u64 = match offset >= haystack.length || needle.length == 0u64 || needle.length > haystack.length - offset {
-        true -> haystack.length,
-        false ->
-            match match_bytes_at_loop(haystack, offset, needle, 0u64) {
-                true -> offset,
-                false -> find_substring_loop(haystack, needle, offset + 1u64)
-            }
-    };
-    outcome
-}
-
-machine shift_left_by_one_loop(
-    buffer: @mutable [u8],
-    index: u64,
-    end: u64
-)
-    requires end <= buffer.length && index <= end
-    terminates by end - index
-{
-    match end - index <= 1u64 {
-        true -> {},
-        false -> {
-            let next: u64 = index + 1u64;
-            match index < buffer.length && next < buffer.length {
-                true -> {
-                    buffer[index] = buffer[next];
-                    shift_left_by_one_loop(buffer, next, end)
-                },
-                false -> {}
-            }
-        }
-    };
-}
-
-// Positive + negative twins proving zero-buffer streaming verification handles
-// lines well past the removed 1024-byte LINE_BUFFER_CAPACITY cap.
-public machine test_streaming_review_recovery_past_1024_byte_line_twins(
-    buffers: @mutable ReviewDecisionTestBufs
-)
+public machine test_streaming_review_recovery_past_1024_byte_line_twins()
     satisfies PackageReviewDecisionTests::run
     crashes? Trap
 {
-    buffers.pad = 10u64;
-    mutable pool: [u8; 2048];
-    let span_root: |render|::TextSpan = copy_pool_text(@mutable pool[..], 0u64, "app");
-    let span_dir: |render|::TextSpan = copy_pool_text(@mutable pool[..], 16u64, ".");
-    let span_target: |render|::TextSpan = copy_pool_text(@mutable pool[..], 32u64, "linux_x86_64");
-    let long_offset: u64 = 64u64;
-    let long_length: u64 = 1400u64;
-    fill_byte_range_loop(@mutable pool[..], long_offset, long_offset + long_length, 120u8); // 1400 x 'x'
-    let span_long_row: |render|::TextSpan = |render|::TextSpan { offset: long_offset, length: long_length };
+    let header: @[u8] = "omega-package-review 1\ncomparison 07\n";
+    let choice: @[u8] = "\ndecision root-role accept\n";
+    mutable finding: [u8; 1400];
+    fill_bytes_loop(@mutable finding[..], 0u64, 120u8);
+    mutable document_text: [u8; 1464];
+    require_true(header.length == 37u64 && choice.length == 27u64);
+    copy_bytes_loop(@mutable document_text[..], 0u64, header, 0u64);
+    copy_bytes_loop(@mutable document_text[..], header.length, @finding[..], 0u64);
+    copy_bytes_loop(@mutable document_text[..], header.length + finding.length, choice, 0u64);
+    mutable decisions: [|decision_model|::PackagePolicyDecision; 1];
 
-    let comparison_digest: [u8; 32] = make_digest(0x21u8);
-    let candidate_subject: [u8; 32] = make_digest(0x22u8);
-    let root_id: [u8; 32] = make_digest(0x23u8);
-    let row_fingerprint: [u8; 32] = make_digest(0x24u8);
-    let root_key: |render|::ReviewPackageKey = |render|::ReviewPackageKey {
-        name: span_root,
-        identity: root_id,
-        lineage: |render|::ReviewLineage { kind: |render|::LINEAGE_WORKSPACE, primary: span_dir, .. }
-    };
-    let header: |render|::ReviewChangeSetHeader = |render|::ReviewChangeSetHeader {
-        comparison: comparison_digest,
-        has_baseline_source_subject: false,
-        candidate_source_subject: candidate_subject,
-        audit_recommended: false,
-        root_role_change: |render|::ReviewRootRoleChange {
-            present: true,
-            broken_contract: |render|::ROOT_CONTRACT_DEPENDENCY_COMPATIBILITY,
-            root: root_key,
-            baseline_role: |render|::ROLE_PACKAGE,
-            candidate_role: |render|::ROLE_APPLICATION
-        },
-        ..
-    };
-    let product_context: |render|::ReviewCheckedContext = |render|::ReviewCheckedContext {
-        purpose: |render|::PURPOSE_PRODUCT,
-        target_profile: span_target,
-        ..
-    };
-    let contexts: [|render|::ReviewCheckedContext; 1] = [product_context];
-    let rows: [|render|::ReviewPolicyRowChange; 1] = [|render|::ReviewPolicyRowChange { row_kind: 0u8, change_kind: |render|::CHANGE_KIND_ADDED, baseline_context: product_context, has_candidate_context: true, candidate_context: product_context, has_candidate_text: true, candidate_text: span_long_row, requires_decision: false, fingerprint: row_fingerprint,.. }];
-    let packages: [|render|::ReviewPackageChange; 1] = [|render|::ReviewPackageChange { key: root_key, candidate_resolution: |render|::ReviewResolution { kind: |render|::RESOLUTION_WORKSPACE, content: candidate_subject,.. }, candidate_context_offset: 0u64, candidate_context_count: 1u64, row_offset: 0u64, row_count: 1u64,.. }];
-    let empty_replacements: [|render|::ReviewSourceReplacement; 0] = [];
-    let empty_steps: [|render|::ReviewPathStep; 0] = [];
-    let empty_spans: [|render|::TextSpan; 0] = [];
-    let empty_grants: [|render|::ReviewBuildGrant; 0] = [];
-    let empty_requests: [|render|::ReviewBuildRequest; 0] = [];
+    let accepted: |document|::DocumentRecoverySliceResult = recover(@document_text[..], @finding[..], 4096u64, @mutable decisions[..]);
+    require_true(accepted.status == |document|::DOC_OK && accepted.resolution.decisions_len == 1u64 && decisions[0u64].disposition == |decision_model|::DISPOSITION_ACCEPT);
 
-    mutable rendered: [u8; 4096];
-    let rendered_outcome: |render|::RenderDocumentResult = |render|::render_package_policy_review(
-        header,
-        @pool[..],
-        @empty_replacements[..],
-        @empty_steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        4096u64,
-        @mutable rendered[..]
-    );
-    require_true(rendered_outcome.status == |document|::DOC_OK && rendered_outcome.written_bytes > 1800u64 && rendered_outcome.written_bytes <= rendered.length);
+    let over_limit: |document|::DocumentRecoverySliceResult = recover(@document_text[..], @finding[..], document_text.length - 1u64, @mutable decisions[..]);
+    require_true(over_limit.status == |document|::DOC_ERR_BYTE_LIMIT);
 
-    // Replace "decision root-role pending" with "decision root-role accept" (1 byte shorter).
-    let decision_line_pos: u64 = find_substring_loop(@rendered[0u64..rendered_outcome.written_bytes], "decision root-role pending", 0u64);
-    require_true(decision_line_pos + 26u64 <= rendered_outcome.written_bytes);
-    let pending_pos: u64 = decision_line_pos + 19u64;
-    rendered[pending_pos + 0u64] = 97u8; // 'a'
-    rendered[pending_pos + 1u64] = 99u8; // 'c'
-    rendered[pending_pos + 2u64] = 99u8; // 'c'
-    rendered[pending_pos + 3u64] = 101u8; // 'e'
-    rendered[pending_pos + 4u64] = 112u8; // 'p'
-    rendered[pending_pos + 5u64] = 116u8; // 't'
-    shift_left_by_one_loop(@mutable rendered[..], pending_pos + 6u64, rendered_outcome.written_bytes);
-    let edited_len: u64 = rendered_outcome.written_bytes - 1u64;
+    // A change past the first 1024 bytes must still invalidate the finding.
+    document_text[header.length + 1250u64] = 121u8;
+    let altered: |document|::DocumentRecoverySliceResult = recover(@document_text[..], @finding[..], 4096u64, @mutable decisions[..]);
+    require_true(altered.status == |document|::DOC_ERR_CHANGED_FINDINGS);
+    document_text[header.length + 1250u64] = 120u8;
 
-    let root_subject: |decision_model|::PackagePolicyDecisionSubject = |decision_model|::zero_subject();
-    let specs: [|decision_model|::PackagePolicyChangeSubjectSpec; 1] = [|decision_model|::PackagePolicyChangeSubjectSpec { subject: root_subject, requires_decision: true }];
-    mutable scanned: [|decision_model|::PackagePolicyDecision; 2];
-    mutable sorted_specs: [|decision_model|::PackagePolicyChangeSubjectSpec; 2];
-    mutable out_decisions: [|decision_model|::PackagePolicyDecision; 2];
+    document_text[header.length - 3u64] = 57u8;
+    let stale: |document|::DocumentRecoverySliceResult = recover(@document_text[..], @finding[..], 4096u64, @mutable decisions[..]);
+    require_true(stale.status == |document|::DOC_ERR_DECISION_FAILED && stale.decision_error == |decision_model|::DECISION_ERR_WRONG_COMPARISON);
 
-    // Positive twin: 1400-byte finding line verifies cleanly with zero line buffer.
-    let ok_res: |document|::DocumentRecoverySliceResult = |render|::recover_package_policy_review_from_changes(
-        header,
-        @pool[..],
-        @empty_replacements[..],
-        @empty_steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        @specs[..],
-        @rendered[0u64..edited_len],
-        4096u64,
-        @mutable scanned[..],
-        @mutable sorted_specs[..],
-        @mutable out_decisions[..]
-    );
-    require_true(ok_res.status == |document|::DOC_OK && ok_res.resolution.decisions_len == 1u64 && out_decisions[0u64].disposition == |decision_model|::DISPOSITION_ACCEPT);
-
-    // Negative twin 1: byte limit takes precedence over everything else.
-    let limit_res: |document|::DocumentRecoverySliceResult = |render|::recover_package_policy_review_from_changes(
-        header,
-        @pool[..],
-        @empty_replacements[..],
-        @empty_steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        @specs[..],
-        @rendered[0u64..edited_len],
-        edited_len - 1u64,
-        @mutable scanned[..],
-        @mutable sorted_specs[..],
-        @mutable out_decisions[..]
-    );
-    require_true(limit_res.status == |document|::DOC_ERR_BYTE_LIMIT);
-
-    // Negative twin 2: 1-byte tamper past byte 1200 of the 1400-byte line fails closed.
-    let long_pos: u64 = find_substring_loop(@rendered[0u64..edited_len], "+ xxxxxxxx", 0u64);
-    require_true(long_pos + 1250u64 < edited_len);
-    let saved_byte: u8 = rendered[long_pos + 1250u64];
-    rendered[long_pos + 1250u64] = 121u8; // 'y'
-    let tamper_res: |document|::DocumentRecoverySliceResult = |render|::recover_package_policy_review_from_changes(
-        header,
-        @pool[..],
-        @empty_replacements[..],
-        @empty_steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        @specs[..],
-        @rendered[0u64..edited_len],
-        4096u64,
-        @mutable scanned[..],
-        @mutable sorted_specs[..],
-        @mutable out_decisions[..]
-    );
-    require_true(tamper_res.status == |document|::DOC_ERR_CHANGED_FINDINGS);
-    rendered[long_pos + 1250u64] = saved_byte;
-
-    // Negative twin 3: tampering with comparison line reports DECISION_ERR_WRONG_COMPARISON.
-    let comp_pos: u64 = find_substring_loop(@rendered[0u64..edited_len], "comparison ", 0u64);
-    require_true(comp_pos + 12u64 < edited_len);
-    rendered[comp_pos + 11u64] = 102u8; // 'f' instead of '2'
-    let wrong_comp_res: |document|::DocumentRecoverySliceResult = |render|::recover_package_policy_review_from_changes(
-        header,
-        @pool[..],
-        @empty_replacements[..],
-        @empty_steps[..],
-        @contexts[..],
-        @empty_spans[..],
-        @empty_grants[..],
-        @empty_requests[..],
-        @rows[..],
-        @packages[..],
-        @specs[..],
-        @rendered[0u64..edited_len],
-        4096u64,
-        @mutable scanned[..],
-        @mutable sorted_specs[..],
-        @mutable out_decisions[..]
-    );
-    require_true(wrong_comp_res.status == |document|::DOC_ERR_DECISION_FAILED && wrong_comp_res.decision_error == |decision_model|::DECISION_ERR_WRONG_COMPARISON);
+    machine recover(
+        actual: @[u8],
+        expected_finding: @[u8],
+        maximum_bytes: u64,
+        output: @mutable [|decision_model|::PackagePolicyDecision]
+    ) -> |document|::DocumentRecoverySliceResult {
+        let subject: |decision_model|::PackagePolicyDecisionSubject = |decision_model|::zero_subject();
+        let specs: [|decision_model|::PackagePolicyChangeSubjectSpec; 1] = [|decision_model|::PackagePolicyChangeSubjectSpec { subject: subject, requires_decision: true }];
+        mutable scanned: [|decision_model|::PackagePolicyDecision; 1];
+        mutable sorted_specs: [|decision_model|::PackagePolicyChangeSubjectSpec; 1];
+        mutable verifier: |document|::StreamingRecoveryVerifierHeader = |document|::begin_streaming_recovery_header(actual, maximum_bytes);
+        |document|::verify_streaming_line_header(@mutable verifier, actual, "omega-package-review 1");
+        |document|::verify_streaming_line_header(@mutable verifier, actual, "comparison 07");
+        |document|::verify_streaming_line_header(@mutable verifier, actual, expected_finding);
+        |document|::verify_streaming_choice_into(@mutable verifier, @mutable scanned[..], actual, "decision root-role ", subject);
+        |document|::finish_streaming_recovery_into(@verifier, @scanned[..], actual, make_digest(7u8), @specs[..], @mutable sorted_specs[..], output)
+    }
 }

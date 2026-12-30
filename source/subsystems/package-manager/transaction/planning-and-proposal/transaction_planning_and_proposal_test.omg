@@ -2,7 +2,6 @@
 
 use command_lifecycle.omg as lifecycle;
 use transaction_planning_and_proposal.omg as planning;
-use planning_and_proposal.omg as facade;
 
 use {omega}/language/core/collections/slice.omg as slice_operations;
 public data Bufs {
@@ -436,18 +435,18 @@ public machine test_command_lifecycle_admission_targets_and_completion(
     let _buffers_used: u64 = buffers.targets.length;
 }
 
-public machine test_wired_planning_and_proposal_entrypoints(
+public machine test_admission_messages_and_network_sources(
     buffers: @mutable Bufs
 )
     satisfies TransactionPlanningAndProposalTests::run
     crashes? Trap
 {
-    require_true(|facade|::planning_and_proposal_admission_message(|lifecycle|::ADMIT_ERR_NO_PENDING_REVIEW).length > 0u64);
-    require_true(|facade|::planning_and_proposal_admission_message(|lifecycle|::ADMIT_REVIEW).length == 0u64);
-    require_true(|facade|::planning_and_proposal_is_network_source("https://example.com/repo.git"));
-    require_true(!|facade|::planning_and_proposal_is_network_source("file:///local/repo"));
-    require_true(!|facade|::planning_and_proposal_is_network_source("FILE:///local/repo"));
-    require_true(!|facade|::planning_and_proposal_is_network_source("FiLe:///local/repo"));
+    require_true(|lifecycle|::admission_message(|lifecycle|::ADMIT_ERR_NO_PENDING_REVIEW).length > 0u64);
+    require_true(|lifecycle|::admission_message(|lifecycle|::ADMIT_REVIEW).length == 0u64);
+    require_true(|planning|::is_network_source("https://example.com/repo.git"));
+    require_true(!|planning|::is_network_source("file:///local/repo"));
+    require_true(!|planning|::is_network_source("FILE:///local/repo"));
+    require_true(!|planning|::is_network_source("FiLe:///local/repo"));
     let _buffers_used: u64 = buffers.targets.length;
 }
 
@@ -485,7 +484,7 @@ machine fill_ascending_targets_step(
     };
 }
 
-public machine test_unbounded_command_targets_and_wired_entrypoints(
+public machine test_command_targets_and_completion_reviews(
     buffers: @mutable Bufs
 )
     satisfies TransactionPlanningAndProposalTests::run
@@ -499,7 +498,7 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
 
     mutable scratch_requested: [u64; 48];
     mutable merged_out: [u64; 80];
-    let ok_merged: |lifecycle|::TargetResolveOutcome = |facade|::planning_and_proposal_resolve_command_targets_into(
+    let ok_merged: |lifecycle|::TargetResolveOutcome = |lifecycle|::resolve_command_targets_into(
         @requested[..],
         @accepted[..],
         true,
@@ -512,7 +511,7 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
 
     // Negative twin 1: undersized scratch (< 48) fails closed with TARGET_RESOLVE_ERR_CAPACITY.
     mutable short_scratch: [u64; 32];
-    let error_scratch: |lifecycle|::TargetResolveOutcome = |facade|::planning_and_proposal_resolve_command_targets_into(
+    let error_scratch: |lifecycle|::TargetResolveOutcome = |lifecycle|::resolve_command_targets_into(
         @requested[..],
         @accepted[..],
         true,
@@ -526,7 +525,7 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
     mutable short_out: [u64; 40];
     short_out[0u64] = 0xDEADu64;
     short_out[39u64] = 0xBEEFu64;
-    let error_out: |lifecycle|::TargetResolveOutcome = |facade|::planning_and_proposal_resolve_command_targets_into(
+    let error_out: |lifecycle|::TargetResolveOutcome = |lifecycle|::resolve_command_targets_into(
         @requested[..],
         @accepted[..],
         true,
@@ -538,7 +537,7 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
 
     // Negative twin 3: duplicate requested target fails closed with TARGET_RESOLVE_ERR_DUPLICATE.
     requested[10u64] = requested[11u64];
-    let error_duplicate: |lifecycle|::TargetResolveOutcome = |facade|::planning_and_proposal_resolve_command_targets_into(
+    let error_duplicate: |lifecycle|::TargetResolveOutcome = |lifecycle|::resolve_command_targets_into(
         @requested[..],
         @accepted[..],
         true,
@@ -548,7 +547,7 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
     );
     require_true(error_duplicate.status == |lifecycle|::TARGET_RESOLVE_ERR_DUPLICATE && error_duplicate.count == 0u64);
 
-    // Exercise wired admission, completion review, and footer entrypoints.
+    // Check admission, completion reviews and the published footer.
     let admission_input: |lifecycle|::CommandAdmissionInput = |lifecycle|::CommandAdmissionInput {
         command: |lifecycle|::CMD_UPDATE,
         has_build_inputs: false,
@@ -561,13 +560,13 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
         before_lock_changed: false,
         original_content_changed: false
     };
-    require_true(|facade|::planning_and_proposal_admit_package_command(@admission_input) == |lifecycle|::ADMIT_REVIEW);
+    require_true(|lifecycle|::admit_package_command(@admission_input) == |lifecycle|::ADMIT_REVIEW);
     let receipt: [|lifecycle|::CompletionReviewReceipt; 1] = [|lifecycle|::CompletionReviewReceipt { identity_token: 7u64, target_id: 0u64 }];
-    require_true(|facade|::planning_and_proposal_validate_completion_reviews(@receipt[..], @merged_out[0u64..1u64], 7u64) == |lifecycle|::COMPLETE_REVIEWS_OK);
+    require_true(|lifecycle|::validate_completion_reviews(@receipt[..], @merged_out[0u64..1u64], 7u64) == |lifecycle|::COMPLETE_REVIEWS_OK);
     let _buffers_used: u64 = buffers.targets.length;
 
     mutable footer_buffer: [u8; 128];
-    let footer_ok: |lifecycle|::FooterWriteOutcome = |facade|::planning_and_proposal_format_published_footer(12u64, 72u64, @mutable footer_buffer[..]);
+    let footer_ok: |lifecycle|::FooterWriteOutcome = |lifecycle|::format_published_footer(12u64, 72u64, @mutable footer_buffer[..]);
     let footer_length: u64 = footer_ok.written;
     require_true(footer_ok.ok && footer_length > 10u64 && footer_length <= footer_buffer.length);
 
@@ -575,11 +574,7 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
     mutable short_footer: [u8; 128];
     short_footer[0u64] = 0xA5u8;
     short_footer[footer_length - 2u64] = 0x5Au8;
-    let footer_short: |lifecycle|::FooterWriteOutcome = |facade|::planning_and_proposal_format_published_footer(
-        12u64,
-        72u64,
-        @mutable short_footer[0u64..footer_length - 1u64]
-    );
+    let footer_short: |lifecycle|::FooterWriteOutcome = |lifecycle|::format_published_footer(12u64, 72u64, @mutable short_footer[0u64..footer_length - 1u64]);
     require_true(!footer_short.ok && footer_short.written == 0u64 && short_footer[0u64] == 0xA5u8 && short_footer[footer_length - 2u64] == 0x5Au8);
 }
 
@@ -597,7 +592,7 @@ public machine test_command_targets_heapsort_large_reversed(
 
     mutable scratch_requested: [u64; 160];
     mutable merged_out: [u64; 240];
-    let resolved: |lifecycle|::TargetResolveOutcome = |facade|::planning_and_proposal_resolve_command_targets_into(
+    let resolved: |lifecycle|::TargetResolveOutcome = |lifecycle|::resolve_command_targets_into(
         @requested[..],
         @accepted[..],
         true,
@@ -611,7 +606,7 @@ public machine test_command_targets_heapsort_large_reversed(
     // Already-sorted fast path with identical requested targets produces exact same output.
     mutable sorted_scratch: [u64; 160];
     mutable fast_out: [u64; 240];
-    let fast_result: |lifecycle|::TargetResolveOutcome = |facade|::planning_and_proposal_resolve_command_targets_into(
+    let fast_result: |lifecycle|::TargetResolveOutcome = |lifecycle|::resolve_command_targets_into(
         @scratch_requested[..],
         @accepted[..],
         true,

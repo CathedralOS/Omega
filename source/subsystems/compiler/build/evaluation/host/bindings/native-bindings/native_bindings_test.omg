@@ -1,5 +1,4 @@
 use locator_decoder.omg;
-use native_bindings.omg as entrypoints;
 use snapshot_reader.omg;
 
 public trait NativeBindingsTests {
@@ -367,14 +366,14 @@ public machine test_fail_closed_snapshot_atomicity_and_locator_unused_spans()
     };
 }
 
-public machine test_wired_native_bindings_entrypoints()
+public machine test_export_ordinals_and_snapshot_order()
     satisfies NativeBindingsTests::run
     crashes? Trap
 {
     let empty_pool: [u8; 0] = [];
     let zero_span: |locator_decoder|::LocatorSpan = |locator_decoder|::LocatorSpan { offset: 0u64, len: 0u64 };
     let zero_widths: |locator_decoder|::LocatorWidths = |locator_decoder|::LocatorWidths { w0: 0u64, w1: 0u64, w2: 0u64 };
-    let exp_ok: |locator_decoder|::DecodedExportLocator = |entrypoints|::decode_foreign_export_locator(
+    let exp_ok: |locator_decoder|::DecodedExportLocator = |locator_decoder|::decode_foreign_export_locator(
         |locator_decoder|::EXPORT_PE_BY_ORDINAL,
         zero_widths,
         false,
@@ -384,7 +383,7 @@ public machine test_wired_native_bindings_entrypoints()
         zero_span,
         zero_span
     );
-    let exp_bad: |locator_decoder|::DecodedExportLocator = |entrypoints|::decode_foreign_export_locator(
+    let exp_bad: |locator_decoder|::DecodedExportLocator = |locator_decoder|::decode_foreign_export_locator(
         |locator_decoder|::EXPORT_PE_BY_ORDINAL,
         zero_widths,
         true,
@@ -413,7 +412,10 @@ public machine test_wired_native_bindings_entrypoints()
     ];
     let reversed_cells: [|snapshot_reader|::SnapshotCell; 2] = [ordered_cells[1u64], ordered_cells[0u64]];
     let ok: bool8 = exp_ok.status == |locator_decoder|::LOC_OK && exp_ok.ordinal == 7u16 && exp_bad.status == |locator_decoder|::LOC_ERR_INVALID_ORDINAL
-        && |entrypoints|::snapshot_is_strictly_ordered(@ordered_cells[..], 2u64) && !|entrypoints|::snapshot_is_strictly_ordered(@reversed_cells[..], 2u64);
+        && |snapshot_reader|::snapshot_is_strictly_ordered(@ordered_cells[..], 2u64) && !|snapshot_reader|::snapshot_is_strictly_ordered(
+        @reversed_cells[..],
+        2u64
+    );
     match ok {
         true -> {},
         false -> fail()
@@ -463,37 +465,37 @@ public machine test_foreign_export_table_and_private_callbacks()
     ];
     let wasm_export: [|locator_decoder|::DecodedExportLocator; 1] = [|locator_decoder|::DecodedExportLocator { status: |locator_decoder|::LOC_OK, export_kind: |locator_decoder|::EXPORT_WASM_EXPORT, ordinal: 0u16, symbol: foo, version: empty, section: empty }];
 
-    let success_export_table_validation_result: |locator_decoder|::ExportTableValidationResult = |entrypoints|::validate_foreign_export_table(
+    let success_export_table_validation_result: |locator_decoder|::ExportTableValidationResult = |locator_decoder|::validate_foreign_export_table(
         @pool[..],
         |locator_decoder|::TARGET_FAMILY_ELF,
         true,
         @ok_exports[..]
     );
-    let not_lib: |locator_decoder|::ExportTableValidationResult = |entrypoints|::validate_foreign_export_table(
+    let not_lib: |locator_decoder|::ExportTableValidationResult = |locator_decoder|::validate_foreign_export_table(
         @pool[..],
         |locator_decoder|::TARGET_FAMILY_ELF,
         false,
         @ok_exports[..]
     );
-    let mismatch: |locator_decoder|::ExportTableValidationResult = |entrypoints|::validate_foreign_export_table(
+    let mismatch: |locator_decoder|::ExportTableValidationResult = |locator_decoder|::validate_foreign_export_table(
         @pool[..],
         |locator_decoder|::TARGET_FAMILY_PE,
         true,
         @ok_exports[..]
     );
-    let duplicate_result: |locator_decoder|::ExportTableValidationResult = |entrypoints|::validate_foreign_export_table(
+    let duplicate_result: |locator_decoder|::ExportTableValidationResult = |locator_decoder|::validate_foreign_export_table(
         @pool[..],
         |locator_decoder|::TARGET_FAMILY_ELF,
         true,
         @dup_exports[..]
     );
-    let wasm_ok: |locator_decoder|::ExportTableValidationResult = |entrypoints|::validate_foreign_export_table(
+    let wasm_ok: |locator_decoder|::ExportTableValidationResult = |locator_decoder|::validate_foreign_export_table(
         @pool[..],
         |locator_decoder|::TARGET_FAMILY_WASM,
         false,
         @wasm_export[..]
     );
-    let wasm_on_elf: |locator_decoder|::ExportTableValidationResult = |entrypoints|::validate_foreign_export_table(
+    let wasm_on_elf: |locator_decoder|::ExportTableValidationResult = |locator_decoder|::validate_foreign_export_table(
         @pool[..],
         |locator_decoder|::TARGET_FAMILY_ELF,
         true,
@@ -528,16 +530,16 @@ public machine test_foreign_export_table_and_private_callbacks()
 
     let all_ok: bool8 = success_export_table_validation_result.status == |locator_decoder|::EXPORT_TABLE_OK && not_lib.status == |locator_decoder|::EXPORT_TABLE_ERR_NOT_SHARED_LIBRARY
         && mismatch.status == |locator_decoder|::EXPORT_TABLE_ERR_TARGET_MISMATCH && duplicate_result.status == |locator_decoder|::EXPORT_TABLE_ERR_DUPLICATE_SYMBOL
-        && wasm_ok.status == |locator_decoder|::EXPORT_TABLE_OK && wasm_on_elf.status == |locator_decoder|::EXPORT_TABLE_ERR_TARGET_MISMATCH && |entrypoints|::import_kind_matches_target(
+        && wasm_ok.status == |locator_decoder|::EXPORT_TABLE_OK && wasm_on_elf.status == |locator_decoder|::EXPORT_TABLE_ERR_TARGET_MISMATCH && |locator_decoder|::import_kind_matches_target(
         |locator_decoder|::BINDING_DLL_IMPORT,
         |locator_decoder|::IMPORT_WASM_IMPORT,
         |locator_decoder|::TARGET_FAMILY_WASM
-    ) && !|entrypoints|::import_kind_matches_target(|locator_decoder|::BINDING_SYSCALL, 0u8, |locator_decoder|::TARGET_FAMILY_WASM) && |entrypoints|::validate_private_callback_slot_bindings(
+    ) && !|locator_decoder|::import_kind_matches_target(|locator_decoder|::BINDING_SYSCALL, 0u8, |locator_decoder|::TARGET_FAMILY_WASM) && |locator_decoder|::validate_private_callback_slot_bindings(
         @slots_ok[..],
         1u64
-    ).status == |locator_decoder|::EXPORT_TABLE_OK && |entrypoints|::validate_private_callback_slot_bindings(@slots_unpinned[..], 1u64).status == |locator_decoder|::EXPORT_TABLE_ERR_CALLBACK_NOT_PINNED
-        && |entrypoints|::validate_private_callback_slot_bindings(@slots_dup[..], 1u64).status == |locator_decoder|::EXPORT_TABLE_ERR_CALLBACK_DUPLICATE_SLOT
-        && |entrypoints|::validate_private_callback_slot_bindings(@slots_oob[..], 1u64).status == |locator_decoder|::EXPORT_TABLE_ERR_CALLBACK_OWNER_OOB;
+    ).status == |locator_decoder|::EXPORT_TABLE_OK && |locator_decoder|::validate_private_callback_slot_bindings(@slots_unpinned[..], 1u64).status == |locator_decoder|::EXPORT_TABLE_ERR_CALLBACK_NOT_PINNED
+        && |locator_decoder|::validate_private_callback_slot_bindings(@slots_dup[..], 1u64).status == |locator_decoder|::EXPORT_TABLE_ERR_CALLBACK_DUPLICATE_SLOT
+        && |locator_decoder|::validate_private_callback_slot_bindings(@slots_oob[..], 1u64).status == |locator_decoder|::EXPORT_TABLE_ERR_CALLBACK_OWNER_OOB;
     match all_ok {
         true -> {},
         false -> fail()
