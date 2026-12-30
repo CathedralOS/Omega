@@ -1448,7 +1448,6 @@ impl RegisterUsage {
                 && let Some(target) = operands
                     .get(tied_idx as usize)
                     .filter(|other| other.operand == tied_idx)
-                    .or_else(|| operands.iter().find(|other| other.operand == tied_idx))
                 && let Some(slot) = self.regs.get_mut(target.virtual_register.0 as usize)
             {
                 slot.flags |= REG_USAGE_TIED_USE;

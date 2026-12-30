@@ -787,11 +787,6 @@ fn is_applicable(
         operands
             .get(usize::from(operand))
             .filter(|candidate| candidate.operand == operand)
-            .or_else(|| {
-                operands
-                    .iter()
-                    .find(|candidate| candidate.operand == operand)
-            })
             .map(|operand| operand.view)
             .ok_or(PostAllocationMachineError::MissingApplicabilityOperand {
                 instruction,

@@ -617,13 +617,6 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                         .text(candidate.requirement_identity)
                         == declared_req_text
                 })
-                .or_else(|| {
-                    plan.schema
-                        .declaration
-                        .methods
-                        .iter()
-                        .find(|candidate| *candidate.name == *row.method)
-                })
                 .ok_or_else(|| {
                     unavailable(format!(
                         "surface method `{}` on provider plan `{}`",

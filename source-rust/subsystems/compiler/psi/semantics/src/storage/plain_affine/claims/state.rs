@@ -427,12 +427,6 @@ impl ClaimsState {
                     .binary_search_by(|candidate| candidate.as_ref().cmp(target))
                     .ok()
                     .map(|index| Arc::clone(&catalogue[index]))
-                    .or_else(|| {
-                        catalogue
-                            .iter()
-                            .find(|candidate| candidate.as_ref() == target)
-                            .map(Arc::clone)
-                    })
                     .unwrap_or_else(|| Arc::from(target));
                 Binding {
                     claim: claim.identity,

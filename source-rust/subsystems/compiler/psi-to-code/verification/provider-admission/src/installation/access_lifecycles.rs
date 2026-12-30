@@ -634,8 +634,7 @@ fn require_image_contract(
     terminal_semantics::validate_access_view_content(module, plan)
 }
 
-// Probes direct block-ID indexing first, then binary search, then linear scan
-// so canonical dense block tables resolve in O(1) while unsorted fixtures still work.
+// Probes direct block-ID indexing first, then canonical binary search on sorted blocks.
 fn find_block_operation(
     machine: &terminal_psi::TerminalMachine,
     position: DescriptorPosition,
@@ -647,8 +646,7 @@ fn find_block_operation(
         .or_else(|| {
             let slot = blocks.partition_point(|block| block.id < position.0);
             blocks.get(slot).filter(|block| block.id == position.0)
-        })
-        .or_else(|| blocks.iter().find(|block| block.id == position.0))?;
+        })?;
     block.operations.get(position.1 as usize)
 }
 
@@ -663,12 +661,7 @@ fn find_descriptor_machine(
         return Some(entry);
     }
     let slot = graph.partition_point(|entry| entry.id < caller);
-    if let Some(entry) = graph.get(slot)
-        && entry.id == caller
-    {
-        return Some(entry);
-    }
-    graph.iter().find(|entry| entry.id == caller)
+    graph.get(slot).filter(|entry| entry.id == caller)
 }
 
 fn bind_profile(
