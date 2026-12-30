@@ -966,45 +966,59 @@ pub(crate) fn check<'a>(
                     )
                 })?;
             let required = predicates.required(target);
-            let fallback = tables.propositions.get(predicate).and_then(|current| {
-                // A failed order trial must not discard other inferred
-                // invariants. Recheck the original row in the next wave.
-                if let Some(previous) = predicates.before_recurrence_bounds(target, predicate) {
-                    return tables.propositions.get(previous);
-                }
-                let required = tables
-                    .propositions
-                    .get(required)
-                    .expect("required predicate interned in this check");
-                direct_arrival_fallback(&current, &required)
-                    .or_else(|| {
-                        single_arrival_identity_fallback(machine, target, &current, &required)
-                    })
-                    .or_else(|| {
-                        multi_arrival_parameter_fallback(
-                            machine,
-                            target,
-                            &current,
-                            &required,
-                            ArrivalFacts::ParametersAndGuards,
-                        )
-                    })
-                    .or_else(|| multi_arrival_core_fallback(machine, target, &current, &required))
-                    .or_else(|| non_disjunction_fallback(&current, &required))
-                    .or_else(|| {
-                        conjunct_survival_fallback(
-                            machine,
-                            tables,
-                            target,
-                            failing_slot,
-                            &current,
-                            &required,
-                            &mut sequential_knowledge,
-                            activity,
-                        )
-                    })
-            });
-            let id = fallback.map_or(required, |fallback| tables.propositions.intern(fallback));
+            // A failed order trial must never discard pre-trial inferred
+            // invariants. If multiple candidate bounds were proposed, keep
+            // only those proved on this failing edge and recheck all arrivals
+            // on the next wave; otherwise restore the exact pre-trial row.
+            let id = if let Some(next_id) = weaken_recurrence_trial(
+                machine,
+                tables,
+                &mut predicates,
+                target,
+                predicate,
+                failing_slot,
+                &mut sequential_knowledge,
+                activity,
+            ) {
+                next_id
+            } else {
+                let fallback = tables.propositions.get(predicate).and_then(|current| {
+                    let required = tables
+                        .propositions
+                        .get(required)
+                        .expect("required predicate interned in this check");
+                    direct_arrival_fallback(&current, &required)
+                        .or_else(|| {
+                            single_arrival_identity_fallback(machine, target, &current, &required)
+                        })
+                        .or_else(|| {
+                            multi_arrival_parameter_fallback(
+                                machine,
+                                target,
+                                &current,
+                                &required,
+                                ArrivalFacts::ParametersAndGuards,
+                            )
+                        })
+                        .or_else(|| {
+                            multi_arrival_core_fallback(machine, target, &current, &required)
+                        })
+                        .or_else(|| non_disjunction_fallback(&current, &required))
+                        .or_else(|| {
+                            conjunct_survival_fallback(
+                                machine,
+                                tables,
+                                target,
+                                failing_slot,
+                                &current,
+                                &required,
+                                &mut sequential_knowledge,
+                                activity,
+                            )
+                        })
+                });
+                fallback.map_or(required, |fallback| tables.propositions.intern(fallback))
+            };
             if predicate != id {
                 tables
                     .knowledge
@@ -1436,9 +1450,131 @@ pub(super) fn non_disjunction_fallback(
         .then_some(fallback)
 }
 
-/// Per-conjunct survival fallback for a failed flat conjunction: when an
-/// upstream join weakens (e.g., relaxing a lower bound) while sibling top-level
-/// inferred conjuncts (e.g., an upper bound `v <= u32::MAX`) still hold on the
+const MAX_CONJUNCT_PROBES: usize = 16;
+
+/// Probes each pure-scalar conjunct independently on `failing_slot`, returning
+/// the subset proved at that edge. Every surviving conjunct is still re-verified
+/// on every incoming edge on the next wave.
+#[allow(clippy::too_many_arguments)]
+fn probe_surviving_scalar_conjuncts(
+    machine: &Machine<'_, '_>,
+    tables: &MachineTables,
+    target: BlockId,
+    failing_slot: usize,
+    candidates: &[&Proposition],
+    sequential_knowledge: &mut Option<crate::KnowledgeIndex>,
+    activity: &mut crate::ProofSearchActivity,
+) -> Option<Vec<Proposition>> {
+    use super::scope::rename;
+
+    if candidates.len() < 2 || candidates.len() > MAX_CONJUNCT_PROBES {
+        return None;
+    }
+    let join = machine.lowered.blocks.get(block_position(target))?;
+    let &(_, obligation, edge, point) = machine.plan.obligations.get(failing_slot)?;
+    let concerns = Construct::Obligation(obligation);
+    let (arrival_target, arguments, _) = machine.storage.arrival(edge, concerns).ok()?;
+    if arrival_target != target || join.parameters.len() != arguments.len() {
+        return None;
+    }
+    let actual: Vec<(semantic_vocabulary::ValueId, semantic_vocabulary::ValueId)> = join
+        .parameters
+        .iter()
+        .zip(arguments)
+        .map(|(formal, &argument)| (formal.id, argument))
+        .collect();
+    let knowledge = match sequential_knowledge.as_mut() {
+        Some(existing) => existing,
+        None => {
+            let built =
+                crate::KnowledgeIndex::checkout_from(&mut activity.scratch, machine.graph, tables)
+                    .ok()?;
+            sequential_knowledge.insert(built)
+        }
+    };
+    let mut kept = Vec::new();
+    for &part in candidates {
+        if !super::inference::is_pure_scalar_renameable(part, &join.structural_parameters, tables) {
+            continue;
+        }
+        let Ok(goal) = rename(part.clone(), |value| {
+            actual
+                .iter()
+                .find_map(|&(formal, arg)| (formal == value).then_some(arg))
+                .unwrap_or(value)
+        }) else {
+            continue;
+        };
+        if goal == Proposition::Truth {
+            kept.push(part.clone());
+            continue;
+        }
+        let Ok(available) =
+            knowledge.narrowed_or_full(machine.graph, tables, machine.id, concerns, point, &goal)
+        else {
+            continue;
+        };
+        let hyps = match &available {
+            crate::discharge::NarrowedKnowledge::Narrowed(rows)
+            | crate::discharge::NarrowedKnowledge::All(rows) => rows,
+        };
+        let mut probe = activity.continuation();
+        let proved = crate::discharge::search_proof_evidence_speculative_status(
+            machine.context,
+            &tables.values,
+            machine.id,
+            obligation,
+            &goal,
+            crate::prove::PropositionSlice::Borrowed(&hyps.assumptions),
+            hyps.axioms_for(&goal).slice(),
+            machine.unreached,
+            &mut probe,
+        )
+        .is_ok();
+        activity.record_continuation_work(&mut probe);
+        if proved {
+            kept.push(part.clone());
+        }
+    }
+    Some(kept)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn weaken_recurrence_trial(
+    machine: &Machine<'_, '_>,
+    tables: &mut MachineTables,
+    predicates: &mut BlockPredicates<'_>,
+    target: BlockId,
+    predicate: terminal_check_tables::PropId,
+    failing_slot: usize,
+    sequential_knowledge: &mut Option<crate::KnowledgeIndex>,
+    activity: &mut crate::ProofSearchActivity,
+) -> Option<terminal_check_tables::PropId> {
+    let (previous, trial_bounds) = predicates.recurrence_trial_info(target, predicate)?;
+    if trial_bounds.len() >= 2 && trial_bounds.len() <= MAX_CONJUNCT_PROBES {
+        let candidate_bounds = trial_bounds.to_vec();
+        let candidate_refs: Vec<&Proposition> = candidate_bounds.iter().collect();
+        if let Some(kept) = probe_surviving_scalar_conjuncts(
+            machine,
+            tables,
+            target,
+            failing_slot,
+            &candidate_refs,
+            sequential_knowledge,
+            activity,
+        ) && !kept.is_empty()
+            && kept.len() < candidate_bounds.len()
+            && let Some(narrowed) =
+                predicates.narrow_recurrence_trial(tables, target, previous, kept)
+            && narrowed != predicate
+        {
+            return Some(narrowed);
+        }
+    }
+    Some(previous)
+}
+
+/// When an inferred conjunction of pure-scalar facts fails on a specific
 /// failing arrival edge, drop only the unprovable conjuncts instead of
 /// discarding the entire conjunction to `required`. Every surviving conjunct is
 /// still re-verified on every incoming edge on the next wave.
@@ -1453,9 +1589,7 @@ fn conjunct_survival_fallback(
     sequential_knowledge: &mut Option<crate::KnowledgeIndex>,
     activity: &mut crate::ProofSearchActivity,
 ) -> Option<Proposition> {
-    use super::scope::{connective, rename};
-
-    const MAX_CONJUNCT_PROBES: usize = 16;
+    use super::scope::connective;
 
     let Proposition::Conjunction(parts) = current else {
         return None;
@@ -1493,75 +1627,15 @@ fn conjunct_survival_fallback(
         .iter()
         .filter(|part| !required_clauses.contains(*part))
         .collect();
-    if inferred_parts.len() < 2 || inferred_parts.len() > MAX_CONJUNCT_PROBES {
-        return None;
-    }
-    let join = machine.lowered.blocks.get(block_position(target))?;
-    let &(_, obligation, edge, point) = machine.plan.obligations.get(failing_slot)?;
-    let concerns = Construct::Obligation(obligation);
-    let (arrival_target, arguments, _) = machine.storage.arrival(edge, concerns).ok()?;
-    if arrival_target != target || join.parameters.len() != arguments.len() {
-        return None;
-    }
-    let actual: Vec<(semantic_vocabulary::ValueId, semantic_vocabulary::ValueId)> = join
-        .parameters
-        .iter()
-        .zip(arguments)
-        .map(|(formal, &argument)| (formal.id, argument))
-        .collect();
-    let knowledge = match sequential_knowledge.as_mut() {
-        Some(existing) => existing,
-        None => {
-            let built =
-                crate::KnowledgeIndex::checkout_from(&mut activity.scratch, machine.graph, tables)
-                    .ok()?;
-            sequential_knowledge.insert(built)
-        }
-    };
-    let mut kept_inferred = Vec::new();
-    for &part in &inferred_parts {
-        if !super::inference::is_pure_scalar_renameable(part, &join.structural_parameters, tables) {
-            continue;
-        }
-        let Ok(goal) = rename(part.clone(), |value| {
-            actual
-                .iter()
-                .find_map(|&(formal, arg)| (formal == value).then_some(arg))
-                .unwrap_or(value)
-        }) else {
-            continue;
-        };
-        if goal == Proposition::Truth {
-            kept_inferred.push(part.clone());
-            continue;
-        }
-        let Ok(available) =
-            knowledge.narrowed_or_full(machine.graph, tables, machine.id, concerns, point, &goal)
-        else {
-            continue;
-        };
-        let hyps = match &available {
-            crate::discharge::NarrowedKnowledge::Narrowed(rows)
-            | crate::discharge::NarrowedKnowledge::All(rows) => rows,
-        };
-        let mut probe = activity.continuation();
-        let proved = crate::discharge::search_proof_evidence_speculative_status(
-            machine.context,
-            &tables.values,
-            machine.id,
-            obligation,
-            &goal,
-            crate::prove::PropositionSlice::Borrowed(&hyps.assumptions),
-            hyps.axioms_for(&goal).slice(),
-            machine.unreached,
-            &mut probe,
-        )
-        .is_ok();
-        activity.record_continuation_work(&mut probe);
-        if proved {
-            kept_inferred.push(part.clone());
-        }
-    }
+    let mut kept_inferred = probe_surviving_scalar_conjuncts(
+        machine,
+        tables,
+        target,
+        failing_slot,
+        &inferred_parts,
+        sequential_knowledge,
+        activity,
+    )?;
     if kept_inferred.is_empty() || kept_inferred.len() == inferred_parts.len() {
         return None;
     }
