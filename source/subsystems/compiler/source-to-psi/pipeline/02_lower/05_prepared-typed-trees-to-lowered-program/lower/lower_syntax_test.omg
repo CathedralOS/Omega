@@ -14202,6 +14202,111 @@ public machine test_static_const_literal_lowering()
     }
 }
 
+public machine test_parametric_int_lowering_and_refusal_symbol_twins()
+    satisfies StaticConstLiteralLowerTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let source: @[u8] = "keep value";
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    let unsigned_family: u32 = |support|::declare_symbol(@mutable resolved, 0u32, |resolved_syntax_side_table|::KIND_BUILTIN_TYPE, "u", 0u32);
+    let owner: u32 = |support|::declare_machine(@mutable resolved, "keep", 0u32, 0u64, 4u64);
+    let width_param: u32 = |support|::declare_generic_parameter(@mutable resolved, owner, "N", 0u32, 0u64, 1u64);
+    let param: u32 = |support|::declare_parameter(@mutable resolved, owner, "value", 0u32, 5u64, 10u64);
+    |support|::require_ok(unsigned_family != 0u32 && owner != 0u32 && width_param != 0u32 && param != 0u32);
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (owner -| 1u32) as u64, |support|::make_span(0u64, 1u64));
+
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    let width_param_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM, width_param, 0u32, 0u32);
+    let u_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, width_param_ty));
+    let u_param: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE, unsigned_family, u_start, 1u32);
+    let u13_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_INT, 0u32, 13u32, 0u32);
+    // Guarantee the TypeId differs from owner's SymbolId so a leaked TypeId is caught distinctly.
+    |support|::require_ok(u_param != owner && u13_ty != |typed_syntax_side_table|::TYPE_NONE);
+
+    let sig_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, u_param));
+    let keep_sig: u32 = |support|::intern_machine_type(@mutable typed, sig_start, 1u32, u_param);
+    |support|::set_symbol_type(@mutable typed, param, u_param);
+    |support|::set_symbol_type(@mutable typed, owner, keep_sig);
+
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    let syms: [u32; 1] = [0u32];
+    let tys: [u32; 1] = [0u32];
+    let flags: [bool8; 1] = [true];
+    let vals: [u64; 1] = [13u64];
+    let spec: u32 = |prepared_syntax_side_table|::register_application_with_consts(
+        @mutable prepared,
+        owner,
+        0u32,
+        false,
+        1u64,
+        @syms[..],
+        @tys[..],
+        @flags[..],
+        @vals[..]
+    );
+    |support|::require_ok(spec != |prepared_syntax_side_table|::SPEC_NONE);
+
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable parameters: |machine_declarations|::ParameterPage = |support|::create_parameters();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    |machine_declarations|::param_items_set(@mutable parameters, 0u64, |machine_declarations|::StateParameterNode { .. });
+    parameters.used = 1u32;
+
+    |support|::set_empty_name_node(@mutable tables.expressions, 0u64);
+    tables.expressions.count = 1u64;
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, param);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, u_param);
+
+    |control_flow|::stmt_statements_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::StatementNode::Expression { expression: |support|::make_handle(0u64) }
+    );
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, |support|::make_handle(0u64));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+
+    let declaration: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        generics: |declarations|::GenericParameters { type_parameters: |support|::make_span(0u64, 1u64), .. },
+        parameters: |support|::make_span(0u64, 1u64),
+        statements: |support|::make_span(0u64, 1u64),
+        ..
+    };
+
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    // Positive twin: keep::<13>(value: u<13>) -> u<13> lowers cleanly with concrete u13 carrier everywhere.
+    |support|::lower_spelled(source, @mutable tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, owner, @mutable program);
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program));
+    |support|::require_ok(program.machine_count == 1u32 && program.local_count == 1u32 && program.inst_count == 2u32);
+    |support|::require_ok(|lowered_program|::machines_at(@program, 0u64).return_type == u13_ty);
+    |support|::require_ok(|lowered_program|::locals_at(@program, 0u64).type_id == u13_ty);
+    |support|::require_ok(|lowered_program|::insts_at(@program, 0u64).op == |lowered_program|::OP_PARAM && |lowered_program|::insts_at(@program, 0u64).type_id == u13_ty);
+    |support|::require_ok(|lowered_program|::insts_at(@program, 1u64).op == |lowered_program|::OP_LOAD_LOCAL && |lowered_program|::insts_at(@program, 1u64).type_id == u13_ty);
+
+    // Negative twin 1: N = 0 fails closed on signature substitution and attributes the refusal to `owner`, never `u_param` TypeId.
+    |prepared_syntax_side_table|::spec_const_values_set(@mutable prepared.specs, 0u64, 0u64);
+    |support|::lower_spelled(source, @mutable tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, owner, @mutable program);
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program));
+    |support|::require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+    |support|::require_ok(program.refusal.related_symbol == owner);
+
+    // Negative twin 2: body expression substitution failure (`finish_lower_expr`) also attributes the refusal to `owner`, never `u_param` TypeId.
+    let concrete_sig_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_U64));
+    let concrete_sig: u32 = |support|::intern_machine_type(@mutable typed, concrete_sig_start, 1u32, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_symbol_type(@mutable typed, param, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_symbol_type(@mutable typed, owner, concrete_sig);
+    |support|::lower_spelled(source, @mutable tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, owner, @mutable program);
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program));
+    |support|::require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+    |support|::require_ok(program.refusal.related_symbol == owner);
+
+    |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+}
+
 public machine test_const_parameter_array_instance_types()
     satisfies StaticConstLiteralLowerTests::run
     reaches |virtual_memory|::OsPageMemory

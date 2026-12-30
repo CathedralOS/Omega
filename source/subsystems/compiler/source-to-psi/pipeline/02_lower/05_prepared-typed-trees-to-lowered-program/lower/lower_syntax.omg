@@ -2702,7 +2702,7 @@ machine emit_float_literal(
     let is_untyped: bool8 = expr_ty == |typed_syntax_side_table|::TYPE_UNTYPED_FLOAT;
     let outcome: u32 = match !is_f32 && !is_f64 && !is_untyped {
         true -> {
-            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, expr_ty);
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0u32);
             |lowered_program|::VALUE_NONE
         },
         false ->
@@ -2719,7 +2719,7 @@ machine emit_float_literal(
                     };
                     match target_type == |typed_syntax_side_table|::TYPE_NONE {
                         true -> {
-                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, expr_ty);
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0u32);
                             |lowered_program|::VALUE_NONE
                         },
                         false -> {
@@ -2761,7 +2761,7 @@ machine emit_float_literal(
                         && is_f32);
                     match !parsed.ok || suffix_mismatch {
                         true -> {
-                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, expr_ty);
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0u32);
                             |lowered_program|::VALUE_NONE
                         },
                         false -> {
@@ -4815,7 +4815,7 @@ machine emit_const_value(
             let width_matches: bool8 = (cval.bool_val && (is_f64 || is_untyped)) || (!cval.bool_val && (is_f32 || is_untyped));
             match width_matches {
                 false -> {
-                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, type_id);
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, 0u32);
                     |lowered_program|::VALUE_NONE
                 },
                 true -> {
@@ -5332,13 +5332,13 @@ machine specialized_result(
         true -> {
             let applied: u32 = |instance_types|::applied_type(resolved, typed, prepared, spec, owner, declared);
             match applied == |typed_syntax_side_table|::TYPE_NONE {
-                true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, declared),
+                true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, callee_symbol),
                 false -> {}
             };
             applied
         },
         false -> {
-            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, declared);
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, callee_symbol);
             |typed_syntax_side_table|::TYPE_NONE
         }
     };
@@ -5406,7 +5406,7 @@ machine finish_lower_expr(
                         true -> specialized_result(tables, resolved, typed, prepared, val_map.owner_spec, slot, declared, program),
                         false -> {
                             match val_map.substitutions.active && resolved_declared == |typed_syntax_side_table|::TYPE_NONE {
-                                true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, declared),
+                                true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, 0u32),
                                 false -> {}
                             };
                             resolved_declared
@@ -6841,7 +6841,7 @@ machine expand_cast(
         },
         // Both decisions must fit. A signed carrier needs a bit beyond its sign.
         |typed_syntax_side_table|::type_data_b(@typed.pool, target) <= |typed_syntax_side_table|::type_data_a(@typed.pool, target) ->
-            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start as u64, span.end as u64, target),
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start as u64, span.end as u64, 0u32),
         _ -> expand_boolean_value(expression.value, result, target, stack, program)
     };
 }
@@ -8314,7 +8314,7 @@ machine membership_carrier(
                 program
             );
             match |typed_syntax_side_table|::is_boolean_type(@typed.pool, result) {
-                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, result),
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, 0u32),
                 true -> {}
             };
             result
@@ -8407,7 +8407,7 @@ machine read_subject(
     let outcome: u32 = match {
         |typed_syntax_side_table|::type_kind(@typed.pool, type_id) != |typed_syntax_side_table|::TY_KIND_REFERENCE -> operand,
         fuel == 0 || !|lowered_program|::is_ok(program) -> {
-            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, type_id);
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
             0u32
         },
         _ -> {
@@ -9314,7 +9314,7 @@ machine drain_lower_worklist(
                                     let slot: u64 = result as u64;
                                     match {
                                         result == 0 || result > program.inst_count || slot > program.insts.length ->
-                                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, result),
+                                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                         |lowered_program|::insts_at(program, slot - 1).type_id == carrier ->
                                             publish_membership(work.handle, result, val_map, program),
                                         _ -> {
@@ -10030,7 +10030,7 @@ machine instance_type(
 ) -> u32 {
     let result: u32 = |instance_types|::resolve(resolved, typed, prepared, bindings, declared);
     match bindings.active && result == |typed_syntax_side_table|::TYPE_NONE {
-        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, declared),
+        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, 0u32),
         false -> {}
     };
     result
@@ -11127,6 +11127,7 @@ machine lower_instance(
     work_stack: @mutable LowerWorkStack,
     program: @mutable |lowered_program|::LoweredProgram
 ) {
+    let was_ok: bool8 = |lowered_program|::is_ok(program);
     begin_instance(val_map, spec_id);
     |instance_types|::bind(resolved, typed, prepared, spec_id, @mutable val_map.substitutions);
     let result: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, get_sym_type(typed, machine_sym));
@@ -11403,22 +11404,22 @@ machine lower_instance(
                             };
                         }
                     };
-                    match !|lowered_program|::is_ok(program) && program.refusal.span_start == 0u64 && program.refusal.span_end == 0u64 {
-                        true -> {
-                            program.refusal.span_start = declaration.span.span.start as u64;
-                            program.refusal.span_end = declaration.span.span.end as u64;
-                            match program.refusal.related_symbol == 0u32 {
-                                true -> {
-                                    program.refusal.related_symbol = machine_sym;
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
                 }
             }
         }
+    };
+    match was_ok && !|lowered_program|::is_ok(program) && program.refusal.span_start == 0u64 && program.refusal.span_end == 0u64 {
+        true -> {
+            program.refusal.span_start = declaration.span.span.start as u64;
+            program.refusal.span_end = declaration.span.span.end as u64;
+            match program.refusal.related_symbol == 0u32 {
+                true -> {
+                    program.refusal.related_symbol = machine_sym;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
     };
 
     machine lower_contracts(
@@ -11649,6 +11650,7 @@ machine lower_instance(
                 let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, instance);
                 let param_ty: u32 = runtime.carrier;
                 match val_map.substitutions.active && |typed_syntax_side_table|::type_kind(@typed.pool, declared) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+                        && |typed_syntax_side_table|::type_kind(@typed.pool, instance) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
                         && declared == |typed_syntax_side_table|::type_data_c(@typed.pool, get_sym_type(typed, machine_sym)) && !preserves_argument_regions(
                         source,
                         @tables.type_references,
