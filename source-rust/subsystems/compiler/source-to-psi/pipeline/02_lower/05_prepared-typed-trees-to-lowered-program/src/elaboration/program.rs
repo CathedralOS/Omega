@@ -640,14 +640,35 @@ pub(super) fn lower_program(
     }
     let body_count = bodies.len();
     let mut last_body_reader_slot: Vec<usize> = (0..body_count).collect();
+    // A full component can be read by many entries. Expand its shared
+    // member span once, at the last such entry. Sub-loops have distinct spans.
+    let mut last_full_reader = vec![0; components.component_count()];
+    let mut record_readers = |slot: usize, members: &[MachineId]| {
+        for &member in members {
+            let member_slot = (member.get() - 1) as usize;
+            if member_slot < slot {
+                last_body_reader_slot[member_slot] = last_body_reader_slot[member_slot].max(slot);
+            }
+        }
+    };
     for slot in 0..body_count {
         let machine_id = MachineId::new(slot as u64 + 1)
             .ok_or_else(|| foreign(diagnostic, "identity overflow"))?;
-        for &member in components.invocation_members(machine_id)? {
-            let member_slot = (member.get() - 1) as usize;
-            if member_slot < body_count && slot > last_body_reader_slot[member_slot] {
-                last_body_reader_slot[member_slot] = slot;
-            }
+        let members = components.invocation_members(machine_id)?;
+        if members.len() <= 1 {
+            record_readers(slot, members);
+            continue;
+        }
+        let component = components.component_of(slot);
+        if std::ptr::eq(members, components.component_members(component).0) {
+            last_full_reader[component] = slot;
+        } else {
+            record_readers(slot, members);
+        }
+    }
+    for (component, slot) in last_full_reader.into_iter().enumerate() {
+        if slot > 0 {
+            record_readers(slot, components.component_members(component).0);
         }
     }
     let mut deferred_body_releases: Vec<(usize, usize)> = Vec::new();
@@ -717,12 +738,19 @@ pub(super) fn lower_program(
             // Balance heavy machines across persistent worker lanes by
             // descending statement count (snake-ordered LPT) so stragglers
             // never pile into a single contiguous chunk.
-            wave_order.clear();
-            for slot in wave_start..wave_end {
-                let weight = MachineId::new(slot as u64 + 1)
-                    .and_then(|id| bodies.get(id))
-                    .map_or(0, |body| body.statements.len());
-                wave_order.push((slot, weight));
+            let weighted = |slot: usize| (slot, bodies.as_slice()[slot].statements.len());
+            if wave_len >= 256 {
+                use worker_budget::prelude::*;
+                wave_order.resize(wave_len, (0, 0));
+                wave_order
+                    .par_iter_mut()
+                    .enumerate()
+                    .for_each(|(offset, row)| {
+                        *row = weighted(wave_start + offset);
+                    });
+            } else {
+                wave_order.clear();
+                wave_order.extend((wave_start..wave_end).map(weighted));
             }
             wave_order.sort_unstable_by(|left, right| {
                 right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0))
@@ -1269,10 +1297,13 @@ fn publish_synchronization_retry_rankings(
             _ => None,
         })
         .collect();
-    for machine in &mut module.machines {
+    for id in eligible.iter() {
+        let Some(position) = module.machine_position(id) else {
+            continue;
+        };
+        let machine = &mut module.machines[position];
         if machine.ranked_scc.is_some()
             || machine.contract.termination != semantic_vocabulary::Termination::Terminates
-            || !eligible.contains(machine.id)
         {
             continue;
         }
