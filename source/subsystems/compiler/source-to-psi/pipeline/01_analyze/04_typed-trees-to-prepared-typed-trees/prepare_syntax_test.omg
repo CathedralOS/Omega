@@ -10478,3 +10478,319 @@ public machine test_reflection_visitation_specialization_seeding_and_policy_twin
         require_ok(!|prepare_syntax|::is_ok(prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
     }
 }
+
+public machine test_measure_and_project_conservation_domain_policy_twins()
+    satisfies CallAndLayoutPrepareTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+    mutable clauses: |machines|::ClausePage = create_test_clauses();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+
+    let backed_dom: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DOMAIN, "Backed", true, 0u32, 0u64, 6u64);
+    let vacant_dom: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DOMAIN, "Vacant", true, 0u32, 7u64, 13u64);
+    let held_dom: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DOMAIN, "Held", true, 0u32, 14u64, 18u64);
+    let owned_dom: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DOMAIN, "Owned", true, 0u32, 19u64, 24u64);
+    let untouched_dom: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DOMAIN, "Untouched", true, 0u32, 25u64, 34u64);
+
+    require_ok(|resolved_table|::domain_push(
+        @mutable resolved,
+        |resolved_table|::MembershipDomain {
+            symbol: backed_dom,
+            leaf_name: |resolved_table|::symbol_name_get(@resolved, symbol_slot(backed_dom)),
+            ..
+        }
+    ));
+    require_ok(|resolved_table|::domain_push(
+        @mutable resolved,
+        |resolved_table|::MembershipDomain {
+            symbol: vacant_dom,
+            leaf_name: |resolved_table|::symbol_name_get(@resolved, symbol_slot(vacant_dom)),
+            ..
+        }
+    ));
+    require_ok(|resolved_table|::domain_push(
+        @mutable resolved,
+        |resolved_table|::MembershipDomain {
+            symbol: held_dom,
+            leaf_name: |resolved_table|::symbol_name_get(@resolved, symbol_slot(held_dom)),
+            ..
+        }
+    ));
+    require_ok(|resolved_table|::domain_push(
+        @mutable resolved,
+        |resolved_table|::MembershipDomain {
+            symbol: owned_dom,
+            leaf_name: |resolved_table|::symbol_name_get(@resolved, symbol_slot(owned_dom)),
+            ..
+        }
+    ));
+    require_ok(|resolved_table|::domain_push(
+        @mutable resolved,
+        |resolved_table|::MembershipDomain {
+            symbol: untouched_dom,
+            leaf_name: |resolved_table|::symbol_name_get(@resolved, symbol_slot(untouched_dom)),
+            ..
+        }
+    ));
+
+    let split_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "split_vacant", true, 0u32, 35u64, 47u64);
+    let proj_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "transfer_proj", true, 1u32, 48u64, 61u64);
+    let no_old_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "forged_no_old", true, 2u32, 62u64, 75u64);
+    let bad_method_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "forged_bad_method", true, 3u32, 76u64, 93u64);
+    let suffix_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "forged_suffix", true, 4u32, 94u64, 107u64);
+    let no_identity_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "forged_no_identity", true, 5u32, 108u64, 126u64);
+
+    require_ok(|spelling_pool|::intern(
+        @mutable tables.spellings,
+        0u32,
+        "|proof|::Identity::<|measure|::IntervalSet<Space>>(Backed::measure(old(@region)), separate(Backed::measure(@result.left), Backed::measure(@result.right)))"
+    ));
+    |machines|::clause_facts_set(@mutable clauses, 0u64, |machines|::ProofFact::Expression { value: make_handle(1u64) });
+    |machines|::clause_fact_spans_set(
+        @mutable clauses,
+        0u64,
+        |relocation|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |relocation|::SyntaxSpan { start: 0u32, end: 154u32 }
+        }
+    );
+    require_ok(|spelling_pool|::intern(
+        @mutable tables.spellings,
+        154u32,
+        "|proof|::Identity::<|measure|::IntervalSet<Space>>(Vacant::measure(old(@region)), separate(Vacant::measure(@result.left), Vacant::measure(@result.right)))"
+    ));
+    |machines|::clause_facts_set(@mutable clauses, 1u64, |machines|::ProofFact::Expression { value: make_handle(1u64) });
+    |machines|::clause_fact_spans_set(
+        @mutable clauses,
+        1u64,
+        |relocation|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |relocation|::SyntaxSpan { start: 154u32, end: 308u32 }
+        }
+    );
+    require_ok(|spelling_pool|::intern(
+        @mutable tables.spellings,
+        308u32,
+        "|proof|::Identity::<|measure|::Quantity<ByteUnit>>(Held::content(old(@buffer)), Owned::project(@result))"
+    ));
+    |machines|::clause_facts_set(@mutable clauses, 2u64, |machines|::ProofFact::Expression { value: make_handle(1u64) });
+    |machines|::clause_fact_spans_set(
+        @mutable clauses,
+        2u64,
+        |relocation|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |relocation|::SyntaxSpan { start: 308u32, end: 412u32 }
+        }
+    );
+    require_ok(|spelling_pool|::intern(
+        @mutable tables.spellings,
+        412u32,
+        "|proof|::Identity::<|measure|::IntervalSet<Space>>(Backed::measure(@result), Backed::measure(@result))"
+    ));
+    |machines|::clause_facts_set(@mutable clauses, 3u64, |machines|::ProofFact::Expression { value: make_handle(1u64) });
+    |machines|::clause_fact_spans_set(
+        @mutable clauses,
+        3u64,
+        |relocation|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |relocation|::SyntaxSpan { start: 412u32, end: 514u32 }
+        }
+    );
+    require_ok(|spelling_pool|::intern(
+        @mutable tables.spellings,
+        514u32,
+        "|proof|::Identity::<|measure|::IntervalSet<Space>>(Backed::read(old(@region)), Backed::read(@result))"
+    ));
+    |machines|::clause_facts_set(@mutable clauses, 4u64, |machines|::ProofFact::Expression { value: make_handle(1u64) });
+    |machines|::clause_fact_spans_set(
+        @mutable clauses,
+        4u64,
+        |relocation|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |relocation|::SyntaxSpan { start: 514u32, end: 615u32 }
+        }
+    );
+    require_ok(|spelling_pool|::intern(
+        @mutable tables.spellings,
+        615u32,
+        "|proof|::Identity::<|measure|::IntervalSet<Space>>(NotBacked::measure(old(@region)), NotBacked::measure(@result))"
+    ));
+    |machines|::clause_facts_set(@mutable clauses, 5u64, |machines|::ProofFact::Expression { value: make_handle(1u64) });
+    |machines|::clause_fact_spans_set(
+        @mutable clauses,
+        5u64,
+        |relocation|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |relocation|::SyntaxSpan { start: 615u32, end: 728u32 }
+        }
+    );
+    require_ok(|spelling_pool|::intern(@mutable tables.spellings, 728u32, "Backed::measure(old(@region)) == Backed::measure(@result)"));
+    |machines|::clause_facts_set(@mutable clauses, 6u64, |machines|::ProofFact::Expression { value: make_handle(1u64) });
+    |machines|::clause_fact_spans_set(
+        @mutable clauses,
+        6u64,
+        |relocation|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |relocation|::SyntaxSpan { start: 728u32, end: 785u32 }
+        }
+    );
+    clauses.fact_count = 7u32;
+
+    |machines|::clause_items_set(
+        @mutable clauses,
+        0u64,
+        |machines|::OperationalClause {
+            kind: |machines|::ClauseKind::Ensures,
+            facts: make_span(0u64, 2u64),
+            ..
+        }
+    );
+    |machines|::clause_items_set(
+        @mutable clauses,
+        1u64,
+        |machines|::OperationalClause {
+            kind: |machines|::ClauseKind::Ensures,
+            facts: make_span(2u64, 1u64),
+            ..
+        }
+    );
+    |machines|::clause_items_set(
+        @mutable clauses,
+        2u64,
+        |machines|::OperationalClause {
+            kind: |machines|::ClauseKind::Ensures,
+            facts: make_span(3u64, 1u64),
+            ..
+        }
+    );
+    |machines|::clause_items_set(
+        @mutable clauses,
+        3u64,
+        |machines|::OperationalClause {
+            kind: |machines|::ClauseKind::Ensures,
+            facts: make_span(4u64, 1u64),
+            ..
+        }
+    );
+    |machines|::clause_items_set(
+        @mutable clauses,
+        4u64,
+        |machines|::OperationalClause {
+            kind: |machines|::ClauseKind::Ensures,
+            facts: make_span(5u64, 1u64),
+            ..
+        }
+    );
+    |machines|::clause_items_set(
+        @mutable clauses,
+        5u64,
+        |machines|::OperationalClause {
+            kind: |machines|::ClauseKind::Ensures,
+            facts: make_span(6u64, 1u64),
+            ..
+        }
+    );
+    clauses.used = 6u32;
+
+    |conformance_policy_checks|::check_conformance_requires_refinement(
+        @tables,
+        @resolved,
+        @clauses,
+        |machines|::Machine { clauses: make_span(0u64, 1u64), .. },
+        split_sym,
+        @mutable prepared
+    );
+    |conformance_policy_checks|::check_conformance_requires_refinement(
+        @tables,
+        @resolved,
+        @clauses,
+        |machines|::Machine { clauses: make_span(1u64, 1u64), .. },
+        proj_sym,
+        @mutable prepared
+    );
+    |conformance_policy_checks|::check_conformance_requires_refinement(
+        @tables,
+        @resolved,
+        @clauses,
+        |machines|::Machine { clauses: make_span(2u64, 1u64), .. },
+        no_old_sym,
+        @mutable prepared
+    );
+    |conformance_policy_checks|::check_conformance_requires_refinement(
+        @tables,
+        @resolved,
+        @clauses,
+        |machines|::Machine { clauses: make_span(3u64, 1u64), .. },
+        bad_method_sym,
+        @mutable prepared
+    );
+    |conformance_policy_checks|::check_conformance_requires_refinement(
+        @tables,
+        @resolved,
+        @clauses,
+        |machines|::Machine { clauses: make_span(4u64, 1u64), .. },
+        suffix_sym,
+        @mutable prepared
+    );
+    |conformance_policy_checks|::check_conformance_requires_refinement(
+        @tables,
+        @resolved,
+        @clauses,
+        |machines|::Machine { clauses: make_span(5u64, 1u64), .. },
+        no_identity_sym,
+        @mutable prepared
+    );
+    require_ok(|prepared_table|::is_ok(@prepared));
+
+    // Positive twins: `::measure(`, `::content(`, and `::project(` mark conserving state and exact domain routes.
+    require_ok(|prepared_table|::get_const_eval_state(@prepared, split_sym) == |conformance_policy_checks|::MACHINE_CONSERVES_CONTENT);
+    require_ok(has_issuer_route(@prepared, split_sym, backed_dom, 0u64, |prepared_table|::domain_issuer_route_count(@prepared)));
+    require_ok(has_issuer_route(@prepared, split_sym, vacant_dom, 0u64, |prepared_table|::domain_issuer_route_count(@prepared)));
+    require_ok(!has_issuer_route(@prepared, split_sym, untouched_dom, 0u64, |prepared_table|::domain_issuer_route_count(@prepared)));
+
+    require_ok(|prepared_table|::get_const_eval_state(@prepared, proj_sym) == |conformance_policy_checks|::MACHINE_CONSERVES_CONTENT);
+    require_ok(has_issuer_route(@prepared, proj_sym, held_dom, 0u64, |prepared_table|::domain_issuer_route_count(@prepared)));
+    require_ok(has_issuer_route(@prepared, proj_sym, owned_dom, 0u64, |prepared_table|::domain_issuer_route_count(@prepared)));
+    require_ok(!has_issuer_route(@prepared, proj_sym, backed_dom, 0u64, |prepared_table|::domain_issuer_route_count(@prepared)));
+
+    // Negative twins: missing `old(`, non-projection method, identifier-suffix forgery, or non-Identity fact fail closed.
+    require_ok(|prepared_table|::get_const_eval_state(@prepared, no_old_sym) == 0u8);
+    require_ok(!has_issuer_route(@prepared, no_old_sym, backed_dom, 0u64, |prepared_table|::domain_issuer_route_count(@prepared)));
+    require_ok(|prepared_table|::get_const_eval_state(@prepared, bad_method_sym) == 0u8);
+    require_ok(!has_issuer_route(@prepared, bad_method_sym, backed_dom, 0u64, |prepared_table|::domain_issuer_route_count(@prepared)));
+    require_ok(|prepared_table|::get_const_eval_state(@prepared, suffix_sym) == 0u8);
+    require_ok(!has_issuer_route(@prepared, suffix_sym, backed_dom, 0u64, |prepared_table|::domain_issuer_route_count(@prepared)));
+    require_ok(|prepared_table|::get_const_eval_state(@prepared, no_identity_sym) == 0u8);
+    require_ok(!has_issuer_route(@prepared, no_identity_sym, backed_dom, 0u64, |prepared_table|::domain_issuer_route_count(@prepared)));
+
+    |machines|::clause_page_release(move clauses);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+
+    machine has_issuer_route(
+        table: @|prepared_table|::PreparedSyntaxSideTable,
+        owner: u32,
+        target: u32,
+        cursor: u64,
+        limit: u64
+    ) -> bool8
+        requires cursor <= limit
+        terminates by limit - cursor
+    {
+        let outcome: bool8 = match cursor == limit {
+            true -> false,
+            false -> {
+                let row: |prepared_table|::DomainIssuerRoute = |prepared_table|::domain_issuer_route_get(table, cursor);
+                match row.owner_sym == owner && row.route_sym == target {
+                    true -> true,
+                    false -> has_issuer_route(table, owner, target, cursor + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+}
