@@ -163,3 +163,52 @@ machine main() { let r: bool8 = bad_mono::<u32, only_u32>(1u32, true); }
         program::assert_check_refused(source, expected_fragments);
     }
 }
+
+#[test]
+fn static_callbacks_keep_each_enclosing_record_application() {
+    let source = r#"
+data Wrapper<App> {
+    app: App;
+    delivered: bool8;
+}
+
+data Handler<State> = machine(state: @mutable State) -> bool8 reaches none;
+
+machine deliver<State, const F: Handler<State>>(
+    state: @mutable State
+) -> bool8
+    reaches none
+{
+    F(state)
+}
+
+machine receive<App>(
+    wrapper: @mutable Wrapper<App>
+) -> bool8
+    reaches none
+{
+    wrapper.delivered = true;
+    true
+}
+
+machine forward<App>(
+    wrapper: @mutable Wrapper<App>
+) -> bool8
+    reaches none
+{
+    deliver::<Wrapper<App>, receive::<App>>(wrapper)
+}
+
+machine main() crashes? Trap {
+    mutable wrapper: Wrapper<u64>;
+    mutable tiny: Wrapper<u8>;
+    let a: bool8 = forward::<u64>(@mutable wrapper);
+    let b: bool8 = forward::<u8>(@mutable tiny);
+    transition a && b && wrapper.delivered && tiny.delivered {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    program::assert_silent_return(source);
+}
