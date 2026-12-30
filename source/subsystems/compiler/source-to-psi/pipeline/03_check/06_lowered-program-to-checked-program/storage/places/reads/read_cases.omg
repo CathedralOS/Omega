@@ -1,0 +1,349 @@
+// A discriminant has one Boolean name per declared case at entry or
+// after a call. Publish the exhaustive choice and the exclusions only
+// after checking that the names form a complete, distinct group.
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {lowered_program_names}/values/values.omg;
+use {stage06_storage_log}/store_log.omg as log;
+use {stage06_storage_reaching}/lattice_and_solver.omg as reach;
+use {stage06_storage_reaching}/walk.omg as solver;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_structure}/shapes.omg;
+use {stage06_storage_structure}/snapshots.omg;
+use flow.omg;
+use reaching_reads.omg as trace;
+use read_sites.omg as sites;
+use read_equations.omg as equations;
+
+public data CasePremise [copy] {
+    point: |flow|::Point;
+    after: u32;
+    proposition: u32;
+}
+
+data Name [copy] {
+    value: u32;
+    case_id: u64;
+    positive: u32;
+    negative: u32;
+}
+
+machine named_term(
+    wave: @|tables|::WaveCheckTables,
+    definitions: @[|flow|::Definition],
+    name: |snapshots|::Snapshot
+) -> u32 {
+    let id: u64 = name.value as u64;
+    let rows: @[|values|::ValueRow] = |db|::as_slice::<|values|::ValueRow>(@wave.values);
+    let term: u32 = |flow|::lookup_value(@wave.body_props, rows, definitions, name.value);
+    let valid: bool8 = match id != 0u64 && id <= rows.length {
+        true -> {
+            let origin: |values|::ValueOrigin = rows[id - 1u64].origin;
+            origin.kind == |values|::ORIGIN_STORAGE_CASE && origin.primary_id == (name.exact as u64) && origin.secondary_id == name.case_id && origin.after_op == (name.after as u64)
+                && name.term == term && |terms|::matches_type(@wave.body_props, term, |terms|::boolean())
+        },
+        false -> false
+    };
+    transition valid {
+        true -> term,
+        false -> 0u32
+    }
+}
+
+machine unique(
+    names: @[Name],
+    case_id: u64,
+    offset: u64
+) -> bool8
+    requires offset <= names.length
+    terminates by names.length - offset
+{
+    transition {
+        offset == names.length -> true,
+        names[offset].case_id == case_id -> false,
+        _ -> unique(names, case_id, offset + 1u64)
+    }
+}
+
+machine collect(
+    wave: @mutable |tables|::WaveCheckTables,
+    plan: @|sites|::Plan,
+    rows: @[|snapshots|::Snapshot],
+    exact: u32,
+    after: u32,
+    point: |flow|::Point,
+    names: @mutable |db|::DynamicBuffer<Name>,
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let saved: bool8 = match {
+        index == rows.length -> true,
+        rows[index].exact != exact || rows[index].after != after || rows[index].case_id == 0u64 -> true,
+        _ -> {
+            let row: |snapshots|::Snapshot = rows[index];
+            let cell: |layout|::Cell = |layout|::at(plan.schema.cells, exact);
+            let term: u32 = named_term(@$wave, plan.definitions, row);
+            let prior: @[Name] = |db|::as_slice::<Name>(@$names);
+            let ordered: bool8 = prior.length == 0u64 || row.value > prior[prior.length - 1u64].value;
+            let valid: bool8 = term != 0u32 && row.owner.block == point.block_id && row.owner.position == point.position && ordered && unique(
+                prior,
+                row.case_id,
+                0u64
+            ) && |snapshots|::case_declared(plan.types, plan.cases, cell, row.case_id);
+            let yes: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable wave.body_props, true);
+            let no: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable wave.body_props, false);
+            let holds: u32 = |terms|::equal(@mutable wave.body_props, term, yes);
+            let absent: u32 = |terms|::equal(@mutable wave.body_props, term, no);
+            valid && holds != 0u32 && absent != 0u32 && |db|::push_in_place::<Name>(
+                names,
+                Name {
+                    value: row.value,
+                    case_id: row.case_id,
+                    positive: holds,
+                    negative: absent
+                }
+            )
+        }
+    };
+    transition {
+        index == rows.length -> true,
+        saved -> collect(wave, plan, rows, exact, after, point, names, index + 1u64),
+        _ -> false
+    }
+}
+
+machine alternatives(
+    names: @[Name],
+    chosen: u64,
+    index: u64,
+    arms: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    requires index <= names.length
+    terminates by names.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ready: bool8 = match {
+        index == names.length || index == chosen -> true,
+        chosen < names.length -> |db|::push_in_place::<u32>(arms, names[index].negative),
+        _ -> |db|::push_in_place::<u32>(arms, names[index].positive)
+    };
+    transition {
+        index == names.length -> true,
+        ready -> alternatives(names, chosen, index + 1u64, arms),
+        _ -> false
+    }
+}
+
+machine sum_case_premises(
+    arena: @mutable |sa|::SymbolicPropArena,
+    names: @[Name],
+    point: |flow|::Point,
+    after: u32,
+    arms: @mutable |db|::DynamicBuffer<u32>,
+    out: @mutable |db|::DynamicBuffer<CasePremise>,
+    cursor: u64
+) -> bool8
+    requires cursor <= names.length
+    terminates by names.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let chosen: u64 = match cursor == 0u64 {
+        true -> names.length,
+        false -> cursor -| 1u64
+    };
+    |db|::clear::<u32>(arms);
+    let ready: bool8 = alternatives(names, chosen, 0u64, arms);
+    let parts: @[u32] = |db|::as_slice::<u32>(@$arms);
+    let prop: u32 = match {
+        !ready || parts.length == 0u64 -> 0u32,
+        chosen < names.length -> {
+            let others: u32 = |terms|::conjunction(arena, parts);
+            |sa|::symbolic_arena_intern_implication(arena, names[chosen].positive, others)
+        },
+        parts.length == 1u64 -> parts[0u64],
+        _ -> |sa|::symbolic_arena_intern_disjunction(arena, parts)
+    };
+    let saved: bool8 = prop != 0u32 && |db|::push_in_place::<CasePremise>(out, CasePremise { point: point, after: after, proposition: prop });
+    transition {
+        !saved -> false,
+        cursor == names.length || names.length == 1u64 -> true,
+        _ -> sum_case_premises(arena, names, point, after, arms, out, cursor + 1u64)
+    }
+}
+
+public machine case_name_premises(
+    wave: @mutable |tables|::WaveCheckTables,
+    plan: @|sites|::Plan,
+    exact: u32,
+    after: u32,
+    point: |flow|::Point,
+    out: @mutable |db|::DynamicBuffer<CasePremise>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = out.length;
+    let cell: |layout|::Cell = |layout|::at(plan.schema.cells, exact);
+    let sum: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(plan.types, cell.carrier as u64);
+    let valid: bool8 = cell.shape == |layout|::SHAPE_SUM && sum.found && sum.decl.shape_kind == |shapes|::TYPE_SUM && sum.decl.cases_len != 0u64
+        && point.block_id != 0u32 && ((after == 0u32) == (point.position == 0u64));
+    let emitted: bool8 = match |db|::allocate::<Name>(0u64) {
+        |db|::CreateOutcome::Failed -> false,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable names: |db|::DynamicBuffer<Name> = move buffer;
+            let complete: bool8 = valid && collect(wave, plan, plan.names, exact, after, point, @mutable names, 0u64) && names.length == sum.decl.cases_len;
+            let result_value: bool8 = match |db|::allocate::<u32>(0u64) {
+                |db|::CreateOutcome::Failed -> false,
+                |db|::CreateOutcome::Ok { buffer as allocated } -> {
+                    mutable arms: |db|::DynamicBuffer<u32> = move allocated;
+                    let ok: bool8 = complete && sum_case_premises(
+                        @mutable wave.body_props,
+                        |db|::as_slice::<Name>(@names),
+                        point,
+                        after,
+                        @mutable arms,
+                        out,
+                        0u64
+                    );
+                    |db|::release::<u32>(move arms);
+                    ok
+                }
+            };
+            |db|::release::<Name>(move names);
+            result_value
+        }
+    };
+    let keep: u64 = match emitted {
+        true -> out.length,
+        false -> mark
+    };
+    |db|::truncate::<CasePremise>(out, keep);
+    emitted
+}
+
+machine exclude_others(
+    graph: @|flow|::Graph,
+    wave: @|tables|::WaveCheckTables,
+    plan: @|sites|::Plan,
+    journal: @|log|::StoreLog,
+    pool: @mutable |trace|::Pool,
+    site: |sites|::Site,
+    cases: @[|shapes|::StructuralCaseDecl],
+    selected: u64,
+    index: u64,
+    remaining: u64
+) -> |solver|::ReachingOutcome
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let case_id: u64 = match index < cases.length {
+        true -> cases[index].case_id,
+        false -> 0u64
+    };
+    let answer: |solver|::ReachingOutcome = match remaining != 0u64 && case_id != 0u64 && case_id != selected {
+        true -> |trace|::ask(graph, wave, journal, @plan.provenance, pool, site.prefix, site.before, |reach|::ASKED_CASE, |reach|::OBS_ALL, case_id, true),
+        false -> |trace|::unavailable()
+    };
+    let all: |solver|::ReachingOutcome = |solver|::ReachingOutcome {
+        ok: true,
+        reached: |reach|::reached_simple(|reach|::REACHED_CASE, selected),
+        boundary: |reach|::boundary_local(),
+        refusal_op: 0u32
+    };
+    let excluded: bool8 = case_id == selected || (answer.ok && answer.reached.kind == |reach|::REACHED_EXCLUDED_CASE);
+    transition {
+        remaining == 0u64 -> all,
+        case_id == 0u64 || index >= cases.length -> |trace|::unavailable(),
+        excluded && remaining > 0u64 && index < cases.length ->
+            exclude_others(graph, wave, plan, journal, pool, site, cases, selected, index + 1u64, remaining - 1u64),
+        !answer.ok -> answer,
+        _ -> |trace|::ask(graph, wave, journal, @plan.provenance, pool, site.prefix, site.before, |reach|::ASKED_CASE, |reach|::OBS_ALL, 0u64, false)
+    }
+}
+
+public machine case_at(
+    graph: @|flow|::Graph,
+    wave: @|tables|::WaveCheckTables,
+    plan: @|sites|::Plan,
+    journal: @|log|::StoreLog,
+    pool: @mutable |trace|::Pool,
+    site: |sites|::Site,
+    selected: u64,
+    initial: |solver|::ReachingOutcome
+) -> |solver|::ReachingOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let kind: u64 = initial.reached.kind;
+    let cell: |layout|::Cell = |layout|::at(plan.schema.cells, site.exact);
+    let sum: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(plan.types, cell.carrier as u64);
+    let declared: bool8 = sum.found && |snapshots|::case_declared(plan.types, plan.cases, cell, selected);
+    let known: bool8 = kind == |reach|::REACHED_CASE || kind == |reach|::REACHED_NAMED_CASE;
+    let exclusion: |solver|::ReachingOutcome = match initial.ok && declared && !known && |equations|::unresolved(kind) {
+        true -> |trace|::ask(graph, wave, journal, @plan.provenance, pool, site.prefix, site.before, |reach|::ASKED_CASE, |reach|::OBS_ALL, selected, true),
+        false -> |trace|::unavailable()
+    };
+    transition {
+        !declared || !initial.ok -> |trace|::unavailable(),
+        known -> initial,
+        !exclusion.ok || exclusion.reached.kind == |reach|::REACHED_EXCLUDED_CASE -> exclusion,
+        _ -> exclude_others(graph, wave, plan, journal, pool, site, plan.cases, selected, sum.decl.cases_off, sum.decl.cases_len)
+    }
+}
+
+public machine lookup(
+    wave: @|tables|::WaveCheckTables,
+    definitions: @[|flow|::Definition],
+    names: @[|snapshots|::Snapshot],
+    place: u64,
+    after: u64,
+    case_id: u64,
+    index: u64,
+    previous: u32
+) -> u32
+    requires index <= names.length
+    terminates by names.length - index
+{
+    let hit: bool8 = index < names.length && (names[index].exact as u64) == place && (names[index].after as u64) == after && names[index].case_id == case_id;
+    let term: u32 = match hit && index < names.length {
+        true -> named_term(wave, definitions, names[index]),
+        false -> previous
+    };
+    transition {
+        index == names.length -> previous,
+        hit && (previous != 0u32 || term == 0u32) -> 0u32,
+        _ -> lookup(wave, definitions, names, place, after, case_id, index + 1u64, term)
+    }
+}
+
+public machine membership_equation(
+    wave: @mutable |tables|::WaveCheckTables,
+    plan: @|sites|::Plan,
+    site: |sites|::Site,
+    selected: u64,
+    answer: |solver|::ReachingOutcome
+) -> |equations|::Equation
+    reaches |virtual_memory|::OsPageMemory
+{
+    let reached: |reach|::Reached = answer.reached;
+    let cell: |layout|::Cell = |layout|::at(plan.schema.cells, site.exact);
+    let observed: u32 = match {
+        site.indexed || !answer.ok -> 0u32,
+        reached.kind == |reach|::REACHED_CASE && |snapshots|::case_declared(plan.types, plan.cases, cell, reached.primary) ->
+            |sa|::symbolic_arena_intern_scalar_bool(@mutable wave.body_props, reached.primary == selected),
+        reached.kind == |reach|::REACHED_EXCLUDED_CASE -> |sa|::symbolic_arena_intern_scalar_bool(@mutable wave.body_props, false),
+        reached.kind == |reach|::REACHED_NAMED_CASE -> lookup(@$wave, plan.definitions, plan.names, reached.primary, reached.secondary, selected, 0u64, 0u32),
+        _ -> 0u32
+    };
+    transition {
+        site.indexed -> |equations|::absent(),
+        !answer.ok -> |equations|::refused(),
+        observed != 0u32 && observed != site.result -> |equations|::same(@mutable wave.body_props, site.result, observed),
+        reached.kind == |reach|::REACHED_UNKNOWN -> |equations|::absent(),
+        _ -> |equations|::refused()
+    }
+}

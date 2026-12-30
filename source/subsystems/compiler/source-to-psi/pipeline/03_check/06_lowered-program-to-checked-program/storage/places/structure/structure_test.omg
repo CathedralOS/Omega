@@ -32,6 +32,12 @@ machine make_structural_type_decl(
     cases_len: u64
 ) -> |shapes|::StructuralTypeDecl {
     |shapes|::StructuralTypeDecl {
+        packed: false,
+        owns_linear_claim: false,
+        has_nominal_cleanup: false,
+        has_quotient_carrier: false,
+        access: |shapes|::NOT_FOUND,
+        zero_case: 0u64,
         type_id: type_id,
         shape_kind: shape_kind,
         target_id: target_id,
@@ -50,6 +56,8 @@ machine make_structural_field_decl(
     target_id: u64
 ) -> |shapes|::StructuralFieldDecl {
     |shapes|::StructuralFieldDecl {
+        erased: false,
+        identity: field_id,
         field_id: field_id,
         field_kind: field_kind,
         target_id: target_id
@@ -63,6 +71,7 @@ machine make_structural_place_decl(
     producer_or_block: u64
 ) -> |shapes|::StructuralPlaceDecl {
     |shapes|::StructuralPlaceDecl {
+        access: 0u64,
         place_id: place_id,
         kind: kind,
         structural_type: structural_type,
@@ -78,35 +87,6 @@ machine make_path_segment(
     |shapes|::PathSegment { kind: kind, primary: primary, secondary: 0u64 }
 }
 
-machine make_valid_shape_value(
-    kind: u64,
-    id: u64
-) -> |shapes|::ShapeValue {
-    |shapes|::ShapeValue {
-        valid: true,
-        refusal_code: |shapes|::REFUSAL_NONE,
-        kind: kind,
-        id: id
-    }
-}
-
-machine make_call_boundary_arg(
-    access: u64
-) -> |contents|::CallBoundaryArg {
-    |contents|::CallBoundaryArg {
-        formal_access: access,
-        actual_access: access,
-        formal_type: 1u64,
-        actual_root: 2u64,
-        actual_seg_off: 2u64,
-        actual_seg_len: 1u64,
-        captured_shape_kind: |shapes|::SHAPE_TYPED,
-        captured_type_id: 1u64,
-        has_nominal_match: false,
-        has_byte_array_presentation: false
-    }
-}
-
 machine resolve_op_result_shape(
     places: @[|shapes|::StructuralPlaceDecl],
     parameters: @[|shapes|::StructuralParamDecl],
@@ -117,17 +97,6 @@ machine resolve_op_result_shape(
     segment_len: u64
 ) -> |shapes|::ShapeValue {
     |shapes|::resolve_shape(places, parameters, false, 0u64, 0u64, types, fields, cases, 1u64, segments, 0u64, segment_len)
-}
-
-machine authenticate_entry_scalar(
-    root_kind: u64,
-    access: u64,
-    behind_provider: bool8,
-    segments: @[|shapes|::PathSegment],
-    segment_len: u64,
-    scalar_shape: |shapes|::ShapeValue
-) -> |contents|::SnapshotAuthResult {
-    |contents|::authenticate_entry_content_snapshot(root_kind, access, behind_provider, segments, 0u64, segment_len, scalar_shape, scalar_shape.id)
 }
 
 // Test 1: Root-type resolution across place kinds and multi-segment shape walking.
@@ -246,139 +215,13 @@ public machine test_backing_pointer_prefixes_and_invalid_segments()
     assert_true(p_count == 2u64 && prefixes[0u64] == 1u64 && prefixes[1u64] == 3u64);
 }
 
-// Test 3: Post-call content boundary authentication (result, unique mutable borrow, overlap/shared refusal).
-public machine test_call_content_boundary_authentication()
-    satisfies Stage06StorageStructureTests::run
-    crashes? Trap
-{
-    let types: [|shapes|::StructuralTypeDecl; 2] = [
-        make_structural_type_decl(1u64, |shapes|::TYPE_RECORD, 0u64, 0u64, 0u64, 0u64),
-        make_structural_type_decl(2u64, |shapes|::TYPE_PRIMITIVE_SCALAR, 10u64, 0u64, 0u64, 0u64)
-    ];
-    let places: [|shapes|::StructuralPlaceDecl; 2] = [
-        make_structural_place_decl(1u64, |shapes|::ROOT_OP_RESULT, 1u64, 42u64),
-        make_structural_place_decl(2u64, |shapes|::ROOT_PARAMETER, 1u64, 0u64)
-    ];
-    // Pool: [0..2] = leaf [Field(1), Field(2)], [2..3] = arg prefix [Field(1)]
-    let segments: [|shapes|::PathSegment; 3] = [
-        make_path_segment(|shapes|::SEG_FIELD, 1u64),
-        make_path_segment(|shapes|::SEG_FIELD, 2u64),
-        make_path_segment(|shapes|::SEG_FIELD, 1u64)
-    ];
-    let good_arguments: [|contents|::CallBoundaryArg; 2] = [
-        make_call_boundary_arg(|contents|::ACCESS_SHARED_BORROW),
-        make_call_boundary_arg(|contents|::ACCESS_MUTABLE_BORROW)
-    ];
-
-    // 1. Structural OperationResult leaf matches call result directly.
-    let r_res: |contents|::CallBoundaryResult = |contents|::call_content_boundary(
-        @places[..],
-        @types[..],
-        @segments[..],
-        42u64,
-        2u64,
-        @good_arguments[..],
-        true,
-        1u64,
-        1u64,
-        1u64,
-        0u64,
-        2u64
-    );
-    assert_true(r_res.valid && r_res.boundary_kind == |contents|::BOUNDARY_RESULT && r_res.owner_root == 1u64);
-
-    // 2. Leaf under unique mutable-borrowed arg matches BOUNDARY_BORROW_ARG (shared arg ignored).
-    let r_mut: |contents|::CallBoundaryResult = |contents|::call_content_boundary(
-        @places[..],
-        @types[..],
-        @segments[..],
-        42u64,
-        2u64,
-        @good_arguments[..],
-        false,
-        0u64,
-        0u64,
-        2u64,
-        0u64,
-        2u64
-    );
-    assert_true(r_mut.valid && r_mut.boundary_kind == |contents|::BOUNDARY_BORROW_ARG && r_mut.owner_seg_len == 1u64);
-
-    // 3. Two overlapping exclusive borrows refuse with ForeignIdentity.
-    let overlap_arguments: [|contents|::CallBoundaryArg; 2] = [good_arguments[1u64], good_arguments[1u64]];
-    let r_dup: |contents|::CallBoundaryResult = |contents|::call_content_boundary(
-        @places[..],
-        @types[..],
-        @segments[..],
-        42u64,
-        2u64,
-        @overlap_arguments[..],
-        false,
-        0u64,
-        0u64,
-        2u64,
-        0u64,
-        2u64
-    );
-    assert_true(!r_dup.valid && r_dup.refusal_code == |shapes|::REFUSAL_FOREIGN_IDENTITY);
-}
-
-// Test 4: Entry scalar content & sum-case snapshot authentication rules.
-public machine test_entry_content_and_case_snapshot_authentication()
+public machine test_shape_ranges_reject_foreign_and_truncated_paths()
     satisfies Stage06StorageStructureTests::run
     crashes? Trap
 {
     let segs_ok: [|shapes|::PathSegment; 1] = [make_path_segment(|shapes|::SEG_FIELD, 1u64)];
-    let segs_dyn: [|shapes|::PathSegment; 1] = [make_path_segment(|shapes|::SEG_RUNTIME_INDEX, 0u64)];
-    let scalar_shape: |shapes|::ShapeValue = make_valid_shape_value(|shapes|::SHAPE_SCALAR, 10u64);
-
-    // Readable block parameter without provider referent records block entry observation.
-    let bp_ok: |contents|::SnapshotAuthResult = authenticate_entry_scalar(
-        |shapes|::ROOT_BLOCK_PARAMETER,
-        |contents|::ACCESS_SHARED_BORROW,
-        false,
-        @segs_ok[..],
-        1u64,
-        scalar_shape
-    );
-    assert_true(bp_ok.valid && bp_ok.record_block_entry);
-
-    // Behind provider referent -> valid, but does NOT record block-entry observation.
-    let bp_prov: |contents|::SnapshotAuthResult = authenticate_entry_scalar(
-        |shapes|::ROOT_BLOCK_PARAMETER,
-        |contents|::ACCESS_SHARED_BORROW,
-        true,
-        @segs_ok[..],
-        1u64,
-        scalar_shape
-    );
-    assert_true(bp_prov.valid && !bp_prov.record_block_entry);
-
-    // WriteOnlyBorrow block parameter or runtime-index entry segment -> refused!
-    assert_true(!authenticate_entry_scalar(|shapes|::ROOT_BLOCK_PARAMETER, |contents|::ACCESS_WRITE_ONLY_BORROW, false, @segs_ok[..], 1u64, scalar_shape).valid);
-    assert_true(!authenticate_entry_scalar(|shapes|::ROOT_PARAMETER, |contents|::ACCESS_OWNED, false, @segs_dyn[..], 1u64, scalar_shape).valid);
-
-    // Sum case snapshot: allowed for entry Parameter, rejected for entry BlockParameter!
     let types: [|shapes|::StructuralTypeDecl; 1] = [make_structural_type_decl(1u64, |shapes|::TYPE_SUM, 0u64, 0u64, 0u64, 1u64)];
     let cases: [|shapes|::StructuralCaseDecl; 1] = [|shapes|::StructuralCaseDecl { case_id: 5u64, fields_off: 0u64, fields_len: 0u64 }];
-    let sum_shape: |shapes|::ShapeValue = make_valid_shape_value(|shapes|::SHAPE_TYPED, 1u64);
-    assert_true(|contents|::authenticate_case_snapshot(true, false, |shapes|::ROOT_PARAMETER, false, sum_shape, @types[..], @cases[..], 5u64));
-    assert_true(!|contents|::authenticate_case_snapshot(true, false, |shapes|::ROOT_BLOCK_PARAMETER, false, sum_shape, @types[..], @cases[..], 5u64));
-    assert_true(|contents|::authenticate_case_snapshot(true, true, |shapes|::ROOT_OP_RESULT, true, sum_shape, @types[..], @cases[..], 5u64));
-    assert_true(!|contents|::authenticate_case_snapshot(true, false, |shapes|::ROOT_PARAMETER, false, sum_shape, @types[..], @cases[..], 9u64));
-
-    // Out-of-bounds segment slice in authenticate_entry_content_snapshot refuses instead of succeeding.
-    let oob_entry: |contents|::SnapshotAuthResult = authenticate_entry_scalar(
-        |shapes|::ROOT_PARAMETER,
-        |contents|::ACCESS_OWNED,
-        false,
-        @segs_ok[..],
-        5u64,
-        scalar_shape
-    );
-    assert_true(!oob_entry.valid && oob_entry.refusal_code == |shapes|::REFUSAL_FOREIGN_IDENTITY);
-
-    // Out-of-bounds segment slice and unknown shape_kind in resolve_shape fail closed.
     let bad_types: [|shapes|::StructuralTypeDecl; 1] = [make_structural_type_decl(1u64, 99u64, 0u64, 0u64, 0u64, 0u64)];
     let places: [|shapes|::StructuralPlaceDecl; 1] = [make_structural_place_decl(1u64, |shapes|::ROOT_OP_RESULT, 1u64, 10u64)];
     let parameters: [|shapes|::StructuralParamDecl; 1] = [zero_value::<|shapes|::StructuralParamDecl>()];

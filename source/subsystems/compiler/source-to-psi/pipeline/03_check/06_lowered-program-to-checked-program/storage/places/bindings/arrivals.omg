@@ -1,0 +1,115 @@
+// The edge table owns source and destination. Its argument spans index the
+// caller's flat value and place rosters. Erased values follow runtime values.
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/control_flow/edges.omg;
+use arguments.omg as args;
+
+public data Span [copy] {
+    edge: u32;
+    first_value: u32;
+    runtime_count: u32;
+    erased_count: u32;
+    first_place: u32;
+    place_count: u32;
+}
+
+public data Successors [copy] {
+    block_id: u32;
+    block: |ir|::LoweredBlock;
+    when_true: Span;
+    when_false: Span;
+}
+
+public data Header [copy] {
+    block_id: u32;
+    runtime_count: u32;
+    erased_count: u32;
+    place_count: u32;
+}
+
+public data Arrival [copy] {
+    found: bool8;
+    target: u32;
+    span: Span;
+}
+
+public data ErasedActual [copy] {
+    found: bool8;
+    formal: u32;
+    term: u32;
+}
+
+public machine empty(
+) -> Span {
+    Span {
+        edge: 0u32,
+        first_value: 0u32,
+        runtime_count: 0u32,
+        erased_count: 0u32,
+        first_place: 0u32,
+        place_count: 0u32
+    }
+}
+
+public machine arrival(
+    table: @|edges|::EdgeTable,
+    source: @Successors,
+    edge: u32,
+    target: Header,
+    values: @[|args|::ScalarActual],
+    places: @[|args|::PlaceActual]
+) -> Arrival {
+    let found: |edges|::EdgeLookup = |edges|::edge_table_get(table, edge);
+    let jump: bool8 = source.block.terminator_kind == |ir|::TERM_JUMP && source.when_false.edge == 0u32;
+    let conditional: bool8 = source.block.terminator_kind == |ir|::TERM_BRANCH && source.when_false.edge != source.when_true.edge && source.when_true.edge != 0u32
+        && source.when_false.edge != 0u32;
+    let span: Span = match {
+        (jump || conditional) && edge == source.when_true.edge && source.block.term_target_true == target.block_id -> source.when_true,
+        conditional && edge == source.when_false.edge && source.block.term_target_false == target.block_id -> source.when_false,
+        _ -> empty()
+    };
+    let end_value: u64 = (span.first_value as u64) + (span.runtime_count as u64) + (span.erased_count as u64);
+    let end_place: u64 = (span.first_place as u64) + (span.place_count as u64);
+    let accepted: bool8 = found.found && source.block_id != 0u32 && found.row.source_block == source.block_id && span.edge == edge && target.block_id != 0u32
+        && found.row.destination.kind == |edges|::DEST_BLOCK && found.row.destination.block_id == (target.block_id as u64) && span.runtime_count == target.runtime_count
+        && span.erased_count == target.erased_count && span.place_count == target.place_count && end_value <= values.length && end_place <= places.length;
+    let resolved: Arrival = match accepted {
+        true -> Arrival { found: true, target: target.block_id, span: span },
+        false -> Arrival { found: false, target: 0u32, span: empty() }
+    };
+    resolved
+}
+
+public machine arrival_erased(
+    selected: Arrival,
+    values: @[|args|::ScalarActual],
+    position: u32
+) -> ErasedActual {
+    let slot: u64 = (selected.span.first_value as u64) + (selected.span.runtime_count as u64) + (position as u64);
+    let result_term: ErasedActual = match selected.found && position < selected.span.erased_count && slot < values.length {
+        true -> {
+            let row: |args|::ScalarActual = values[slot];
+            let valid: bool8 = !row.is_result && row.entry_read == 0u32 && row.formal != 0u32 && row.term != 0u32;
+            ErasedActual { found: valid, formal: row.formal, term: row.term }
+        },
+        false -> ErasedActual { found: false, formal: 0u32, term: 0u32 }
+    };
+    result_term
+}
+
+public machine erased_are_supplied(
+    selected: Arrival,
+    values: @[|args|::ScalarActual],
+    position: u32
+) -> bool8
+    requires position <= selected.span.erased_count
+    terminates by selected.span.erased_count - position
+{
+    let actual: ErasedActual = arrival_erased(selected, values, position);
+    transition {
+        !selected.found -> false,
+        position == selected.span.erased_count -> true,
+        position < selected.span.erased_count && actual.found -> erased_are_supplied(selected, values, position + 1u32),
+        _ -> false
+    }
+}

@@ -1,0 +1,404 @@
+// A block supplies its solved incoming facts followed by the block's writes
+// in program order. Point zero denotes block entry. Only a matching exact
+// cell can supply a term. An intervening overlapping write ends the search.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/values/bindings.omg as places;
+use {stage06_storage_reaching}/lattice_and_solver.omg as reach;
+use locations.omg;
+use terms.omg;
+
+public const CONTENTS: u8 = 0u8;
+public const CASE_TEST: u8 = 1u8;
+public const BYTE_PREDICATE: u8 = 2u8;
+public const ALIGNMENT: u8 = 3u8;
+public const IDENTITY: u8 = 4u8;
+
+public data StorageFact [copy] {
+    point: u64;
+    exact: u32;
+    reached: |reach|::Reached;
+    term: u32;
+    detail: u64;
+    borrowed: bool8;
+    role: u8;
+}
+
+public data Storage<'wave> [copy] {
+    places: @'wave |places|::PlaceTable;
+    facts: @'wave [StorageFact];
+}
+
+// Case and byte predicate queries select content rows. They are never
+// independent fact roles that could hide a write during preservation.
+public machine valid_fact(
+    row: StorageFact
+) -> bool8 {
+    let kind: u64 = row.reached.kind;
+    let known: bool8 = row.exact != 0u32 && kind <= |reach|::REACHED_CLOSED;
+    let reference: bool8 = kind == |reach|::REACHED_INPUT_PROJECTION && |terms|::handle(row.reached.primary) != 0u32;
+    transition {
+        !known -> false,
+        row.role == CONTENTS -> !row.borrowed || reference,
+        row.role == ALIGNMENT -> !row.borrowed && kind == |reach|::REACHED_ESTABLISHED && row.term != 0u32,
+        _ -> false
+    }
+}
+
+public data Observation [copy] {
+    found: bool8;
+    exact: u32;
+    fact: StorageFact;
+}
+
+public machine fact(
+    point: u64,
+    exact: u32,
+    reached: |reach|::Reached,
+    term: u32,
+    detail: u64
+) -> StorageFact {
+    StorageFact {
+        point: point,
+        exact: exact,
+        reached: reached,
+        term: term,
+        detail: detail,
+        borrowed: false,
+        role: CONTENTS
+    }
+}
+
+public machine value_write(
+    point: u64,
+    exact: u32,
+    value_id: u32,
+    term: u32
+) -> StorageFact {
+    fact(point, exact, |reach|::reached_value(value_id as u64), term, 0u64)
+}
+
+public machine borrow(
+    point: u64,
+    exact: u32,
+    backed_by: u32
+) -> StorageFact {
+    let reached: |reach|::Reached = |reach|::reached_simple(|reach|::REACHED_INPUT_PROJECTION, backed_by as u64);
+    StorageFact {
+        point: point,
+        exact: exact,
+        reached: reached,
+        term: 0u32,
+        detail: 0u64,
+        borrowed: true,
+        role: CONTENTS
+    }
+}
+
+public machine alignment_fact(
+    point: u64,
+    exact: u32,
+    term: u32
+) -> StorageFact {
+    let established: |reach|::Reached = |reach|::reached_established(0u64);
+    StorageFact {
+        point: point,
+        exact: exact,
+        reached: established,
+        term: term,
+        detail: 0u64,
+        borrowed: false,
+        role: ALIGNMENT
+    }
+}
+
+public machine missing(
+) -> Observation {
+    Observation {
+        found: false,
+        exact: 0u32,
+        fact: fact(0u64, 0u32, |reach|::reached_unknown(), 0u32, 0u64)
+    }
+}
+
+public machine query(
+    kind: u8,
+    detail: u64
+) -> Query {
+    Query { kind: kind, detail: detail }
+}
+
+public data Query [copy] {
+    kind: u8;
+    detail: u64;
+}
+
+machine relevant(
+    row: StorageFact,
+    relation: u8,
+    asked: Query
+) -> bool8 {
+    let kind: u64 = row.reached.kind;
+    let is_case_name: bool8 = kind == |reach|::REACHED_NAMED_CASE || kind == |reach|::REACHED_EXCLUDED_CASE;
+    let property: bool8 = kind == |reach|::REACHED_BYTE_PREDICATE;
+    let answer: bool8 = match {
+        relation == |locations|::DISJOINT -> false,
+        relation == |locations|::INVALID -> true,
+        row.role == ALIGNMENT -> asked.kind == ALIGNMENT && relation == |locations|::SAME,
+        is_case_name -> asked.kind == CASE_TEST && relation == |locations|::SAME && row.detail == asked.detail,
+        property -> asked.kind == BYTE_PREDICATE && relation == |locations|::SAME && row.detail == asked.detail,
+        // A captured entry field and its enclosing input describe the
+        // same snapshot. A later overwrite invalidates the enclosing input.
+        kind == |reach|::REACHED_VALUE && row.point == 0u64 && relation == |locations|::DESCENDANT -> false,
+        kind == |reach|::REACHED_CASE && relation == |locations|::DESCENDANT -> false,
+        relation == |locations|::DESCENDANT && asked.kind == CASE_TEST -> false,
+        kind == |reach|::REACHED_ESTABLISHED && row.point == 0u64 && relation == |locations|::ANCESTOR -> false,
+        kind == |reach|::REACHED_INPUT && row.point == 0u64 && relation == |locations|::ANCESTOR -> false,
+        kind <= |reach|::REACHED_CLOSED -> true,
+        _ -> false
+    };
+    answer
+}
+
+public machine observe(
+    storage: @Storage,
+    point: u64,
+    exact: u32,
+    asked: Query
+) -> Observation
+    reaches |virtual_memory|::OsPageMemory
+{
+    let answer: Observation = match asked.kind <= IDENTITY && exact != 0u32 {
+        true -> search(storage, point, exact, asked, storage.facts.length, storage.facts.length, storage.facts.length +| 1u64),
+        false -> missing()
+    };
+    answer
+}
+
+machine search(
+    storage: @Storage,
+    point: u64,
+    exact: u32,
+    asked: Query,
+    end: u64,
+    remaining: u64,
+    links: u64
+) -> Observation
+    terminates by (links, remaining)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let present: bool8 = remaining > 0u64 && remaining <= storage.facts.length;
+    let row: StorageFact = match remaining > 0u64 && remaining <= storage.facts.length {
+        true -> storage.facts[remaining - 1u64],
+        false -> fact(0u64, 0u32, |reach|::reached_unknown(), 0u32, 0u64)
+    };
+    let relation: u8 = match row.point <= point && present {
+        true -> |locations|::relation(storage.places, row.exact, exact),
+        false -> |locations|::DISJOINT
+    };
+    let affects: bool8 = relevant(row, relation, asked);
+    let reference: bool8 = row.reached.kind == |reach|::REACHED_INPUT_PROJECTION && (relation == |locations|::SAME || relation == |locations|::ANCESTOR);
+    let mapped: u32 = match reference && affects {
+        true -> |locations|::rebase(storage.places, exact, row.exact, |terms|::handle(row.reached.primary)),
+        false -> 0u32
+    };
+    // Mutable borrows observe the supplying cell at completion. An owned
+    // transfer observes the source before the transfer, even if written later.
+    let next_end: u64 = match row.borrowed {
+        true -> end,
+        false -> remaining -| 1u64
+    };
+    let valid: bool8 = valid_fact(row);
+    transition {
+        !present || relation == |locations|::INVALID || !valid -> missing(),
+        !affects && remaining > 0u64 -> search(storage, point, exact, asked, end, remaining - 1u64, links),
+        reference && mapped != 0u32 && links > 0u64 && mapped != exact && asked.kind != IDENTITY ->
+            search(storage, point, mapped, asked, next_end, next_end, links - 1u64),
+        relation == |locations|::SAME && (!reference || asked.kind == IDENTITY) -> Observation { found: true, exact: exact, fact: row },
+        _ -> missing()
+    }
+}
+
+public machine reached_scalar_term(
+    arena: @mutable |sa|::SymbolicPropArena,
+    row: StorageFact
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let kind: u64 = row.reached.kind;
+    let value: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$arena, row.term);
+    let answer: u32 = match {
+        !valid_fact(row) -> 0u32,
+        kind == |reach|::REACHED_ZERO -> {
+            let scalar: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@$arena, |terms|::handle(row.reached.primary));
+            match scalar.found {
+                true -> |terms|::zero(arena, scalar.row),
+                false -> 0u32
+            }
+        },
+        !value.found -> 0u32,
+        kind == |reach|::REACHED_VALUE && value.node.kind == |st|::SCALAR_KIND_VALUE && (value.node.a as u64) == row.reached.primary -> row.term,
+        kind == |reach|::REACHED_ERASED_TERM || kind == |reach|::REACHED_EXTENT || kind == |reach|::REACHED_BYTE_PREDICATE -> row.term,
+        _ -> 0u32
+    };
+    answer
+}
+
+public machine observation(
+    storage: @Storage,
+    arena: @mutable |sa|::SymbolicPropArena,
+    point: u64,
+    exact: u32,
+    expected: |sa|::ScalarTypeRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected: Observation = observe(storage, point, exact, query(CONTENTS, 0u64));
+    let held: u32 = reached_scalar_term(arena, selected.fact);
+    let valid: bool8 = selected.found && |terms|::matches_type(@$arena, held, expected);
+    transition valid {
+        true -> held,
+        false -> 0u32
+    }
+}
+
+public machine observation_with_pool(
+    storage: @Storage,
+    arena: @mutable |sa|::SymbolicPropArena,
+    point: u64,
+    exact: u32,
+    expected: |sa|::ScalarTypeRow,
+    allow_recast: bool8,
+    bounds: @mutable |db|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected: Observation = observe(storage, point, exact, query(CONTENTS, 0u64));
+    let held: u32 = reached_scalar_term(arena, selected.fact);
+    let actual: |sa|::ScalarTypeLookup = |terms|::term_type(@$arena, held);
+    let same: bool8 = |terms|::same_type(actual.row, expected);
+    let value: u32 = match {
+        !selected.found || !actual.found -> 0u32,
+        same -> held,
+        allow_recast -> {
+            let recast: GuardedCast = cast_with_guard(arena, held, expected);
+            match recast.term != 0u32 && |terms|::append_unique(bounds, recast.guard) {
+                true -> recast.term,
+                false -> 0u32
+            }
+        },
+        _ -> 0u32
+    };
+    value
+}
+
+machine signed_limit(
+    arena: @mutable |sa|::SymbolicPropArena,
+    row: |sa|::ScalarTypeRow,
+    type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let bits: u64 = row.int_bits as u64;
+    let answer: u32 = match {
+        bits == 0u64 -> 0u32,
+        bits <= 64u64 && bits > 0u64 -> |terms|::literal(arena, row, (1u64 << (bits - 1u64)) -| 1u64, false),
+        _ ->
+            match |db|::allocate::<u64>(0u64) {
+                |db|::CreateOutcome::Failed -> 0u32,
+                |db|::CreateOutcome::Ok { buffer } -> {
+                    mutable limbs: |db|::DynamicBuffer<u64> = move buffer;
+                    let high_bits: u64 = (bits - 1u64) % 64u64;
+                    let filled: bool8 = |db|::resize_fill_in_place::<u64>(@mutable limbs, (bits - 1u64) / 64u64, 18446744073709551615u64);
+                    let ready: bool8 = filled && (high_bits == 0u64 || |db|::push_in_place::<u64>(@mutable limbs, (1u64 << high_bits) -| 1u64));
+                    let term: u32 = match ready {
+                        true -> |sa|::symbolic_arena_intern_scalar_wide_int(arena, type_id, false, |db|::as_slice::<u64>(@limbs)),
+                        false -> 0u32
+                    };
+                    |db|::release::<u64>(move limbs);
+                    term
+                }
+            }
+    };
+    answer
+}
+
+public data GuardedCast [copy] {
+    term: u32;
+    guard: u32;
+}
+
+// A signed and an unsigned carrier of equal width have one common
+// interval. The same guard is needed by observations and by view reads.
+public machine cast_with_guard(
+    arena: @mutable |sa|::SymbolicPropArena,
+    held: u32,
+    expected: |sa|::ScalarTypeRow
+) -> GuardedCast
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source: |sa|::ScalarTypeLookup = |terms|::term_type(@$arena, held);
+    let actual: |sa|::ScalarTypeRow = source.row;
+    let permitted: bool8 = source.found && |terms|::valid_type(actual) && |terms|::valid_type(expected) && actual.kind == |terms|::INTEGER && expected.kind == |terms|::INTEGER
+        && actual.int_carrier == |terms|::FIXED && expected.int_carrier == |terms|::FIXED && actual.int_bits == expected.int_bits && actual.int_sign != expected.int_sign;
+    transition permitted {
+        true -> guarded_integer(arena, held, actual, expected),
+        false -> GuardedCast { term: 0u32, guard: 0u32 }
+    }
+}
+
+machine guarded_integer(
+    arena: @mutable |sa|::SymbolicPropArena,
+    held: u32,
+    actual: |sa|::ScalarTypeRow,
+    expected: |sa|::ScalarTypeRow
+) -> GuardedCast
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source_type: u32 = |terms|::int_id(arena, actual);
+    let target_type: u32 = |terms|::int_id(arena, expected);
+    let goal: u32 = match actual.int_sign == |terms|::SIGNED {
+        true -> {
+            let lower: u32 = |terms|::zero(arena, actual);
+            |terms|::relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, lower, held)
+        },
+        false -> {
+            let upper: u32 = signed_limit(arena, actual, source_type);
+            |terms|::relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, held, upper)
+        }
+    };
+    let cast: u32 = match goal != 0u32 {
+        true -> |sa|::symbolic_arena_intern_scalar_unary(arena, |st|::SCALAR_KIND_INTEGER_EXACT_CAST, held, source_type, target_type),
+        false -> 0u32
+    };
+    GuardedCast { term: cast, guard: goal }
+}
+
+public machine case_of(
+    storage: @Storage,
+    arena: @mutable |sa|::SymbolicPropArena,
+    point: u64,
+    exact: u32,
+    case_id: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected: Observation = observe(storage, point, exact, query(CASE_TEST, case_id));
+    let row: StorageFact = selected.fact;
+    let named: bool8 = row.reached.kind == |reach|::REACHED_NAMED_CASE && row.reached.primary == (selected.exact as u64) && row.detail == case_id
+        && |terms|::matches_type(@$arena, row.term, |terms|::boolean());
+    let answer: u32 = match {
+        !selected.found || case_id == 0u64 -> 0u32,
+        named -> {
+            let yes: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, true);
+            |terms|::equal(arena, row.term, yes)
+        },
+        row.reached.kind == |reach|::REACHED_CASE && row.reached.primary == case_id -> |sa|::symbolic_arena_intern_truth(arena),
+        row.reached.kind == |reach|::REACHED_CASE && row.reached.primary != 0u64 -> |sa|::symbolic_arena_intern_falsehood(arena),
+        row.reached.kind == |reach|::REACHED_EXCLUDED_CASE && row.detail == case_id -> |sa|::symbolic_arena_intern_falsehood(arena),
+        _ -> 0u32
+    };
+    answer
+}

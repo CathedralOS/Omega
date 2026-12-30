@@ -1,10 +1,11 @@
-// Package entry point for Stage 06 `storage/places/establishment`.
-//
-// Directory map:
-// - `establishment.omg`: storage establishment, projected domain-predicate path matching,
-//   zero-establishment legality, and minted DataDomain completeness (`establishment.rs`).
-// - `entry_cells.omg`: entry-cell unwritten observation dominance rules.
-// - `establishment_test.omg`: Psi + native verification suite.
+// Structural facts are indexed by the wave's exact PlaceTable handles.
+// The shape pass owns projection resolution. Establishment consumes those
+// rows, including the declaration identity for a projected qualification.
+// See declarations.omg for clause binding and entry_cells.omg for snapshots.
+use {lowered_program_names}/values/bindings.omg as places;
+use {stage06_storage_bindings}/locations.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const NO_ID: u64 = 18446744073709551615u64;
 public const SELF_PLACE_ID: u64 = 1u64;
@@ -37,7 +38,8 @@ public const MINTED_OK: u64 = 0u64;
 public const MINTED_ERR_OUT_OF_RANGE_CLAUSE: u64 = 1u64;
 public const MINTED_ERR_DUPLICATE_CLAUSE: u64 = 2u64;
 public const MINTED_ERR_MISSING_CLAUSE: u64 = 3u64;
-public const MINTED_ERR_SCRATCH_TOO_SMALL: u64 = 4u64;
+public const MINTED_ERR_ALLOCATION: u64 = 4u64;
+public const MINTED_ERR_WRONG_OWNER: u64 = 5u64;
 
 public data PathStep [copy] {
     kind: u64;
@@ -48,14 +50,6 @@ public data ProjectedQualification [copy] {
     path_offset: u64;
     path_len: u64;
     domain_id: u64;
-}
-
-public data ZeroPathNode [copy] {
-    segment_kind: u64;
-    segment_value: u64;
-    owner_shape: u64;
-    has_zero_case: bool8;
-    zero_case_id: u64;
 }
 
 public data DataDomainRow [copy] {
@@ -74,18 +68,133 @@ public data MintedCheckResult [copy] {
     failing_operation_id: u64;
 }
 
-// Mirrors establishment.rs::SubjectBindings::remap lines 23-31.
+// Carrier IDs refer to declared structural types. Scalar IDs are local to
+// body_props. A scalar field can have no structural carrier of its own.
+public const SHAPE_PAYLOAD: u64 = 6u64;
+public const SHAPE_ATOMIC: u64 = 7u64;
+public const SHAPE_BYTE_VIEW: u64 = 8u64;
+public const SHAPE_ELEMENT_VIEW: u64 = 9u64;
+public const SHAPE_REFERENCE: u64 = 10u64;
+public const SHAPE_EXTENT: u64 = 11u64;
+public const ROOT_OP_RESULT: u64 = 0u64;
+public const ROOT_BYTE_LITERAL: u64 = 1u64;
+public const ROOT_PARAMETER: u64 = 2u64;
+public const ROOT_RESULT: u64 = 3u64;
+public const ROOT_BLOCK_PARAMETER: u64 = 4u64;
+public const ROOT_TRIVIAL_AFFINE_LOCAL: u64 = 5u64;
+public const ROOT_PROVIDER_ATTACHMENT: u64 = 6u64;
+
+public data Root [copy] {
+    place: u64;
+    kind: u64;
+    access: u64;
+    producer_or_block: u64;
+}
+
+public data Cell [copy] {
+    shape: u64;
+    carrier: u32;
+    scalar_type: u32;
+    identity: u64;
+    zero_case: u64;
+    access: u64;
+    length: u64;
+    known_length: bool8;
+}
+
+public machine cell(
+    shape: u64,
+    carrier: u32,
+    scalar_type: u32
+) -> Cell {
+    Cell {
+        shape: shape,
+        carrier: carrier,
+        scalar_type: scalar_type,
+        identity: 0u64,
+        zero_case: 0u64,
+        access: NO_ID,
+        length: 0u64,
+        known_length: false
+    }
+}
+
+public machine fixed_array(
+    carrier: u32,
+    length: u64
+) -> Cell {
+    Cell {
+        shape: SHAPE_FIXED_ARRAY,
+        carrier: carrier,
+        scalar_type: 0u32,
+        identity: 0u64,
+        zero_case: 0u64,
+        access: NO_ID,
+        length: length,
+        known_length: true
+    }
+}
+
+public machine root_at(
+    roots: @[Root],
+    place: u64
+) -> Root {
+    transition place > 0u64 && place <= roots.length && roots[place - 1u64].place == place {
+        true -> roots[place - 1u64],
+        false -> Root {
+                place: 0u64,
+                kind: NO_ID,
+                access: NO_ID,
+                producer_or_block: 0u64
+            }
+    }
+}
+
+public machine at(
+    cells: @[Cell],
+    exact: u32
+) -> Cell {
+    let handle: u64 = exact as u64;
+    transition handle > 0u64 && handle <= cells.length {
+        true -> cells[handle - 1u64],
+        false -> cell(NO_ID, 0u32, 0u32)
+    }
+}
+
+public machine concrete(
+    row: Cell
+) -> bool8 {
+    let value: bool8 = row.shape == SHAPE_SCALAR || row.shape == SHAPE_ATOMIC || row.shape == SHAPE_EXTENT || row.shape == SHAPE_CALLABLE_SCALAR;
+    let aggregate: bool8 = row.shape == SHAPE_RECORD || row.shape == SHAPE_SUM || row.shape == SHAPE_FIXED_ARRAY || row.shape == SHAPE_BYTE_VIEW
+        || row.shape == SHAPE_ELEMENT_VIEW || row.shape == SHAPE_REFERENCE || row.shape == SHAPE_PAYLOAD;
+    (value && row.scalar_type != 0u32) || (aggregate && row.carrier != 0u32)
+}
+
+public machine declared_step(
+    segment: |places|::PlaceSegment,
+    reached: Cell
+) -> PathStep {
+    let step: PathStep = match segment.kind {
+        |places|::SEG_FIELD -> PathStep { kind: STEP_FIELD, value: reached.identity },
+        |places|::SEG_CASE -> PathStep { kind: STEP_CASE, value: segment.value },
+        |places|::SEG_FIXED_INDEX -> PathStep { kind: STEP_FIXED_INDEX, value: segment.value },
+        |places|::SEG_RUNTIME_INDEX -> PathStep { kind: STEP_ANY_INDEX, value: segment.value },
+        |places|::SEG_REFERENT -> PathStep { kind: STEP_REFERENT, value: 0u64 },
+        _ -> PathStep { kind: STEP_OTHER, value: 0u64 }
+    };
+    step
+}
+
 public machine remap_subject_root(
     subject: u64,
     root: u64
 ) -> u64 {
-    transition root == subject {
+    transition root == subject && subject != 0u64 {
         true -> SELF_PLACE_ID,
         false -> NO_ID
     }
 }
 
-// Mirrors establishment.rs::deferred_recast_establishment lines 139-159.
 public machine is_deferred_recast_establishment(
     is_establish_ref_with_storage: bool8,
     has_structural_result: bool8,
@@ -95,510 +204,173 @@ public machine is_deferred_recast_establishment(
     is_establish_ref_with_storage && has_structural_result && result_is_reference && (ref_access == ACCESS_MUTABLE_BORROW || ref_access == ACCESS_WRITE_ONLY_BORROW)
 }
 
-machine step_matches_declared(
+public machine step_matches_declared(
     step: PathStep,
     declared: PathStep
 ) -> bool8 {
-    let outcome: bool8 = match step.kind == STEP_FIELD && declared.kind == STEP_FIELD {
-        true -> step.value == declared.value,
-        false ->
-            match step.kind == STEP_CASE && declared.kind == STEP_CASE {
-                true -> step.value == declared.value,
-                false ->
-                    match step.kind == STEP_FIXED_INDEX && declared.kind == STEP_FIXED_INDEX {
-                        true -> step.value == declared.value,
-                        false ->
-                            match (step.kind == STEP_FIXED_INDEX || step.kind == STEP_ANY_INDEX) && declared.kind == STEP_ALL_ELEMENTS {
-                                true -> true,
-                                false -> step.kind == STEP_REFERENT && declared.kind == STEP_REFERENT
-                            }
-                    }
-            }
-    };
-    outcome
-}
-
-machine path_matches_declared_step(
-    steps: @[PathStep],
-    declared_pool: @[PathStep],
-    decl_offset: u64,
-    byte_length: u64,
-    index: u64
-) -> bool8
-    requires byte_length <= steps.length
-    requires decl_offset <= declared_pool.length
-    requires byte_length <= declared_pool.length - decl_offset
-    requires index <= byte_length
-    terminates by byte_length - index
-{
-    let outcome: bool8 = match index < byte_length {
-        false -> true,
-        true ->
-            match step_matches_declared(steps[index], declared_pool[decl_offset + index]) {
-                false -> false,
-                true -> path_matches_declared_step(steps, declared_pool, decl_offset, byte_length, index + 1u64)
-            }
-    };
-    outcome
-}
-
-// Mirrors establishment.rs::declared_domain_predicates path matcher lines 280-303.
-public machine matches_projected_qualification(
-    steps: @[PathStep],
-    step_count: u64,
-    declared_pool: @[PathStep],
-    qual: ProjectedQualification
-) -> bool8 {
-    transition qual.path_len == step_count && step_count <= steps.length && qual.path_offset <= declared_pool.length && step_count <= declared_pool.length - qual.path_offset {
-        false -> false,
-        true -> path_matches_declared_step(steps, declared_pool, qual.path_offset, step_count, 0u64)
+    transition {
+        declared.kind == STEP_FIELD -> step.kind == STEP_FIELD && declared.value != 0u64 && step.value == declared.value,
+        declared.kind == STEP_CASE -> step.kind == STEP_CASE && declared.value != 0u64 && step.value == declared.value,
+        declared.kind == STEP_FIXED_INDEX -> step.kind == STEP_FIXED_INDEX && step.value == declared.value,
+        declared.kind == STEP_ALL_ELEMENTS -> step.kind == STEP_FIXED_INDEX || step.kind == STEP_ANY_INDEX,
+        declared.kind == STEP_REFERENT -> step.kind == STEP_REFERENT,
+        _ -> false
     }
 }
 
-machine zero_case_prefix_step(
-    nodes: @[ZeroPathNode],
-    count: u64,
-    index: u64
-) -> bool8
-    requires count <= nodes.length
-    requires index <= count
-    terminates by count - index
-{
-    let outcome: bool8 = match index < count {
-        false -> true,
-        true -> {
-            let total_count: ZeroPathNode = nodes[index];
-            match total_count.segment_kind == STEP_CASE {
-                false -> zero_case_prefix_step(nodes, count, index + 1u64),
-                true ->
-                    match total_count.owner_shape == SHAPE_SUM && total_count.has_zero_case && total_count.zero_case_id == total_count.segment_value {
-                        false -> false,
-                        true -> zero_case_prefix_step(nodes, count, index + 1u64)
-                    }
-            }
-        }
-    };
-    outcome
+machine zero_step_allowed(
+    owner: Cell,
+    step: PathStep
+) -> bool8 {
+    transition {
+        step.kind == STEP_FIELD -> owner.shape == SHAPE_RECORD || owner.shape == SHAPE_PAYLOAD,
+        step.kind == STEP_CASE -> owner.shape == SHAPE_SUM && owner.zero_case != 0u64 && owner.zero_case == step.value,
+        step.kind == STEP_FIXED_INDEX -> owner.shape == SHAPE_FIXED_ARRAY && (!owner.known_length || step.value < owner.length),
+        step.kind == STEP_ANY_INDEX -> owner.shape == SHAPE_FIXED_ARRAY && step.value != 0u64,
+        _ -> false
+    }
 }
 
-// Mirrors establishment.rs::zero_case lines 338-366.
-public machine zero_case_resolved(
-    prefix_nodes: @[ZeroPathNode],
-    prefix_count: u64,
-    leaf_is_sum: bool8,
-    leaf_has_zero_case: bool8,
-    leaf_zero_case_id: u64
+machine zero_path(
+    table: @|places|::PlaceTable,
+    cells: @[Cell],
+    base: u32,
+    exact: u32
+) -> bool8
+    terminates by exact
+{
+    let parent: u32 = |locations|::parent_of(table, exact);
+    let node: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let reached: Cell = at(cells, exact);
+    let owner: Cell = at(cells, parent);
+    let step: PathStep = declared_step(node.node.segment, reached);
+    let allowed: bool8 = zero_step_allowed(owner, step);
+    let valid: bool8 = node.found && concrete(reached);
+    transition {
+        !valid -> false,
+        exact == base -> true,
+        allowed && parent != 0u32 && parent < exact -> zero_path(table, cells, base, parent),
+        _ -> false
+    }
+}
+
+public machine zero_shape(
+    table: @|places|::PlaceTable,
+    cells: @[Cell],
+    base: u32,
+    exact: u32
+) -> Cell {
+    let valid: bool8 = base != 0u32 && zero_path(table, cells, base, exact);
+    transition valid {
+        true -> at(cells, exact),
+        false -> cell(NO_ID, 0u32, 0u32)
+    }
+}
+
+public machine zero_case(
+    table: @|places|::PlaceTable,
+    cells: @[Cell],
+    base: u32,
+    exact: u32
 ) -> u64 {
-    let outcome: u64 = match prefix_count <= prefix_nodes.length && leaf_is_sum && leaf_has_zero_case {
-        false -> NO_ID,
-        true ->
-            match zero_case_prefix_step(prefix_nodes, prefix_count, 0u64) {
-                true -> leaf_zero_case_id,
-                false -> NO_ID
-            }
-    };
-    outcome
-}
-
-machine zero_scalar_prefix_step(
-    nodes: @[ZeroPathNode],
-    count: u64,
-    index: u64
-) -> bool8
-    requires count <= nodes.length
-    requires index <= count
-    terminates by count - index
-{
-    let outcome: bool8 = match index < count {
-        false -> true,
-        true -> {
-            let total_count: ZeroPathNode = nodes[index];
-            let allowed: bool8 = match total_count.segment_kind == STEP_FIELD {
-                true -> true,
-                false ->
-                    match total_count.segment_kind == STEP_CASE {
-                        true -> total_count.owner_shape == SHAPE_SUM && total_count.has_zero_case && total_count.zero_case_id == total_count.segment_value,
-                        false ->
-                            match total_count.segment_kind == STEP_FIXED_INDEX || total_count.segment_kind == STEP_ANY_INDEX {
-                                true -> total_count.owner_shape == SHAPE_FIXED_ARRAY,
-                                false -> false
-                            }
-                    }
-            };
-            match allowed {
-                false -> false,
-                true -> zero_scalar_prefix_step(nodes, count, index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-// Mirrors establishment.rs::zero_scalar lines 371-400.
-public machine zero_scalar_allowed(
-    prefix_nodes: @[ZeroPathNode],
-    prefix_count: u64,
-    leaf_shape: u64
-) -> bool8 {
-    transition prefix_count <= prefix_nodes.length && leaf_shape == SHAPE_SCALAR {
-        false -> false,
-        true -> zero_scalar_prefix_step(prefix_nodes, prefix_count, 0u64)
+    let leaf: Cell = zero_shape(table, cells, base, exact);
+    transition leaf.shape == SHAPE_SUM && leaf.zero_case != 0u64 {
+        true -> leaf.zero_case,
+        false -> NO_ID
     }
 }
 
-machine lower_bound_data_domain(
-    rows: @[DataDomainRow],
-    min_bound: u64,
-    lo: u64,
-    hi: u64,
-    max_bound: u64,
-    op_id: u64
-) -> u64
-    requires min_bound <= lo
-    requires lo <= hi
-    requires hi <= max_bound
-    requires max_bound <= rows.length
-    ensures min_bound <= result
-    ensures result <= max_bound
-    terminates by hi - lo
-{
-    let outcome: u64 = match lo < hi {
-        false -> lo,
-        true -> {
-            let midpoint: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = midpoint + 1u64;
-            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
-                false -> lo,
-                true ->
-                    match rows[midpoint].operation_id < op_id {
-                        true -> lower_bound_data_domain(rows, min_bound, next_lo, hi, max_bound, op_id),
-                        false -> lower_bound_data_domain(rows, min_bound, lo, midpoint, max_bound, op_id)
-                    }
-            }
-        }
-    };
-    outcome
+public machine zero_scalar(
+    table: @|places|::PlaceTable,
+    cells: @[Cell],
+    base: u32,
+    exact: u32
+) -> u32 {
+    let leaf: Cell = zero_shape(table, cells, base, exact);
+    transition leaf.shape == SHAPE_SCALAR {
+        true -> leaf.scalar_type,
+        false -> 0u32
+    }
 }
 
-machine upper_bound_data_domain(
-    rows: @[DataDomainRow],
-    min_bound: u64,
-    lo: u64,
-    hi: u64,
-    max_bound: u64,
-    op_id: u64
-) -> u64
-    requires min_bound <= lo
-    requires lo <= hi
-    requires hi <= max_bound
-    requires max_bound <= rows.length
-    ensures min_bound <= result
-    ensures result <= max_bound
-    terminates by hi - lo
-{
-    let outcome: u64 = match lo < hi {
-        false -> lo,
-        true -> {
-            let midpoint: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = midpoint + 1u64;
-            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
-                false -> lo,
-                true ->
-                    match rows[midpoint].operation_id <= op_id {
-                        true -> upper_bound_data_domain(rows, min_bound, next_lo, hi, max_bound, op_id),
-                        false -> upper_bound_data_domain(rows, min_bound, lo, midpoint, max_bound, op_id)
-                    }
-            }
-        }
-    };
-    outcome
-}
-
-machine clear_bool_slice_step(
-    buffer: @mutable [bool8],
-    count: u64,
-    index: u64
-) -> u64
-    requires count <= buffer.length
-    requires index <= count
-    terminates by count - index
-{
-    let outcome: u64 = match index < count {
-        false -> count,
-        true -> {
-            buffer[index] = false;
-            clear_bool_slice_step(buffer, count, index + 1u64)
-        }
-    };
-    outcome
-}
-
-machine mark_clauses_step(
-    rows: @[DataDomainRow],
-    position: u64,
-    end: u64,
-    owed_count: u64,
-    named: @mutable [bool8]
-) -> u64
-    requires end <= rows.length
-    requires position <= end
-    requires owed_count <= named.length
-    terminates by end - position
-{
-    let outcome: u64 = match position < end {
-        false -> MINTED_OK,
-        true -> {
-            let clause: u64 = rows[position].clause_index;
-            match clause < owed_count && clause < named.length {
-                false -> MINTED_ERR_OUT_OF_RANGE_CLAUSE,
-                true ->
-                    match named[clause] {
-                        true -> MINTED_ERR_DUPLICATE_CLAUSE,
-                        false -> {
-                            named[clause] = true;
-                            mark_clauses_step(rows, position + 1u64, end, owed_count, named)
-                        }
-                    }
-            }
-        }
-    };
-    outcome
-}
-
-machine all_clauses_named_step(
-    named: @[bool8],
-    owed_count: u64,
-    index: u64
-) -> bool8
-    requires owed_count <= named.length
-    requires index <= owed_count
-    terminates by owed_count - index
-{
-    let outcome: bool8 = match index < owed_count {
-        false -> true,
-        true ->
-            match named[index] {
-                false -> false,
-                true -> all_clauses_named_step(named, owed_count, index + 1u64)
-            }
-    };
-    outcome
-}
-
-machine check_owed_minted_step(
-    ops: @[OperationOwedRow],
-    data_domain_sorted: @[DataDomainRow],
-    named_scratch: @mutable [bool8],
-    index: u64
-) -> MintedCheckResult
-    requires index <= ops.length
-    terminates by ops.length - index
-{
-    let outcome: MintedCheckResult = match index < ops.length {
-        false -> MintedCheckResult { status: MINTED_OK, failing_operation_id: 0u64 },
-        true -> {
-            let operation: OperationOwedRow = ops[index];
-            match operation.owed_clause_count <= named_scratch.length {
-                false -> MintedCheckResult {
-                        status: MINTED_ERR_SCRATCH_TOO_SMALL,
-                        failing_operation_id: operation.operation_id
-                    },
-                true -> {
-                    let start: u64 = match data_domain_sorted.length == 0u64 {
-                        true -> 0u64,
-                        false ->
-                            lower_bound_data_domain(
-                                data_domain_sorted,
-                                0u64,
-                                0u64,
-                                data_domain_sorted.length,
-                                data_domain_sorted.length,
-                                operation.operation_id
-                            )
-                    };
-                    let has_rows: bool8 = match start < data_domain_sorted.length {
-                        true -> data_domain_sorted[start].operation_id == operation.operation_id,
-                        false -> false
-                    };
-                    match has_rows {
-                        false ->
-                            match operation.owed_clause_count == 0u64 {
-                                true -> check_owed_minted_step(ops, data_domain_sorted, named_scratch, index + 1u64),
-                                false -> MintedCheckResult {
-                                        status: MINTED_ERR_MISSING_CLAUSE,
-                                        failing_operation_id: operation.operation_id
-                                    }
-                            },
-                        true -> {
-                            match operation.owed_clause_count > 0u64 {
-                                true -> {
-                                    _ = clear_bool_slice_step(named_scratch, operation.owed_clause_count, 0u64);
-                                },
-                                false -> {}
-                            };
-                            let end: u64 = upper_bound_data_domain(
-                                data_domain_sorted,
-                                start,
-                                start,
-                                data_domain_sorted.length,
-                                data_domain_sorted.length,
-                                operation.operation_id
-                            );
-                            let mark_status: u64 = mark_clauses_step(data_domain_sorted, start, end, operation.owed_clause_count, named_scratch);
-                            match mark_status != MINTED_OK {
-                                true -> MintedCheckResult {
-                                        status: mark_status,
-                                        failing_operation_id: operation.operation_id
-                                    },
-                                false ->
-                                    match all_clauses_named_step(named_scratch, operation.owed_clause_count, 0u64) {
-                                        false -> MintedCheckResult {
-                                                status: MINTED_ERR_MISSING_CLAUSE,
-                                                failing_operation_id: operation.operation_id
-                                            },
-                                        true -> check_owed_minted_step(ops, data_domain_sorted, named_scratch, index + 1u64)
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-// Mirrors establishment.rs::owed_are_minted lines 454-505 with zero heap alloc.
-public machine verify_owed_are_minted(
-    ops: @[OperationOwedRow],
-    data_domain_sorted: @[DataDomainRow],
-    named_scratch: @mutable [bool8]
+// Operations and the obligations they own are in increasing operation order.
+// A single pass checks both directions. A row with no owner cannot be ignored,
+// and no two rows may pay for the same clause. The operation ID also serves
+// as a generation number in the reusable clause marks.
+machine minted(
+    status: u64,
+    owner: u64
 ) -> MintedCheckResult {
-    check_owed_minted_step(ops, data_domain_sorted, named_scratch, 0u64)
+    MintedCheckResult { status: status, failing_operation_id: owner }
 }
 
-// Mirrors `#29782` `storage/places/establishment.rs::declared_domain_predicates`
-// zero-allocation prefilter:
-// Short-circuits on empty `whole`, single-element `whole` without allocating an
-// intermediate domains list, and non-matching `projected` rows (path length +
-// matching carrier + non-`Truth` predicate) before walking structural types.
-public const DOMAIN_PREFILTER_EMPTY: u8 = 0u8;
-public const DOMAIN_PREFILTER_SINGLE_WHOLE: u8 = 1u8;
-public const DOMAIN_PREFILTER_WALK_REQUIRED: u8 = 2u8;
-
-public data StructuralDomainMeta [copy] {
-    carrier: u64;
-    has_non_truth_predicate: bool8;
+machine check_names(
+    operations: @[OperationOwedRow],
+    domains: @[DataDomainRow],
+    marks: @mutable |db|::DynamicBuffer<u64>,
+    operation_index: u64,
+    domain_index: u64,
+    named: u64,
+    previous_owner: u64
+) -> MintedCheckResult
+    requires operation_index <= operations.length && domain_index <= domains.length
+    terminates by (operations.length - operation_index, domains.length - domain_index)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let operation: OperationOwedRow = match operation_index < operations.length {
+        true -> operations[operation_index],
+        false -> OperationOwedRow { operation_id: 0u64, owed_clause_count: 0u64 }
+    };
+    let row: DataDomainRow = match domain_index < domains.length {
+        true -> domains[domain_index],
+        false -> DataDomainRow { operation_id: 0u64, obligation_id: 0u64, clause_index: 0u64 }
+    };
+    let owner: u64 = operation.operation_id;
+    let owed: u64 = operation.owed_clause_count;
+    let owns: bool8 = operation_index < operations.length && domain_index < domains.length && row.operation_id == owner;
+    let clause: u64 = row.clause_index;
+    let status: u64 = match {
+        !owns -> MINTED_OK,
+        row.obligation_id == 0u64 || clause >= owed -> MINTED_ERR_OUT_OF_RANGE_CLAUSE,
+        owed > domains.length -> MINTED_ERR_MISSING_CLAUSE,
+        marks.length < owed && !|db|::resize_zeroed_in_place::<u64>(marks, owed) -> MINTED_ERR_ALLOCATION,
+        clause < marks.length -> {
+            let slots: @mutable [u64] = |db|::as_mut_slice::<u64>(marks);
+            match slots[clause] == owner {
+                true -> MINTED_ERR_DUPLICATE_CLAUSE,
+                false -> {
+                    slots[clause] = owner;
+                    MINTED_OK
+                }
+            }
+        },
+        _ -> MINTED_ERR_ALLOCATION
+    };
+    transition {
+        operation_index == operations.length && domain_index == domains.length -> minted(MINTED_OK, 0u64),
+        operation_index == operations.length || (domain_index < domains.length && row.operation_id < owner) -> minted(MINTED_ERR_WRONG_OWNER, row.operation_id),
+        owner <= previous_owner -> minted(MINTED_ERR_WRONG_OWNER, owner),
+        status != MINTED_OK -> minted(status, owner),
+        owns && domain_index < domains.length -> check_names(operations, domains, marks, operation_index, domain_index + 1u64, named +| 1u64, previous_owner),
+        named != owed -> minted(MINTED_ERR_MISSING_CLAUSE, owner),
+        _ -> check_names(operations, domains, marks, operation_index + 1u64, domain_index, 0u64, owner)
+    }
 }
 
-public data DomainPrefilterResult [copy] {
-    action: u8;
-    single_domain_id: u64;
-}
-
-machine domain_matches_carrier(
-    domains: @[StructuralDomainMeta],
-    domain_id: u64,
-    expected_carrier: u64
-) -> bool8 {
-    let outcome: bool8 = match domain_id < domains.length {
-        false -> false,
-        true -> {
-            let meta: StructuralDomainMeta = domains[domain_id];
-            meta.carrier == expected_carrier && meta.has_non_truth_predicate
+public machine verify_owed_are_minted(
+    operations: @[OperationOwedRow],
+    data_domain_sorted: @[DataDomainRow]
+) -> MintedCheckResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let checked: MintedCheckResult = match |db|::allocate::<u64>(0u64) {
+        |db|::CreateOutcome::Failed -> minted(MINTED_ERR_ALLOCATION, 0u64),
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable marks: |db|::DynamicBuffer<u64> = move buffer;
+            let verdict: MintedCheckResult = check_names(operations, data_domain_sorted, @mutable marks, 0u64, 0u64, 0u64, 0u64);
+            |db|::release::<u64>(move marks);
+            verdict
         }
     };
-    outcome
-}
-
-public machine prefilter_declared_domain_predicates(
-    owner_segment_count: u64,
-    expected_carrier: u64,
-    domains: @[StructuralDomainMeta],
-    whole_domains: @[u64],
-    whole_count: u64,
-    projected: @[ProjectedQualification],
-    projected_count: u64
-) -> DomainPrefilterResult
-    requires whole_count <= whole_domains.length
-    requires projected_count <= projected.length
-{
-    let outcome: DomainPrefilterResult = match owner_segment_count == 0u64 {
-        true ->
-            match {
-                whole_count == 0u64 -> DomainPrefilterResult { action: DOMAIN_PREFILTER_EMPTY, single_domain_id: NO_ID },
-                whole_count == 1u64 -> {
-                    let only_domain: u64 = whole_domains[0u64];
-                    match domain_matches_carrier(domains, only_domain, expected_carrier) {
-                        true -> DomainPrefilterResult {
-                                action: DOMAIN_PREFILTER_SINGLE_WHOLE,
-                                single_domain_id: only_domain
-                            },
-                        false -> DomainPrefilterResult { action: DOMAIN_PREFILTER_EMPTY, single_domain_id: NO_ID }
-                    }
-                },
-                any_whole_matches(domains, whole_domains, whole_count, expected_carrier, 0u64) ->
-                    DomainPrefilterResult {
-                        action: DOMAIN_PREFILTER_WALK_REQUIRED,
-                        single_domain_id: NO_ID
-                    },
-                _ -> DomainPrefilterResult { action: DOMAIN_PREFILTER_EMPTY, single_domain_id: NO_ID }
-            },
-        false ->
-            match projected_count > 0u64 && any_projected_matches(domains, projected, projected_count, owner_segment_count, expected_carrier, 0u64) {
-                true -> DomainPrefilterResult {
-                        action: DOMAIN_PREFILTER_WALK_REQUIRED,
-                        single_domain_id: NO_ID
-                    },
-                false -> DomainPrefilterResult { action: DOMAIN_PREFILTER_EMPTY, single_domain_id: NO_ID }
-            }
-    };
-    outcome
-
-    machine any_whole_matches(
-        domains: @[StructuralDomainMeta],
-        whole_domains: @[u64],
-        whole_count: u64,
-        expected_carrier: u64,
-        index: u64
-    ) -> bool8
-        requires whole_count <= whole_domains.length
-        requires index <= whole_count
-        terminates by whole_count - index
-    {
-        let matched: bool8 = match index < whole_count {
-            false -> false,
-            true ->
-                match domain_matches_carrier(domains, whole_domains[index], expected_carrier) {
-                    true -> true,
-                    false -> any_whole_matches(domains, whole_domains, whole_count, expected_carrier, index + 1u64)
-                }
-        };
-        matched
-    }
-
-    machine any_projected_matches(
-        domains: @[StructuralDomainMeta],
-        projected: @[ProjectedQualification],
-        projected_count: u64,
-        owner_segment_count: u64,
-        expected_carrier: u64,
-        index: u64
-    ) -> bool8
-        requires projected_count <= projected.length
-        requires index <= projected_count
-        terminates by projected_count - index
-    {
-        let matched: bool8 = match index < projected_count {
-            false -> false,
-            true -> {
-                let row: ProjectedQualification = projected[index];
-                match row.path_len == owner_segment_count && domain_matches_carrier(domains, row.domain_id, expected_carrier) {
-                    true -> true,
-                    false -> any_projected_matches(domains, projected, projected_count, owner_segment_count, expected_carrier, index + 1u64)
-                }
-            }
-        };
-        matched
-    }
+    checked
 }

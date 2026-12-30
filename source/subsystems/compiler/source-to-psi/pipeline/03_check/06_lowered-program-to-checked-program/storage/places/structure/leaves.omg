@@ -1,0 +1,415 @@
+// Traverse declared storage in PlaceTable coordinates. Missing declared
+// children are errors even when the others have names. Only an established
+// aggregate of an admissible type may discharge a whole subtree at once.
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/values/bindings.omg as places;
+use {stage06_storage_reaching}/lattice_and_solver.omg as reach;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/held.omg;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_establishment}/declarations.omg as decl;
+use shapes.omg;
+use aggregate.omg;
+use snapshots.omg;
+
+public data Query [copy] {
+    root: u32;
+    point: u64;
+    window: bool8;
+    start: u64;
+    end: u64;
+    need_terms: bool8;
+}
+
+public machine query(
+    root: u32,
+    point: u64,
+    need_terms: bool8
+) -> Query {
+    Query {
+        root: root,
+        point: point,
+        window: false,
+        start: 0u64,
+        end: 0u64,
+        need_terms: need_terms
+    }
+}
+
+public data Leaf [copy] {
+    exact: u32;
+    scalar_type: u32;
+    term: u32;
+    case_id: u64;
+    established: bool8;
+}
+
+public data Search [copy] {
+    valid: bool8;
+    first_missing: u32;
+}
+
+machine refused(
+) -> Search {
+    Search { valid: false, first_missing: 0u32 }
+}
+
+machine enqueue(
+    seen: @mutable [bool8],
+    pending: @mutable |db|::DynamicBuffer<u32>,
+    parent: u32,
+    exact: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = exact as u64;
+    let valid: bool8 = match exact > parent && slot != 0u64 && slot <= seen.length && !seen[slot - 1u64] {
+        true -> {
+            seen[slot - 1u64] = true;
+            |db|::push_in_place::<u32>(pending, exact)
+        },
+        false -> false
+    };
+    valid
+}
+
+machine field_leaves(
+    table: @|places|::PlaceTable,
+    rows: @[|shapes|::StructuralFieldDecl],
+    parent: u32,
+    start: u64,
+    remaining: u64,
+    seen: @mutable [bool8],
+    pending: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid: bool8 = match start < rows.length && remaining > 0u64 {
+        true -> {
+            let field: |shapes|::StructuralFieldDecl = rows[start];
+            let exact: u32 = |locations|::child(table, parent, |places|::SEG_FIELD, field.field_id);
+            let allowed: bool8 = field.field_id != 0u64 && field.identity != 0u64 && field.field_kind <= |shapes|::FIELD_VIEW;
+            field.erased || (allowed && enqueue(seen, pending, parent, exact))
+        },
+        false -> false
+    };
+    transition {
+        remaining == 0u64 -> start <= rows.length,
+        valid && start < rows.length && remaining > 0u64 -> field_leaves(table, rows, parent, start + 1u64, remaining - 1u64, seen, pending),
+        _ -> false
+    }
+}
+
+machine case_leaves(
+    table: @|places|::PlaceTable,
+    rows: @[|shapes|::StructuralCaseDecl],
+    parent: u32,
+    start: u64,
+    remaining: u64,
+    seen: @mutable [bool8],
+    pending: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid: bool8 = match start < rows.length && remaining > 0u64 {
+        true -> {
+            let row: |shapes|::StructuralCaseDecl = rows[start];
+            let exact: u32 = |locations|::child(table, parent, |places|::SEG_CASE, row.case_id);
+            row.case_id != 0u64 && (row.fields_len == 0u64 || enqueue(seen, pending, parent, exact))
+        },
+        false -> false
+    };
+    transition {
+        remaining == 0u64 -> start <= rows.length,
+        valid && start < rows.length && remaining > 0u64 -> case_leaves(table, rows, parent, start + 1u64, remaining - 1u64, seen, pending),
+        _ -> false
+    }
+}
+
+machine array_leaves(
+    table: @|places|::PlaceTable,
+    parent: u32,
+    start: u64,
+    end: u64,
+    seen: @mutable [bool8],
+    pending: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    requires start <= end
+    terminates by end - start
+    reaches |virtual_memory|::OsPageMemory
+{
+    let exact: u32 = |locations|::child(table, parent, |places|::SEG_FIXED_INDEX, start);
+    let pushed: bool8 = start < end && enqueue(seen, pending, parent, exact);
+    transition {
+        start == end -> true,
+        pushed && start < end -> array_leaves(table, parent, start + 1u64, end, seen, pending),
+        _ -> false
+    }
+}
+
+machine fields_of(
+    table: @|places|::PlaceTable,
+    declarations: @|shapes|::Declarations,
+    cell: |layout|::Cell,
+    exact: u32,
+    seen: @mutable [bool8],
+    pending: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let found: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(declarations.types, cell.carrier as u64);
+    let row: |shapes|::StructuralTypeDecl = found.decl;
+    let cases: @[|shapes|::StructuralCaseDecl] = declarations.cases;
+    let fields: @[|shapes|::StructuralFieldDecl] = declarations.fields;
+    let index: u64 = cell.identity -| 1u64;
+    let valid: bool8 = match {
+        !found.found -> false,
+        cell.shape == |layout|::SHAPE_PAYLOAD && cell.identity != 0u64 && index < cases.length && index >= row.cases_off && index - row.cases_off < row.cases_len ->
+            field_leaves(table, fields, exact, cases[index].fields_off, cases[index].fields_len, seen, pending),
+        cell.shape == |layout|::SHAPE_RECORD && row.shape_kind == |shapes|::TYPE_RECORD ->
+            field_leaves(table, fields, exact, row.fields_off, row.fields_len, seen, pending),
+        cell.shape == |layout|::SHAPE_SUM && row.shape_kind == |shapes|::TYPE_SUM ->
+            field_leaves(table, fields, exact, row.fields_off, row.fields_len, seen, pending) && case_leaves(
+                table,
+                cases,
+                exact,
+                row.cases_off,
+                row.cases_len,
+                seen,
+                pending
+            ),
+        _ -> false
+    };
+    valid
+}
+
+machine established_aggregate(
+    declarations: @|shapes|::Declarations,
+    cell: |layout|::Cell,
+    observation: |held|::Observation
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let kind: u64 = observation.fact.reached.kind;
+    let known: bool8 = observation.found && observation.fact.role == |held|::CONTENTS && (kind == |reach|::REACHED_ESTABLISHED || (kind == |reach|::REACHED_INPUT
+        && observation.fact.reached.primary != 0u64));
+    let found: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(declarations.types, cell.carrier as u64);
+    let type_id: u64 = cell.carrier as u64;
+    transition {
+        !known || !found.found -> false,
+        cell.shape == |layout|::SHAPE_FIXED_ARRAY && cell.known_length && cell.length > 1u64 ->
+            |aggregate|::inline_array_element(declarations, found.decl.target_id),
+        cell.shape == |layout|::SHAPE_SUM || cell.shape == |layout|::SHAPE_RECORD -> |aggregate|::whole_aggregate_valid(declarations, type_id),
+        _ -> false
+    }
+}
+
+public machine scalar_term(
+    arena: @mutable |sa|::SymbolicPropArena,
+    cell: |layout|::Cell,
+    observation: |held|::Observation
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let scalar: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@$arena, cell.scalar_type);
+    let term: u32 = |held|::reached_scalar_term(arena, observation.fact);
+    let valid: bool8 = observation.found && observation.fact.role == |held|::CONTENTS && scalar.found && |terms|::matches_type(@$arena, term, scalar.row);
+    transition valid {
+        true -> term,
+        false -> 0u32
+    }
+}
+
+machine observe_leaf(
+    arena: @mutable |sa|::SymbolicPropArena,
+    declarations: @|shapes|::Declarations,
+    exact: u32,
+    cell: |layout|::Cell,
+    observation: |held|::Observation,
+    need_terms: bool8
+) -> Leaf
+    reaches |virtual_memory|::OsPageMemory
+{
+    let kind: u64 = observation.fact.reached.kind;
+    let input: bool8 = kind == |reach|::REACHED_INPUT && observation.fact.reached.primary != 0u64;
+    let stored: bool8 = observation.found && (kind == |reach|::REACHED_ESTABLISHED || input);
+    let term: u32 = match cell.scalar_type != 0u32 {
+        true -> scalar_term(arena, cell, observation),
+        false -> 0u32
+    };
+    let case_id: u64 = match observation.found && kind == |reach|::REACHED_CASE && |snapshots|::case_declared(
+            declarations.types,
+            declarations.cases,
+            cell,
+            observation.fact.reached.primary
+        ) {
+        true -> observation.fact.reached.primary,
+        false -> 0u64
+    };
+    let valid: bool8 = match {
+        cell.scalar_type != 0u32 -> term != 0u32 || (!need_terms && stored),
+        cell.shape == |layout|::SHAPE_SUM -> case_id != 0u64 || (!need_terms && stored),
+        cell.shape == |layout|::SHAPE_BYTE_VIEW || cell.shape == |layout|::SHAPE_ELEMENT_VIEW || cell.shape == |layout|::SHAPE_REFERENCE || (cell.shape == |layout|::SHAPE_FIXED_ARRAY && !cell.known_length) ->
+            stored,
+        _ -> false
+    };
+    Leaf {
+        exact: exact,
+        scalar_type: cell.scalar_type,
+        term: term,
+        case_id: case_id,
+        established: valid
+    }
+}
+
+machine leaves_of(
+    arena: @mutable |sa|::SymbolicPropArena,
+    storage: @|held|::Storage,
+    declarations: @|shapes|::Declarations,
+    request: Query,
+    exact: u32,
+    cell: |layout|::Cell,
+    seen: @mutable [bool8],
+    pending: @mutable |db|::DynamicBuffer<u32>,
+    out: @mutable |db|::DynamicBuffer<Leaf>
+) -> Search
+    reaches |virtual_memory|::OsPageMemory
+{
+    let sum: bool8 = cell.shape == |layout|::SHAPE_SUM;
+    let query_kind: u8 = match sum {
+        true -> |held|::CASE_TEST,
+        false -> |held|::CONTENTS
+    };
+    let observation: |held|::Observation = |held|::observe(storage, request.point, exact, |held|::query(query_kind, 0u64));
+    let aggregate: bool8 = cell.shape == |layout|::SHAPE_RECORD || cell.shape == |layout|::SHAPE_PAYLOAD || sum;
+    let array: bool8 = cell.shape == |layout|::SHAPE_FIXED_ARRAY && cell.known_length;
+    let window: bool8 = request.window && request.root == exact;
+    let start: u64 = match window {
+        true -> request.start,
+        false -> 0u64
+    };
+    let end: u64 = match window {
+        true -> request.end,
+        false -> cell.length
+    };
+    let covered: bool8 = !request.need_terms && (aggregate || array) && established_aggregate(declarations, cell, observation);
+    let valid: bool8 = |layout|::concrete(cell) && (!window || (array && start <= end && end <= cell.length));
+    let expanded: bool8 = match {
+        !valid -> false,
+        covered -> true,
+        aggregate -> fields_of(storage.places, declarations, cell, exact, seen, pending),
+        array && start <= end -> array_leaves(storage.places, exact, start, end, seen, pending),
+        !array ->
+            cell.scalar_type != 0u32 || cell.shape == |layout|::SHAPE_REFERENCE || cell.shape == |layout|::SHAPE_BYTE_VIEW || cell.shape == |layout|::SHAPE_ELEMENT_VIEW
+                || cell.shape == |layout|::SHAPE_FIXED_ARRAY,
+        _ -> false
+    };
+    let result_value: Search = match {
+        !expanded -> refused(),
+        covered || array || (aggregate && !sum) -> Search { valid: true, first_missing: 0u32 },
+        _ -> {
+            let leaf: Leaf = observe_leaf(arena, declarations, exact, cell, observation, request.need_terms);
+            let missing: u32 = match leaf.established {
+                true -> 0u32,
+                false -> exact
+            };
+            let accepted: bool8 = |db|::push_in_place::<Leaf>(out, leaf);
+            Search { valid: accepted, first_missing: missing }
+        }
+    };
+    result_value
+}
+
+machine walk(
+    arena: @mutable |sa|::SymbolicPropArena,
+    storage: @|held|::Storage,
+    declarations: @|shapes|::Declarations,
+    cells: @[|layout|::Cell],
+    request: Query,
+    seen: @mutable [bool8],
+    pending: @mutable |db|::DynamicBuffer<u32>,
+    out: @mutable |db|::DynamicBuffer<Leaf>,
+    index: u64,
+    first_missing: u32
+) -> Search
+    requires index <= seen.length
+    terminates by seen.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let queue: @[u32] = |db|::as_slice::<u32>(@$pending);
+    let length: u64 = queue.length;
+    let exact: u32 = match index < queue.length {
+        true -> queue[index],
+        false -> 0u32
+    };
+    let result_value: Search = match index < length && exact != 0u32 {
+        true -> leaves_of(arena, storage, declarations, request, exact, |layout|::at(cells, exact), seen, pending, out),
+        false -> refused()
+    };
+    let missing: u32 = match first_missing != 0u32 {
+        true -> first_missing,
+        false -> result_value.first_missing
+    };
+    transition {
+        index == length -> Search { valid: true, first_missing: first_missing },
+        result_value.valid && index < seen.length -> walk(arena, storage, declarations, cells, request, seen, pending, out, index + 1u64, missing),
+        _ -> refused()
+    }
+}
+
+public machine any_leaf(
+    arena: @mutable |sa|::SymbolicPropArena,
+    storage: @|held|::Storage,
+    declarations: @|shapes|::Declarations,
+    schema: @|decl|::Schema,
+    request: Query,
+    out: @mutable |db|::DynamicBuffer<Leaf>
+) -> Search
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = out.length;
+    let result_value: Search = match |db|::allocate::<bool8>(0u64) {
+        |db|::CreateOutcome::Failed -> refused(),
+        |db|::CreateOutcome::Ok { buffer as visited } -> {
+            mutable seen: |db|::DynamicBuffer<bool8> = move visited;
+            let ready: bool8 = schema.cells.length == storage.places.nodes.length && |db|::resize_zeroed_in_place::<bool8>(@mutable seen, schema.cells.length);
+            let complete: Search = match |db|::allocate::<u32>(0u64) {
+                |db|::CreateOutcome::Failed -> refused(),
+                |db|::CreateOutcome::Ok { buffer as queue } -> {
+                    mutable pending: |db|::DynamicBuffer<u32> = move queue;
+                    let checked: Search = match ready && enqueue(|db|::as_mut_slice::<bool8>(@mutable seen), @mutable pending, 0u32, request.root) {
+                        true ->
+                            walk(
+                                arena,
+                                storage,
+                                declarations,
+                                schema.cells,
+                                request,
+                                |db|::as_mut_slice::<bool8>(@mutable seen),
+                                @mutable pending,
+                                out,
+                                0u64,
+                                0u32
+                            ),
+                        false -> refused()
+                    };
+                    |db|::release::<u32>(move pending);
+                    checked
+                }
+            };
+            |db|::release::<bool8>(move seen);
+            complete
+        }
+    };
+    let keep: u64 = match result_value.valid {
+        true -> out.length,
+        false -> mark
+    };
+    |db|::truncate::<Leaf>(out, keep);
+    result_value
+}

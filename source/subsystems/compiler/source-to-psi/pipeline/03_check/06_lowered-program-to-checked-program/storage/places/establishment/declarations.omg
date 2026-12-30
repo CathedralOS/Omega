@@ -1,0 +1,438 @@
+// The catalog owns the declarations and the terms in their clauses. Root
+// qualifications select domains. A qualification path names declaration
+// identities, while a PlaceTable path names concrete fields and indices.
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {lowered_program_names}/values/bindings.omg as places;
+use {stage06_storage_bindings}/arguments.omg as args;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/substitute.omg;
+use {stage06_storage_bindings}/traversal.omg as walk;
+use establishment.omg as layout;
+
+public data Qualification [copy] {
+    root: u64;
+    declared: |layout|::ProjectedQualification;
+}
+
+public data Schema<'wave> [copy] {
+    roots: @'wave [|layout|::Root];
+    cells: @'wave [|layout|::Cell];
+    qualifications: @'wave [Qualification];
+    paths: @'wave [|layout|::PathStep];
+}
+
+public data Target [copy] {
+    exact: u32;
+    point: u64;
+    goal: bool8;
+    premise: bool8;
+    read: |args|::ReadObservation;
+}
+
+public machine target(
+    exact: u32,
+    point: u64,
+    goal: bool8
+) -> Target {
+    Target {
+        exact: exact,
+        point: point,
+        goal: goal,
+        premise: false,
+        read: |args|::no_read()
+    }
+}
+
+public machine premise(
+    exact: u32,
+    point: u64
+) -> Target {
+    Target {
+        exact: exact,
+        point: point,
+        goal: false,
+        premise: true,
+        read: |args|::no_read()
+    }
+}
+
+public data Presence [copy] {
+    valid: bool8;
+    whole: bool8;
+    projected: bool8;
+}
+
+public machine qualification(
+    root: u64,
+    domain: u32,
+    start: u64,
+    count: u64
+) -> Qualification {
+    Qualification {
+        root: root,
+        declared: |layout|::ProjectedQualification {
+            path_offset: start,
+            path_len: count,
+            domain_id: domain as u64
+        }
+    }
+}
+
+machine presence(
+    rows: @[Qualification],
+    root: u64,
+    path_count: u64,
+    index: u64,
+    whole: bool8,
+    projected: bool8
+) -> Presence
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let row: Qualification = match index < rows.length {
+        true -> rows[index],
+        false -> qualification(0u64, 0u32, 0u64, 0u64)
+    };
+    let present: bool8 = row.root == root;
+    let declared: |layout|::ProjectedQualification = row.declared;
+    let valid: bool8 = declared.domain_id != 0u64 && declared.path_offset <= path_count && declared.path_len <= path_count - declared.path_offset;
+    let has_whole: bool8 = whole || (present && declared.path_len == 0u64);
+    let has_projection: bool8 = projected || (present && declared.path_len != 0u64);
+    transition {
+        index == rows.length -> Presence { valid: true, whole: whole, projected: projected },
+        index < rows.length && (!present || valid) -> presence(rows, root, path_count, index + 1u64, has_whole, has_projection),
+        _ -> Presence { valid: false, whole: false, projected: false }
+    }
+}
+
+public machine root_qualifications_presence(
+    schema: @Schema,
+    root: u64
+) -> Presence {
+    let row: |layout|::Root = |layout|::root_at(schema.roots, root);
+    let eligible: bool8 = row.kind == |layout|::ROOT_PARAMETER || row.kind == |layout|::ROOT_BLOCK_PARAMETER || row.kind == |layout|::ROOT_OP_RESULT;
+    let absent: bool8 = row.kind == |layout|::ROOT_RESULT || row.kind == |layout|::ROOT_BYTE_LITERAL || row.kind == |layout|::ROOT_PROVIDER_ATTACHMENT
+        || row.kind == |layout|::ROOT_TRIVIAL_AFFINE_LOCAL;
+    transition {
+        eligible && (row.kind == |layout|::ROOT_PARAMETER || row.producer_or_block != 0u64) ->
+            presence(schema.qualifications, root, schema.paths.length, 0u64, false, false),
+        absent -> Presence { valid: true, whole: false, projected: false },
+        _ -> Presence { valid: false, whole: false, projected: false }
+    }
+}
+
+machine matches_path(
+    table: @|places|::PlaceTable,
+    cells: @[|layout|::Cell],
+    paths: @[|layout|::PathStep],
+    exact: u32,
+    root: u64,
+    first: u64,
+    remaining: u64
+) -> bool8
+    requires first <= paths.length && remaining <= paths.length - first
+    terminates by remaining
+{
+    let here: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let cell: |layout|::Cell = |layout|::at(cells, exact);
+    let actual: |layout|::PathStep = |layout|::declared_step(here.node.segment, cell);
+    let parent: u32 = |locations|::parent_of(table, exact);
+    let defined: bool8 = here.found && |layout|::concrete(cell) && (actual.kind != |layout|::STEP_FIELD || actual.value != 0u64);
+    let agrees: bool8 = remaining > 0u64 && defined && |layout|::step_matches_declared(actual, paths[first + (remaining - 1u64)]);
+    transition {
+        remaining == 0u64 -> here.found && here.node.origin_kind == |places|::PLACE_ORIGIN_ROOT && here.node.root_place_id == root,
+        remaining > 0u64 && agrees && parent != 0u32 -> matches_path(table, cells, paths, parent, root, first, remaining - 1u64),
+        _ -> false
+    }
+}
+
+public machine applies(
+    schema: @Schema,
+    table: @|places|::PlaceTable,
+    location: |locations|::Location,
+    row: Qualification
+) -> bool8 {
+    let start: u64 = row.declared.path_offset;
+    let count: u64 = row.declared.path_len;
+    let in_range: bool8 = row.root == location.root && count == location.depth && start <= schema.paths.length && count <= schema.paths.length - start;
+    let answer: bool8 = match in_range && start <= schema.paths.length && count <= schema.paths.length - start {
+        true -> matches_path(table, schema.cells, schema.paths, location.exact, location.root, start, count),
+        false -> false
+    };
+    answer
+}
+
+public data Clauses [copy] {
+    valid: bool8;
+    first: u64;
+    count: u64;
+}
+
+machine span(
+    rows: @[|tables|::DataInvariantRow],
+    carrier: u32,
+    index: u64,
+    first: u64,
+    count: u64
+) -> Clauses
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let selected: bool8 = index < rows.length && rows[index].type_id == carrier;
+    let valid: bool8 = index < rows.length && rows[index].prop_id != 0u32 && (rows[index].clause_index as u64) == count && (count == 0u64 || first +| count == index);
+    let start: u64 = match selected && count == 0u64 {
+        true -> index,
+        false -> first
+    };
+    let next: u64 = match selected {
+        true -> count +| 1u64,
+        false -> count
+    };
+    transition {
+        index == rows.length -> Clauses { valid: carrier != 0u32, first: first, count: count },
+        index < rows.length && (!selected || valid) -> span(rows, carrier, index + 1u64, start, next),
+        _ -> Clauses { valid: false, first: 0u64, count: 0u64 }
+    }
+}
+
+public machine declared_requires(
+    catalog: @|tables|::SymbolicCatalog,
+    carrier: u32
+) -> Clauses {
+    let rows: @[|tables|::DataInvariantRow] = |db|::as_slice::<|tables|::DataInvariantRow>(@catalog.data_invariants);
+    span(rows, carrier, 0u64, 0u64, 0u64)
+}
+
+// A premise may only use an observation already justified at this point.
+// A goal may also emit the range guard needed for a same-width recast.
+public machine emit(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    owner: Target,
+    binder: u64,
+    prop: u32,
+    scratch: @mutable |substitute|::Substitute,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let original: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(source, prop);
+    mutable site: |args|::Site = |args|::subject(binder, owner.exact, owner.point, owner.goal);
+    site.premise = owner.premise;
+    site.read = owner.read;
+    let valid: bool8 = original.found && binder != 0u64 && owner.exact != 0u32 && (!owner.goal || owner.point != 0u64);
+    let translated: |substitute|::Bound = match valid && original.node.kind != |sa|::PROP_NODE_TRUTH {
+        true -> |substitute|::translate(source, arena, bindings, site, |walk|::frame(|walk|::PROP, prop), scratch),
+        false -> |substitute|::Bound { term: 0u32, unobserved: false }
+    };
+    let result_node: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, translated.term);
+    let constant: bool8 = result_node.found && (result_node.node.kind == |sa|::PROP_NODE_TRUTH || result_node.node.kind == |sa|::PROP_NODE_FALSEHOOD);
+    let omitted: bool8 = owner.premise && !owner.goal && (translated.unobserved || constant);
+    valid && (original.node.kind == |sa|::PROP_NODE_TRUTH || omitted || (result_node.found && |terms|::append_unique(out, translated.term)))
+}
+
+machine invariants(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    owner: Target,
+    rows: @[|tables|::DataInvariantRow],
+    index: u64,
+    end: u64,
+    scratch: @mutable |substitute|::Substitute,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    requires index <= end && end <= rows.length
+    terminates by end - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let accepted: bool8 = index < end && emit(source, arena, bindings, owner, |layout|::SELF_PLACE_ID, rows[index].prop_id, scratch, out);
+    transition {
+        index == end -> true,
+        accepted && index < end -> invariants(source, arena, bindings, owner, rows, index + 1u64, end, scratch, out),
+        _ -> false
+    }
+}
+
+public machine finish(
+    out: @mutable |db|::DynamicBuffer<u32>,
+    mark: u64,
+    accepted: bool8
+) -> bool8 {
+    match !accepted {
+        true -> {
+            |db|::truncate::<u32>(out, mark);
+        },
+        false -> {}
+    };
+    accepted
+}
+
+public machine clauses_of(
+    catalog: @|tables|::SymbolicCatalog,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    schema: @Schema,
+    owner: Target,
+    scratch: @mutable |substitute|::Substitute,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = out.length;
+    let cell: |layout|::Cell = |layout|::at(schema.cells, owner.exact);
+    let selected: Clauses = declared_requires(catalog, cell.carrier);
+    let rows: @[|tables|::DataInvariantRow] = |db|::as_slice::<|tables|::DataInvariantRow>(@catalog.data_invariants);
+    let end: u64 = selected.first +| selected.count;
+    let valid: bool8 = |layout|::concrete(cell) && selected.valid && selected.first <= end && end <= rows.length && invariants(
+        @catalog.contract_props,
+        arena,
+        bindings,
+        owner,
+        rows,
+        selected.first,
+        end,
+        scratch,
+        out
+    );
+    finish(out, mark, valid)
+}
+
+public machine predicate_index(
+    rows: @[|tables|::DomainPredicateRow],
+    domain: u64,
+    index: u64,
+    previous: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let same: bool8 = index < rows.length && (rows[index].domain_id as u64) == domain;
+    let found: u64 = match same {
+        true -> index,
+        false -> previous
+    };
+    transition {
+        index == rows.length -> previous,
+        same && previous < rows.length -> rows.length,
+        _ -> predicate_index(rows, domain, index + 1u64, found)
+    }
+}
+
+machine domain(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    owner: Target,
+    carrier: u32,
+    rows: @[|tables|::DomainPredicateRow],
+    id: u64,
+    scratch: @mutable |substitute|::Substitute,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let index: u64 = predicate_index(rows, id, 0u64, rows.length);
+    let accepted: bool8 = match id != 0u64 && index < rows.length {
+        true -> {
+            let row: |tables|::DomainPredicateRow = rows[index];
+            row.carrier_type_id == carrier && emit(source, arena, bindings, owner, row.binder_place_id as u64, row.prop_id, scratch, out)
+        },
+        false -> false
+    };
+    accepted
+}
+
+machine selected_domains(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    schema: @Schema,
+    owner: Target,
+    carrier: u32,
+    location: |locations|::Location,
+    rows: @[|tables|::DomainPredicateRow],
+    qualifiers: @[Qualification],
+    index: u64,
+    scratch: @mutable |substitute|::Substitute,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    requires index <= qualifiers.length
+    terminates by qualifiers.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected: bool8 = index < qualifiers.length && applies(schema, bindings.storage.places, location, qualifiers[index]);
+    let accepted: bool8 = match selected && index < qualifiers.length {
+        true -> domain(source, arena, bindings, owner, carrier, rows, qualifiers[index].declared.domain_id, scratch, out),
+        false -> false
+    };
+    transition {
+        index == qualifiers.length -> true,
+        index < qualifiers.length && (!selected || accepted) ->
+            selected_domains(source, arena, bindings, schema, owner, carrier, location, rows, qualifiers, index + 1u64, scratch, out),
+        _ -> false
+    }
+}
+
+public machine declared_domain_predicates(
+    catalog: @|tables|::SymbolicCatalog,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    schema: @Schema,
+    owner: Target,
+    scratch: @mutable |substitute|::Substitute,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = out.length;
+    let cell: |layout|::Cell = |layout|::at(schema.cells, owner.exact);
+    let location: |locations|::Location = |locations|::describe(bindings.storage.places, owner.exact);
+    let present: Presence = root_qualifications_presence(schema, location.root);
+    let relevant: bool8 = (location.depth == 0u64 && present.whole) || (location.depth != 0u64 && present.projected);
+    let rows: @[|tables|::DomainPredicateRow] = |db|::as_slice::<|tables|::DomainPredicateRow>(@catalog.domain_predicates);
+    let valid: bool8 = present.valid && location.exact != 0u32 && |layout|::concrete(cell) && cell.carrier != 0u32 && (!relevant || selected_domains(
+        @catalog.contract_props,
+        arena,
+        bindings,
+        schema,
+        owner,
+        cell.carrier,
+        location,
+        rows,
+        schema.qualifications,
+        0u64,
+        scratch,
+        out
+    ));
+    finish(out, mark, valid)
+}
+
+public machine declared_predicates(
+    catalog: @|tables|::SymbolicCatalog,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    schema: @Schema,
+    owner: Target,
+    scratch: @mutable |substitute|::Substitute,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = out.length;
+    let valid: bool8 = clauses_of(catalog, arena, bindings, schema, owner, scratch, out) && declared_domain_predicates(
+        catalog,
+        arena,
+        bindings,
+        schema,
+        owner,
+        scratch,
+        out
+    );
+    finish(out, mark, valid)
+}

@@ -1,0 +1,186 @@
+// Solve the storage plan's query once. Keep the reached value and the
+// boundary depth together so clause substitution can use the same answer.
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {stage06_storage_reaching}/supply.omg;
+use {stage06_storage_reaching}/lattice_and_solver.omg as reach;
+use {stage06_storage_reaching}/walk.omg as solver;
+use {stage06_storage_log}/store_log.omg as log;
+use {stage06_storage_bindings}/terms.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {stage06_storage_bindings}/held.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use flow.omg;
+use history.omg;
+use entry_workspace.omg as work;
+
+public data Provenance<'wave> [copy] {
+    case_edges: @'wave [|supply|::StructuralCaseEdge];
+    memberships: @'wave [|supply|::CaseMembershipSpec];
+    block_transfers: @'wave [|supply|::BlockParamTransferSpec];
+    entry_boundaries: @'wave [|supply|::EntryBoundaryEntry];
+    call_boundaries: @'wave [|supply|::CallBoundaryEntry];
+    observations: @'wave [|supply|::ObservationEntry];
+    cleanup_writes: @'wave [|supply|::CleanupWriteEntry];
+    root_kinds: @'wave [|supply|::RootKindEntry];
+    extent_preservations: @'wave [|supply|::ExtentPreservationEntry];
+    value_owner_blocks: @'wave [u64];
+    extent_owner_blocks: @'wave [u64];
+}
+
+public data Pool [linear] {
+    workspace: |solver|::ReachingWorkspace;
+    solved: |solver|::SolvedInitTable;
+    edge_facts: |db|::DynamicBuffer<|held|::StorageFact>;
+    entry: |work|::Workspace;
+}
+
+public data CreateOutcome {
+    case Ok(pool: Pool);
+    case Failed;
+}
+
+public machine create(
+) -> CreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result_value: CreateOutcome = match |solver|::reaching_workspace_create() {
+        |solver|::ReachingWorkspaceCreateOutcome::Failed -> CreateOutcome::Failed,
+        |solver|::ReachingWorkspaceCreateOutcome::Ok { workspace as workspace } ->
+            match |solver|::solved_init_table_create() {
+                |solver|::SolvedInitTableCreateOutcome::Failed -> {
+                    |solver|::reaching_workspace_release(move workspace);
+                    CreateOutcome::Failed
+                },
+                |solver|::SolvedInitTableCreateOutcome::Ok { table as solved } ->
+                    match |db|::allocate::<|held|::StorageFact>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |solver|::solved_init_table_release(move solved);
+                            |solver|::reaching_workspace_release(move workspace);
+                            CreateOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as facts } ->
+                            match |work|::create() {
+                                |work|::Created::Failed -> {
+                                    |db|::release::<|held|::StorageFact>(move facts);
+                                    |solver|::solved_init_table_release(move solved);
+                                    |solver|::reaching_workspace_release(move workspace);
+                                    CreateOutcome::Failed
+                                },
+                                |work|::Created::Ok { workspace as entry } ->
+                                    CreateOutcome::Ok {
+                                        pool: Pool {
+                                            workspace: move workspace,
+                                            solved: move solved,
+                                            edge_facts: move facts,
+                                            entry: move entry
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    result_value
+}
+
+public machine release(
+    pool: Pool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { workspace, solved, edge_facts, entry } = move pool;
+    |work|::release(move entry);
+    |db|::release::<|held|::StorageFact>(move edge_facts);
+    |solver|::solved_init_table_release(move solved);
+    |solver|::reaching_workspace_release(move workspace);
+}
+
+public machine unavailable(
+) -> |solver|::ReachingOutcome {
+    |solver|::ReachingOutcome {
+        ok: false,
+        reached: |reach|::reached_unknown(),
+        boundary: |reach|::boundary_local(),
+        refusal_op: 0u32
+    }
+}
+
+public machine snapshot(
+    graph: @|flow|::Graph,
+    wave: @|tables|::WaveCheckTables,
+    journal: @|log|::StoreLog,
+    provenance: @Provenance,
+    pool: @mutable Pool,
+    selected: |log|::BackingSpan,
+    before: |flow|::Point,
+    kind: u64,
+    observations: u8
+) -> |solver|::ReachingOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    ask(graph, wave, journal, provenance, pool, selected, before, kind, observations, 0u64, true)
+}
+
+public machine ask(
+    graph: @|flow|::Graph,
+    wave: @|tables|::WaveCheckTables,
+    journal: @|log|::StoreLog,
+    provenance: @Provenance,
+    pool: @mutable Pool,
+    selected: |log|::BackingSpan,
+    before: |flow|::Point,
+    kind: u64,
+    observations: u8,
+    excluded: u64,
+    use_case_edges: bool8
+) -> |solver|::ReachingOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cfg: @|supply|::ReachingCfg = graph.cfg;
+    let slot: u64 = |flow|::slot(cfg, before.block_id);
+    let target: u32 = |terms|::handle(slot);
+    let valid: bool8 = ((kind == |reach|::ASKED_CONTENTS && excluded == 0u64) || kind == |reach|::ASKED_CASE) && (observations == |reach|::OBS_ALL
+        || observations == |reach|::OBS_WHOLE_INPUT || observations == |reach|::OBS_NONE) && |flow|::valid(graph, before) && slot == (target as u64)
+        && |history|::indexed(journal, slot) && |history|::valid_backing(journal, selected);
+    let asked: |reach|::AskedQuery = |reach|::AskedQuery {
+        kind: kind,
+        has_excluded_case: excluded != 0u64,
+        excluded_case_id: excluded,
+        window_by_op: 0u64
+    };
+    mutable config: |solver|::ReachingQueryConfig = |solver|::default_reaching_config(target);
+    config.observations = observations;
+    config.use_case_edges = use_case_edges;
+    // A query can follow a predecessor at each prefix, through each
+    // identity transfer, and cross a cleanup before reaching the entry.
+    let prefixes: u64 = cfg.block_count +| cfg.pred_blocks.length +| journal.rows.length +| provenance.cleanup_writes.length +| 1u64;
+    config.budget_limit = prefixes *| (journal.segments.length +| provenance.block_transfers.length +| journal.rows.length +| 1u64);
+    transition valid {
+        true ->
+            |solver|::reaching_with_solved(
+                graph.program,
+                wave,
+                cfg,
+                journal,
+                @mutable pool.workspace,
+                @mutable pool.solved,
+                false,
+                asked,
+                selected,
+                target,
+                before.position,
+                config,
+                provenance.case_edges,
+                provenance.memberships,
+                provenance.block_transfers,
+                provenance.entry_boundaries,
+                provenance.call_boundaries,
+                provenance.observations,
+                provenance.cleanup_writes,
+                provenance.root_kinds,
+                provenance.extent_preservations,
+                provenance.value_owner_blocks,
+                provenance.extent_owner_blocks
+            ),
+        false -> unavailable()
+    }
+}

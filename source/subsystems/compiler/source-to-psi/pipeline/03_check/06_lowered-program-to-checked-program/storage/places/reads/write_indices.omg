@@ -1,0 +1,432 @@
+// A value may be a computed selector, a read equation, or a block
+// parameter. Resolve only selectors that appear in single-backing writes.
+// A cycle encountered while evaluating an argument contributes no constant.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/values/values.omg;
+use {compiler_foundation}/semantic-records/scalars/integer_types.omg as numbers;
+use {stage06_storage_log}/store_log.omg as log;
+use {stage06_storage_reaching}/supply.omg;
+use {stage06_storage_bindings}/terms.omg;
+use flow.omg;
+use history.omg;
+use numeric.omg;
+use selectors_and_extents.omg as selectors;
+
+public data Span [copy] {
+    first: u64;
+    count: u64;
+}
+
+public data Argument [copy] {
+    predecessor_slot: u32;
+    value_id: u32;
+}
+
+public data Arrivals<'wave> [copy] {
+    // By formal value ID, in the reaching graph's predecessor order.
+    spans: @'wave [Span];
+    arguments: @'wave [Argument];
+}
+
+data Work [copy] {
+    term: u32;
+    finish: bool8;
+}
+
+data State [copy] {
+    active: bool8;
+    complete: bool8;
+    result: |numbers|::OptIntegerVal;
+}
+
+machine missing(
+) -> State {
+    State { active: false, complete: false, result: |numeric|::unknown() }
+}
+
+machine get(
+    states: @[State],
+    term: u32
+) -> State {
+    let index: u64 = term as u64;
+    transition index > 0u64 && index <= states.length {
+        true -> states[index - 1u64],
+        false -> missing()
+    }
+}
+
+machine known(
+    states: @[State],
+    term: u32
+) -> |numbers|::OptIntegerVal {
+    let state: State = get(states, term);
+    transition state.complete {
+        true -> state.result,
+        false -> |numeric|::unknown()
+    }
+}
+
+machine push(
+    pending: @mutable |db|::DynamicBuffer<Work>,
+    term: u32,
+    finish: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let work: Work = Work { term: term, finish: finish };
+    term != 0u32 && |db|::push_in_place::<Work>(pending, work)
+}
+
+machine series(
+    inputs: @|flow|::Inputs,
+    arrivals: @Arrivals,
+    id: u32
+) -> Span {
+    let index: u64 = id as u64;
+    let rows: @[|values|::ValueRow] = inputs.values;
+    let spans: @[Span] = arrivals.spans;
+    let empty: Span = Span { first: 0u64, count: 0u64 };
+    let span: Span = match index != 0u64 && index <= rows.length && index <= spans.length && rows[index - 1u64].origin.kind == |values|::ORIGIN_BLOCK_PARAMETER {
+        true -> {
+            let target: u32 = |terms|::handle(rows[index - 1u64].origin.primary_id);
+            let slot: u64 = |flow|::slot(inputs.graph.cfg, target);
+            let links: |supply|::SlotRange = |supply|::reaching_cfg_predecessors_range(inputs.graph.cfg, slot);
+            let row: Span = spans[index - 1u64];
+            match slot != inputs.graph.cfg.entry_slot && links.start < links.end && row.count == links.end - links.start && row.first <= arrivals.arguments.length
+                    && row.count <= arrivals.arguments.length - row.first {
+                true -> row,
+                false -> empty
+            }
+        },
+        false -> empty
+    };
+    span
+}
+
+machine incoming(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    arrivals: @Arrivals,
+    id: u32,
+    span: Span,
+    offset: u64
+) -> u32 {
+    let index: u64 = id as u64;
+    let rows: @[|values|::ValueRow] = inputs.values;
+    let arguments: @[Argument] = arrivals.arguments;
+    let next: u64 = span.first +| offset;
+    let preds: @[u32] = |db|::as_slice::<u32>(@inputs.graph.cfg.pred_blocks);
+    let term: u32 = match offset < span.count && index != 0u64 && index <= rows.length && next < arguments.length {
+        true -> {
+            let target: u32 = |terms|::handle(rows[index - 1u64].origin.primary_id);
+            let slot: u64 = |flow|::slot(inputs.graph.cfg, target);
+            let links: |supply|::SlotRange = |supply|::reaching_cfg_predecessors_range(inputs.graph.cfg, slot);
+            let predecessor: u64 = links.start +| offset;
+            let expected: |sa|::ScalarTypeLookup = |terms|::term_type(arena, |flow|::value(arena, inputs, id));
+            let supplied: u32 = |flow|::value(arena, inputs, arguments[next].value_id);
+            match predecessor < links.end && predecessor < preds.length && preds[predecessor] == arguments[next].predecessor_slot && expected.found
+                    && |terms|::matches_type(arena, supplied, expected.row) {
+                true -> supplied,
+                false -> 0u32
+            }
+        },
+        false -> 0u32
+    };
+    term
+}
+
+machine arguments(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    arrivals: @Arrivals,
+    id: u32,
+    span: Span,
+    pending: @mutable |db|::DynamicBuffer<Work>,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let term: u32 = match remaining > 0u64 {
+        true -> incoming(arena, inputs, arrivals, id, span, remaining - 1u64),
+        false -> 0u32
+    };
+    let valid: bool8 = term != 0u32 && push(pending, term, false);
+    transition {
+        remaining == 0u64 -> true,
+        valid && remaining != 0u64 -> arguments(arena, inputs, arrivals, id, span, pending, remaining - 1u64),
+        _ -> false
+    }
+}
+
+machine joined(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    arrivals: @Arrivals,
+    id: u32,
+    span: Span,
+    states: @[State],
+    remaining: u64,
+    previous: |numbers|::OptIntegerVal
+) -> |numbers|::OptIntegerVal
+    terminates by remaining
+{
+    let term: u32 = match remaining > 0u64 {
+        true -> incoming(arena, inputs, arrivals, id, span, remaining - 1u64),
+        false -> 0u32
+    };
+    let value: |numbers|::OptIntegerVal = known(states, term);
+    let valid: bool8 = value.some && (remaining == span.count || |numeric|::same(value, previous));
+    transition {
+        remaining == 0u64 -> previous,
+        remaining != 0u64 && valid -> joined(arena, inputs, arrivals, id, span, states, remaining - 1u64, value),
+        _ -> |numeric|::unknown()
+    }
+}
+
+machine dependencies(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    arrivals: @Arrivals,
+    node: |sa|::ScalarTermNode,
+    pending: @mutable |db|::DynamicBuffer<Work>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result_value: bool8 = match {
+        node.kind == |st|::SCALAR_KIND_VALUE -> {
+            let equation: u32 = |flow|::expression(arena, inputs, node.a);
+            let span: Span = series(inputs, arrivals, node.a);
+            match {
+                equation != 0u32 -> push(pending, equation, false),
+                span.count != 0u64 -> arguments(arena, inputs, arrivals, node.a, span, pending, span.count),
+                _ -> |flow|::value(arena, inputs, node.a) != 0u32
+            }
+        },
+        |terms|::unary(node.kind) -> push(pending, node.a, false),
+        |terms|::binary(node.kind) -> push(pending, node.b, false) && push(pending, node.a, false),
+        node.kind == |st|::SCALAR_KIND_BOOLEAN || node.kind == |st|::SCALAR_KIND_INTEGER || node.kind == |st|::SCALAR_KIND_WIDE_INTEGER -> true,
+        node.kind == |st|::SCALAR_KIND_APPLICATION || node.kind == |st|::SCALAR_KIND_DECL_APP || node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ || node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL || node.kind == |st|::SCALAR_KIND_VIEW_EXTENT || |terms|::field(node.kind) || node.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE ->
+            true,
+        _ -> false
+    };
+    result_value
+}
+
+machine evaluate(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    arrivals: @Arrivals,
+    term: u32,
+    node: |sa|::ScalarTermNode,
+    states: @[State]
+) -> |numbers|::OptIntegerVal {
+    let result_value: |numbers|::OptIntegerVal = match {
+        node.kind == |st|::SCALAR_KIND_VALUE -> {
+            let expression: u32 = |flow|::expression(arena, inputs, node.a);
+            let span: Span = series(inputs, arrivals, node.a);
+            match {
+                |flow|::value(arena, inputs, node.a) != term -> |numeric|::unknown(),
+                expression != 0u32 -> known(states, expression),
+                span.count != 0u64 -> joined(arena, inputs, arrivals, node.a, span, states, span.count, |numeric|::unknown()),
+                _ -> |numeric|::unknown()
+            }
+        },
+        |terms|::unary(node.kind) -> |numeric|::unary(arena, node, known(states, node.a)),
+        |terms|::binary(node.kind) -> |numeric|::binary(arena, node, known(states, node.a), known(states, node.b)),
+        _ -> |numeric|::constant(arena, term)
+    };
+    result_value
+}
+
+machine drain(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    arrivals: @Arrivals,
+    states: @mutable [State],
+    pending: @mutable |db|::DynamicBuffer<Work>,
+    remaining: u64,
+    length: u64
+) -> bool8
+    terminates by (remaining, length)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let items: @[Work] = |db|::as_slice::<Work>(@$pending);
+    let work: Work = match length > 0u64 && length == items.length {
+        true -> items[length - 1u64],
+        false -> Work { term: 0u32, finish: false }
+    };
+    |db|::truncate::<Work>(pending, length -| 1u64);
+    let index: u64 = work.term as u64;
+    let found: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, work.term);
+    let state: State = get(@states[..], work.term);
+    let expand: bool8 = !work.finish && !state.active && !state.complete;
+    let done: bool8 = match {
+        !found.found || index == 0u64 || index > states.length -> false,
+        work.finish && state.active && !state.complete -> {
+            let value: |numbers|::OptIntegerVal = evaluate(arena, inputs, arrivals, work.term, found.node, @states[..]);
+            states[index - 1u64] = State { active: false, complete: true, result: value };
+            true
+        },
+        expand && remaining > 0u64 -> {
+            states[index - 1u64] = State { active: true, complete: false, result: |numeric|::unknown() };
+            push(pending, work.term, true) && dependencies(arena, inputs, arrivals, found.node, pending)
+        },
+        !work.finish && (state.active || state.complete) -> true,
+        _ -> false
+    };
+    let next: u64 = pending.length;
+    transition {
+        length == 0u64 -> next == 0u64,
+        !done -> false,
+        expand && remaining > 0u64 -> drain(arena, inputs, arrivals, states, pending, remaining - 1u64, next),
+        _ -> drain(arena, inputs, arrivals, states, pending, remaining, length - 1u64)
+    }
+}
+
+machine resolve(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    arrivals: @Arrivals,
+    selector: u64,
+    states: @mutable [State],
+    pending: @mutable |db|::DynamicBuffer<Work>,
+    fixed: @mutable [|selectors|::Index]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let term: u32 = |flow|::value(arena, inputs, |terms|::handle(selector));
+    let typed: |sa|::ScalarTypeLookup = |terms|::term_type(arena, term);
+    let slots: u64 = states.length;
+    let before: State = get(@states[..], term);
+    let valid: bool8 = selector != 0u64 && selector <= fixed.length && typed.found && typed.row.kind == |terms|::INTEGER;
+    let evaluated: bool8 = valid && (before.complete || (push(pending, term, false) && drain(arena, inputs, arrivals, states, pending, slots, 1u64)));
+    let result_value: bool8 = match evaluated && selector != 0u64 && selector <= fixed.length {
+        true -> {
+            let number: |numbers|::OptIntegerVal = known(@states[..], term);
+            fixed[selector - 1u64] = |numeric|::position(number);
+            true
+        },
+        false -> false
+    };
+    result_value
+}
+
+machine selectors_in(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    arrivals: @Arrivals,
+    parts: @[|log|::LoggedSegment],
+    states: @mutable [State],
+    pending: @mutable |db|::DynamicBuffer<Work>,
+    fixed: @mutable [|selectors|::Index],
+    start: u64,
+    count: u64
+) -> bool8
+    terminates by count
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok: bool8 = start < parts.length && count > 0u64 && (parts[start].kind != |log|::LOG_SEG_RUNTIME_INDEX || resolve(
+        arena,
+        inputs,
+        arrivals,
+        parts[start].value,
+        states,
+        pending,
+        fixed
+    ));
+    transition {
+        count == 0u64 -> start <= parts.length,
+        ok && start < parts.length && count != 0u64 -> selectors_in(arena, inputs, arrivals, parts, states, pending, fixed, start + 1u64, count - 1u64),
+        _ -> false
+    }
+}
+
+machine stores(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    arrivals: @Arrivals,
+    journal: @|log|::StoreLog,
+    states: @mutable [State],
+    pending: @mutable |db|::DynamicBuffer<Work>,
+    fixed: @mutable [|selectors|::Index],
+    count: u64
+) -> bool8
+    terminates by count
+    reaches |virtual_memory|::OsPageMemory
+{
+    let rows: @[|log|::LoggedStore] = |db|::as_slice::<|log|::LoggedStore>(@journal.rows);
+    let parts: @[|log|::LoggedSegment] = |db|::as_slice::<|log|::LoggedSegment>(@journal.segments);
+    let valid: bool8 = match count > 0u64 && count <= rows.length {
+        true -> {
+            let backing: |log|::BackingSpan = rows[count - 1u64].backing;
+            let path: |log|::PlacePathSpan = backing.place;
+            |history|::valid_backing(journal, backing) && (backing.alt_len != 0u32 || backing.is_native_address || selectors_in(
+                arena,
+                inputs,
+                arrivals,
+                parts,
+                states,
+                pending,
+                fixed,
+                path.seg_start as u64,
+                path.seg_len as u64
+            ))
+        },
+        false -> false
+    };
+    transition {
+        count == 0u64 -> true,
+        valid && count != 0u64 -> stores(arena, inputs, arrivals, journal, states, pending, fixed, count - 1u64),
+        _ -> false
+    }
+}
+
+public machine resolve_write_indices(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    arrivals: @Arrivals,
+    journal: @|log|::StoreLog,
+    out: @mutable |db|::DynamicBuffer<|selectors|::Index>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |db|::clear::<|selectors|::Index>(out);
+    let ready: bool8 = inputs.values.length == inputs.definitions.length && |db|::resize_zeroed_in_place::<|selectors|::Index>(out, inputs.values.length);
+    let resolved: bool8 = match |db|::allocate::<State>(0u64) {
+        |db|::CreateOutcome::Failed -> false,
+        |db|::CreateOutcome::Ok { buffer as allocated } -> {
+            mutable states: |db|::DynamicBuffer<State> = move allocated;
+            let all: bool8 = match |db|::allocate::<Work>(0u64) {
+                |db|::CreateOutcome::Failed -> false,
+                |db|::CreateOutcome::Ok { buffer as queue } -> {
+                    mutable pending: |db|::DynamicBuffer<Work> = move queue;
+                    let populated: bool8 = ready && |db|::resize_zeroed_in_place::<State>(@mutable states, arena.scalars.scalar_nodes.length);
+                    let checked: bool8 = populated && stores(
+                        arena,
+                        inputs,
+                        arrivals,
+                        journal,
+                        |db|::as_mut_slice::<State>(@mutable states),
+                        @mutable pending,
+                        |db|::as_mut_slice::<|selectors|::Index>(out),
+                        journal.rows.length
+                    );
+                    |db|::release::<Work>(move pending);
+                    checked
+                }
+            };
+            |db|::release::<State>(move states);
+            all
+        }
+    };
+    let keep: u64 = match resolved {
+        true -> out.length,
+        false -> 0u64
+    };
+    |db|::truncate::<|selectors|::Index>(out, keep);
+    resolved
+}

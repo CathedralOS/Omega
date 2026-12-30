@@ -1,0 +1,240 @@
+// A join may use scalar observations made before its first mutation.
+// Operation ids and prefix lengths are one-based. Block slots are local
+// to the machine and start at zero, as in the reaching solver.
+use {lowered_program_names}/values/bindings.omg as places;
+use {lowered_program_names}/values/values.omg;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {stage06_storage_reaching}/supply.omg;
+use {stage06_storage_log}/store_log.omg as log;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use arguments.omg as args;
+use bindings_and_entry.omg as base;
+use locations.omg;
+use terms.omg;
+
+public data Edge<'wave> [copy] {
+    source: u32;
+    target: u32;
+    block_start: u64;
+    inst_start: u64;
+    operations: @'wave [|ir|::LoweredInst];
+    observations: @'wave [|supply|::ObservationEntry];
+    roots: @'wave [|supply|::RootKindEntry];
+    writes: @'wave [|log|::LoggedStore];
+    cleanup: @'wave [|supply|::CleanupWriteEntry];
+}
+
+public machine slot(
+    edge: @Edge,
+    block_id: u32
+) -> u64 {
+    let id: u64 = block_id as u64;
+    transition id > edge.block_start {
+        true -> id - edge.block_start - 1u64,
+        false -> |base|::NOT_FOUND
+    }
+}
+
+machine first_write(
+    writes: @[|log|::LoggedStore],
+    block_id: u64,
+    position: u64,
+    offset: u64
+) -> u64
+    requires offset <= writes.length
+    terminates by writes.length - offset
+{
+    let earliest: u64 = match offset < writes.length && (writes[offset].block_slot as u64) == block_id && (writes[offset].position as u64) < position {
+        true -> writes[offset].position as u64,
+        false -> position
+    };
+    transition offset == writes.length {
+        true -> earliest,
+        false -> first_write(writes, block_id, earliest, offset + 1u64)
+    }
+}
+
+machine clean(
+    rows: @[|supply|::CleanupWriteEntry],
+    source: u64,
+    target: u64,
+    offset: u64
+) -> bool8
+    requires offset <= rows.length
+    terminates by rows.length - offset
+{
+    let changed: bool8 = match offset < rows.length {
+        true -> {
+            let row: |supply|::CleanupWriteEntry = rows[offset];
+            match row.is_edge_arrival {
+                true -> (row.block_slot as u64) == target && (row.from_pred_slot as u64) == source,
+                false -> (row.block_slot as u64) == source
+            }
+        },
+        false -> false
+    };
+    transition {
+        changed -> false,
+        offset < rows.length -> clean(rows, source, target, offset + 1u64),
+        _ -> offset == rows.length
+    }
+}
+
+public machine observable(
+    edge: @Edge
+) -> bool8 {
+    let source: u64 = slot(edge, edge.source);
+    let target: u64 = slot(edge, edge.target);
+    source != |base|::NOT_FOUND && target != |base|::NOT_FOUND && clean(edge.cleanup, source, target, 0u64)
+}
+
+public machine preserves_entry_storage(
+    edge: @Edge,
+    cfg: @|supply|::ReachingCfg
+) -> bool8 {
+    let source: u64 = slot(edge, edge.source);
+    let target: u64 = slot(edge, edge.target);
+    let write: u64 = first_write(edge.writes, source, |base|::NOT_FOUND, 0u64);
+    let offsets: @[u32] = |db|::as_slice::<u32>(@cfg.pred_offsets);
+    let next: u64 = source +| 1u64;
+    let recorded: bool8 = source < offsets.length && next < offsets.length && offsets[source] == offsets[next] && (offsets[source] as u64) <= cfg.pred_blocks.length;
+    recorded && cfg.block_start == edge.block_start && source == cfg.entry_slot && source < cfg.block_count && target < cfg.block_count && !|supply|::reaching_cfg_entry_has_predecessors(cfg)
+        && write == |base|::NOT_FOUND && observable(edge)
+}
+
+machine available_root(
+    roots: @[|supply|::RootKindEntry],
+    root: u64,
+    target: u64,
+    offset: u64
+) -> bool8
+    requires offset <= roots.length
+    terminates by roots.length - offset
+{
+    let found: bool8 = offset < roots.length && roots[offset].root_place == root;
+    transition {
+        offset >= roots.length -> false,
+        found && offset < roots.length ->
+            roots[offset].kind <= |supply|::ROOT_KIND_TRIVIAL_AFFINE_LOCAL && !roots[offset].is_write_only_borrow && (roots[offset].kind != |supply|::ROOT_KIND_BLOCK_PARAMETER
+                || (roots[offset].owner_block_slot as u64) != target),
+        _ -> available_root(roots, root, target, offset + 1u64)
+    }
+}
+
+machine fixed_path(
+    table: @|places|::PlaceTable,
+    exact: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let found: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let parent: u32 = |locations|::parent_of(table, exact);
+    let canonical: bool8 = |base|::is_canonical_segment_kind(found.node.segment.kind as u64);
+    transition {
+        !found.found -> false,
+        found.node.origin_kind == |places|::PLACE_ORIGIN_ROOT -> found.node.root_place_id != 0u64,
+        canonical && parent != 0u32 && parent < exact && remaining > 0u64 -> fixed_path(table, parent, remaining - 1u64),
+        _ -> false
+    }
+}
+
+machine eligible(
+    edge: @Edge,
+    table: @|places|::PlaceTable,
+    rows: @[|values|::ValueRow],
+    observation: |supply|::ObservationEntry
+) -> bool8 {
+    let id: u64 = observation.value_id;
+    let position: u64 = observation.position as u64;
+    let operations: @[|ir|::LoweredInst] = edge.operations;
+    let exact: u32 = |terms|::handle(observation.place_id);
+    let leaf: |locations|::Location = |locations|::describe(table, exact);
+    let target: u64 = slot(edge, edge.target);
+    let accepted: bool8 = match position > 0u64 && position <= operations.length && id > 0u64 && id <= rows.length {
+        false -> false,
+        true -> {
+            let value: |values|::ValueRow = rows[id - 1u64];
+            let origin: |values|::ValueOrigin = value.origin;
+            let operation: u64 = edge.inst_start +| position;
+            let matches: bool8 = match operations[position - 1u64].op {
+                |ir|::OP_LOAD_LOCAL ->
+                    origin.kind == |values|::ORIGIN_STORAGE_CONTENT && origin.primary_id == observation.place_id && origin.secondary_id == operation,
+                |ir|::OP_DEREF -> origin.kind == |values|::ORIGIN_OPERATION && origin.primary_id == operation,
+                _ -> false
+            };
+            matches && !value.is_rigid && (value.scalar_type == |terms|::INTEGER || value.scalar_type == |terms|::IEEE_FLOAT || value.scalar_type == |terms|::BOOLEAN)
+                && leaf.exact != 0u32 && fixed_path(table, exact, leaf.depth) && available_root(edge.roots, leaf.root, target, 0u64)
+        }
+    };
+    accepted
+}
+
+machine collect(
+    edge: @Edge,
+    bindings: @|args|::TermBindings,
+    observations: @[|supply|::ObservationEntry],
+    target: u64,
+    limit: u64,
+    offset: u64,
+    out: @mutable |db|::DynamicBuffer<|args|::ScalarActual>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires offset <= observations.length
+    terminates by observations.length - offset
+{
+    let added: bool8 = match offset < observations.length {
+        false -> false,
+        true -> {
+            let row: |supply|::ObservationEntry = observations[offset];
+            let in_prefix: bool8 = (row.block_slot as u64) == target && !row.is_entry_snapshot && (row.position as u64) < limit;
+            let capture: bool8 = in_prefix && eligible(edge, bindings.storage.places, bindings.origins, row);
+            let formal: u32 = |terms|::handle(row.value_id);
+            let bound: |args|::ScalarActual = |args|::ScalarActual {
+                formal: formal,
+                term: 0u32,
+                entry_read: |terms|::handle(row.place_id),
+                is_result: false
+            };
+            !capture || (formal != 0u32 && |db|::push_in_place::<|args|::ScalarActual>(out, bound))
+        }
+    };
+    transition {
+        offset == observations.length -> true,
+        added && offset < observations.length -> collect(edge, bindings, observations, target, limit, offset + 1u64, out),
+        _ -> false
+    }
+}
+
+machine arguments(
+    rows: @[|args|::ScalarActual],
+    offset: u64
+) -> bool8
+    requires offset <= rows.length
+    terminates by rows.length - offset
+{
+    transition {
+        offset >= rows.length -> offset == rows.length,
+        rows[offset].entry_read != 0u32 || rows[offset].is_result -> false,
+        _ -> arguments(rows, offset + 1u64)
+    }
+}
+
+public machine entry_reads(
+    edge: @Edge,
+    bindings: @|args|::TermBindings,
+    out: @mutable |db|::DynamicBuffer<|args|::ScalarActual>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |db|::clear::<|args|::ScalarActual>(out);
+    let target: u64 = slot(edge, edge.target);
+    let limit: u64 = first_write(edge.writes, target, |base|::NOT_FOUND, 0u64);
+    let ready: bool8 = target != |base|::NOT_FOUND && slot(edge, edge.source) != |base|::NOT_FOUND && edge.inst_start <= 4294967295u64 && edge.operations.length <= 4294967295u64 - edge.inst_start
+        && arguments(bindings.values, 0u64) && |db|::extend_from_slice_in_place::<|args|::ScalarActual>(out, bindings.values);
+    transition ready {
+        true -> collect(edge, bindings, edge.observations, target, limit, 0u64, out),
+        false -> false
+    }
+}

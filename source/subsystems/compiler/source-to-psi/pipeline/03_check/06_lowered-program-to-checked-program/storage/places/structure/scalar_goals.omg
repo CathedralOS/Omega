@@ -1,0 +1,447 @@
+// Scalar safety goals refer to the lowered SSA operands and their exact
+// integer carriers. Keep mathematical bounds in the wave that owns the read.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {lowered_program_names}/values/values.omg;
+use {stage06_storage_bindings}/terms.omg;
+use collection.omg;
+
+// Write 2^exponent (a signed minimum's magnitude), or 2^exponent - 1
+// (the maximum or the magnitude of minimum + 1), least limb first.
+machine fill(
+    words: @mutable [u64],
+    exponent: u64,
+    reduce: bool8,
+    index: u64
+) -> bool8
+    requires index <= words.length
+    terminates by words.length - index
+{
+    let low: u64 = exponent % 64u64;
+    let partial: u64 = 1u64 << low;
+    let part: u64 = match {
+        index < exponent / 64u64 && reduce -> 18446744073709551615u64,
+        index < exponent / 64u64 -> 0u64,
+        reduce -> partial -| 1u64,
+        _ -> partial
+    };
+    let ready: bool8 = match index < words.length {
+        true -> {
+            words[index] = part;
+            true
+        },
+        false -> false
+    };
+    transition ready && index < words.length {
+        true -> fill(words, exponent, reduce, index + 1u64),
+        false -> index == words.length && index != 0u64
+    }
+}
+
+machine endpoint_magnitude(
+    arena: @mutable |sa|::SymbolicPropArena,
+    exponent: u64,
+    reduce: bool8,
+    negative: bool8,
+    scalar_id: u32
+) -> u32
+    requires exponent <= 65535u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let bits: u64 = match reduce {
+        true -> exponent,
+        false -> exponent + 1u64
+    };
+    let count: u64 = (bits + 63u64) / 64u64;
+    let base: u64 = 1u64 << (exponent % 64u64);
+    let magnitude: u64 = match {
+        reduce && exponent == 64u64 -> 18446744073709551615u64,
+        reduce -> base -| 1u64,
+        _ -> base
+    };
+    let result_term: u32 = match {
+        count <= 1u64 && scalar_id == 0u32 -> |sa|::symbolic_arena_intern_math_literal_inline(arena, magnitude, negative),
+        count <= 1u64 -> |sa|::symbolic_arena_intern_scalar_int(arena, scalar_id, magnitude, negative && magnitude != 0u64),
+        _ -> {
+            match |db|::allocate::<u64>(0u64) {
+                |db|::CreateOutcome::Failed -> 0u32,
+                |db|::CreateOutcome::Ok { buffer } -> {
+                    mutable limbs: |db|::DynamicBuffer<u64> = move buffer;
+                    let valid: bool8 = |db|::resize_zeroed_in_place::<u64>(@mutable limbs, count) && fill(
+                        |db|::as_mut_slice::<u64>(@mutable limbs),
+                        exponent,
+                        reduce,
+                        0u64
+                    );
+                    let answer: u32 = match {
+                        !valid -> 0u32,
+                        scalar_id == 0u32 -> |sa|::symbolic_arena_intern_math_literal_wide(arena, negative, |db|::as_slice::<u64>(@limbs)),
+                        _ -> |sa|::symbolic_arena_intern_scalar_wide_int(arena, scalar_id, negative, |db|::as_slice::<u64>(@limbs))
+                    };
+                    |db|::release::<u64>(move limbs);
+                    answer
+                }
+            }
+        }
+    };
+    result_term
+}
+
+machine endpoint(
+    arena: @mutable |sa|::SymbolicPropArena,
+    row: |sa|::ScalarTypeRow,
+    lower: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let signed: bool8 = row.int_sign == |terms|::SIGNED;
+    let bits: u64 = row.int_bits as u64;
+    let exponent: u64 = match signed {
+        true -> bits -| 1u64,
+        false -> bits
+    };
+    let result_term: u32 = match {
+        lower && !signed -> |sa|::symbolic_arena_intern_math_literal_inline(arena, 0u64, false),
+        bits == 0u64 -> 0u32,
+        bits <= 128u64 && exponent <= 65535u64 -> endpoint_magnitude(arena, exponent, !lower, lower, 0u32),
+        _ -> {
+            let one: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, 1u64, false);
+            let count: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, exponent, false);
+            let power: u32 = |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_SHIFT_LEFT, one, count);
+            match lower {
+                true -> {
+                    let zero: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, 0u64, false);
+                    |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_SUBTRACT, zero, power)
+                },
+                false -> |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_SUBTRACT, power, one)
+            }
+        }
+    };
+    result_term
+}
+
+machine bound(
+    arena: @mutable |sa|::SymbolicPropArena,
+    row: |sa|::ScalarTypeRow,
+    mathematical: u32,
+    lower: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let limit: u32 = endpoint(arena, row, lower);
+    transition lower {
+        true -> |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, limit, mathematical),
+        false -> |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, mathematical, limit)
+    }
+}
+
+machine representable(
+    arena: @mutable |sa|::SymbolicPropArena,
+    row: |sa|::ScalarTypeRow,
+    expression: u32,
+    lower_needed: bool8,
+    upper_needed: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal: u32 = match {
+        expression == 0u32 -> 0u32,
+        lower_needed && upper_needed -> {
+            let lower: u32 = bound(arena, row, expression, true);
+            let upper: u32 = bound(arena, row, expression, false);
+            |terms|::both(arena, lower, upper)
+        },
+        !lower_needed && !upper_needed -> |sa|::symbolic_arena_intern_truth(arena),
+        lower_needed -> bound(arena, row, expression, true),
+        _ -> bound(arena, row, expression, false)
+    };
+    goal
+}
+
+data Inputs [copy] {
+    kind: u8;
+    result_type: |sa|::ScalarTypeRow;
+    left_type: |sa|::ScalarTypeRow;
+    right_type: |sa|::ScalarTypeRow;
+    left: u32;
+    right: u32;
+}
+
+machine arithmetic(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: Inputs
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let kind: u8 = inputs.kind;
+    let row: |sa|::ScalarTypeRow = inputs.result_type;
+    let signed: bool8 = row.int_sign == |terms|::SIGNED;
+    let finite: bool8 = row.int_carrier != |terms|::UNBOUNDED;
+    let subtract: bool8 = kind == |st|::SCALAR_KIND_EXACT_SUBTRACT;
+    let same_value: bool8 = subtract && inputs.left == inputs.right;
+    let left_matches: bool8 = |terms|::same_type(row, inputs.left_type);
+    // A natural difference can be negative even though it has no upper limit.
+    // Address differences can also exceed a narrower unsigned result carrier.
+    let lower: bool8 = !same_value && ((signed && finite) || (subtract && !signed));
+    let upper: bool8 = !same_value && finite && (!subtract || signed || !left_matches);
+    let operation: u8 = match kind {
+        |st|::SCALAR_KIND_EXACT_ADD -> |st|::MATH_KIND_ADD,
+        |st|::SCALAR_KIND_EXACT_SUBTRACT -> |st|::MATH_KIND_SUBTRACT,
+        |st|::SCALAR_KIND_EXACT_MULTIPLY -> |st|::MATH_KIND_MULTIPLY,
+        _ -> 255u8
+    };
+    let left: u32 = |terms|::mathematical(arena, inputs.left);
+    let right: u32 = |terms|::mathematical(arena, inputs.right);
+    let expression: u32 = |sa|::symbolic_arena_intern_math_binary(arena, operation, left, right);
+    representable(arena, row, expression, lower, upper)
+}
+
+// The number of non-sign bits orders finite upper endpoints without
+// materializing either endpoint, including for widths greater than 128.
+machine value_bits(
+    row: |sa|::ScalarTypeRow
+) -> u16 {
+    transition row.int_sign == |terms|::SIGNED {
+        true -> row.int_bits -| 1u16,
+        false -> row.int_bits
+    }
+}
+
+machine cast_goal(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: Inputs
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source: |sa|::ScalarTypeRow = inputs.left_type;
+    let target: |sa|::ScalarTypeRow = inputs.result_type;
+    let carriers: bool8 = (source.int_carrier != |terms|::ADDRESS || target.int_carrier == |terms|::FIXED) && (target.int_carrier != |terms|::ADDRESS
+        || source.int_carrier == |terms|::FIXED);
+    let unbounded: bool8 = source.int_carrier == |terms|::UNBOUNDED;
+    let finite: bool8 = target.int_carrier != |terms|::UNBOUNDED;
+    let lower: bool8 = source.int_sign == |terms|::SIGNED && (target.int_sign == |terms|::UNSIGNED || (finite && (unbounded || source.int_bits > target.int_bits)));
+    let upper: bool8 = finite && (unbounded || value_bits(source) > value_bits(target));
+    let operand: u32 = |terms|::mathematical(arena, inputs.left);
+    transition carriers {
+        true -> representable(arena, target, operand, lower, upper),
+        false -> 0u32
+    }
+}
+
+machine compare(
+    arena: @mutable |sa|::SymbolicPropArena,
+    row: |sa|::ScalarTypeRow,
+    term: u32,
+    magnitude: u64,
+    negative: bool8,
+    upper: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let value: u32 = |terms|::literal(arena, row, magnitude, negative);
+    transition upper {
+        true -> |terms|::relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, term, value),
+        false -> |terms|::relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, value, term)
+    }
+}
+
+// The signed minimum divided by minus one overflows. For i1, zero is
+// the only possible dividend and minus one is the only nonzero divisor.
+machine exceptional(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: Inputs
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let row: |sa|::ScalarTypeRow = inputs.result_type;
+    let type_id: u32 = |terms|::int_id(arena, row);
+    let negative: u32 = compare(arena, row, inputs.right, 1u64, true, true);
+    let bits: u64 = row.int_bits as u64;
+    let limit: u32 = match type_id != 0u32 && bits != 0u64 && bits <= 65535u64 {
+        true -> endpoint_magnitude(arena, bits - 1u64, true, true, type_id),
+        false -> 0u32
+    };
+    let allowed: u32 = |terms|::relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, limit, inputs.left);
+    |terms|::both(arena, negative, allowed)
+}
+
+machine alternatives(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: Inputs,
+    exact: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let magnitude: u64 = match exact {
+        true -> 2u64,
+        false -> 1u64
+    };
+    let negative: u32 = compare(arena, inputs.result_type, inputs.right, magnitude, true, true);
+    let positive: u32 = compare(arena, inputs.result_type, inputs.right, 1u64, false, false);
+    let special: u32 = match exact {
+        true -> exceptional(arena, inputs),
+        false -> 0u32
+    };
+    let clauses: [u32; 3] = [negative, positive, special];
+    let goal: u32 = match {
+        negative == 0u32 || positive == 0u32 -> 0u32,
+        exact && special != 0u32 -> |sa|::symbolic_arena_intern_disjunction(arena, @clauses[..]),
+        !exact -> |sa|::symbolic_arena_intern_disjunction(arena, @clauses[0..2]),
+        _ -> 0u32
+    };
+    goal
+}
+
+machine division(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: Inputs
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let row: |sa|::ScalarTypeRow = inputs.result_type;
+    let exact: bool8 = inputs.kind == |st|::SCALAR_KIND_EXACT_DIVIDE || inputs.kind == |st|::SCALAR_KIND_EXACT_REMAINDER;
+    let signed: bool8 = row.int_sign == |terms|::SIGNED;
+    let fixed: bool8 = row.int_carrier == |terms|::FIXED;
+    transition {
+        row.int_sign == |terms|::UNSIGNED -> compare(arena, row, inputs.right, 1u64, false, false),
+        signed && fixed && row.int_bits == 1u16 && exact -> exceptional(arena, inputs),
+        signed && fixed && row.int_bits == 1u16 -> compare(arena, row, inputs.right, 1u64, true, true),
+        signed && fixed -> alternatives(arena, inputs, exact),
+        signed && exact && row.int_carrier == |terms|::UNBOUNDED -> alternatives(arena, inputs, false),
+        _ -> 0u32
+    }
+}
+
+machine shift_goal(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: Inputs,
+    parts: @mutable |db|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let row: |sa|::ScalarTypeRow = inputs.result_type;
+    let count: |sa|::ScalarTypeRow = inputs.right_type;
+    // Test whether the count carrier can include even the first rejected
+    // count. A narrower carrier already establishes the upper bound.
+    let upper: bool8 = |terms|::literal_fits(count, row.int_bits as u64, false);
+    let lower: bool8 = count.int_sign == |terms|::SIGNED;
+    let valid: bool8 = row.int_bits != 0u16 && count.int_bits != 0u16;
+    let below: bool8 = match upper {
+        true -> {
+            let bound_prop: u32 = compare(arena, count, inputs.right, (row.int_bits as u64) -| 1u64, false, true);
+            |terms|::append_unique(parts, bound_prop)
+        },
+        false -> valid
+    };
+    let above: bool8 = match lower {
+        true -> {
+            let bound_prop: u32 = compare(arena, count, inputs.right, 0u64, false, false);
+            |terms|::append_unique(parts, bound_prop)
+        },
+        false -> valid
+    };
+    let fits: bool8 = match {
+        !below || !above -> false,
+        inputs.kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT -> true,
+        inputs.kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT -> {
+            let left: u32 = |terms|::mathematical(arena, inputs.left);
+            let right: u32 = |terms|::mathematical(arena, inputs.right);
+            let expression: u32 = |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_SHIFT_LEFT, left, right);
+            let minimum: bool8 = match row.int_sign == |terms|::SIGNED {
+                true -> {
+                    let lowest: u32 = bound(arena, row, expression, true);
+                    |terms|::append_unique(parts, lowest)
+                },
+                false -> row.int_sign == |terms|::UNSIGNED
+            };
+            let highest: u32 = bound(arena, row, expression, false);
+            minimum && |terms|::append_unique(parts, highest)
+        },
+        _ -> false
+    };
+    let prop: u32 = match fits {
+        true -> |terms|::conjunction(arena, |db|::as_slice::<u32>(@$parts)),
+        false -> 0u32
+    };
+    prop
+}
+
+machine shift(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: Inputs
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal: u32 = match |db|::allocate::<u32>(0u64) {
+        |db|::CreateOutcome::Failed -> 0u32,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable parts: |db|::DynamicBuffer<u32> = move buffer;
+            let answer: u32 = shift_goal(arena, inputs, @mutable parts);
+            |db|::release::<u32>(move parts);
+            answer
+        }
+    };
+    goal
+}
+
+machine canonical(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: Inputs
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let kind: u8 = inputs.kind;
+    let valid: bool8 = |terms|::valid_operands(kind, inputs.result_type, inputs.left_type, inputs.right_type);
+    let shifts: bool8 = (kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT || kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT) && |terms|::same_type(
+        inputs.result_type,
+        inputs.left_type
+    ) && inputs.left_type.int_carrier == |terms|::FIXED && inputs.right_type.int_carrier == |terms|::FIXED;
+    let goal: u32 = match {
+        kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST -> cast_goal(arena, inputs),
+        shifts -> shift(arena, inputs),
+        valid && kind >= |st|::SCALAR_KIND_EXACT_ADD && kind <= |st|::SCALAR_KIND_EXACT_MULTIPLY -> arithmetic(arena, inputs),
+        valid && kind >= |st|::SCALAR_KIND_EXACT_DIVIDE && kind <= |st|::SCALAR_KIND_SATURATING_REMAINDER -> division(arena, inputs),
+        _ -> 0u32
+    };
+    goal
+}
+
+// Scalar operations use the primitive's scalar kind, its SSA inputs in
+// index/end and the SSA result in value. They carry no collection extent.
+public machine safety_goal(
+    wave: @mutable |tables|::WaveCheckTables,
+    operation: |collection|::Operation,
+    data: @|collection|::Inputs
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let values: @[|values|::ValueRow] = |db|::as_slice::<|values|::ValueRow>(@wave.values);
+    let slot: u64 = operation.value as u64;
+    let result_term: u32 = |collection|::value_term(@wave.body_props, values, data.terms, operation.value);
+    let result_type: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@wave.body_props, operation.scalar_type);
+    let unary: bool8 = operation.primitive == |st|::SCALAR_KIND_INTEGER_EXACT_CAST;
+    let left: u32 = |collection|::value_term(@wave.body_props, values, data.terms, operation.index);
+    let right: u32 = |collection|::value_term(@wave.body_props, values, data.terms, operation.end);
+    let first: |sa|::ScalarTypeLookup = |terms|::term_type(@wave.body_props, left);
+    let second: |sa|::ScalarTypeLookup = |terms|::term_type(@wave.body_props, right);
+    let inputs: Inputs = Inputs {
+        kind: operation.primitive,
+        result_type: result_type.row,
+        left_type: first.row,
+        right_type: second.row,
+        left: left,
+        right: right
+    };
+    let typed: bool8 = result_type.found && result_type.row.kind == |terms|::INTEGER && |terms|::matches_type(@wave.body_props, result_term, result_type.row)
+        && first.found && first.row.kind == |terms|::INTEGER && ((unary && operation.end == 0u32) || (!unary && second.found && second.row.kind == |terms|::INTEGER));
+    let producer: bool8 = slot != 0u64 && slot <= values.length && values[slot - 1u64].origin.kind == |values|::ORIGIN_OPERATION && values[slot - 1u64].origin.primary_id == (operation.operation as u64)
+        && operation.value != operation.index && operation.value != operation.end;
+    let clean: bool8 = operation.collection == 0u32 && operation.result_place == 0u32 && operation.length == 0u32 && operation.extent_term == 0u32;
+    transition typed && producer && clean {
+        true -> canonical(@mutable wave.body_props, inputs),
+        false -> 0u32
+    }
+}

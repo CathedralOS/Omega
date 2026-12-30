@@ -1,0 +1,249 @@
+// Fixed arrays preserve their extent. For a primitive byte store the
+// remaining obligations concern the byte actually written at the prestate.
+// A UTF-8 clause also needs an ASCII requirement on the same owner.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/values/bindings.omg as places;
+use {stage06_storage_reaching}/lattice_and_solver.omg as reach;
+use held.omg;
+use locations.omg;
+use terms.omg;
+use traversal.omg as walk;
+use substitute.omg;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
+use {lowered_program_names}/lowered_types.omg as types;
+use named.omg;
+use preservation.omg;
+
+public const WRITE_ONLY_PRIMITIVE_STORE: u8 = 1u8;
+public const BYTE_SEQUENCE_WRITE: u8 = 2u8;
+public const ELEMENT_VIEW_WRITE: u8 = 3u8;
+
+public data Operation [copy] {
+    point: u64;
+    kind: u8;
+    array_type: u32;
+    allow_utf8_via_ascii: bool8;
+}
+
+public data Requirements<'wave> [copy] {
+    point: u64;
+    siblings: @'wave [|named|::Owner];
+    established_before: @'wave [u32];
+}
+
+machine extent_matches(
+    source: @|sa|::SymbolicPropArena,
+    term: u32,
+    binder: u64,
+    fixed: bool8,
+    length: u64
+) -> bool8 {
+    let found: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(source, term);
+    let node: |sa|::ScalarTermNode = found.node;
+    let extent: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(source, node.a);
+    let value: u64 = |terms|::words(node.b, node.aux);
+    let typed: bool8 = |terms|::matches_type(source, term, |terms|::unsigned(64u16));
+    found.found && typed && ((fixed && node.kind == |st|::SCALAR_KIND_INTEGER && node.flags == 0u16 && value == length) || (node.kind == |st|::SCALAR_KIND_VIEW_EXTENT
+        && extent.found && extent.row.kind == node.kind && extent.row.primary_id == binder && extent.row.span_len == 0u32))
+}
+
+public machine positive(
+    source: @|sa|::SymbolicPropArena,
+    node: |sa|::PropositionNode,
+    binder: u64,
+    fixed: bool8,
+    length: u64
+) -> u8 {
+    let left: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(source, node.a);
+    let right: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(source, node.b);
+    let predicate_id: u32 = match {
+        left.node.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE && right.node.kind == |st|::SCALAR_KIND_BOOLEAN && right.node.flags == 1u16 -> left.node.a,
+        right.node.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE && left.node.kind == |st|::SCALAR_KIND_BOOLEAN && left.node.flags == 1u16 -> right.node.a,
+        _ -> 0u32
+    };
+    let found: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(source, predicate_id);
+    let row: |sa|::ScalarColdRow = found.row;
+    let predicate: u8 = row.sub_tag;
+    let known: bool8 = predicate == |predicates|::BP_ASCII_ONLY || predicate == |predicates|::BP_NO_NUL || predicate == |predicates|::BP_NON_EMPTY
+        || predicate == |predicates|::BP_VALID_UTF8;
+    let matches: bool8 = node.kind == |sa|::PROP_NODE_EQUAL && left.found && right.found && found.found && known && row.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE
+        && row.primary_id == binder && row.span_len == 0u32 && extent_matches(source, row.secondary_id, binder, fixed, length);
+    transition matches {
+        true -> predicate,
+        false -> 0u8
+    }
+}
+
+// The mask is the four declared predicate kinds, never a limit on the
+// number of terms or clauses. Disjunctions and negative tests cannot
+// supply positive requirements.
+machine collect(
+    source: @|sa|::SymbolicPropArena,
+    order: @[|walk|::Frame],
+    remaining: u64,
+    binder: u64,
+    length: u64,
+    mask: u8
+) -> u8
+    terminates by remaining
+{
+    let current: |walk|::Frame = match remaining > 0u64 && remaining <= order.length {
+        true -> order[order.length - remaining],
+        false -> |walk|::frame(|walk|::REFUSE, 0u32)
+    };
+    let clause: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(source, current.handle);
+    let group: bool8 = clause.found && clause.node.kind == |sa|::PROP_NODE_CONJUNCTION && clause.node.b > 0u32;
+    let predicate: u8 = match current.family == |walk|::PROP && clause.found {
+        true -> positive(source, clause.node, binder, true, length),
+        false -> 0u8
+    };
+    let admitted: bool8 = current.family == |walk|::SCALAR || (current.family == |walk|::PROP && (group || predicate != 0u8));
+    transition {
+        remaining == 0u64 -> mask,
+        !admitted -> 0u8,
+        _ -> collect(source, order, remaining - 1u64, binder, length, mask | predicate)
+    }
+}
+
+machine predicates_of(
+    source: @|sa|::SymbolicPropArena,
+    subject: |named|::Owner,
+    length: u64,
+    scratch: @mutable |substitute|::Substitute
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let plan: |substitute|::Schedule = |substitute|::schedule(source, |walk|::frame(|walk|::PROP, subject.clause), scratch);
+    let order: @[|walk|::Frame] = |db|::as_slice::<|walk|::Frame>(@scratch.stack);
+    transition plan.count != 0u64 && subject.binder != 0u64 && subject.exact != 0u32 {
+        true -> collect(source, order, plan.count, subject.binder, length, 0u8),
+        false -> 0u8
+    }
+}
+
+machine owes_ascii(
+    source: @|sa|::SymbolicPropArena,
+    subject: |named|::Owner,
+    siblings: @[|named|::Owner],
+    index: u64,
+    length: u64,
+    scratch: @mutable |substitute|::Substitute
+) -> bool8
+    requires index <= siblings.length
+    terminates by siblings.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mask: u8 = match index < siblings.length && siblings[index].binder == subject.binder && siblings[index].exact == subject.exact {
+        true -> predicates_of(source, siblings[index], length, scratch),
+        false -> 0u8
+    };
+    transition {
+        (mask & |predicates|::BP_ASCII_ONLY) != 0u8 -> true,
+        index < siblings.length -> owes_ascii(source, subject, siblings, index + 1u64, length, scratch),
+        _ -> false
+    }
+}
+
+machine proved(
+    arena: @mutable |sa|::SymbolicPropArena,
+    written: u32,
+    bound: u64,
+    lower: bool8,
+    established: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let limit: u32 = |terms|::literal(arena, |terms|::unsigned(8u16), bound, false);
+    let goal: u32 = match lower {
+        true -> |terms|::relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, limit, written),
+        false -> |terms|::relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, written, limit)
+    };
+    goal != 0u32 && |terms|::contains (established, goal, 0u64)
+}
+
+machine check_write(
+    arena: @mutable |sa|::SymbolicPropArena,
+    storage: @|held|::Storage,
+    exact: u32,
+    row: |held|::StorageFact,
+    length: u64,
+    mask: u8,
+    established: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let relation: u8 = |locations|::relation(storage.places, row.exact, exact);
+    let destination: |places|::PlaceLookup = |places|::place_table_get(storage.places, row.exact);
+    let segment: |places|::PlaceSegment = destination.node.segment;
+    let element: bool8 = destination.found && |locations|::parent_of(storage.places, row.exact) == exact && ((segment.kind == |places|::SEG_FIXED_INDEX
+        && segment.value < length) || (segment.kind == |places|::SEG_RUNTIME_INDEX && segment.value != 0u64));
+    let written: u32 = |held|::reached_scalar_term(arena, row);
+    let byte: bool8 = row.reached.kind == |reach|::REACHED_VALUE && |terms|::matches_type(@$arena, written, |terms|::unsigned(8u16));
+    let ascii: bool8 = (mask & (|predicates|::BP_ASCII_ONLY | |predicates|::BP_VALID_UTF8)) != 0u8;
+    let no_nul: bool8 = (mask & |predicates|::BP_NO_NUL) != 0u8;
+    let valid: bool8 = |held|::valid_fact(row) && relation != |locations|::INVALID && (!|preservation|::write(row) || relation == |locations|::DISJOINT
+        || (element && byte && (!ascii || proved(arena, written, 127u64, false, established)) && (!no_nul || proved(arena, written, 1u64, true, established))));
+    valid
+}
+
+machine check_writes(
+    arena: @mutable |sa|::SymbolicPropArena,
+    storage: @|held|::Storage,
+    exact: u32,
+    index: u64,
+    end: u64,
+    length: u64,
+    mask: u8,
+    established: @[u32]
+) -> bool8
+    requires index <= end && end <= storage.facts.length
+    terminates by end - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let accepted: bool8 = index < end && check_write(arena, storage, exact, storage.facts[index], length, mask, established);
+    transition {
+        index == end -> true,
+        index < end && accepted -> check_writes(arena, storage, exact, index + 1u64, end, length, mask, established),
+        _ -> false
+    }
+}
+
+public machine preserves_fixed_byte_array_domain(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    types: @|types|::TypePool,
+    storage: @|held|::Storage,
+    subject: |named|::Owner,
+    operation: Operation,
+    obligations: @Requirements,
+    scratch: @mutable |substitute|::Substitute
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let length: u64 = match |types|::array_length(types, operation.array_type) {
+        |types|::FixedArrayLength::Literal { value } -> value,
+        |types|::FixedArrayLength::Missing -> 0u64,
+        |types|::FixedArrayLength::Deferred -> 0u64,
+        |types|::FixedArrayLength::ConstParameter { symbol } -> 0u64
+    };
+    let supported: bool8 = operation.kind == WRITE_ONLY_PRIMITIVE_STORE || operation.kind == BYTE_SEQUENCE_WRITE || operation.kind == ELEMENT_VIEW_WRITE;
+    let window: |preservation|::Window = |preservation|::between(storage.facts, operation.point -| 1u64, operation.point);
+    let valid: bool8 = supported && length != 0u64 && |types|::type_data_a(types, operation.array_type) == |types|::TYPE_U8 && operation.point != 0u64
+        && obligations.point == operation.point && |preservation|::writes_present(storage.facts, window.first, window.end);
+    let mask: u8 = predicates_of(source, subject, length, scratch);
+    let sufficient: bool8 = (mask & |predicates|::BP_VALID_UTF8) == 0u8 || (operation.allow_utf8_via_ascii && owes_ascii(
+        source,
+        subject,
+        obligations.siblings,
+        0u64,
+        length,
+        scratch
+    ));
+    let exact: u32 = |preservation|::backing(storage.places, storage.facts, window, subject.exact);
+    let answer: bool8 = valid && mask != 0u8 && sufficient && exact != 0u32 && window.first < window.end && window.end <= storage.facts.length
+        && check_writes(arena, storage, exact, window.first, window.end, length, mask, obligations.established_before);
+    answer
+}

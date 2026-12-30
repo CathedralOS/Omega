@@ -1,0 +1,323 @@
+// A reaching value can originate at a different place after a transfer.
+// Follow the authenticated name to its declaration, while resolving case
+// tests only within the prefix the solver says is still shared.
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {lowered_program_names}/values/values.omg;
+use {stage06_storage_log}/store_log.omg as log;
+use {stage06_storage_reaching}/lattice_and_solver.omg as reach;
+use {stage06_storage_reaching}/walk.omg as solver;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/held.omg;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_establishment}/declarations.omg as decl;
+use {stage06_storage_structure}/shapes.omg;
+use {stage06_storage_structure}/snapshots.omg;
+use flow.omg;
+use reaching_reads.omg as trace;
+use read_sites.omg as sites;
+use {stage06_storage_bindings}/arguments.omg as args;
+use {stage06_storage_bindings}/substitute.omg;
+use {stage06_storage_bindings}/traversal.omg as walk;
+
+public data Arrival [copy] {
+    valid: bool8;
+    leaf: u32;
+    owner: u32;
+    shared: u64;
+}
+
+public machine none_arrived(
+) -> Arrival {
+    Arrival { valid: true, leaf: 0u32, owner: 0u32, shared: 0u64 }
+}
+
+machine refused(
+) -> Arrival {
+    Arrival { valid: false, leaf: 0u32, owner: 0u32, shared: 0u64 }
+}
+
+public machine has_type_clauses_or_domains(
+    catalog: @|tables|::SymbolicCatalog,
+    plan: @|sites|::Plan
+) -> bool8 {
+    catalog.data_invariants.length != 0u64 || plan.schema.qualifications.length != 0u64
+}
+
+machine name_index(
+    names: @[|snapshots|::Snapshot],
+    value: u32,
+    index: u64
+) -> u64
+    requires index <= names.length
+    terminates by names.length - index
+{
+    transition {
+        index == names.length -> index,
+        names[index].value == value -> index,
+        _ -> name_index(names, value, index + 1u64)
+    }
+}
+
+machine named(
+    wave: @|tables|::WaveCheckTables,
+    plan: @|sites|::Plan,
+    site: |sites|::Site,
+    value: u32,
+    depth: u64
+) -> Arrival {
+    let names: @[|snapshots|::Snapshot] = plan.names;
+    let slot: u64 = name_index(names, value, 0u64);
+    let result_value: Arrival = match slot < names.length {
+        false -> none_arrived(),
+        true -> {
+            let name: |snapshots|::Snapshot = names[slot];
+            let location: |locations|::Location = |locations|::describe(@wave.places, name.exact);
+            let relation: u8 = |locations|::relation(@wave.places, name.owner.exact, name.exact);
+            let root: |layout|::Root = |layout|::root_at(plan.schema.roots, location.root);
+            let scalar: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@wave.body_props, site.scalar);
+            let term: u32 = |sites|::available(wave, plan.definitions, value);
+            let entry: bool8 = name.after == 0u32 && root.kind == |layout|::ROOT_PARAMETER;
+            let owner: u32 = match entry {
+                true -> |locations|::root(@wave.places, location.root),
+                false -> name.owner.exact
+            };
+            match {
+                !scalar.found || name.case_id != 0u64 || name.term != term || !|terms|::matches_type(@wave.body_props, term, scalar.row) || owner == 0u32 || (relation != |locations|::ANCESTOR && relation != |locations|::SAME) ->
+                    refused(),
+                name.after == 0u32 && !entry -> none_arrived(),
+                _ -> Arrival { valid: true, leaf: name.exact, owner: owner, shared: depth }
+            }
+        }
+    };
+    result_value
+}
+
+machine boundary_origin(
+    inputs: @|flow|::Inputs,
+    reached: |reach|::Reached
+) -> bool8 {
+    let id: u64 = reached.primary;
+    let values: @[|values|::ValueRow] = inputs.values;
+    let origin: bool8 = match {
+        reached.kind == |reach|::REACHED_UNKNOWN -> false,
+        reached.kind != |reach|::REACHED_VALUE -> reached.kind <= |reach|::REACHED_CLOSED,
+        id > 0u64 && id <= values.length -> {
+            let row: |values|::ValueOrigin = values[id - 1u64].origin;
+            let op: u8 = |flow|::instruction_kind(@inputs.graph, row.primary_id);
+            row.kind < |values|::ORIGIN_KIND_COUNT && (row.kind != |values|::ORIGIN_OPERATION || !|flow|::scalar_read(op))
+        },
+        _ -> false
+    };
+    origin
+}
+
+// A previous observation proves equality, but may itself be a read.
+// In that case ask for the establishing boundary independent of reads.
+public machine established_arrival_with_snapshot(
+    wave: @|tables|::WaveCheckTables,
+    inputs: @|flow|::Inputs,
+    plan: @|sites|::Plan,
+    journal: @|log|::StoreLog,
+    pool: @mutable |trace|::Pool,
+    site: |sites|::Site,
+    snapshot: |solver|::ReachingOutcome,
+    selected_case: u64
+) -> Arrival
+    reaches |virtual_memory|::OsPageMemory
+{
+    let reuse: bool8 = snapshot.ok && selected_case == 0u64 && boundary_origin(inputs, snapshot.reached);
+    let supply: |solver|::ReachingOutcome = match reuse {
+        true -> snapshot,
+        false -> |trace|::snapshot(@inputs.graph, wave, journal, @plan.provenance, pool, site.prefix, site.before, |reach|::ASKED_CONTENTS, |reach|::OBS_NONE)
+    };
+    let reached: |reach|::Reached = supply.reached;
+    let established: bool8 = reached.kind == |reach|::REACHED_ESTABLISHED;
+    let shared: bool8 = supply.boundary.kind == |reach|::BOUNDARY_ESTABLISHED;
+    let depth: u64 = match established {
+        true -> reached.primary,
+        false -> supply.boundary.depth
+    };
+    let result_value: Arrival = match {
+        !site.valid || !supply.ok || reached.kind > |reach|::REACHED_CLOSED || supply.boundary.kind > |reach|::BOUNDARY_LOCAL -> refused(),
+        established || (reached.kind == |reach|::REACHED_UNKNOWN && shared) -> {
+            let owner: u32 = |locations|::climb(@wave.places, site.exact, depth);
+            Arrival {
+                valid: owner != 0u32,
+                leaf: site.exact,
+                owner: owner,
+                shared: depth
+            }
+        },
+        reached.kind == |reach|::REACHED_VALUE && shared -> named(wave, plan, site, |terms|::handle(reached.primary), depth),
+        _ -> none_arrived()
+    };
+    result_value
+}
+
+machine owners(
+    catalog: @|tables|::SymbolicCatalog,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    schema: @|decl|::Schema,
+    site: |sites|::Site,
+    arrival: Arrival,
+    child: u32,
+    distance: u64,
+    scratch: @mutable |substitute|::Substitute,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    terminates by child
+    reaches |virtual_memory|::OsPageMemory
+{
+    let parent: u32 = |locations|::parent_of(bindings.storage.places, child);
+    let cell: |layout|::Cell = |layout|::at(schema.cells, parent);
+    let selected: u32 = match distance <= arrival.shared {
+        true -> |locations|::climb(bindings.storage.places, site.leaf, distance),
+        false -> 0u32
+    };
+    mutable target: |decl|::Target = |decl|::premise(parent, site.before.position);
+    target.read = |args|::ReadObservation { leaf: arrival.leaf, result: site.result, selected: selected };
+    let valid: bool8 = child == arrival.owner || (parent != 0u32 && parent < child && |layout|::concrete(cell) && (cell.shape == |layout|::SHAPE_PAYLOAD
+        || cell.carrier == 0u32 || |decl|::declared_predicates(catalog, arena, bindings, schema, target, scratch, out)));
+    transition {
+        !valid -> false,
+        child == arrival.owner -> true,
+        parent > 0u32 && parent < child -> owners(catalog, arena, bindings, schema, site, arrival, parent, distance +| 1u64, scratch, out),
+        _ -> false
+    }
+}
+
+public machine premises_with_snapshot(
+    catalog: @|tables|::SymbolicCatalog,
+    wave: @mutable |tables|::WaveCheckTables,
+    plan: @|sites|::Plan,
+    site: |sites|::Site,
+    arrival: Arrival,
+    scratch: @mutable |substitute|::Substitute,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let storage: |held|::Storage = |held|::Storage { places: @wave.places, facts: plan.facts };
+    let values: [|args|::ScalarActual; 0] = [];
+    let inputs: [|args|::PlaceActual; 0] = [];
+    let projections: [|args|::Projection; 0] = [];
+    let bindings: |args|::TermBindings = |args|::TermBindings {
+        origins: |db|::as_slice::<|values|::ValueRow>(@wave.values),
+        storage: storage,
+        values: @values[..],
+        inputs: @inputs[..],
+        projections: @projections[..]
+    };
+    let mark: u64 = out.length;
+    let valid: bool8 = arrival.valid && ((arrival.leaf == 0u32 && arrival.owner == 0u32) || (arrival.owner != 0u32 && owners(
+        catalog,
+        @mutable wave.body_props,
+        @bindings,
+        @plan.schema,
+        site,
+        arrival,
+        arrival.leaf,
+        1u64,
+        scratch,
+        out
+    )));
+    |decl|::finish(out, mark, valid)
+}
+
+// A scalar-domain binder is a scalar name. It is independent of a
+// data-type invariant's structural subject and only denotes this result.
+machine scalar_predicate(
+    catalog: @|tables|::SymbolicCatalog,
+    wave: @mutable |tables|::WaveCheckTables,
+    domain: |sites|::ScalarDomain,
+    site: |sites|::Site,
+    scratch: @mutable |substitute|::Substitute
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let predicates: @[|tables|::DomainPredicateRow] = |db|::as_slice::<|tables|::DomainPredicateRow>(@catalog.domain_predicates);
+    let slot: u64 = |decl|::predicate_index(predicates, domain.domain as u64, 0u64, predicates.length);
+    let facts: [|held|::StorageFact; 0] = [];
+    let storage: |held|::Storage = |held|::Storage { places: @wave.places, facts: @facts[..] };
+    let values: [|args|::ScalarActual; 1] = [|args|::scalar(domain.subject, site.result)];
+    let inputs: [|args|::PlaceActual; 0] = [];
+    let projections: [|args|::Projection; 0] = [];
+    let bindings: |args|::TermBindings = |args|::TermBindings {
+        origins: |db|::as_slice::<|values|::ValueRow>(@wave.values),
+        storage: storage,
+        values: @values[..],
+        inputs: @inputs[..],
+        projections: @projections[..]
+    };
+    let at: |args|::Site = |args|::site(|args|::SCALAR_DOMAIN, site.before.position, site.before.position);
+    let answer: u32 = match slot < predicates.length && domain.domain != 0u32 && domain.carrier != 0u32 && domain.subject != 0u32 {
+        true -> {
+            let predicate: |tables|::DomainPredicateRow = predicates[slot];
+            match predicate.carrier_type_id == domain.carrier && predicate.binder_place_id == domain.subject && predicate.flags == 0u32 && predicate.prop_id != 0u32 {
+                true ->
+                    |substitute|::bind_reusing(
+                        @catalog.contract_props,
+                        @mutable wave.body_props,
+                        @bindings,
+                        at,
+                        |walk|::frame(|walk|::PROP, predicate.prop_id),
+                        scratch
+                    ),
+                false -> 0u32
+            }
+        },
+        false -> 0u32
+    };
+    answer
+}
+
+machine domain_rows(
+    catalog: @|tables|::SymbolicCatalog,
+    wave: @mutable |tables|::WaveCheckTables,
+    rows: @[|sites|::ScalarDomain],
+    read: |sites|::Request,
+    site: |sites|::Site,
+    scratch: @mutable |substitute|::Substitute,
+    out: @mutable |db|::DynamicBuffer<u32>,
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let accepted: bool8 = match {
+        index == rows.length -> true,
+        rows[index].value != read.value -> rows[index].value != 0u32,
+        read.shape.kind == |shapes|::READ_PRIMITIVE || read.shape.kind == |shapes|::READ_ELEMENT || read.shape.kind == |shapes|::READ_SCALAR_FIELD -> {
+            let prop: u32 = scalar_predicate(catalog, wave, rows[index], site, scratch);
+            |terms|::append_unique(out, prop)
+        },
+        _ -> false
+    };
+    transition {
+        index == rows.length -> true,
+        accepted -> domain_rows(catalog, wave, rows, read, site, scratch, out, index + 1u64),
+        _ -> false
+    }
+}
+
+public machine scalar_domain_read_premises(
+    catalog: @|tables|::SymbolicCatalog,
+    wave: @mutable |tables|::WaveCheckTables,
+    plan: @|sites|::Plan,
+    read: |sites|::Request,
+    site: |sites|::Site,
+    scratch: @mutable |substitute|::Substitute,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = out.length;
+    let valid: bool8 = site.valid && domain_rows(catalog, wave, plan.domains, read, site, scratch, out, 0u64);
+    |decl|::finish(out, mark, valid)
+}

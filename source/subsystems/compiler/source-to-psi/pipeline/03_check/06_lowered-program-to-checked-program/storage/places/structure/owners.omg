@@ -1,0 +1,379 @@
+// One dense owner row per exact place. A returned scalar can establish
+// ancestors only up to the call's captured prefix. A case segment stops
+// unconditional premises below the sum, as does a provider boundary.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/values/bindings.omg as places;
+use {stage06_storage_reaching}/lattice_and_solver.omg as reach;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/held.omg;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_bindings}/call_join_and_returned.omg as access;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_establishment}/declarations.omg as decl;
+use snapshots.omg;
+use alignment.omg;
+
+public data Scope [copy] {
+    entry: u32;
+    block: u32;
+    operation: u32;
+    point: u64;
+}
+
+public machine at_entry(
+    entry: u32,
+    block: u32
+) -> Scope {
+    Scope { entry: entry, block: block, operation: 0u32, point: 0u64 }
+}
+
+public machine after_call(
+    block: u32,
+    operation: u32,
+    point: u64
+) -> Scope {
+    Scope {
+        entry: 0u32,
+        block: block,
+        operation: operation,
+        point: point
+    }
+}
+
+public data Owner [copy] {
+    root: u64;
+    eligible: bool8;
+    selected: bool8;
+    has_referent: bool8;
+    has_case: bool8;
+    value: u32;
+}
+
+machine absent(
+) -> Owner {
+    Owner {
+        root: 0u64,
+        eligible: false,
+        selected: false,
+        has_referent: false,
+        has_case: false,
+        value: 0u32
+    }
+}
+
+machine owner_at(
+    states: @[Owner],
+    exact: u32
+) -> Owner {
+    let slot: u64 = exact as u64;
+    transition slot != 0u64 && slot <= states.length {
+        true -> states[slot - 1u64],
+        false -> absent()
+    }
+}
+
+machine root_owner(
+    roots: @[|layout|::Root],
+    root_id: u64,
+    scope: Scope
+) -> Owner {
+    let root: |layout|::Root = |layout|::root_at(roots, root_id);
+    let entry: bool8 = (root.kind == |layout|::ROOT_PARAMETER && scope.block == scope.entry) || (root.kind == |layout|::ROOT_BLOCK_PARAMETER && root.producer_or_block == (scope.block as u64));
+    let readable: bool8 = entry && |access|::structural_access_covers(root.access, |layout|::ACCESS_SHARED_BORROW);
+    let eligible: bool8 = root.place != 0u64 && root.kind < |layout|::ROOT_PROVIDER_ATTACHMENT && (scope.operation != 0u32 || readable);
+    Owner {
+        root: root.place,
+        eligible: eligible,
+        selected: eligible && scope.operation == 0u32,
+        has_referent: false,
+        has_case: false,
+        value: 0u32
+    }
+}
+
+machine next_owner(
+    parent: Owner,
+    segment: |places|::PlaceSegment
+) -> Owner {
+    let crosses_case: bool8 = parent.has_case || segment.kind == |places|::SEG_CASE;
+    let crosses_ref: bool8 = parent.has_referent || segment.kind == |places|::SEG_REFERENT;
+    Owner {
+        root: parent.root,
+        eligible: parent.eligible && !crosses_case,
+        selected: parent.selected && !crosses_case,
+        has_referent: crosses_ref,
+        has_case: crosses_case,
+        value: 0u32
+    }
+}
+
+public machine initialize(
+    table: @|places|::PlaceTable,
+    roots: @[|layout|::Root],
+    scope: Scope,
+    states: @mutable [Owner],
+    index: u64
+) -> bool8
+    requires index <= states.length
+    terminates by states.length - index
+{
+    let exact: u32 = |terms|::handle(index +| 1u64);
+    let found: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let parent: u32 = |locations|::parent_of(table, exact);
+    let owner: Owner = match {
+        !found.found -> absent(),
+        found.node.origin_kind == |places|::PLACE_ORIGIN_ROOT -> root_owner(roots, found.node.root_place_id, scope),
+        found.node.origin_kind == |places|::PLACE_ORIGIN_PROJECTION && parent != 0u32 && parent < exact ->
+            next_owner(owner_at(@states[..], parent), found.node.segment),
+        _ -> absent()
+    };
+    let updated: bool8 = match index < states.length && owner.root != 0u64 {
+        true -> {
+            states[index] = owner;
+            true
+        },
+        false -> false
+    };
+    transition {
+        index == states.length -> index == table.nodes.length,
+        updated && index < states.length -> initialize(table, roots, scope, states, index + 1u64),
+        _ -> false
+    }
+}
+
+machine mark(
+    table: @|places|::PlaceTable,
+    states: @mutable [Owner],
+    exact: u32,
+    stop: u32
+) -> bool8
+    terminates by exact
+{
+    let parent: u32 = |locations|::parent_of(table, exact);
+    let slot: u64 = exact as u64;
+    let saved: bool8 = match slot != 0u64 && slot <= states.length {
+        true -> {
+            states[slot - 1u64].selected = states[slot - 1u64].eligible;
+            true
+        },
+        false -> false
+    };
+    transition {
+        !saved -> false,
+        exact == stop -> true,
+        parent != 0u32 && parent < exact -> mark(table, states, parent, stop),
+        _ -> false
+    }
+}
+
+// An exclusive argument has no post-call invariant unless that call
+// reestablished its whole captured storage. The establishment fact names
+// the producer in detail. A copied result has its own declared producer.
+machine established(
+    storage: @|held|::Storage,
+    scope: Scope,
+    row: |snapshots|::Snapshot
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid: bool8 = row.owner.exact != 0u32 && row.owner.position == scope.point && row.owner.block == scope.block && row.after == scope.operation;
+    let outcome: bool8 = match {
+        !valid -> false,
+        scope.operation == 0u32 -> !row.owner.direct_result && scope.point == 0u64,
+        row.owner.direct_result -> scope.point != 0u64,
+        scope.point != 0u64 -> {
+            let observed: |held|::Observation = |held|::observe(storage, scope.point, row.owner.exact, |held|::query(|held|::CONTENTS, 0u64));
+            observed.found && observed.fact.reached.kind == |reach|::REACHED_ESTABLISHED && observed.fact.point == scope.point && observed.fact.detail == (scope.operation as u64)
+        },
+        _ -> false
+    };
+    outcome
+}
+
+machine insert_fact(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @mutable |db|::DynamicBuffer<|held|::StorageFact>,
+    states: @mutable [Owner],
+    row: |snapshots|::Snapshot,
+    point: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, row.term);
+    let valid: bool8 = node.found && node.node.kind == |st|::SCALAR_KIND_VALUE && node.node.a == row.value && row.value != 0u32;
+    let slot: u64 = row.exact as u64;
+    let answer: bool8 = match {
+        !valid || slot == 0u64 || slot > states.length -> false,
+        row.case_id != 0u64 -> {
+            let reached: |reach|::Reached = |reach|::reached_named_case(row.exact as u64, row.after as u64);
+            let fact: |held|::StorageFact = |held|::fact(point, row.exact, reached, row.term, row.case_id);
+            |terms|::matches_type(arena, row.term, |terms|::boolean()) && |db|::push_in_place::<|held|::StorageFact>(facts, fact)
+        },
+        slot != 0u64 && slot <= states.length && states[slot - 1u64].value == 0u32 -> {
+            states[slot - 1u64].value = row.value;
+            let value: |held|::StorageFact = |held|::value_write(point, row.exact, row.value, row.term);
+            |db|::push_in_place::<|held|::StorageFact>(facts, value)
+        },
+        _ -> false
+    };
+    answer
+}
+
+machine include_name(
+    arena: @|sa|::SymbolicPropArena,
+    storage: @|held|::Storage,
+    scope: Scope,
+    row: |snapshots|::Snapshot,
+    states: @mutable [Owner],
+    facts: @mutable |db|::DynamicBuffer<|held|::StorageFact>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let owner: Owner = owner_at(@states[..], row.exact);
+    let relation: u8 = |locations|::relation(storage.places, row.owner.exact, row.exact);
+    let covered: bool8 = relation == |locations|::SAME || relation == |locations|::ANCESTOR;
+    let eligible: bool8 = owner.eligible && row.backing != 0u32 && (scope.operation == 0u32 || !owner.has_referent);
+    let accepted: bool8 = match {
+        !covered || owner.root == 0u64 || row.owner.position != scope.point -> false,
+        !eligible -> row.owner.exact != 0u32,
+        !established(storage, scope, row) -> false,
+        scope.operation == 0u32 || mark(storage.places, states, row.exact, row.owner.exact) -> insert_fact(arena, facts, states, row, scope.point),
+        _ -> false
+    };
+    accepted
+}
+
+public machine gather(
+    arena: @|sa|::SymbolicPropArena,
+    storage: @|held|::Storage,
+    scope: Scope,
+    names: @[|snapshots|::Snapshot],
+    index: u64,
+    states: @mutable [Owner],
+    facts: @mutable |db|::DynamicBuffer<|held|::StorageFact>
+) -> bool8
+    requires index <= names.length
+    terminates by names.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let accepted: bool8 = match {
+        index == names.length -> true,
+        names[index].after != scope.operation || names[index].owner.block != scope.block -> names[index].owner.block != 0u32,
+        _ -> include_name(arena, storage, scope, names[index], states, facts)
+    };
+    transition {
+        !accepted -> false,
+        index == names.length -> true,
+        _ -> gather(arena, storage, scope, names, index + 1u64, states, facts)
+    }
+}
+
+public machine needs_alignment(
+    steps: @[|sa|::ReadStepRow],
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 || remaining > steps.length -> false,
+        steps[remaining - 1u64].proj_kind == |st|::PROJ_ALIGNMENT -> true,
+        _ -> needs_alignment(steps, remaining - 1u64)
+    }
+}
+
+public machine view_extent(
+    arena: @mutable |sa|::SymbolicPropArena,
+    root: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u32 = |terms|::int_id(arena, |terms|::unsigned(64u16));
+    let path: [|sa|::PathSegmentRow; 0] = [];
+    let result_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(arena, |st|::SCALAR_KIND_VIEW_EXTENT, 0u8, 0u8, root, count, @path[..]);
+    result_term
+}
+
+machine input_view(
+    arena: @mutable |sa|::SymbolicPropArena,
+    table: @|places|::PlaceTable,
+    state: Owner,
+    exact: u32,
+    states: @[Owner],
+    facts: @mutable |db|::DynamicBuffer<|held|::StorageFact>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let extent: u32 = |locations|::child(table, exact, |places|::SEG_EXTENT, 0u64);
+    let length_taken: bool8 = owner_at(states, extent).value != 0u32;
+    let input: |held|::StorageFact = |held|::fact(0u64, exact, |reach|::reached_simple(|reach|::REACHED_INPUT, state.root), 0u32, 0u64);
+    let established: bool8 = |db|::push_in_place::<|held|::StorageFact>(facts, input);
+    let valid: bool8 = match {
+        !established -> false,
+        extent == 0u32 || length_taken -> established,
+        _ -> {
+            let term: u32 = view_extent(arena, state.root);
+            let row: |held|::StorageFact = |held|::fact(0u64, extent, |reach|::reached_simple(|reach|::REACHED_EXTENT, state.root), term, 0u64);
+            term != 0u32 && |db|::push_in_place::<|held|::StorageFact>(facts, row)
+        }
+    };
+    valid
+}
+
+machine formal(
+    arena: @mutable |sa|::SymbolicPropArena,
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    flow: @|alignment|::Flow,
+    states: @[Owner],
+    exact: u32,
+    state: Owner,
+    alignments: bool8,
+    facts: @mutable |db|::DynamicBuffer<|held|::StorageFact>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cell: |layout|::Cell = |layout|::at(schema.cells, exact);
+    let root: |layout|::Root = |layout|::root_at(schema.roots, state.root);
+    let base: u32 = |locations|::root(table, state.root);
+    let readable_view: bool8 = root.kind == |layout|::ROOT_PARAMETER && base == exact && cell.shape == |layout|::SHAPE_BYTE_VIEW && cell.access == |layout|::ACCESS_SHARED_BORROW;
+    let ready: bool8 = !readable_view || input_view(arena, table, state, exact, states, facts);
+    let valid: bool8 = match ready && alignments && cell.shape != |layout|::SHAPE_EXTENT {
+        true -> {
+            let count: u32 = |sa|::symbolic_arena_intern_scalar_type(arena, |terms|::unsigned(64u16));
+            let term: u32 = |alignment|::bind_alignment(arena, table, schema, flow, exact, count);
+            let row: |held|::StorageFact = |held|::alignment_fact(0u64, exact, term);
+            count != 0u32 && (term == 0u32 || |db|::push_in_place::<|held|::StorageFact>(facts, row))
+        },
+        false -> ready
+    };
+    valid
+}
+
+public machine formal_observations(
+    arena: @mutable |sa|::SymbolicPropArena,
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    flow: @|alignment|::Flow,
+    states: @[Owner],
+    alignments: bool8,
+    facts: @mutable |db|::DynamicBuffer<|held|::StorageFact>,
+    index: u64
+) -> bool8
+    requires index <= states.length
+    terminates by states.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let exact: u32 = |terms|::handle(index +| 1u64);
+    let ready: bool8 = match index < states.length && states[index].selected {
+        true -> formal(arena, table, schema, flow, states, exact, states[index], alignments, facts),
+        false -> index <= states.length
+    };
+    transition {
+        !ready -> false,
+        index == states.length -> true,
+        _ -> formal_observations(arena, table, schema, flow, states, alignments, facts, index + 1u64)
+    }
+}

@@ -1,0 +1,90 @@
+use {stage06_storage_bindings}/terms.omg;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/virtual_memory.omg;
+use callable_contracts.omg as contracts;
+
+public trait CallableReadTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    valid: bool8
+)
+    ensures valid
+    crashes? Trap
+{
+    transition valid {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_widenings(
+    arena: @mutable |sa|::SymbolicPropArena
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(arena, |terms|::unsigned(16u16));
+    let ids: [u32; 4] = [scalar, 7u32, 8u32, 9u32];
+    let parameter: |contracts|::Span = |contracts|::Span { start: 0u32, length: 1u32 };
+    let narrow: |contracts|::Span = |contracts|::Span { start: 2u32, length: 1u32 };
+    let broad: |contracts|::Span = |contracts|::Span { start: 1u32, length: 2u32 };
+    let disjoint: |contracts|::Span = |contracts|::Span { start: 3u32, length: 1u32 };
+    mutable source: |contracts|::Contract = |contracts|::Contract { id: 1u32, result_type: 3u64, termination: 1u32, .. };
+    source.scalar_parameters = parameter;
+    source.writes = narrow;
+    source.has_write_frame = true;
+    source.result_lifetimes = 4u32;
+    source.termination_premises = 6u32;
+    source.services = narrow;
+    mutable target: |contracts|::Contract = source;
+    target.id = 2u32;
+    target.blocks = true;
+    target.writes = broad;
+    target.services = broad;
+    mutable rows: [|contracts|::Contract; 2] = [source, target];
+    require_true(|contracts|::structural_widens_from(@$arena, @rows[..], @ids[..], 2u32, 1u32));
+    require_true(!|contracts|::structural_widens_from(@$arena, @rows[..], @ids[0u64..0u64], 2u32, 1u32));
+    require_true(!|contracts|::structural_widens_from(@$arena, @rows[..], @ids[..], 1u32, 2u32));
+    rows[1].result_lifetimes = 5u32;
+    require_true(!|contracts|::structural_widens_from(@$arena, @rows[..], @ids[..], 2u32, 1u32));
+    rows[1] = target;
+    rows[1].termination_premises = 5u32;
+    require_true(!|contracts|::structural_widens_from(@$arena, @rows[..], @ids[..], 2u32, 1u32));
+    rows[1].termination = 0u32;
+    require_true(|contracts|::structural_widens_from(@$arena, @rows[..], @ids[..], 2u32, 1u32));
+    rows[1] = target;
+    rows[1].writes = disjoint;
+    require_true(!|contracts|::structural_widens_from(@$arena, @rows[..], @ids[..], 2u32, 1u32));
+    rows[1] = target;
+    rows[1].services = disjoint;
+    require_true(!|contracts|::structural_widens_from(@$arena, @rows[..], @ids[..], 2u32, 1u32));
+    rows[1] = target;
+    rows[0].proof_clause_count = 1u32;
+    require_true(!|contracts|::structural_widens_from(@$arena, @rows[..], @ids[..], 2u32, 1u32));
+    rows[0] = source;
+    rows[1].requirement = 1u32;
+    require_true(!|contracts|::structural_widens_from(@$arena, @rows[..], @ids[..], 2u32, 1u32));
+}
+
+public machine callable_widening_retains_lifetimes_frames_and_termination_premises()
+    satisfies CallableReadTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as storage } -> {
+            mutable arena: |sa|::SymbolicPropArena = move storage;
+            check_widenings(@mutable arena);
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+}

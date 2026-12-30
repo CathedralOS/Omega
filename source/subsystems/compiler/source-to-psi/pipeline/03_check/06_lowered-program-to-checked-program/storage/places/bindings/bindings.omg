@@ -1,6 +1,16 @@
-// Unified package entrypoints for Stage 06 storage bindings, entry rules,
-// and call/join/returned access checks.
-
+// Bind declaration clauses into the receiving wave's arena. arguments.omg
+// identifies actuals and snapshots. substitute.omg translates each reachable
+// node once per binding. A zero ID means the clause could not be bound.
+// An explicit false proposition has its own nonzero ID.
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/virtual_memory.omg;
+use arguments.omg as args;
+use arrivals.omg;
+use entry_reads.omg as prefix;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {lowered_program_names}/control_flow/edges.omg;
+use substitute.omg;
+use traversal.omg as walk;
 use bindings_and_entry.omg as base;
 use call_join_and_returned.omg;
 
@@ -15,4 +25,175 @@ public machine bindings_structural_access_covers(
     need: u64
 ) -> bool8 {
     |call_join_and_returned|::structural_access_covers(have, need)
+}
+
+public machine at_entry(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    clause: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let site: |args|::Site = |args|::site(|args|::ENTRY, 0u64, 0u64);
+    |substitute|::bind(source, arena, bindings, site, |walk|::PROP, clause)
+}
+
+public machine at_entry_over_shared_inputs(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    clause: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let site: |args|::Site = |args|::site(|args|::SHARED_ENTRY, 0u64, 0u64);
+    |substitute|::bind(source, arena, bindings, site, |walk|::PROP, clause)
+}
+
+public machine at_call(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    before: u64,
+    clause: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let site: |args|::Site = |args|::site(|args|::CALL, before, before);
+    |substitute|::bind(source, arena, bindings, site, |walk|::PROP, clause)
+}
+
+public machine theorem_clause(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    edge_point: u64,
+    clause: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let site: |args|::Site = |args|::site(|args|::THEOREM, edge_point, edge_point);
+    |substitute|::bind(source, arena, bindings, site, |walk|::PROP, clause)
+}
+
+public machine at_join(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    edge: @|prefix|::Edge,
+    edge_point: u64,
+    clause: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let answer: u32 = match |db|::allocate::<|args|::ScalarActual>(0u64) {
+        |db|::CreateOutcome::Failed -> 0u32,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable values: |db|::DynamicBuffer<|args|::ScalarActual> = move buffer;
+            let ready: bool8 = |prefix|::entry_reads(edge, bindings, @mutable values);
+            mutable site: |args|::Site = |args|::site(|args|::JOIN, edge_point, edge_point);
+            site.entry_reads_observable = |prefix|::observable(edge);
+            site.binder = edge.target as u64;
+            site.join_start = edge.inst_start;
+            site.join_end = edge.inst_start +| edge.operations.length;
+            let joined: |args|::TermBindings = |args|::TermBindings {
+                origins: bindings.origins,
+                storage: bindings.storage,
+                values: |db|::as_slice::<|args|::ScalarActual>(@values),
+                inputs: bindings.inputs,
+                projections: bindings.projections
+            };
+            let bound: u32 = match ready {
+                true -> |substitute|::bind(source, arena, @joined, site, |walk|::PROP, clause),
+                false -> 0u32
+            };
+            |db|::release::<|args|::ScalarActual>(move values);
+            bound
+        }
+    };
+    answer
+}
+
+public machine after_call(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    invocation: u64,
+    clause: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let site: |args|::Site = |args|::site(|args|::AFTER_CALL, invocation -| 1u64, invocation);
+    transition invocation != 0u64 {
+        true -> |substitute|::bind(source, arena, bindings, site, |walk|::PROP, clause),
+        false -> 0u32
+    }
+}
+
+public machine at_return(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    exit_point: u64,
+    clause: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let site: |args|::Site = |args|::site(|args|::RETURN, 0u64, exit_point);
+    |substitute|::bind(source, arena, bindings, site, |walk|::PROP, clause)
+}
+
+public machine domain_goal(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    binder: u64,
+    owner: u32,
+    operation: u64,
+    clause: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let site: |args|::Site = |args|::subject(binder, owner, operation, true);
+    transition operation > 0u64 {
+        true -> |substitute|::bind(source, arena, bindings, site, |walk|::PROP, clause),
+        false -> 0u32
+    }
+}
+
+public machine arrival_clause(
+    source: @|sa|::SymbolicPropArena,
+    arena: @mutable |sa|::SymbolicPropArena,
+    supplied: @|args|::TermBindings,
+    table: @|edges|::EdgeTable,
+    successors: @|arrivals|::Successors,
+    edge: u32,
+    header: |arrivals|::Header,
+    incoming: @|prefix|::Edge,
+    point: u64,
+    clause: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected: |arrivals|::Arrival = |arrivals|::arrival(table, successors, edge, header, supplied.values, supplied.inputs);
+    let start: u64 = selected.span.first_value as u64;
+    let end: u64 = start + (selected.span.runtime_count as u64) + (selected.span.erased_count as u64);
+    let first: u64 = selected.span.first_place as u64;
+    let limit: u64 = first + (selected.span.place_count as u64);
+    let answer: u32 = match selected.found && incoming.source == successors.block_id && incoming.target == selected.target && start <= end && end <= supplied.values.length
+            && first <= limit && limit <= supplied.inputs.length && |arrivals|::erased_are_supplied(selected, supplied.values, 0u32) {
+        true -> {
+            let bindings: |args|::TermBindings = |args|::TermBindings {
+                origins: supplied.origins,
+                storage: supplied.storage,
+                values: @supplied.values[start..end],
+                inputs: @supplied.inputs[first..limit],
+                projections: supplied.projections
+            };
+            at_join(source, arena, @bindings, incoming, point, clause)
+        },
+        false -> 0u32
+    };
+    answer
 }

@@ -1,0 +1,416 @@
+// A field comparison becomes a comparison of the observed IEEE scalars.
+// Deciding cases erase inactive payloads. A missing active operand always
+// leaves the enclosing clause unbound.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use arguments.omg as args;
+use mapping.omg as map;
+use terms.omg;
+use {compiler_foundation}/numerics/float_semantics.omg as semantics;
+use traversal.omg as walk;
+use {lowered_program_names}/values/bindings.omg as places;
+use locations.omg;
+use bindings_and_entry.omg as base;
+
+public machine operand(
+    context: @|map|::Translation,
+    arena: @mutable |sa|::SymbolicPropArena,
+    handle: u32,
+    scratch: @mutable |db|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let found: |sa|::IdentityOperandLookup = |sa|::symbolic_arena_get_identity_operand(context.source, handle);
+    let row: |sa|::IdentityOperandRow = found.row;
+    let primary: u64 = match row.kind {
+        |sa|::IDENTITY_OP_APPLY -> row.primary_id,
+        |sa|::IDENTITY_OP_SCALAR -> |map|::term(context, |terms|::handle(row.primary_id)) as u64,
+        |sa|::IDENTITY_OP_PLACE -> |map|::whole_input(context, row.primary_id),
+        // A schema placeholder must be applied before clause binding.
+        |sa|::IDENTITY_OP_FORMAL -> 0u64,
+        _ -> 0u64
+    };
+    let mark: u64 = scratch.length;
+    let children: @[u32] = |db|::as_slice::<u32>(@context.source.cold.identity_children);
+    let ready: bool8 = found.found && primary != 0u64 && |map|::children(context, |walk|::OPERAND, children, row.arg_start, row.arg_len, scratch);
+    let mapped: @[u32] = |db|::as_slice::<u32>(@$scratch);
+    let answer: u32 = match ready && mark <= mapped.length {
+        true -> |sa|::symbolic_arena_intern_identity_operand(arena, row.kind, primary, @mapped[mark..mapped.length]),
+        false -> 0u32
+    };
+    |db|::truncate::<u32>(scratch, mark);
+    answer
+}
+
+machine equal(
+    context: @|map|::Translation,
+    arena: @mutable |sa|::SymbolicPropArena,
+    node: |sa|::PropositionNode
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let left: u32 = |map|::term(context, node.a);
+    let right: u32 = |map|::term(context, node.b);
+    let first: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$arena, left);
+    let second: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$arena, right);
+    let scalar: |sa|::ScalarTypeLookup = |terms|::term_type(@$arena, left);
+    let reflexive: bool8 = context.site.premise && left == right && scalar.found && |terms|::valid_type(scalar.row) && (scalar.row.kind == |terms|::INTEGER
+        || scalar.row.kind == |terms|::BOOLEAN);
+    let decided: bool8 = first.found && second.found && first.node.kind == |st|::SCALAR_KIND_BOOLEAN && second.node.kind == |st|::SCALAR_KIND_BOOLEAN;
+    transition {
+        reflexive || (decided && first.node.flags == second.node.flags) -> |sa|::symbolic_arena_intern_truth(arena),
+        decided -> |sa|::symbolic_arena_intern_falsehood(arena),
+        _ -> |terms|::equal(arena, left, right)
+    }
+}
+
+machine float_operand(
+    context: @|map|::Translation,
+    arena: @mutable |sa|::SymbolicPropArena,
+    fields: bool8,
+    handle: u32,
+    expected: |sa|::ScalarTypeRow,
+    guards: @mutable |db|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let answer: u32 = match fields {
+        false -> |map|::term(context, handle),
+        true -> {
+            let field: |sa|::FloatFieldLookup = |sa|::symbolic_arena_get_float_field(context.source, handle);
+            match field.found {
+                true ->
+                    |map|::field(
+                        context,
+                        arena,
+                        field.row.root_place,
+                        field.row.path_start,
+                        field.row.path_len,
+                        |st|::SCALAR_KIND_IEEE_FLOAT_FIELD,
+                        field.row.version,
+                        expected,
+                        guards
+                    ),
+                false -> 0u32
+            }
+        }
+    };
+    answer
+}
+
+machine float_comparison(
+    context: @|map|::Translation,
+    arena: @mutable |sa|::SymbolicPropArena,
+    node: |sa|::PropositionNode,
+    guards: @mutable |db|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fields: bool8 = node.kind == |sa|::PROP_NODE_FLOAT_FIELDS;
+    let format: u8 = match node.flags <= (|terms|::BINARY64 as u16) {
+        true -> node.flags as u8,
+        false -> 0u8
+    };
+    let expected: |sa|::ScalarTypeRow = |terms|::floating(format);
+    let left: u32 = float_operand(context, arena, fields, node.a, expected, guards);
+    let right: u32 = float_operand(context, arena, fields, node.b, expected, guards);
+    let valid: bool8 = node.flags <= (|terms|::BINARY64 as u16) && node.sub_kind <= |st|::FLOAT_CMP_NOT_LESS_OR_EQUAL && |terms|::matches_type(
+        @$arena,
+        left,
+        expected
+    ) && |terms|::matches_type(@$arena, right, expected);
+    let swap: bool8 = node.sub_kind <= |st|::FLOAT_CMP_NOT_EQUAL && left > right;
+    transition {
+        !valid -> 0u32,
+        swap -> |sa|::symbolic_arena_intern_float_scalars_cmp(arena, node.sub_kind, node.flags, right, left),
+        _ -> |sa|::symbolic_arena_intern_float_scalars_cmp(arena, node.sub_kind, node.flags, left, right)
+    }
+}
+
+machine conversion(
+    context: @|map|::Translation,
+    arena: @mutable |sa|::SymbolicPropArena,
+    handle: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let original: |sa|::FloatConversionLookup = |sa|::symbolic_arena_get_conversion(context.source, handle);
+    let row: |sa|::FloatConversionRow = original.row;
+    let from: u32 = |map|::term(context, row.source_term_id);
+    let to: u32 = |map|::term(context, row.result_term_id);
+    let integer: |sa|::ScalarTypeLookup = |terms|::int_type(context.source, row.int_type_id);
+    let supported: bool8 = row.conversion_kind == |semantics|::OP_ID_TO_INTEGER_EXACT || row.conversion_kind == |semantics|::OP_ID_TO_INTEGER_SATURATING;
+    let valid: bool8 = supported && original.found && integer.found && integer.row.int_carrier == |terms|::FIXED && |terms|::matches_type(
+        @$arena,
+        from,
+        |terms|::floating(row.float_format)
+    ) && |terms|::matches_type(@$arena, to, integer.row);
+    let type_id: u32 = |terms|::int_id(arena, integer.row);
+    transition valid {
+        true ->
+            |sa|::symbolic_arena_intern_float_conversion(
+                arena,
+                |sa|::FloatConversionRow {
+                    conversion_kind: row.conversion_kind,
+                    float_format: row.float_format,
+                    int_type_id: type_id,
+                    source_term_id: from,
+                    result_term_id: to
+                }
+            ),
+        false -> 0u32
+    }
+}
+
+machine content_side(
+    context: @|map|::Translation,
+    version: u8,
+    formal: u64,
+    start: u32,
+    length: u32,
+    path: @mutable |db|::DynamicBuffer<|sa|::PathSegmentRow>
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let actual: |args|::PlaceActual = |args|::input(@context.bindings, context.site, formal);
+    let exact: u32 = |args|::project(context.source, @context.bindings, actual, start, length);
+    let permitted: bool8 = !(actual.is_result && version == |st|::PLACE_VERSION_ENTRY) && !(actual.access == |base|::ACCESS_WRITE_ONLY && version == |st|::PLACE_VERSION_ENTRY);
+    let table: @|places|::PlaceTable = context.bindings.storage.places;
+    let location: |locations|::Location = |locations|::describe(table, exact);
+    let mark: u64 = path.length;
+    let ready: bool8 = permitted && location.exact != 0u32 && |db|::resize_zeroed_in_place::<|sa|::PathSegmentRow>(path, mark +| location.depth);
+    let stored: bool8 = ready && store_path(table, exact, |db|::as_mut_slice::<|sa|::PathSegmentRow>(path), mark, location.depth);
+    transition stored {
+        true -> location.root,
+        false -> 0u64
+    }
+}
+
+machine store_path(
+    table: @|places|::PlaceTable,
+    exact: u32,
+    path: @mutable [|sa|::PathSegmentRow],
+    start: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let index: u64 = start +| (remaining -| 1u64);
+    let found: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let parent: u32 = |locations|::parent_of(table, exact);
+    let kind: u8 = |locations|::path_kind(found.node.segment.kind);
+    let saved: bool8 = match remaining > 0u64 && index < path.length && found.found && kind <= |st|::PATH_SEG_REFERENT {
+        true -> {
+            path[index] = |sa|::PathSegmentRow { kind: kind, payload: found.node.segment.value };
+            true
+        },
+        false -> false
+    };
+    transition {
+        remaining == 0u64 -> found.found && found.node.origin_kind == |places|::PLACE_ORIGIN_ROOT,
+        remaining > 0u64 && saved && parent != 0u32 -> store_path(table, parent, path, start, remaining - 1u64),
+        _ -> false
+    }
+}
+
+machine content(
+    context: @|map|::Translation,
+    arena: @mutable |sa|::SymbolicPropArena,
+    handle: u32,
+    path: @mutable |db|::DynamicBuffer<|sa|::PathSegmentRow>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |db|::clear::<|sa|::PathSegmentRow>(path);
+    let source: |sa|::ContentConservationLookup = |sa|::symbolic_arena_get_content(context.source, handle);
+    let row: |sa|::ContentConservationRow = source.row;
+    let left: u64 = content_side(context, row.left_version, row.left_place, row.left_path_start, row.left_path_len, path);
+    let split: u64 = path.length;
+    let right: u64 = content_side(context, row.right_version, row.right_place, row.right_path_start, row.right_path_len, path);
+    let segments: @[|sa|::PathSegmentRow] = |db|::as_slice::<|sa|::PathSegmentRow>(@$path);
+    transition source.found && left != 0u64 && right != 0u64 && split <= segments.length {
+        true ->
+            |sa|::symbolic_arena_intern_content_conservation(
+                arena,
+                row.left_version,
+                left,
+                @segments[0..split],
+                row.right_version,
+                right,
+                @segments[split..segments.length]
+            ),
+        false -> 0u32
+    }
+}
+
+// A missing member is tolerated only when another member decides the
+// connective, such as a guard that excludes a sum's inactive payload.
+machine collect_members(
+    context: @|map|::Translation,
+    arena: @|sa|::SymbolicPropArena,
+    node: |sa|::PropositionNode,
+    cursor: u32,
+    unit: u8,
+    deciding: u8,
+    complete: bool8,
+    scratch: @mutable |db|::DynamicBuffer<u32>
+) -> u8
+    requires cursor <= node.b
+    terminates by node.b - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(context.source, node, cursor);
+    let mapped: u32 = |map|::mapped(context, |walk|::PROP, member.handle);
+    let formed: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, mapped);
+    let kept: bool8 = formed.found && formed.node.kind != unit && formed.node.kind != deciding;
+    let stored: bool8 = !kept || |db|::push_in_place::<u32>(scratch, mapped);
+    let optional: bool8 = context.site.premise && node.kind == |sa|::PROP_NODE_CONJUNCTION && |walk|::partial(
+        context.slots,
+        context.layout,
+        |walk|::PROP,
+        member.handle
+    );
+    let all_bound: bool8 = complete && (formed.found || optional);
+    transition {
+        cursor == node.b && complete -> 1u8,
+        cursor == node.b || !stored || !member.found -> 0u8,
+        formed.found && formed.node.kind == deciding -> 2u8,
+        _ -> collect_members(context, arena, node, cursor + 1u32, unit, deciding, all_bound, scratch)
+    }
+}
+
+machine connective(
+    context: @|map|::Translation,
+    arena: @mutable |sa|::SymbolicPropArena,
+    node: |sa|::PropositionNode,
+    scratch: @mutable |db|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let conjunction: bool8 = node.kind == |sa|::PROP_NODE_CONJUNCTION;
+    let unit: u8 = match conjunction {
+        true -> |sa|::PROP_NODE_TRUTH,
+        false -> |sa|::PROP_NODE_FALSEHOOD
+    };
+    let deciding: u8 = match conjunction {
+        true -> |sa|::PROP_NODE_FALSEHOOD,
+        false -> |sa|::PROP_NODE_TRUTH
+    };
+    let mark: u64 = scratch.length;
+    let status: u8 = collect_members(context, @$arena, node, 0u32, unit, deciding, true, scratch);
+    let parts: @[u32] = |db|::as_slice::<u32>(@$scratch);
+    let answer: u32 = match {
+        status == 0u8 || mark > parts.length -> 0u32,
+        status == 2u8 && conjunction -> |sa|::symbolic_arena_intern_falsehood(arena),
+        status == 2u8 -> |sa|::symbolic_arena_intern_truth(arena),
+        mark == parts.length && conjunction -> |sa|::symbolic_arena_intern_truth(arena),
+        mark == parts.length -> |sa|::symbolic_arena_intern_falsehood(arena),
+        mark < parts.length && parts.length - mark == 1u64 -> parts[mark],
+        mark < parts.length && conjunction -> |sa|::symbolic_arena_intern_conjunction(arena, @parts[mark..parts.length]),
+        _ -> |sa|::symbolic_arena_intern_disjunction(arena, @parts[mark..parts.length])
+    };
+    |db|::truncate::<u32>(scratch, mark);
+    answer
+}
+
+machine implication(
+    context: @|map|::Translation,
+    arena: @mutable |sa|::SymbolicPropArena,
+    node: |sa|::PropositionNode
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let condition: u32 = |map|::mapped(context, |walk|::PROP, node.a);
+    let conclusion: u32 = |map|::mapped(context, |walk|::PROP, node.b);
+    let before: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, condition);
+    let after: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, conclusion);
+    let weakened: bool8 = context.site.premise && |walk|::partial(context.slots, context.layout, |walk|::PROP, node.a);
+    transition {
+        weakened -> 0u32,
+        context.site.premise && before.found && before.node.kind == |sa|::PROP_NODE_TRUTH -> conclusion,
+        context.site.premise && ((before.found && before.node.kind == |sa|::PROP_NODE_FALSEHOOD) || (after.found && after.node.kind == |sa|::PROP_NODE_TRUTH)) ->
+            |sa|::symbolic_arena_intern_truth(arena),
+        _ -> |sa|::symbolic_arena_intern_implication(arena, condition, conclusion)
+    }
+}
+
+public machine proposition(
+    context: @|map|::Translation,
+    arena: @mutable |sa|::SymbolicPropArena,
+    handle: u32,
+    guards: @mutable |db|::DynamicBuffer<u32>,
+    path: @mutable |db|::DynamicBuffer<|sa|::PathSegmentRow>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let found: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(context.source, handle);
+    let node: |sa|::PropositionNode = found.node;
+    let kind: u8 = node.kind;
+    let answer: u32 = match {
+        !found.found -> 0u32,
+        kind == |sa|::PROP_NODE_TRUTH -> |sa|::symbolic_arena_intern_truth(arena),
+        kind == |sa|::PROP_NODE_FALSEHOOD -> |sa|::symbolic_arena_intern_falsehood(arena),
+        kind == |sa|::PROP_NODE_CPU_SUPPORTS -> |sa|::symbolic_arena_intern_cpu_supports(arena, node.a),
+        kind == |sa|::PROP_NODE_ATOM -> |sa|::symbolic_arena_intern_atom(arena, |terms|::words(node.a, node.b)),
+        kind == |sa|::PROP_NODE_EQUAL -> equal(context, arena, node),
+        kind == |sa|::PROP_NODE_LESS_THAN || kind == |sa|::PROP_NODE_LESS_OR_EQUAL ->
+            |terms|::relation(arena, kind, |map|::term(context, node.a), |map|::term(context, node.b)),
+        kind >= |sa|::PROP_NODE_MATH_EQUAL && kind <= |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
+            let left: u32 = |map|::mapped(context, |walk|::MATH, node.a);
+            let right: u32 = |map|::mapped(context, |walk|::MATH, node.b);
+            match kind == |sa|::PROP_NODE_MATH_EQUAL && left > right {
+                true -> |sa|::symbolic_arena_intern_math_relation(arena, kind, right, left),
+                false -> |sa|::symbolic_arena_intern_math_relation(arena, kind, left, right)
+            }
+        },
+        kind == |sa|::PROP_NODE_FLOAT_FIELDS || kind == |sa|::PROP_NODE_FLOAT_SCALARS -> float_comparison(context, arena, node, guards),
+        kind == |sa|::PROP_NODE_CASE -> |map|::case_predicate(context, arena, node),
+        kind == |sa|::PROP_NODE_CONJUNCTION || kind == |sa|::PROP_NODE_DISJUNCTION -> connective(context, arena, node, guards),
+        kind == |sa|::PROP_NODE_IMPLICATION -> implication(context, arena, node),
+        kind == |sa|::PROP_NODE_CONTENT -> content(context, arena, node.a, path),
+        kind == |sa|::PROP_NODE_CONVERSION -> conversion(context, arena, node.a),
+        kind == |sa|::PROP_NODE_FLOAT_INTEGER_EXACT -> {
+            let exact: |sa|::FloatIntExactLookup = |sa|::symbolic_arena_get_float_int_exact(context.source, node.a);
+            let mapped: u32 = |map|::term(context, exact.row.source_term_id);
+            let from: |sa|::ScalarTypeLookup = |terms|::term_type(@$arena, mapped);
+            let target: u32 = |terms|::import_int(context.source, arena, exact.row.target_int_type_id);
+            match exact.found && from.found && from.row.kind == |terms|::IEEE_FLOAT {
+                true -> |sa|::symbolic_arena_intern_float_int_exact(arena, mapped, target),
+                false -> 0u32
+            }
+        },
+        kind == |sa|::PROP_NODE_INTEGER_FLOAT_EXACT -> {
+            let mapped: u32 = |map|::term(context, node.a);
+            let from: |sa|::ScalarTypeLookup = |terms|::term_type(@$arena, mapped);
+            match from.found && from.row.kind == |terms|::INTEGER && (node.flags == (|terms|::BINARY32 as u16) || node.flags == (|terms|::BINARY64 as u16)) {
+                true -> |sa|::symbolic_arena_intern_int_float_exact(arena, mapped, node.flags),
+                false -> 0u32
+            }
+        },
+        kind == |sa|::PROP_NODE_IDENTITY -> {
+            let original: |sa|::IdentityLookup = |sa|::symbolic_arena_get_identity(context.source, node.a);
+            let left: u32 = |map|::mapped(context, |walk|::OPERAND, original.row.left_operand_id);
+            let right: u32 = |map|::mapped(context, |walk|::OPERAND, original.row.right_operand_id);
+            match original.found {
+                true -> |sa|::symbolic_arena_intern_identity(arena, original.row.carrier_id, left, right),
+                false -> 0u32
+            }
+        },
+        kind >= |sa|::PROP_NODE_IS_MERE && kind <= |sa|::PROP_NODE_BOXED ->
+            |sa|::symbolic_arena_intern_unary_prop(arena, kind, |map|::mapped(context, |walk|::PROP, node.a)),
+        kind == |sa|::PROP_NODE_UNIVERSAL -> {
+            let universal: |sa|::UniversalLookup = |sa|::symbolic_arena_get_universal(context.source, node.a);
+            let body: u32 = |map|::mapped(context, |walk|::PROP, universal.row.body_prop_id);
+            match universal.found {
+                true -> |sa|::symbolic_arena_intern_universal(arena, universal.row.carrier_type_id, universal.row.binder_place_id, body),
+                false -> 0u32
+            }
+        },
+        kind == |sa|::PROP_NODE_PORT_WRITTEN || kind == |sa|::PROP_NODE_MODEL_SPECIFIC_WRITTEN ->
+            |sa|::symbolic_arena_intern_scalar_relation(arena, kind, |map|::term(context, node.a), |map|::term(context, node.b)),
+        _ -> 0u32
+    };
+    answer
+}

@@ -1,0 +1,397 @@
+// Authenticate the wave's storage names before any declaration can use
+// them as premises. Invocation actuals use ExactPlaceId. A structural
+// result names the root place declared by its producing operation.
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {lowered_program_names}/values/bindings.omg as places;
+use {lowered_program_names}/values/values.omg;
+use {lowered_program_names}/control_flow/edges.omg;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_bindings}/arguments.omg as args;
+use {stage06_storage_bindings}/call_join_and_returned.omg as access;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_establishment}/declarations.omg as decl;
+use shapes.omg;
+use collection.omg;
+
+public data Call [copy] {
+    invocation: u32;
+    position: u64;
+    first: u32;
+    count: u32;
+    result_type: u32;
+}
+
+public data Backing [copy] {
+    block: u32;
+    leaf: u32;
+    exact: u32;
+    provider: bool8;
+}
+
+public data Inputs<'wave> [copy] {
+    entry: u32;
+    terms: @'wave [u32];
+    // Indexed by operation ID, with zero invocation for a non-call.
+    calls: @'wave [Call];
+    arguments: @'wave [|args|::PlaceActual];
+    projections: @'wave [|args|::Projection];
+    backings: @'wave [Backing];
+    types: @'wave [|shapes|::StructuralTypeDecl];
+    cases: @'wave [|shapes|::StructuralCaseDecl];
+}
+
+public data Capture [copy] {
+    exact: u32;
+    block: u32;
+    position: u64;
+    direct_result: bool8;
+}
+
+public data Snapshot [copy] {
+    owner: Capture;
+    after: u32;
+    exact: u32;
+    backing: u32;
+    value: u32;
+    term: u32;
+    case_id: u64;
+    record_block_entry: bool8;
+}
+
+machine missing(
+) -> Capture {
+    Capture {
+        exact: 0u32,
+        block: 0u32,
+        position: 0u64,
+        direct_result: false
+    }
+}
+
+machine actual_carrier(
+    table: @|places|::PlaceTable,
+    types: @[|shapes|::StructuralTypeDecl],
+    projections: @[|args|::Projection],
+    actual: |args|::PlaceActual,
+    cell: |layout|::Cell
+) -> bool8 {
+    let formal: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(types, actual.formal_type as u64);
+    let scalar: bool8 = cell.shape == |layout|::SHAPE_SCALAR && formal.decl.shape_kind == |shapes|::TYPE_PRIMITIVE_SCALAR;
+    let atomic: bool8 = cell.shape == |layout|::SHAPE_ATOMIC && formal.decl.shape_kind == |shapes|::TYPE_ATOMIC_CELL;
+    let typed: bool8 = cell.shape == |layout|::SHAPE_RECORD || cell.shape == |layout|::SHAPE_SUM || cell.shape == |layout|::SHAPE_FIXED_ARRAY
+        || cell.shape == |layout|::SHAPE_BYTE_VIEW || cell.shape == |layout|::SHAPE_REFERENCE || cell.shape == |layout|::SHAPE_ELEMENT_VIEW;
+    let valid: bool8 = !actual.is_result && formal.found && actual.formal != 0u64 && |layout|::concrete(cell);
+    transition {
+        !valid -> false,
+        scalar || atomic -> (cell.scalar_type as u64) == formal.decl.target_id && (cell.carrier == 0u32 || cell.carrier == actual.actual_type),
+        !typed || cell.carrier != actual.actual_type -> false,
+        actual.actual_type == actual.formal_type -> true,
+        _ -> |args|::nominal(table, projections, actual, 0u64)
+    }
+}
+
+machine arguments(
+    table: @|places|::PlaceTable,
+    invocations: @|edges|::InvocationTable,
+    cells: @[|layout|::Cell],
+    types: @[|shapes|::StructuralTypeDecl],
+    projections: @[|args|::Projection],
+    rows: @[|args|::PlaceActual],
+    row: |edges|::InvocationRow,
+    leaf: u32,
+    index: u32,
+    position: u64,
+    selected: u32
+) -> u32
+    requires index <= row.actual_len
+    terminates by row.actual_len - index
+{
+    let actual: |edges|::ActualLookup = |edges|::invocation_table_actual_at(invocations, row, index);
+    let structural: bool8 = actual.found && actual.actual.kind == |edges|::ACTUAL_PLACE;
+    let exact: u32 = |terms|::handle(actual.actual.id);
+    let relation: u8 = |locations|::relation(table, exact, leaf);
+    let candidate: bool8 = position < rows.length && (rows[position].supplied_access == |layout|::ACCESS_MUTABLE_BORROW || rows[position].supplied_access == |layout|::ACCESS_WRITE_ONLY_BORROW)
+        && (relation == |locations|::SAME || relation == |locations|::ANCESTOR);
+    let valid: bool8 = position < rows.length && rows[position].exact == exact && relation != |locations|::INVALID && rows[position].supplied_access == rows[position].access
+        && actual_carrier(table, types, projections, rows[position], |layout|::at(cells, exact));
+    transition {
+        index == row.actual_len && position == rows.length -> selected,
+        index == row.actual_len || !actual.found || exact == 0u32 -> 0u32,
+        actual.actual.kind == |edges|::ACTUAL_VALUE ->
+            arguments(table, invocations, cells, types, projections, rows, row, leaf, index + 1u32, position, selected),
+        !structural || !valid || (candidate && selected != 0u32) -> 0u32,
+        candidate -> arguments(table, invocations, cells, types, projections, rows, row, leaf, index + 1u32, position +| 1u64, exact),
+        _ -> arguments(table, invocations, cells, types, projections, rows, row, leaf, index + 1u32, position +| 1u64, selected)
+    }
+}
+
+public machine call_content_boundary(
+    table: @|places|::PlaceTable,
+    invocations: @|edges|::InvocationTable,
+    schema: @|decl|::Schema,
+    inputs: @Inputs,
+    operation: u32,
+    leaf: u32
+) -> Capture {
+    let slot: u64 = operation as u64;
+    let call: Call = match slot != 0u64 && slot <= inputs.calls.length {
+        true -> inputs.calls[slot - 1u64],
+        false -> Call {
+                invocation: 0u32,
+                position: 0u64,
+                first: 0u32,
+                count: 0u32,
+                result_type: 0u32
+            }
+    };
+    let found: |edges|::InvocationLookup = |edges|::invocation_table_get(invocations, call.invocation);
+    let row: |edges|::InvocationRow = found.row;
+    let actual: |locations|::Location = |locations|::describe(table, leaf);
+    let root: |layout|::Root = |layout|::root_at(schema.roots, actual.root);
+    let base: u32 = |locations|::root(table, actual.root);
+    let direct: bool8 = row.has_normal_result_place && (row.normal_result_place as u64) == actual.root;
+    let result_ok: bool8 = row.has_normal_result_place == (row.normal_result_place != 0u32) && row.has_normal_result_place == (call.result_type != 0u32)
+        && (!direct || (root.kind == |layout|::ROOT_OP_RESULT && root.producer_or_block == slot && |layout|::at(schema.cells, base).carrier == call.result_type));
+    let valid: bool8 = found.found && row.site_operation == operation && row.site_block != 0u32 && row.callee.kind <= |edges|::CALLEE_SELECTED
+        && row.callee.id != 0u64 && call.position != 0u64 && base != 0u32 && root.place != 0u64 && result_ok;
+    let first: u64 = call.first as u64;
+    let end: u64 = first + (call.count as u64);
+    let initial: u32 = match direct {
+        true -> base,
+        false -> 0u32
+    };
+    let captured: u32 = match valid && first <= end && end <= inputs.arguments.length {
+        true -> arguments(table, invocations, schema.cells, inputs.types, inputs.projections, @inputs.arguments[first..end], row, leaf, 0u32, 0u64, initial),
+        false -> 0u32
+    };
+    let permitted: bool8 = direct || |shapes|::storage_access(table, schema, captured, |layout|::ACCESS_WRITE_ONLY_BORROW);
+    transition captured != 0u32 && permitted {
+        true -> Capture {
+                exact: captured,
+                block: row.site_block,
+                position: call.position,
+                direct_result: direct
+            },
+        false -> missing()
+    }
+}
+
+machine segment_bound(
+    rows: @[|values|::ValueRow],
+    root: |layout|::Root,
+    segment: |places|::PlaceSegment
+) -> bool8 {
+    let kind: u8 = match root.kind == |layout|::ROOT_PARAMETER {
+        true -> |places|::OWNER_PARAMETER,
+        false -> |places|::OWNER_BLOCK_PARAMETER
+    };
+    let selector: u64 = segment.value;
+    let bound: bool8 = match {
+        segment.kind == |places|::SEG_RUNTIME_INDEX && selector != 0u64 && selector <= rows.length -> {
+            let value: |values|::ValueRow = rows[selector - 1u64];
+            |places|::entry_snapshot_segment(
+                segment.kind,
+                kind,
+                root.producer_or_block,
+                value.scalar_type == |terms|::INTEGER,
+                value.origin.kind == |values|::ORIGIN_MACHINE_PARAMETER,
+                value.origin.kind == |values|::ORIGIN_BLOCK_PARAMETER,
+                value.origin.primary_id
+            )
+        },
+        segment.kind == |places|::SEG_FIELD || segment.kind == |places|::SEG_CASE -> segment.value != 0u64,
+        segment.kind == |places|::SEG_FIXED_INDEX -> true,
+        segment.kind == |places|::SEG_REFERENT || segment.kind == |places|::SEG_EXTENT -> segment.value == 0u64,
+        _ -> false
+    };
+    bound
+}
+
+machine bound_at_entry(
+    table: @|places|::PlaceTable,
+    rows: @[|values|::ValueRow],
+    root: |layout|::Root,
+    exact: u32
+) -> u32
+    terminates by exact
+{
+    let found: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let parent: u32 = |locations|::parent_of(table, exact);
+    let bound: bool8 = segment_bound(rows, root, found.node.segment);
+    transition {
+        !found.found -> 0u32,
+        found.node.origin_kind == |places|::PLACE_ORIGIN_ROOT && found.node.root_place_id == root.place -> exact,
+        found.node.origin_kind == |places|::PLACE_ORIGIN_PROJECTION && bound && parent != 0u32 && parent < exact -> bound_at_entry(table, rows, root, parent),
+        _ -> 0u32
+    }
+}
+
+machine entry_capture(
+    table: @|places|::PlaceTable,
+    rows: @[|values|::ValueRow],
+    roots: @[|layout|::Root],
+    entry: u32,
+    exact: u32,
+    is_case: bool8
+) -> Capture {
+    let location: |locations|::Location = |locations|::describe(table, exact);
+    let root: |layout|::Root = |layout|::root_at(roots, location.root);
+    let shared: bool8 = |access|::structural_access_covers(root.access, |layout|::ACCESS_SHARED_BORROW);
+    let block: u32 = match {
+        root.kind == |layout|::ROOT_PARAMETER && root.access <= |layout|::ACCESS_WRITE_ONLY_BORROW -> entry,
+        !is_case && root.kind == |layout|::ROOT_BLOCK_PARAMETER && shared -> |terms|::handle(root.producer_or_block),
+        _ -> 0u32
+    };
+    let base: u32 = bound_at_entry(table, rows, root, exact);
+    transition base != 0u32 && block != 0u32 {
+        true -> Capture {
+                exact: base,
+                block: block,
+                position: 0u64,
+                direct_result: false
+            },
+        false -> missing()
+    }
+}
+
+public machine case_declared(
+    types: @[|shapes|::StructuralTypeDecl],
+    cases: @[|shapes|::StructuralCaseDecl],
+    cell: |layout|::Cell,
+    case_id: u64
+) -> bool8 {
+    let found: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(types, cell.carrier as u64);
+    let row: |shapes|::StructuralTypeDecl = found.decl;
+    let index: u64 = |shapes|::find_case_in_range_step(cases, row.cases_off, row.cases_len, 0u64, case_id);
+    case_id != 0u64 && cell.shape == |layout|::SHAPE_SUM && found.found && row.shape_kind == |shapes|::TYPE_SUM && row.cases_off <= cases.length
+        && row.cases_len <= cases.length - row.cases_off && index < cases.length
+}
+
+public machine backing(
+    rows: @[Backing],
+    block: u32,
+    leaf: u32,
+    index: u64,
+    prior: Backing
+) -> Backing
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> prior,
+        rows[index].block != block || rows[index].leaf != leaf -> backing(rows, block, leaf, index + 1u64, prior),
+        prior.block != 0u32 -> Backing { block: block, leaf: leaf, exact: 0u32, provider: false },
+        _ -> backing(rows, block, leaf, index + 1u64, rows[index])
+    }
+}
+
+machine snapshot(
+    wave: @|tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    inputs: @Inputs,
+    value: u32,
+    row: |values|::ValueRow
+) -> Snapshot {
+    let values: @[|values|::ValueRow] = |db|::as_slice::<|values|::ValueRow>(@wave.values);
+    let exact: u32 = |terms|::handle(row.origin.primary_id);
+    let cell: |layout|::Cell = |layout|::at(schema.cells, exact);
+    let term: u32 = |collection|::value_term(@wave.body_props, values, inputs.terms, value);
+    let is_case: bool8 = row.origin.kind == |values|::ORIGIN_STORAGE_CASE;
+    let case_id: u64 = match is_case {
+        true -> row.origin.secondary_id,
+        false -> 0u64
+    };
+    let after: u64 = match is_case {
+        true -> row.origin.after_op,
+        false -> row.origin.secondary_id
+    };
+    let operation: u32 = |terms|::handle(after);
+    let scalar: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@wave.body_props, cell.scalar_type);
+    let typed: bool8 = match is_case {
+        true -> case_declared(inputs.types, inputs.cases, cell, case_id) && |terms|::matches_type(@wave.body_props, term, |terms|::boolean()),
+        false ->
+            row.origin.kind == |values|::ORIGIN_STORAGE_CONTENT && row.origin.after_op == 0u64 && scalar.found && (cell.shape == |layout|::SHAPE_SCALAR
+                || cell.shape == |layout|::SHAPE_EXTENT) && |terms|::matches_type(@wave.body_props, term, scalar.row)
+    };
+    let owner: Capture = match {
+        !typed || row.is_rigid || inputs.entry == 0u32 -> missing(),
+        after == 0u64 -> entry_capture(@wave.places, values, schema.roots, inputs.entry, exact, is_case),
+        operation != 0u32 -> call_content_boundary(@wave.places, @wave.invocations, schema, inputs, operation, exact),
+        _ -> missing()
+    };
+    let at: |locations|::Location = |locations|::describe(@wave.places, owner.exact);
+    let root: |layout|::Root = |layout|::root_at(schema.roots, at.root);
+    let block_entry: bool8 = after == 0u64 && root.kind == |layout|::ROOT_BLOCK_PARAMETER;
+    let direct: Backing = Backing { block: 0u32, leaf: exact, exact: exact, provider: false };
+    let backed: Backing = match block_entry {
+        true -> backing(inputs.backings, owner.block, exact, 0u64, direct),
+        false -> direct
+    };
+    let resolved: |layout|::Cell = |layout|::at(schema.cells, backed.exact);
+    let valid: bool8 = owner.exact != 0u32 && (backed.provider || (resolved.shape == cell.shape && resolved.scalar_type == cell.scalar_type));
+    let name: u32 = match valid {
+        true -> term,
+        false -> 0u32
+    };
+    Snapshot {
+        owner: owner,
+        after: operation,
+        exact: exact,
+        backing: backed.exact,
+        value: value,
+        term: name,
+        case_id: case_id,
+        record_block_entry: block_entry && !backed.provider
+    }
+}
+
+machine collect(
+    wave: @|tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    inputs: @Inputs,
+    values: @[|values|::ValueRow],
+    index: u64,
+    out: @mutable |db|::DynamicBuffer<Snapshot>
+) -> bool8
+    requires index <= values.length
+    terminates by values.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid: bool8 = match {
+        index == values.length -> true,
+        index >= 4294967295u64 || values[index].origin.kind >= |values|::ORIGIN_KIND_COUNT -> false,
+        |values|::value_origin_is_storage_observation(values[index].origin) -> {
+            let observed: Snapshot = snapshot(wave, schema, inputs, (index + 1u64) as u32, values[index]);
+            observed.term != 0u32 && |db|::push_in_place::<Snapshot>(out, observed)
+        },
+        _ -> values[index].origin.kind <= |values|::ORIGIN_OPERATION
+    };
+    transition {
+        !valid -> false,
+        index == values.length -> true,
+        _ -> collect(wave, schema, inputs, values, index + 1u64, out)
+    }
+}
+
+public machine authenticate(
+    wave: @|tables|::WaveCheckTables,
+    schema: @|decl|::Schema,
+    inputs: @Inputs,
+    out: @mutable |db|::DynamicBuffer<Snapshot>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |db|::clear::<Snapshot>(out);
+    let rows: @[|values|::ValueRow] = |db|::as_slice::<|values|::ValueRow>(@wave.values);
+    let valid: bool8 = schema.cells.length == wave.places.nodes.length && inputs.entry != 0u32 && collect(wave, schema, inputs, rows, 0u64, out);
+    let keep: u64 = match valid {
+        true -> out.length,
+        false -> 0u64
+    };
+    |db|::truncate::<Snapshot>(out, keep);
+    valid
+}

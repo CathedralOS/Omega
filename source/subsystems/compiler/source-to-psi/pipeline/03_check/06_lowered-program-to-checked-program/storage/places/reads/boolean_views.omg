@@ -1,0 +1,247 @@
+// A writable Boolean view must be proved to contain Boolean bits when
+// it is formed. Keep an explicit outstanding goal when the current byte
+// cannot be named. No later write can retroactively satisfy that goal.
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {lowered_program_names}/values/bindings.omg as places;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {stage06_storage_log}/store_log.omg as log;
+use {stage06_storage_reaching}/lattice_and_solver.omg as reach;
+use {stage06_storage_reaching}/walk.omg as solver;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_establishment}/declarations.omg as decl;
+use {stage06_storage_structure}/shapes.omg;
+use {stage06_storage_structure}/snapshots.omg;
+use flow.omg;
+use history.omg;
+use reaching_reads.omg as trace;
+use read_sites.omg as sites;
+use representation_reads.omg as representation;
+use read_equations.omg as equations;
+
+public data Goal [copy] {
+    before: |flow|::Point;
+    operation: u32;
+    captured: u32;
+    proposition: u32;
+}
+
+public data Result [copy] {
+    valid: bool8;
+    first: u64;
+    count: u64;
+    missing: u64;
+}
+
+data Capture [copy] {
+    valid: bool8;
+    operation: u32;
+    exact: u32;
+    scalar: u32;
+    before: |flow|::Point;
+}
+
+machine skip(
+    valid: bool8
+) -> Capture {
+    Capture {
+        valid: valid,
+        operation: 0u32,
+        exact: 0u32,
+        scalar: 0u32,
+        before: |flow|::point(0u32, 0u64)
+    }
+}
+
+machine capture(
+    program: @|ir|::LoweredProgram,
+    plan: @|sites|::Plan,
+    row: |layout|::Root
+) -> Capture {
+    let wave: @|tables|::WaveCheckTables = @program.wave_tables;
+    let graph: |flow|::Graph = |flow|::Graph { program: program, cfg: plan.cfg };
+    let root: u32 = |locations|::root(@wave.places, row.place);
+    let view: |layout|::Cell = |layout|::at(plan.schema.cells, root);
+    let operation: u32 = |terms|::handle(row.producer_or_block);
+    let op: u8 = |flow|::instruction_kind(@graph, row.producer_or_block);
+    let borrow: bool8 = op == |ir|::OP_BORROW || op == |ir|::OP_BORROW_AT || op == |ir|::OP_UPGRADE_MUTABILITY;
+    let created: |flow|::Point = |flow|::after_operation(@graph, operation);
+    let reference: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(plan.types, view.carrier as u64);
+    let referent: |shapes|::TypeDeclLookup = |shapes|::lookup_declaration(plan.types, reference.decl.target_id);
+    let scalar: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@wave.body_props, |terms|::handle(referent.decl.target_id));
+    let leaf: u32 = |locations|::child(@wave.places, root, |places|::SEG_REFERENT, 0u64);
+    let missing: |snapshots|::Backing = |snapshots|::Backing { block: 0u32, leaf: 0u32, exact: 0u32, provider: false };
+    let backing: |snapshots|::Backing = |snapshots|::backing(plan.backings, created.block_id, leaf, 0u64, missing);
+    let held: |layout|::Cell = |layout|::at(plan.schema.cells, backing.exact);
+    let stored: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@wave.body_props, held.scalar_type);
+    let cell: |layout|::Cell = |layout|::at(plan.schema.cells, leaf);
+    let clauses: |decl|::Clauses = |decl|::declared_requires(@program.symbolic_catalog, |terms|::handle(referent.decl.type_id));
+    let qualifications: |decl|::Presence = |decl|::root_qualifications_presence(@plan.schema, row.place);
+    let plain: bool8 = !referent.decl.owns_linear_claim && !referent.decl.has_nominal_cleanup && !referent.decl.has_quotient_carrier && clauses.valid
+        && clauses.count == 0u64 && qualifications.valid && !qualifications.projected;
+    let valid: bool8 = created.position != 0u64 && reference.found && reference.decl.shape_kind == |shapes|::TYPE_REFERENCE && view.access == reference.decl.access
+        && referent.found;
+    let typed: bool8 = scalar.found && |terms|::valid_type(scalar.row) && cell.shape == |layout|::SHAPE_SCALAR && (cell.scalar_type as u64) == referent.decl.target_id;
+    let selected: Capture = match {
+        row.kind > |layout|::ROOT_PROVIDER_ATTACHMENT || row.place == 0u64 -> skip(false),
+        row.kind != |layout|::ROOT_OP_RESULT || view.shape != |layout|::SHAPE_REFERENCE -> skip(true),
+        op == |ir|::OP_NONE -> skip(false),
+        !borrow -> skip(true),
+        !valid -> skip(false),
+        view.access == |layout|::ACCESS_SHARED_BORROW || referent.decl.shape_kind != |shapes|::TYPE_PRIMITIVE_SCALAR -> skip(true),
+        !scalar.found || !|terms|::valid_type(scalar.row) -> skip(false),
+        scalar.row.kind != |terms|::BOOLEAN -> skip(true),
+        view.access != |layout|::ACCESS_MUTABLE_BORROW || !typed || !|terms|::same_type(scalar.row, |terms|::boolean()) || leaf == 0u32 || backing.block == 0u32 || backing.exact == 0u32 || backing.provider || held.shape != |layout|::SHAPE_SCALAR || !stored.found ->
+            skip(false),
+        |terms|::same_type(stored.row, scalar.row) -> skip(true),
+        !plain || !|representation|::byte_integer(stored.row) || !|shapes|::storage_access(@wave.places, @plan.schema, backing.exact, |layout|::ACCESS_MUTABLE_BORROW) ->
+            skip(false),
+        _ ->
+            Capture {
+                valid: true,
+                operation: operation,
+                exact: backing.exact,
+                scalar: held.scalar_type,
+                before: |flow|::point(created.block_id, created.position -| 1u64)
+            }
+    };
+    selected
+}
+
+machine supply(
+    program: @|ir|::LoweredProgram,
+    plan: @|sites|::Plan,
+    journal: @mutable |log|::StoreLog,
+    pool: @mutable |trace|::Pool,
+    capture: Capture
+) -> |solver|::ReachingOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let graph: |flow|::Graph = |flow|::Graph { program: program, cfg: plan.cfg };
+    let mark: u64 = journal.segments.length;
+    let selected: |log|::BackingSpan = |history|::query_path(@program.wave_tables.places, journal, capture.exact);
+    let answer: |solver|::ReachingOutcome = |trace|::snapshot(
+        @graph,
+        @program.wave_tables,
+        @$journal,
+        @plan.provenance,
+        pool,
+        selected,
+        capture.before,
+        |reach|::ASKED_CONTENTS,
+        |reach|::OBS_ALL
+    );
+    |db|::truncate::<|log|::LoggedSegment>(@mutable journal.segments, mark);
+    answer
+}
+
+machine bound(
+    program: @mutable |ir|::LoweredProgram,
+    plan: @|sites|::Plan,
+    journal: @mutable |log|::StoreLog,
+    pool: @mutable |trace|::Pool,
+    at: Capture,
+    out: @mutable |db|::DynamicBuffer<Goal>
+) -> Result
+    reaches |virtual_memory|::OsPageMemory
+{
+    let first: u64 = out.length;
+    let snapshot: |solver|::ReachingOutcome = supply(@$program, plan, journal, pool, at);
+    let held: u32 = match snapshot.ok && |equations|::held_kind(snapshot.reached.kind) {
+        true -> |equations|::reached_scalar_term(@mutable program.wave_tables, plan, at.exact, at.scalar, snapshot.reached),
+        false -> 0u32
+    };
+    let prop: u32 = match held != 0u32 {
+        true -> |representation|::boolean_equation(@mutable program.wave_tables.body_props, 0u32, held, false, true),
+        false -> 0u32
+    };
+    let valid: bool8 = snapshot.ok && snapshot.reached.kind <= |reach|::REACHED_CLOSED && (held == 0u32 || prop != 0u32) && |db|::push_in_place::<Goal>(
+        out,
+        Goal {
+            before: at.before,
+            operation: at.operation,
+            captured: at.exact,
+            proposition: prop
+        }
+    );
+    let missing: u64 = match prop == 0u32 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    Result {
+        valid: valid,
+        first: first,
+        count: out.length -| first,
+        missing: missing
+    }
+}
+
+machine visit(
+    program: @mutable |ir|::LoweredProgram,
+    plan: @|sites|::Plan,
+    journal: @mutable |log|::StoreLog,
+    pool: @mutable |trace|::Pool,
+    roots: @[|layout|::Root],
+    index: u64,
+    first: u64,
+    missing: u64,
+    out: @mutable |db|::DynamicBuffer<Goal>
+) -> Result
+    requires index <= roots.length
+    terminates by roots.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let at: Capture = match index < roots.length {
+        true -> capture(@$program, plan, roots[index]),
+        false -> skip(true)
+    };
+    let saved: Result = match at.valid && at.operation != 0u32 {
+        true -> bound(program, plan, journal, pool, at, out),
+        false -> Result {
+                valid: at.valid,
+                first: out.length,
+                count: 0u64,
+                missing: 0u64
+            }
+    };
+    transition {
+        index == roots.length -> Result {
+                valid: true,
+                first: first,
+                count: out.length -| first,
+                missing: missing
+            },
+        saved.valid -> visit(program, plan, journal, pool, roots, index + 1u64, first, missing +| saved.missing, out),
+        _ -> Result { valid: false, first: first, count: 0u64, missing: 0u64 }
+    }
+}
+
+// A missing proposition is an unproved obligation. It is never an empty
+// success. Retain its operation and captured place for the diagnostic.
+public machine proof_gated_boolean_view_goals(
+    program: @mutable |ir|::LoweredProgram,
+    plan: @|sites|::Plan,
+    journal: @mutable |log|::StoreLog,
+    pool: @mutable |trace|::Pool,
+    out: @mutable |db|::DynamicBuffer<Goal>
+) -> Result
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = out.length;
+    let result_value: Result = visit(program, plan, journal, pool, plan.schema.roots, 0u64, mark, 0u64, out);
+    let keep: u64 = match result_value.valid {
+        true -> out.length,
+        false -> mark
+    };
+    |db|::truncate::<Goal>(out, keep);
+    Result {
+        valid: result_value.valid && result_value.missing == 0u64,
+        first: mark,
+        count: result_value.count,
+        missing: result_value.missing
+    }
+}

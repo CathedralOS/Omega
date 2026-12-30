@@ -1,0 +1,191 @@
+// At a join a block parameter can rename an SSA value, a selector, or
+// an entry snapshot of an incoming structural argument. Rebuild the
+// snapshot from the root outward in the caller's place table.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/values/bindings.omg as places;
+use {lowered_program_names}/values/values.omg;
+use arguments.omg as args;
+use bindings_and_entry.omg as base;
+use held.omg;
+use locations.omg;
+use terms.omg;
+
+machine collect(
+    table: @|places|::PlaceTable,
+    leaf: u32,
+    root: u32,
+    stack: @mutable |db|::DynamicBuffer<u32>,
+    remaining: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining
+{
+    let parent: u32 = |locations|::parent_of(table, leaf);
+    let saved: bool8 = leaf != root && parent > 0u32 && parent < leaf && |db|::push_in_place::<u32>(stack, leaf);
+    transition {
+        leaf == root && root != 0u32 -> true,
+        saved && remaining > 0u64 -> collect(table, parent, root, stack, remaining - 1u64),
+        _ -> false
+    }
+}
+
+machine selector(
+    arena: @|sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    parent: u32,
+    name: u64
+) -> u32 {
+    let id: u32 = |terms|::handle(name);
+    let position: u64 = |args|::value_position(bindings.values, id, 0u64);
+    let origins: @[|values|::ValueRow] = bindings.origins;
+    let actual: u32 = match {
+        id == 0u32 -> 0u32,
+        position < bindings.values.length -> |args|::index_child(arena, bindings.storage.places, parent, bindings.values[position].term),
+        name > 0u64 && name <= origins.length && origins[name - 1u64].scalar_type == |terms|::INTEGER && origins[name - 1u64].origin.kind < |values|::ORIGIN_KIND_COUNT && !origins[name - 1u64].is_rigid ->
+            |locations|::child(bindings.storage.places, parent, |places|::SEG_RUNTIME_INDEX, name),
+        _ -> 0u32
+    };
+    actual
+}
+
+machine project(
+    arena: @|sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    actual: |args|::PlaceActual,
+    parent: u32,
+    path: @[u32],
+    remaining: u64
+) -> u32
+    requires remaining <= path.length
+    terminates by remaining
+{
+    let next: u32 = match remaining > 0u64 && parent != 0u32 {
+        false -> 0u32,
+        true -> {
+            let found: |places|::PlaceLookup = |places|::place_table_get(bindings.storage.places, path[remaining - 1u64]);
+            let step: |places|::PlaceSegment = found.node.segment;
+            let kind: u8 = |locations|::path_kind(step.kind);
+            match {
+                !found.found -> 0u32,
+                kind <= |st|::PATH_SEG_REFERENT -> |args|::static_child(bindings, actual, parent, |sa|::PathSegmentRow { kind: kind, payload: step.value }),
+                step.kind == |places|::SEG_RUNTIME_INDEX -> selector(arena, bindings, parent, step.value),
+                step.kind == |places|::SEG_EXTENT && remaining == 1u64 && step.value == 0u64 ->
+                    |locations|::child(bindings.storage.places, parent, |places|::SEG_EXTENT, 0u64),
+                _ -> 0u32
+            }
+        }
+    };
+    transition {
+        remaining == 0u64 -> parent,
+        remaining > 0u64 && next != 0u32 -> project(arena, bindings, actual, next, path, remaining - 1u64),
+        _ -> 0u32
+    }
+}
+
+public machine incoming_snapshot(
+    arena: @|sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    actual: |args|::PlaceActual,
+    leaf: u32,
+    stack: @mutable |db|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let root: u32 = |locations|::root(bindings.storage.places, actual.formal);
+    let saved: u64 = stack.length;
+    let readable: bool8 = actual.exact != 0u32 && actual.access < |base|::ACCESS_WRITE_ONLY && !actual.is_result;
+    let complete: bool8 = readable && collect(bindings.storage.places, leaf, root, stack, bindings.storage.places.nodes.length);
+    let path: @[u32] = |db|::as_slice::<u32>(@$stack);
+    let answer: u32 = match complete && saved <= path.length {
+        true -> project(arena, bindings, actual, actual.exact, @path[saved..path.length], path.length - saved),
+        false -> 0u32
+    };
+    |db|::truncate::<u32>(stack, saved);
+    answer
+}
+
+machine snapshot(
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    site: |args|::Site,
+    term: u32,
+    origin: |values|::ValueOrigin,
+    expected: |sa|::ScalarTypeRow,
+    stack: @mutable |db|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let leaf: u32 = |terms|::handle(origin.primary_id);
+    let found: |places|::PlaceLookup = |places|::place_table_get(bindings.storage.places, leaf);
+    let location: |locations|::Location = |locations|::describe(bindings.storage.places, leaf);
+    let actual: |args|::PlaceActual = |args|::input(bindings, site, location.root);
+    let extent: bool8 = location.depth > 0u64 && found.node.segment.kind == |places|::SEG_EXTENT;
+    let answer: u32 = match {
+        !found.found || location.exact == 0u32 || (extent && expected.kind != |terms|::INTEGER) -> 0u32,
+        actual.exact == 0u32 -> term,
+        _ -> {
+            let exact: u32 = incoming_snapshot(@$arena, bindings, actual, leaf, stack);
+            |held|::observation(@bindings.storage, arena, site.before, exact, expected)
+        }
+    };
+    answer
+}
+
+// An eligible operation in the join prefix is evaluated in the incoming
+// state. Other operation results from the join are not yet available.
+public machine value(
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @|args|::TermBindings,
+    site: |args|::Site,
+    formal: u32,
+    expected: |sa|::ScalarTypeRow,
+    stack: @mutable |db|::DynamicBuffer<u32>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let rows: @[|args|::ScalarActual] = bindings.values;
+    let position: u64 = |args|::value_position(rows, formal, 0u64);
+    let renamed: bool8 = position < rows.length;
+    let actual: |args|::ScalarActual = match position < rows.length {
+        true -> rows[position],
+        false -> |args|::scalar(formal, 0u32)
+    };
+    let term: u32 = match renamed {
+        true -> actual.term,
+        false -> |terms|::value(arena, formal, expected)
+    };
+    let id: u64 = match actual.entry_read == 0u32 {
+        true -> |terms|::value_id(@$arena, term) as u64,
+        false -> formal as u64
+    };
+    let origins: @[|values|::ValueRow] = bindings.origins;
+    let answer: u32 = match {
+        formal == 0u32 || site.kind != |args|::JOIN || actual.is_result || !|terms|::valid_type(expected) || expected.kind == |terms|::CALLABLE -> 0u32,
+        actual.entry_read == 0u32 && !|terms|::matches_type(@$arena, term, expected) -> 0u32,
+        id == 0u64 && renamed -> term,
+        id > 0u64 && id <= origins.length -> {
+            let row: |values|::ValueRow = origins[id - 1u64];
+            let origin: |values|::ValueOrigin = row.origin;
+            let produced: u64 = match origin.kind {
+                |values|::ORIGIN_OPERATION -> origin.primary_id,
+                |values|::ORIGIN_STORAGE_CONTENT -> origin.secondary_id,
+                |values|::ORIGIN_STORAGE_CASE -> origin.after_op,
+                _ -> 0u64
+            };
+            match {
+                row.scalar_type != expected.kind || row.is_rigid || origin.kind >= |values|::ORIGIN_KIND_COUNT -> 0u32,
+                actual.entry_read != 0u32 && site.entry_reads_observable && (origin.kind == |values|::ORIGIN_OPERATION || origin.kind == |values|::ORIGIN_STORAGE_CONTENT) ->
+                    |held|::observation(@bindings.storage, arena, site.before, actual.entry_read, expected),
+                actual.entry_read != 0u32 || (!renamed && origin.kind == |values|::ORIGIN_BLOCK_PARAMETER && origin.primary_id == site.binder) -> 0u32,
+                !renamed && produced > site.join_start && produced <= site.join_end -> 0u32,
+                origin.kind == |values|::ORIGIN_STORAGE_CONTENT && origin.secondary_id == 0u64 -> snapshot(arena, bindings, site, term, origin, expected, stack),
+                _ -> term
+            }
+        },
+        _ -> 0u32
+    };
+    answer
+}

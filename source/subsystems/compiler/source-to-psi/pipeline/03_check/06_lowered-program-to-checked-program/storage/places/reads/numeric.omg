@@ -1,0 +1,226 @@
+// Fold only typed W1 operands. The foundation owns signs, overflow,
+// shifts and division. An unavailable value never becomes an array index.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {compiler_foundation}/semantic-records/scalars/integer_types.omg as numbers;
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {stage06_storage_bindings}/terms.omg;
+use selectors_and_extents.omg as selectors;
+
+public machine unknown(
+) -> |numbers|::OptIntegerVal {
+    |numbers|::OptIntegerVal { some: false, value: |numbers|::int_val_u(0u64) }
+}
+
+public machine number(
+    value: |numbers|::IntegerVal
+) -> |numbers|::OptIntegerVal {
+    |numbers|::OptIntegerVal { some: true, value: value }
+}
+
+machine flag(
+    value: bool8
+) -> |numbers|::OptIntegerVal {
+    let magnitude: u64 = match value {
+        true -> 1u64,
+        false -> 0u64
+    };
+    number(|numbers|::int_val_u(magnitude))
+}
+
+public machine same(
+    left: |numbers|::OptIntegerVal,
+    right: |numbers|::OptIntegerVal
+) -> bool8 {
+    left.some && right.some && left.value.is_signed == right.value.is_signed && left.value.signed_val == right.value.signed_val && left.value.unsigned_val == right.value.unsigned_val
+}
+
+machine integer(
+    row: |sa|::ScalarTypeRow
+) -> |numbers|::OptIntegerType {
+    let signed: u8 = match row.int_sign == |terms|::SIGNED {
+        true -> |carrier|::SIGN_SIGNED,
+        false -> |carrier|::SIGN_UNSIGNED
+    };
+    let valid: bool8 = |terms|::valid_type(row) && row.kind == |terms|::INTEGER;
+    transition {
+        valid && row.int_carrier == |terms|::FIXED -> |numbers|::int_type_new(signed, row.int_bits),
+        valid && row.int_carrier == |terms|::ADDRESS -> |numbers|::int_type_address(row.int_bits),
+        _ -> |numbers|::int_type_new(signed, 0u16)
+    }
+}
+
+public machine literal(
+    row: |sa|::ScalarTypeRow,
+    magnitude: u64,
+    negative: bool8
+) -> |numbers|::OptIntegerVal {
+    let typed: |numbers|::OptIntegerType = integer(row);
+    let valid: bool8 = typed.some && |terms|::literal_fits(row, magnitude, negative);
+    let result_value: |numbers|::OptIntegerVal = match {
+        !valid -> unknown(),
+        row.int_sign == |terms|::UNSIGNED -> number(|numbers|::int_val_u(magnitude)),
+        negative && magnitude == 9223372036854775808u64 -> number(|numbers|::int_val_s(-9223372036854775808i64)),
+        magnitude > 9223372036854775807u64 -> unknown(),
+        negative -> number(|numbers|::int_val_s(0i64 - (magnitude as i64))),
+        _ -> number(|numbers|::int_val_s(magnitude as i64))
+    };
+    result_value
+}
+
+public machine constant(
+    arena: @|sa|::SymbolicPropArena,
+    term: u32
+) -> |numbers|::OptIntegerVal {
+    let found: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term);
+    let node: |sa|::ScalarTermNode = found.node;
+    let typed: |sa|::ScalarTypeLookup = |terms|::term_type(arena, term);
+    let value: |numbers|::OptIntegerVal = match {
+        !found.found || !typed.found -> unknown(),
+        node.kind == |st|::SCALAR_KIND_BOOLEAN && node.flags <= 1u16 -> flag(node.flags == 1u16),
+        node.kind == |st|::SCALAR_KIND_INTEGER && node.flags <= 1u16 -> literal(typed.row, |terms|::words(node.b, node.aux), node.flags == 1u16),
+        node.kind == |st|::SCALAR_KIND_WIDE_INTEGER -> {
+            let index: |selectors|::Index = |selectors|::fixed_index(arena, term);
+            match index.valid {
+                true -> literal(typed.row, index.position, false),
+                false -> unknown()
+            }
+        },
+        _ -> unknown()
+    };
+    value
+}
+
+public machine position(
+    value: |numbers|::OptIntegerVal
+) -> |
+    selectors|::Index
+{
+    let known: bool8 = value.some && (!value.value.is_signed || value.value.signed_val >= 0i64);
+    let magnitude: u64 = match known && value.value.is_signed && value.value.signed_val >= 0i64 {
+        true -> value.value.signed_val as u64,
+        false -> value.value.unsigned_val
+    };
+    |selectors|::Index { literal: value.some, valid: known, position: magnitude }
+}
+
+machine arithmetic(
+    kind: u8,
+    scalar: |numbers|::IntegerType,
+    left: |numbers|::IntegerVal,
+    right: |numbers|::IntegerVal
+) -> |numbers|::OptIntegerVal {
+    transition kind {
+        |st|::SCALAR_KIND_EXACT_ADD -> |numbers|::int_type_exact_add(scalar, left, right),
+        |st|::SCALAR_KIND_EXACT_SUBTRACT -> |numbers|::int_type_exact_sub(scalar, left, right),
+        |st|::SCALAR_KIND_EXACT_MULTIPLY -> |numbers|::int_type_exact_mul(scalar, left, right),
+        |st|::SCALAR_KIND_EXACT_DIVIDE -> |numbers|::int_type_exact_div_rem(scalar, left, right, false),
+        |st|::SCALAR_KIND_EXACT_REMAINDER -> |numbers|::int_type_exact_div_rem(scalar, left, right, true),
+        |st|::SCALAR_KIND_WRAPPING_ADD -> |numbers|::int_type_wrapping_add(scalar, left, right),
+        |st|::SCALAR_KIND_WRAPPING_SUBTRACT -> |numbers|::int_type_wrapping_sub(scalar, left, right),
+        |st|::SCALAR_KIND_WRAPPING_MULTIPLY -> |st|::scalar_wrapping_mul(scalar, left, right),
+        |st|::SCALAR_KIND_WRAPPING_DIVIDE -> |st|::scalar_policy_div_rem(scalar, left, right, false, false),
+        |st|::SCALAR_KIND_WRAPPING_REMAINDER -> |st|::scalar_policy_div_rem(scalar, left, right, true, false),
+        |st|::SCALAR_KIND_SATURATING_ADD -> |numbers|::int_type_saturating_add(scalar, left, right),
+        |st|::SCALAR_KIND_SATURATING_SUBTRACT -> |numbers|::int_type_saturating_sub(scalar, left, right),
+        |st|::SCALAR_KIND_SATURATING_MULTIPLY -> |st|::scalar_saturating_mul(scalar, left, right),
+        |st|::SCALAR_KIND_SATURATING_DIVIDE -> |st|::scalar_policy_div_rem(scalar, left, right, false, true),
+        |st|::SCALAR_KIND_SATURATING_REMAINDER -> |st|::scalar_policy_div_rem(scalar, left, right, true, true),
+        |st|::SCALAR_KIND_INTEGER_BITWISE_AND -> |numbers|::int_type_bitwise_and(scalar, left, right),
+        |st|::SCALAR_KIND_INTEGER_BITWISE_OR -> |numbers|::int_type_bitwise_or(scalar, left, right),
+        |st|::SCALAR_KIND_INTEGER_BITWISE_XOR -> |numbers|::int_type_bitwise_xor(scalar, left, right),
+        _ -> unknown()
+    }
+}
+
+machine compare(
+    kind: u8,
+    left_type: |numbers|::IntegerType,
+    right_type: |numbers|::IntegerType,
+    left: |numbers|::IntegerVal,
+    right: |numbers|::IntegerVal
+) -> |numbers|::OptIntegerVal {
+    let order: u8 = |numbers|::int_type_compare_with(left_type, left, right_type, right);
+    transition {
+        order > |numbers|::INT_CMP_GT -> unknown(),
+        kind == |st|::SCALAR_KIND_INTEGER_EQUAL -> flag(order == |numbers|::INT_CMP_EQ),
+        kind == |st|::SCALAR_KIND_INTEGER_LESS_THAN -> flag(order == |numbers|::INT_CMP_LT),
+        kind == |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL -> flag(order != |numbers|::INT_CMP_GT),
+        _ -> unknown()
+    }
+}
+
+machine shifted(
+    kind: u8,
+    left_type: |numbers|::IntegerType,
+    right_type: |numbers|::IntegerType,
+    left: |numbers|::IntegerVal,
+    right: |numbers|::IntegerVal
+) -> |numbers|::OptIntegerVal {
+    transition kind {
+        |st|::SCALAR_KIND_EXACT_SHIFT_LEFT -> |numbers|::int_type_exact_shift_left(left_type, left, right_type, right),
+        |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT -> |numbers|::int_type_exact_shift_right(left_type, left, right_type, right),
+        |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT -> |numbers|::int_type_wrapping_shift_left(left_type, left, right_type, right),
+        |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT -> |numbers|::int_type_wrapping_shift_right(left_type, left, right_type, right),
+        _ -> unknown()
+    }
+}
+
+public machine unary(
+    arena: @|sa|::SymbolicPropArena,
+    node: |sa|::ScalarTermNode,
+    operand: |numbers|::OptIntegerVal
+) -> |numbers|::OptIntegerVal {
+    let kind: u8 = node.kind;
+    let source: |sa|::ScalarTypeLookup = |terms|::term_type(arena, node.a);
+    let declared: |sa|::ScalarTypeLookup = |terms|::int_type(arena, node.b);
+    let result_type: |sa|::ScalarTypeLookup = |terms|::int_type(arena, node.aux);
+    let from: |numbers|::OptIntegerType = integer(source.row);
+    let to: |numbers|::OptIntegerType = integer(result_type.row);
+    let valid: bool8 = declared.found && |terms|::same_type(declared.row, source.row);
+    let evaluated: |numbers|::OptIntegerVal = match {
+        !operand.some || !source.found -> unknown(),
+        kind == |st|::SCALAR_KIND_BOOLEAN_NOT && source.row.kind == |terms|::BOOLEAN -> flag(operand.value.unsigned_val == 0u64),
+        !from.some || !to.some || !result_type.found -> unknown(),
+        kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT && |terms|::same_type(source.row, result_type.row) ->
+            |numbers|::int_type_bitwise_not(from.value, operand.value),
+        valid && kind == |st|::SCALAR_KIND_INTEGER_WIDEN -> |numbers|::int_type_widen_val(from.value, to.value, operand.value),
+        valid && kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST -> |numbers|::int_type_exact_cast_val(from.value, to.value, operand.value),
+        _ -> unknown()
+    };
+    evaluated
+}
+
+public machine binary(
+    arena: @|sa|::SymbolicPropArena,
+    node: |sa|::ScalarTermNode,
+    left: |numbers|::OptIntegerVal,
+    right: |numbers|::OptIntegerVal
+) -> |numbers|::OptIntegerVal {
+    let first: |sa|::ScalarTypeLookup = |terms|::term_type(arena, node.a);
+    let second: |sa|::ScalarTypeLookup = |terms|::term_type(arena, node.b);
+    let first_type: |numbers|::OptIntegerType = integer(first.row);
+    let second_type: |numbers|::OptIntegerType = integer(second.row);
+    let kind: u8 = node.kind;
+    let result_type: |sa|::ScalarTypeLookup = |terms|::int_type(arena, node.aux);
+    let target: |numbers|::OptIntegerType = integer(result_type.row);
+    let evaluated: |numbers|::OptIntegerVal = match {
+        !first.found || !second.found || !left.some || !right.some -> unknown(),
+        kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL && first.row.kind == |terms|::BOOLEAN && second.row.kind == |terms|::BOOLEAN -> flag(same(left, right)),
+        !first_type.some || !second_type.some -> unknown(),
+        |terms|::shift(kind) -> {
+            let pair: |sa|::IntTypePairLookup = |sa|::symbolic_arena_get_int_type_pair(arena, node.aux);
+            let value: |sa|::ScalarTypeLookup = |terms|::int_type(arena, pair.row.value_type_id);
+            let count: |sa|::ScalarTypeLookup = |terms|::int_type(arena, pair.row.count_type_id);
+            match pair.found && value.found && count.found && |terms|::same_type(first.row, value.row) && |terms|::same_type(second.row, count.row) {
+                true -> shifted(kind, first_type.value, second_type.value, left.value, right.value),
+                false -> unknown()
+            }
+        },
+        !result_type.found || !target.some || !|terms|::valid_operands(kind, result_type.row, first.row, second.row) -> unknown(),
+        kind >= |st|::SCALAR_KIND_INTEGER_EQUAL && kind <= |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL ->
+            compare(kind, first_type.value, second_type.value, left.value, right.value),
+        _ -> arithmetic(kind, target.value, left.value, right.value)
+    };
+    evaluated
+}

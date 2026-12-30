@@ -1,0 +1,446 @@
+// Each source handle has one slot for the duration of a substitution.
+// The stack visits only the requested closure. Interned arguments precede
+// their users, so a back edge is malformed even if another branch decides
+// a connective. A finished slot with no answer is an unbound occurrence.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use terms.omg;
+
+public const SCALAR: u8 = 0u8;
+public const MATH: u8 = 1u8;
+public const OPERAND: u8 = 2u8;
+public const PROP: u8 = 3u8;
+public const SKIP: u8 = 4u8;
+public const FINISH: u8 = 5u8;
+public const REFUSE: u8 = 6u8;
+
+public data Frame [copy] {
+    family: u8;
+    handle: u32;
+    cursor: u64;
+}
+
+public data Slot [copy] {
+    generation: u32;
+    mapped: u32;
+    partial: bool8;
+}
+
+public data Layout [copy] {
+    math_start: u64;
+    operand_start: u64;
+    prop_start: u64;
+    total: u64;
+    work: u64;
+    generation: u32;
+}
+
+public machine layout(
+    source: @|sa|::SymbolicPropArena
+) -> Layout {
+    let maths: u64 = source.scalars.scalar_nodes.length;
+    let operands: u64 = maths +| source.maths.math_nodes.length;
+    let props: u64 = operands +| source.cold.identity_operands.length;
+    let total: u64 = props +| source.props.prop_nodes.length;
+    // One completion and at most two inline children per node, plus
+    // one visit for every element of the four variable arity columns.
+    let work: u64 = total *| 3u64 +| source.props.members.length +| source.scalars.cold_children.length +| source.cold.identity_children.length +| source.scalars.read_steps.length;
+    Layout {
+        math_start: maths,
+        operand_start: operands,
+        prop_start: props,
+        total: total,
+        work: work,
+        generation: 1u32
+    }
+}
+
+public machine frame(
+    family: u8,
+    handle: u32
+) -> Frame {
+    Frame { family: family, handle: handle, cursor: 0u64 }
+}
+
+public machine slot_index(
+    layout: Layout,
+    family: u8,
+    handle: u32
+) -> u64 {
+    let index: u64 = (handle as u64) -| 1u64;
+    transition {
+        handle == 0u32 -> layout.total,
+        family == SCALAR && index < layout.math_start -> index,
+        family == MATH && index +| layout.math_start < layout.operand_start -> layout.math_start +| index,
+        family == OPERAND && index +| layout.operand_start < layout.prop_start -> layout.operand_start +| index,
+        family == PROP && index +| layout.prop_start < layout.total -> layout.prop_start +| index,
+        _ -> layout.total
+    }
+}
+
+public machine mapped(
+    slots: @[Slot],
+    layout: Layout,
+    family: u8,
+    handle: u32
+) -> u32 {
+    let index: u64 = slot_index(layout, family, handle);
+    transition index < layout.total && index < slots.length && slots[index].generation == layout.generation {
+        true -> slots[index].mapped,
+        false -> 0u32
+    }
+}
+
+machine finish(
+) -> Frame {
+    frame(FINISH, 0u32)
+}
+
+machine refuse(
+) -> Frame {
+    frame(REFUSE, 0u32)
+}
+
+machine single(
+    family: u8,
+    cursor: u64,
+    handle: u32
+) -> Frame {
+    transition cursor == 0u64 {
+        true -> frame(family, handle),
+        false -> finish()
+    }
+}
+
+machine pair(
+    family: u8,
+    cursor: u64,
+    left: u32,
+    right: u32
+) -> Frame {
+    transition cursor {
+        0u64 -> frame(family, left),
+        1u64 -> frame(family, right),
+        _ -> finish()
+    }
+}
+
+machine child_list(
+    children: @[u32],
+    family: u8,
+    start: u32,
+    count: u32,
+    cursor: u64
+) -> Frame {
+    let index: u64 = (start as u64) +| cursor;
+    transition {
+        cursor >= (count as u64) -> finish(),
+        index < children.length -> frame(family, children[index]),
+        _ -> refuse()
+    }
+}
+
+machine cold_child(
+    source: @|sa|::SymbolicPropArena,
+    node: |sa|::ScalarTermNode,
+    cursor: u64
+) -> Frame {
+    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(source, node.a);
+    let row: |sa|::ScalarColdRow = cold.row;
+    let children: @[u32] = |db|::as_slice::<u32>(@source.scalars.cold_children);
+    let answer: Frame = match {
+        !cold.found || row.kind != node.kind -> refuse(),
+        node.kind == |st|::SCALAR_KIND_DECL_APP -> child_list(children, SCALAR, row.span_start, row.span_len, cursor),
+        node.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE && cursor == 0u64 -> frame(SCALAR, row.secondary_id),
+        node.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE && cursor > 0u64 -> child_list(children, SCALAR, row.span_start, row.span_len, cursor - 1u64),
+        node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ && cursor < (row.span_len as u64) -> {
+            let step: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(source, row, cursor as u32);
+            match {
+                !step.found || step.row.proj_kind > |st|::PROJ_INDEX -> refuse(),
+                step.row.proj_kind == |st|::PROJ_INDEX -> frame(SCALAR, step.row.index_term_id),
+                step.row.index_term_id == 0u32 -> frame(SKIP, 0u32),
+                _ -> refuse()
+            }
+        },
+        node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ || |terms|::field(node.kind) || node.kind == |st|::SCALAR_KIND_VIEW_EXTENT || node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL || node.kind == |st|::SCALAR_KIND_WIDE_INTEGER || node.kind == |st|::SCALAR_KIND_APPLICATION ->
+            finish(),
+        _ -> refuse()
+    };
+    answer
+}
+
+machine scalar_child(
+    source: @|sa|::SymbolicPropArena,
+    current: Frame
+) -> Frame {
+    let found: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(source, current.handle);
+    let node: |sa|::ScalarTermNode = found.node;
+    let binary: bool8 = |terms|::binary(node.kind);
+    let unary: bool8 = |terms|::unary(node.kind);
+    transition {
+        !found.found -> refuse(),
+        node.type_tag == 1u8 -> cold_child(source, node, current.cursor),
+        node.type_tag != 0u8 -> refuse(),
+        binary -> pair(SCALAR, current.cursor, node.a, node.b),
+        unary -> single(SCALAR, current.cursor, node.a),
+        node.kind == |st|::SCALAR_KIND_INTEGER || node.kind == |st|::SCALAR_KIND_VALUE || node.kind == |st|::SCALAR_KIND_BOOLEAN -> finish(),
+        _ -> refuse()
+    }
+}
+
+machine math_child(
+    source: @|sa|::SymbolicPropArena,
+    current: Frame
+) -> Frame {
+    let found: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(source, current.handle);
+    let node: |sa|::MathTermNode = found.node;
+    transition {
+        !found.found -> refuse(),
+        node.kind == |st|::MATH_KIND_LITERAL || node.kind == |st|::MATH_KIND_VALUE -> finish(),
+        node.kind == |st|::MATH_KIND_EMBED -> single(SCALAR, current.cursor, node.a),
+        node.kind >= |st|::MATH_KIND_ADD && node.kind <= |st|::MATH_KIND_REMAINDER -> pair(MATH, current.cursor, node.a, node.b),
+        _ -> refuse()
+    }
+}
+
+machine operand_child(
+    source: @|sa|::SymbolicPropArena,
+    current: Frame
+) -> Frame {
+    let found: |sa|::IdentityOperandLookup = |sa|::symbolic_arena_get_identity_operand(source, current.handle);
+    let row: |sa|::IdentityOperandRow = found.row;
+    let children: @[u32] = |db|::as_slice::<u32>(@source.cold.identity_children);
+    let term: u32 = |terms|::handle(row.primary_id);
+    transition {
+        !found.found -> refuse(),
+        row.kind == |sa|::IDENTITY_OP_APPLY -> child_list(children, OPERAND, row.arg_start, row.arg_len, current.cursor),
+        row.arg_len != 0u32 -> refuse(),
+        row.kind == |sa|::IDENTITY_OP_SCALAR -> single(SCALAR, current.cursor, term),
+        row.kind == |sa|::IDENTITY_OP_PLACE || row.kind == |sa|::IDENTITY_OP_FORMAL -> finish(),
+        _ -> refuse()
+    }
+}
+
+machine prop_child(
+    source: @|sa|::SymbolicPropArena,
+    current: Frame
+) -> Frame {
+    let found: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(source, current.handle);
+    let node: |sa|::PropositionNode = found.node;
+    let kind: u8 = node.kind;
+    let cursor: u64 = current.cursor;
+    let answer: Frame = match {
+        !found.found -> refuse(),
+        kind <= |sa|::PROP_NODE_ATOM || kind == |sa|::PROP_NODE_CASE || kind == |sa|::PROP_NODE_FLOAT_FIELDS || kind == |sa|::PROP_NODE_CONTENT -> finish(),
+        (kind >= |sa|::PROP_NODE_EQUAL && kind <= |sa|::PROP_NODE_LESS_OR_EQUAL) || kind == |sa|::PROP_NODE_FLOAT_SCALARS || kind == |sa|::PROP_NODE_PORT_WRITTEN || kind == |sa|::PROP_NODE_MODEL_SPECIFIC_WRITTEN ->
+            pair(SCALAR, cursor, node.a, node.b),
+        kind >= |sa|::PROP_NODE_MATH_EQUAL && kind <= |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> pair(MATH, cursor, node.a, node.b),
+        kind == |sa|::PROP_NODE_CONJUNCTION || kind == |sa|::PROP_NODE_DISJUNCTION ->
+            child_list(|db|::as_slice::<u32>(@source.props.members), PROP, node.a, node.b, cursor),
+        kind == |sa|::PROP_NODE_IMPLICATION -> pair(PROP, cursor, node.a, node.b),
+        kind == |sa|::PROP_NODE_CONVERSION -> {
+            let conversion: |sa|::FloatConversionLookup = |sa|::symbolic_arena_get_conversion(source, node.a);
+            match conversion.found {
+                true -> pair(SCALAR, cursor, conversion.row.source_term_id, conversion.row.result_term_id),
+                false -> refuse()
+            }
+        },
+        kind == |sa|::PROP_NODE_FLOAT_INTEGER_EXACT -> {
+            let exact: |sa|::FloatIntExactLookup = |sa|::symbolic_arena_get_float_int_exact(source, node.a);
+            match exact.found {
+                true -> single(SCALAR, cursor, exact.row.source_term_id),
+                false -> refuse()
+            }
+        },
+        kind == |sa|::PROP_NODE_INTEGER_FLOAT_EXACT -> single(SCALAR, cursor, node.a),
+        kind == |sa|::PROP_NODE_IDENTITY -> {
+            let identity: |sa|::IdentityLookup = |sa|::symbolic_arena_get_identity(source, node.a);
+            match identity.found {
+                true -> pair(OPERAND, cursor, identity.row.left_operand_id, identity.row.right_operand_id),
+                false -> refuse()
+            }
+        },
+        kind >= |sa|::PROP_NODE_IS_MERE && kind <= |sa|::PROP_NODE_BOXED -> single(PROP, cursor, node.a),
+        kind == |sa|::PROP_NODE_UNIVERSAL -> {
+            let universal: |sa|::UniversalLookup = |sa|::symbolic_arena_get_universal(source, node.a);
+            match universal.found {
+                true -> single(PROP, cursor, universal.row.body_prop_id),
+                false -> refuse()
+            }
+        },
+        _ -> refuse()
+    };
+    answer
+}
+
+public machine next(
+    source: @|sa|::SymbolicPropArena,
+    current: Frame
+) -> Frame {
+    transition {
+        current.family == SCALAR -> scalar_child(source, current),
+        current.family == MATH -> math_child(source, current),
+        current.family == OPERAND -> operand_child(source, current),
+        current.family == PROP -> prop_child(source, current),
+        _ -> refuse()
+    }
+}
+
+// One explicit stack replaces recursion over all four handle domains.
+// A child is always in an earlier domain or an earlier row of this domain.
+public machine descend(
+    stack: @mutable [Frame],
+    depth: u64,
+    child: Frame,
+    slots: @[Slot],
+    layout: Layout
+) -> u64 {
+    let index: u64 = slot_index(layout, child.family, child.handle);
+    let answer: u64 = match depth > 0u64 && depth <= stack.length {
+        false -> 0u64,
+        true -> {
+            let parent: Frame = stack[depth - 1u64];
+            let earlier: bool8 = child.family < parent.family || (child.family == parent.family && child.handle < parent.handle);
+            stack[depth - 1u64].cursor = parent.cursor +| 1u64;
+            match {
+                child.family == SKIP -> depth,
+                !earlier || index >= layout.total || index >= slots.length -> 0u64,
+                index < layout.total && index < slots.length && slots[index].generation == layout.generation -> depth,
+                depth < stack.length -> {
+                    stack[depth] = child;
+                    depth + 1u64
+                },
+                _ -> 0u64
+            }
+        }
+    };
+    answer
+}
+
+public machine store_answer(
+    slots: @mutable [Slot],
+    layout: Layout,
+    current: Frame,
+    handle: u32
+) -> bool8 {
+    store_translation(slots, layout, current, handle, false)
+}
+
+public machine store_translation(
+    slots: @mutable [Slot],
+    layout: Layout,
+    current: Frame,
+    handle: u32,
+    partial: bool8
+) -> bool8 {
+    let index: u64 = slot_index(layout, current.family, current.handle);
+    let stored: bool8 = match index < layout.total && index < slots.length {
+        true -> {
+            slots[index] = Slot {
+                generation: layout.generation,
+                mapped: handle,
+                partial: partial
+            };
+            true
+        },
+        false -> false
+    };
+    stored
+}
+
+// A partially observed clause can supply a premise. It cannot replace
+// the antecedent of an implication, where weakening would reverse.
+public machine partial(
+    slots: @[Slot],
+    layout: Layout,
+    family: u8,
+    handle: u32
+) -> bool8 {
+    let index: u64 = slot_index(layout, family, handle);
+    index >= layout.total || index >= slots.length || slots[index].generation != layout.generation || slots[index].partial
+}
+
+public machine partially_bound(
+    source: @|sa|::SymbolicPropArena,
+    slots: @[Slot],
+    layout: Layout,
+    current: Frame
+) -> bool8
+    terminates by current.cursor
+{
+    let prior: Frame = Frame {
+        family: current.family,
+        handle: current.handle,
+        cursor: current.cursor -| 1u64
+    };
+    let child: Frame = next(source, prior);
+    let incomplete: bool8 = child.family != SKIP && partial(slots, layout, child.family, child.handle);
+    transition {
+        current.cursor == 0u64 -> false,
+        incomplete -> true,
+        _ -> partially_bound(source, slots, layout, prior)
+    }
+}
+
+// Frames grow from the front. Finished rows grow from the back in
+// dependency order. The two regions never overlap because each handle is
+// scheduled once. The generation stamp lets the next clause reuse the
+// buffers without clearing the whole catalog on every substitution.
+public machine schedule(
+    source: @|sa|::SymbolicPropArena,
+    root: Frame,
+    layout: Layout,
+    slots: @mutable [Slot],
+    stack: @mutable [Frame]
+) -> u64 {
+    let ready: bool8 = match root.cursor == 0u64 && slot_index(layout, root.family, root.handle) < layout.total && layout.generation != 0u32 && layout.total <= slots.length
+            && layout.total <= stack.length && stack.length > 0u64 {
+        true -> {
+            stack[0u64] = root;
+            true
+        },
+        false -> false
+    };
+    transition ready {
+        true -> visit(source, layout, slots, stack, 1u64, 0u64, layout.work),
+        false -> 0u64
+    }
+}
+
+machine visit(
+    source: @|sa|::SymbolicPropArena,
+    layout: Layout,
+    slots: @mutable [Slot],
+    stack: @mutable [Frame],
+    depth: u64,
+    done: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let current: Frame = match depth > 0u64 && depth <= stack.length && done <= stack.length - depth {
+        true -> stack[depth - 1u64],
+        false -> refuse()
+    };
+    let child: Frame = next(source, current);
+    let finished: bool8 = child.family == FINISH;
+    let next_depth: u64 = match {
+        finished && done < stack.length && store_answer(slots, layout, current, 0u32) -> {
+            stack[stack.length - 1u64 - done] = current;
+            depth -| 1u64
+        },
+        child.family <= SKIP -> descend(stack, depth, child, @slots[..], layout),
+        _ -> 0u64
+    };
+    let count: u64 = match finished {
+        true -> done +| 1u64,
+        false -> done
+    };
+    transition {
+        remaining == 0u64 -> 0u64,
+        finished && depth == 1u64 -> count,
+        next_depth > 0u64 && remaining > 0u64 -> visit(source, layout, slots, stack, next_depth, count, remaining - 1u64),
+        _ -> 0u64
+    }
+}

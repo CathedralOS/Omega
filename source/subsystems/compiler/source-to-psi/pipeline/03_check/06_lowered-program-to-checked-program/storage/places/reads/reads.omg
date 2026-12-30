@@ -1,21 +1,9 @@
-// Unified package entrypoints for Stage 06 storage read selectors,
-// coordinates, and read observation classification.
-
-use selectors_and_extents.omg;
+// The places package asks observations.omg which results can be recorded.
+// For each admitted site, read_premises.omg binds the reaching write and
+// appends its premises to the caller's buffer. A valid opaque read has no
+// equation. Check Result.valid before consuming either the range or the ID.
+// goal_observations.omg resolves indexed writes before the query.
 use observations.omg;
-
-public machine reads_is_single_activation_leaf(
-    info: |selectors_and_extents|::ValueOriginInfo
-) -> bool8 {
-    |selectors_and_extents|::is_single_activation_leaf(info)
-}
-
-public machine reads_coordinate_eq(
-    left: |selectors_and_extents|::ReadCoordinate,
-    right: |selectors_and_extents|::ReadCoordinate
-) -> bool8 {
-    |selectors_and_extents|::read_coordinate_eq(left, right)
-}
 
 public machine reads_classify_recordable_read(
     input: |observations|::ReadSourceInput

@@ -1,0 +1,129 @@
+// Materialize an established scalar in the body arena. The exact carrier
+// comes from the shaped cell. Check the SSA or erased-table identity at
+// the boundary before publishing an equation about the destination.
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {lowered_program_names}/values/values.omg;
+use {stage06_storage_reaching}/lattice_and_solver.omg as reach;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/held.omg;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_bindings}/preservation.omg;
+use establishment.omg as layout;
+
+public data Sources<'wave> [copy] {
+    values: @'wave [|values|::ValueRow];
+    erased: @'wave [|tables|::ErasedFieldTermRow];
+}
+
+public machine value_term(
+    arena: @mutable |sa|::SymbolicPropArena,
+    values: @[|values|::ValueRow],
+    id: u32,
+    expected: |sa|::ScalarTypeRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let index: u64 = id as u64;
+    let typed: bool8 = index != 0u64 && index <= values.length && values[index - 1u64].scalar_type == expected.kind && values[index - 1u64].origin.kind < |values|::ORIGIN_KIND_COUNT
+        && |terms|::valid_type(expected) && expected.kind != |terms|::CALLABLE;
+    transition typed {
+        true -> |terms|::value(arena, id, expected),
+        false -> 0u32
+    }
+}
+
+public machine reached_scalar_term(
+    arena: @mutable |sa|::SymbolicPropArena,
+    sources: @Sources,
+    reached: |held|::StorageFact,
+    scalar_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let expected: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@$arena, scalar_type);
+    let kind: u64 = reached.reached.kind;
+    let primary: u64 = reached.reached.primary;
+    let candidate: u32 = match {
+        !|held|::valid_fact(reached) -> 0u32,
+        !expected.found || !|terms|::valid_type(expected.row) || expected.row.kind == |terms|::CALLABLE -> 0u32,
+        kind == |reach|::REACHED_VALUE -> value_term(arena, sources.values, |terms|::handle(primary), expected.row),
+        kind == |reach|::REACHED_ERASED_TERM && primary < sources.erased.length -> {
+            let stored: |tables|::ErasedFieldTermRow = sources.erased[primary];
+            match stored.operation_id != 0u32 && stored.field_id != 0u32 && (reached.detail == 0u64 || reached.detail == (stored.field_id as u64)) {
+                true -> stored.term_id,
+                false -> 0u32
+            }
+        },
+        kind == |reach|::REACHED_ZERO && primary == (scalar_type as u64) -> |held|::reached_scalar_term(arena, reached),
+        _ -> 0u32
+    };
+    let valid: bool8 = (reached.term == 0u32 || reached.term == candidate) && |terms|::matches_type(@$arena, candidate, expected.row);
+    transition valid {
+        true -> candidate,
+        false -> 0u32
+    }
+}
+
+public machine equation(
+    arena: @mutable |sa|::SymbolicPropArena,
+    sources: @Sources,
+    reached: |held|::StorageFact,
+    scalar_type: u32,
+    observation: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let term: u32 = reached_scalar_term(arena, sources, reached, scalar_type);
+    transition term != 0u32 {
+        true -> |terms|::equal(arena, observation, term),
+        false -> 0u32
+    }
+}
+
+public machine zero_establishment(
+    arena: @mutable |sa|::SymbolicPropArena,
+    sources: @Sources,
+    storage: @|held|::Storage,
+    cells: @[|layout|::Cell],
+    point: u64,
+    base: u32,
+    exact: u32,
+    observation: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let scalar: u32 = |layout|::zero_scalar(storage.places, cells, base, exact);
+    let selected: |held|::Observation = |held|::observe(storage, point, exact, |held|::query(|held|::CONTENTS, 0u64));
+    let active: bool8 = point != 0u64 && scalar != 0u32 && selected.found && selected.fact.point == point && selected.fact.reached.kind == |reach|::REACHED_ZERO
+        && selected.exact == exact;
+    transition active {
+        true -> equation(arena, sources, selected.fact, scalar, observation),
+        false -> 0u32
+    }
+}
+
+public machine store(
+    arena: @mutable |sa|::SymbolicPropArena,
+    sources: @Sources,
+    storage: @|held|::Storage,
+    cells: @[|layout|::Cell],
+    point: u64,
+    base: u32,
+    exact: u32,
+    observation: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let leaf: |layout|::Cell = |layout|::at(cells, exact);
+    let relation: u8 = |locations|::relation(storage.places, base, exact);
+    let selected: |held|::Observation = |held|::observe(storage, point, exact, |held|::query(|held|::CONTENTS, 0u64));
+    let valid: bool8 = point != 0u64 && (relation == |locations|::SAME || relation == |locations|::ANCESTOR) && (leaf.shape == |layout|::SHAPE_SCALAR
+        || leaf.shape == |layout|::SHAPE_ATOMIC) && selected.found && selected.fact.point == point && selected.exact == exact && |preservation|::write(selected.fact);
+    transition {
+        !valid -> 0u32,
+        selected.fact.reached.kind == |reach|::REACHED_ZERO -> zero_establishment(arena, sources, storage, cells, point, base, exact, observation),
+        _ -> equation(arena, sources, selected.fact, leaf.scalar_type, observation)
+    }
+}

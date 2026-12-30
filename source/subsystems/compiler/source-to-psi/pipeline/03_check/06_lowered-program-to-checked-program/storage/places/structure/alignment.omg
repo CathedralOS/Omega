@@ -1,0 +1,389 @@
+// Alignment names an address. An element of a replaceable descriptor,
+// a crossing behind an exclusive pointer, or a producer in a cycle may
+// give the same SSA path a different address on another visit.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/values/bindings.omg as places;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/arguments.omg as args;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_establishment}/declarations.omg as decl;
+use {stage06_storage_establishment}/entry_cells.omg as entry;
+
+public data Write [copy] {
+    operation: u32;
+    exact: u32;
+    vacated: bool8;
+}
+
+public data Flow<'wave> [copy] {
+    in_cycle: @'wave [bool8];
+    operation_blocks: @'wave [u32];
+    writes: @'wave [Write];
+    values: @'wave [u32];
+    literals: @'wave [u32];
+}
+
+public data Limits [copy] {
+    actual: u32;
+    formal_type: u32;
+    actual_cap: u64;
+    formal_cap: u64;
+    known: u64;
+}
+
+data Crossings [copy] {
+    count: u64;
+    first_is_shared: bool8;
+}
+
+public machine acyclic(
+    flow: @Flow,
+    block: u64
+) -> bool8 {
+    block != 0u64 && block <= flow.in_cycle.length && !flow.in_cycle[block - 1u64]
+}
+
+public machine producer_block(
+    flow: @Flow,
+    operation: u64
+) -> u64 {
+    let block: u64 = match operation != 0u64 && operation <= flow.operation_blocks.length {
+        true -> flow.operation_blocks[operation - 1u64] as u64,
+        false -> 0u64
+    };
+    block
+}
+
+machine stable_origin(
+    flow: @Flow,
+    root: |layout|::Root
+) -> bool8 {
+    let block: u64 = producer_block(flow, root.producer_or_block);
+    transition {
+        root.place == 0u64 -> false,
+        root.kind == |layout|::ROOT_PARAMETER -> root.access <= |layout|::ACCESS_WRITE_ONLY_BORROW,
+        root.kind == |layout|::ROOT_OP_RESULT -> acyclic(flow, block),
+        root.kind == |layout|::ROOT_BLOCK_PARAMETER -> acyclic(flow, root.producer_or_block),
+        _ -> false
+    }
+}
+
+machine never_replaced(
+    table: @|places|::PlaceTable,
+    writes: @[Write],
+    root: |layout|::Root,
+    index: u64
+) -> bool8
+    requires index <= writes.length
+    terminates by writes.length - index
+{
+    let valid: bool8 = match index < writes.length {
+        true -> {
+            let write: Write = writes[index];
+            let at: |locations|::Location = |locations|::describe(table, write.exact);
+            let producer: bool8 = root.kind == |layout|::ROOT_OP_RESULT && root.producer_or_block == (write.operation as u64);
+            let can_vacate: bool8 = root.kind == |layout|::ROOT_OP_RESULT || (root.kind == |layout|::ROOT_PARAMETER && root.access == |layout|::ACCESS_OWNED);
+            at.exact != 0u32 && write.operation != 0u32 && (at.root != root.place || producer || (can_vacate && write.vacated))
+        },
+        false -> false
+    };
+    transition {
+        index == writes.length -> true,
+        valid && index < writes.length -> never_replaced(table, writes, root, index + 1u64),
+        _ -> false
+    }
+}
+
+machine stable_crossings(
+    table: @|places|::PlaceTable,
+    writes: @[Write],
+    root: |layout|::Root,
+    crossings: Crossings
+) -> bool8 {
+    let parameter: bool8 = root.kind == |layout|::ROOT_PARAMETER;
+    let check_writes: bool8 = root.kind == |layout|::ROOT_OP_RESULT || (parameter && (root.access == |layout|::ACCESS_MUTABLE_BORROW || root.access == |layout|::ACCESS_OWNED));
+    transition {
+        crossings.count == 0u64 || (parameter && root.access == |layout|::ACCESS_SHARED_BORROW) -> true,
+        crossings.count > 1u64 && !crossings.first_is_shared -> false,
+        check_writes -> never_replaced(table, writes, root, 0u64),
+        _ -> false
+    }
+}
+
+machine indexed(
+    arena: @|sa|::SymbolicPropArena,
+    values: @[u32],
+    literals: @[u32],
+    selector: u64,
+    view: bool8
+) -> |sa|::ReadStepRow {
+    let term: u32 = match selector != 0u64 && selector <= values.length {
+        true -> values[selector - 1u64],
+        false -> 0u32
+    };
+    let constant: u32 = match view && selector != 0u64 && selector <= literals.length {
+        true -> literals[selector - 1u64],
+        false -> 0u32
+    };
+    let expected: |sa|::ScalarTypeLookup = |terms|::term_type(arena, term);
+    let node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term);
+    let literal: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, constant);
+    let index: u64 = |terms|::words(literal.node.b, literal.node.aux);
+    let valid: bool8 = node.found && node.node.kind == |st|::SCALAR_KIND_VALUE && (node.node.a as u64) == selector && expected.found && expected.row.kind == |terms|::INTEGER
+        && |terms|::valid_type(expected.row) && expected.row.int_carrier != |terms|::ADDRESS;
+    let folded: bool8 = valid && literal.found && literal.node.kind == |st|::SCALAR_KIND_INTEGER && literal.node.flags == 0u16 && |terms|::matches_type(
+        arena,
+        constant,
+        expected.row
+    ) && |terms|::literal_fits(expected.row, index, false);
+    let step: |sa|::ReadStepRow = match {
+        folded -> |sa|::ReadStepRow {
+                proj_kind: |st|::PROJ_STATIC,
+                path_seg_kind: |st|::PATH_SEG_FIXED_INDEX,
+                payload: index,
+                index_term_id: 0u32
+            },
+        valid && constant == 0u32 -> |sa|::ReadStepRow {
+                proj_kind: |st|::PROJ_INDEX,
+                path_seg_kind: 0u8,
+                payload: 0u64,
+                index_term_id: term
+            },
+        _ -> |sa|::ReadStepRow {
+                proj_kind: 255u8,
+                path_seg_kind: 0u8,
+                payload: 0u64,
+                index_term_id: 0u32
+            }
+    };
+    step
+}
+
+machine step_for(
+    arena: @|sa|::SymbolicPropArena,
+    values: @[u32],
+    literals: @[u32],
+    segment: |places|::PlaceSegment,
+    view: bool8
+) -> |sa|::ReadStepRow {
+    let no_selectors: [|entry|::Selector; 0] = [];
+    let step: |sa|::ReadStepRow = match segment.kind {
+        |places|::SEG_RUNTIME_INDEX -> indexed(arena, values, literals, segment.value, view),
+        _ -> |entry|::projection(arena, segment, @no_selectors[..])
+    };
+    step
+}
+
+machine walk(
+    arena: @|sa|::SymbolicPropArena,
+    table: @|places|::PlaceTable,
+    cells: @[|layout|::Cell],
+    values: @[u32],
+    literals: @[u32],
+    writes: @[Write],
+    root: |layout|::Root,
+    exact: u32,
+    path: @mutable [|sa|::ReadStepRow],
+    remaining: u64,
+    crossed: Crossings
+) -> bool8
+    terminates by remaining
+{
+    let current: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let parent: u32 = |locations|::parent_of(table, exact);
+    let owner: |layout|::Cell = |layout|::at(cells, parent);
+    let segment: |places|::PlaceSegment = current.node.segment;
+    let view: bool8 = owner.shape == |layout|::SHAPE_BYTE_VIEW || owner.shape == |layout|::SHAPE_ELEMENT_VIEW;
+    let reference: bool8 = segment.kind == |places|::SEG_REFERENT;
+    let step: |sa|::ReadStepRow = step_for(arena, values, literals, segment, view);
+    let static_index: bool8 = step.proj_kind == |st|::PROJ_STATIC && step.path_seg_kind == |st|::PATH_SEG_FIXED_INDEX;
+    let step_valid: bool8 = match segment.kind == |places|::SEG_RUNTIME_INDEX && static_index {
+        true -> view && (!owner.known_length || step.payload < owner.length),
+        false -> |entry|::legal(owner, segment, step, true)
+    };
+    let written: bool8 = match step_valid && remaining > 0u64 && remaining <= path.length {
+        true -> {
+            path[remaining - 1u64] = step;
+            true
+        },
+        false -> false
+    };
+    let updated: Crossings = match view || reference {
+        true -> Crossings {
+                count: crossed.count +| 1u64,
+                first_is_shared: reference && owner.access == |layout|::ACCESS_SHARED_BORROW
+            },
+        false -> Crossings {
+                count: crossed.count,
+                first_is_shared: crossed.first_is_shared
+            }
+    };
+    let declared: bool8 = current.found && |layout|::concrete(|layout|::at(cells, exact));
+    transition {
+        !declared -> false,
+        remaining == 0u64 && current.node.origin_kind == |places|::PLACE_ORIGIN_ROOT -> stable_crossings(table, writes, root, crossed),
+        remaining > 0u64 && written && parent != 0u32 && parent < exact ->
+            walk(arena, table, cells, values, literals, writes, root, parent, path, remaining - 1u64, updated),
+        _ -> false
+    }
+}
+
+public machine alignment_path(
+    arena: @|sa|::SymbolicPropArena,
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    flow: @Flow,
+    exact: u32,
+    out: @mutable |db|::DynamicBuffer<|sa|::ReadStepRow>
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    |db|::clear::<|sa|::ReadStepRow>(out);
+    let at: |locations|::Location = |locations|::describe(table, exact);
+    let root: |layout|::Root = |layout|::root_at(schema.roots, at.root);
+    let crossed: Crossings = Crossings { count: 0u64, first_is_shared: false };
+    let valid: bool8 = at.exact != 0u32 && stable_origin(flow, root) && |db|::resize_zeroed_in_place::<|sa|::ReadStepRow>(out, at.depth) && walk(
+        arena,
+        table,
+        schema.cells,
+        flow.values,
+        flow.literals,
+        flow.writes,
+        root,
+        exact,
+        |db|::as_mut_slice::<|sa|::ReadStepRow>(out),
+        at.depth,
+        crossed
+    );
+    let alignment: |sa|::ReadStepRow = |sa|::ReadStepRow {
+        proj_kind: |st|::PROJ_ALIGNMENT,
+        path_seg_kind: 0u8,
+        payload: 0u64,
+        index_term_id: 0u32
+    };
+    let answer: u64 = match valid && |db|::push_in_place::<|sa|::ReadStepRow>(out, alignment) {
+        true -> root.place,
+        false -> {
+            |db|::clear::<|sa|::ReadStepRow>(out);
+            0u64
+        }
+    };
+    answer
+}
+
+machine power_of_two(
+    value: u64
+) -> bool8 {
+    value != 0u64 && (value & (value - 1u64)) == 0u64
+}
+
+public machine known_alignment_term(
+    arena: @mutable |sa|::SymbolicPropArena,
+    alignment: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let known: bool8 = power_of_two(alignment);
+    let count: |sa|::ScalarTypeRow = |terms|::unsigned(64u16);
+    transition known {
+        true -> |terms|::literal(arena, count, alignment, false),
+        false -> 0u32
+    }
+}
+
+machine static_path(
+    steps: @[|sa|::ReadStepRow],
+    index: u64
+) -> bool8
+    requires index <= steps.length
+    terminates by steps.length - index
+{
+    transition {
+        index == steps.length -> false,
+        steps[index].proj_kind == |st|::PROJ_ALIGNMENT -> index + 1u64 == steps.length,
+        steps[index].proj_kind == |st|::PROJ_STATIC || steps[index].proj_kind == |st|::PROJ_REFERENT -> static_path(steps, index + 1u64),
+        _ -> false
+    }
+}
+
+machine observe(
+    arena: @mutable |sa|::SymbolicPropArena,
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    flow: @Flow,
+    exact: u32,
+    projected: bool8,
+    known: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result_term: u32 = match |db|::allocate::<|sa|::ReadStepRow>(0u64) {
+        |db|::CreateOutcome::Failed -> 0u32,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable path: |db|::DynamicBuffer<|sa|::ReadStepRow> = move buffer;
+            let root: u64 = alignment_path(@$arena, table, schema, flow, exact, @mutable path);
+            let steps: @[|sa|::ReadStepRow] = |db|::as_slice::<|sa|::ReadStepRow>(@path);
+            let fixed: bool8 = static_path(steps, 0u64);
+            let term: u32 = match {
+                root == 0u64 || (projected && !fixed) -> 0u32,
+                fixed && known != 0u64 -> known_alignment_term(arena, known),
+                _ -> {
+                    let count: u32 = |sa|::symbolic_arena_intern_scalar_type(arena, |terms|::unsigned(64u16));
+                    |sa|::symbolic_arena_intern_scalar_structural_read(arena, root, count, steps)
+                }
+            };
+            |db|::release::<|sa|::ReadStepRow>(move path);
+            term
+        }
+    };
+    result_term
+}
+
+public machine bind_alignment(
+    arena: @mutable |sa|::SymbolicPropArena,
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    flow: @Flow,
+    exact: u32,
+    scalar_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let requested: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@$arena, scalar_type);
+    let valid: bool8 = requested.found && |terms|::same_type(requested.row, |terms|::unsigned(64u16));
+    transition valid {
+        true -> observe(arena, table, schema, flow, exact, false, 0u64),
+        false -> 0u32
+    }
+}
+
+public machine alignment_at_call(
+    arena: @mutable |sa|::SymbolicPropArena,
+    table: @|places|::PlaceTable,
+    schema: @|decl|::Schema,
+    flow: @Flow,
+    actual: |args|::PlaceActual,
+    exact: u32,
+    limits: Limits
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let at: |locations|::Location = |locations|::describe(table, actual.exact);
+    let cell: |layout|::Cell = |layout|::at(schema.cells, actual.exact);
+    let relation: u8 = |locations|::relation(table, actual.exact, exact);
+    let beneath: bool8 = relation == |locations|::SAME || relation == |locations|::ANCESTOR;
+    let borrowed: bool8 = actual.access == |layout|::ACCESS_SHARED_BORROW || actual.access == |layout|::ACCESS_MUTABLE_BORROW;
+    let carrier: bool8 = actual.actual_type != 0u32 && actual.actual_type == cell.carrier && actual.formal_type == actual.actual_type;
+    let same_cap: bool8 = power_of_two(limits.actual_cap) && limits.actual_cap == limits.formal_cap;
+    let valid: bool8 = !actual.is_result && borrowed && carrier && beneath && limits.actual == exact && limits.formal_type == actual.formal_type
+        && (at.depth == 0u64 || same_cap) && (limits.known == 0u64 || (power_of_two(limits.known) && (limits.actual_cap == 0u64 || limits.known <= limits.actual_cap)));
+    let projected: bool8 = at.depth != 0u64;
+    transition valid {
+        true -> observe(arena, table, schema, flow, exact, projected, limits.known),
+        false -> 0u32
+    }
+}

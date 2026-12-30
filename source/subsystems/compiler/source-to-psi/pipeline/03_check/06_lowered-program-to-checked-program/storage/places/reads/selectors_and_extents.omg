@@ -1,381 +1,670 @@
-// Stage 06 storage read selectors, single-activation SSA expansion, index
-// segment binding, entry-value selector recovery, and declared array extents.
-//
-// 1:1 Omega port of:
-// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/reads/array_extents.rs
-// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/reads/read_selectors.rs
+// Literal lengths come from the frozen TypePool. Resolve a symbolic
+// length only through its declared formal or retained scalar application.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/values/values.omg;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/values/bindings.omg as places;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_bindings}/substitute.omg;
+use {stage06_storage_bindings}/locations.omg;
+use {stage06_storage_bindings}/held.omg;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_establishment}/entry_cells.omg;
+use {stage06_storage_establishment}/declarations.omg as decl;
+use flow.omg;
+use expressions.omg;
 
-public const NO_ID: u64 = 18446744073709551615u64;
+public data Extent [copy] {
+    array: u32;
 
-// ArrayExtent kinds
-public const EXTENT_LITERAL: u64 = 0u64;
-public const EXTENT_PARAMETER: u64 = 1u64;
-public const EXTENT_APPLICATION: u64 = 2u64;
+    machine: u32;
 
-// Scalar type classification for extent widening
-public const SCALAR_NON_INT: u64 = 0u64;
-public const SCALAR_U64: u64 = 1u64;
-public const SCALAR_WIDENABLE_INT: u64 = 2u64;
-public const SCALAR_UNWIDENABLE_INT: u64 = 3u64;
-
-// DeclaredExtentTerm status codes
-public const EXTENT_OK_LITERAL: u64 = 0u64;
-public const EXTENT_OK_DIRECT_VALUE: u64 = 1u64;
-public const EXTENT_OK_WIDENED_VALUE: u64 = 2u64;
-public const EXTENT_OK_DIRECT_APP: u64 = 3u64;
-public const EXTENT_OK_WIDENED_APP: u64 = 4u64;
-public const EXTENT_ERR_FOREIGN_OWNER: u64 = 5u64;
-public const EXTENT_ERR_MISSING_DECL: u64 = 6u64;
-public const EXTENT_ERR_NON_INT: u64 = 7u64;
-public const EXTENT_ERR_CANNOT_WIDEN: u64 = 8u64;
-
-// ValueOrigin kinds
-public const ORIGIN_MACHINE_PARAM: u64 = 0u64;
-public const ORIGIN_BLOCK_PARAM: u64 = 1u64;
-public const ORIGIN_OPERATION: u64 = 2u64;
-public const ORIGIN_OTHER: u64 = 3u64;
-
-// Segment / ReadCoordinate kinds
-public const SEG_FIELD: u64 = 0u64;
-public const SEG_FIXED_INDEX: u64 = 1u64;
-public const SEG_RUNTIME_INDEX: u64 = 2u64;
-public const SEG_CASE: u64 = 3u64;
-public const SEG_REFERENT: u64 = 4u64;
-public const SEG_EXTENT: u64 = 5u64;
-public const COORD_EXPRESSION: u64 = 6u64;
-
-// Parent collection shape kinds for index_segment
-public const PARENT_FIXED_ARRAY: u64 = 0u64;
-public const PARENT_BOUNDED_BYTES: u64 = 1u64;
-public const PARENT_DYNAMIC_VIEW: u64 = 2u64;
-public const PARENT_OTHER: u64 = 3u64;
-
-// index_segment decision status codes
-public const INDEX_SEG_FIXED: u64 = 0u64;
-public const INDEX_SEG_RUNTIME: u64 = 1u64;
-public const INDEX_SEG_ERR_VIEW_REFERENT: u64 = 2u64;
-public const INDEX_SEG_ERR_OUT_OF_RANGE: u64 = 3u64;
-public const INDEX_SEG_ERR_OUT_OF_EXTENT: u64 = 4u64;
-public const INDEX_SEG_ERR_NO_SELECTOR: u64 = 5u64;
-
-// Operation kinds that capture read/write indices
-public const OP_OTHER: u64 = 0u64;
-public const OP_BYTE_SEQ_READ: u64 = 1u64;
-public const OP_BYTE_SEQ_WRITE: u64 = 2u64;
-public const OP_STRUCT_BYTE_FIELD_READ: u64 = 3u64;
-public const OP_ELEM_VIEW_READ: u64 = 4u64;
-public const OP_ELEM_VIEW_WRITE: u64 = 5u64;
-public const OP_PRIMITIVE_SCALAR_READ: u64 = 6u64;
-
-public data ArrayExtentInput [copy] {
-    kind: u64;
-    literal_len: u64;
-    owner_machine: u64;
-    current_machine: u64;
-    ref_id: u64;
-    has_decl: bool8;
-    scalar_class: u64;
+    symbol: u32;
+    reference: u64;
+    term: u32;
 }
 
-public data DeclaredExtentResult [copy] {
-    status: u64;
-    value_or_len: u64;
+public machine literal_extent(
+    array: u32,
+    length: u64
+) -> Extent {
+    Extent {
+        array: array,
+        machine: 0u32,
+        symbol: 0u32,
+        reference: length,
+        term: 0u32
+    }
 }
 
-public data ValueOriginInfo [copy] {
-    origin_kind: u64;
-    owner_block: u64;
-    in_cycle: bool8;
-    has_expanded_expr: bool8;
-    expanded_is_literal: bool8;
-    expanded_literal: u64;
-    expanded_is_value: bool8;
-    expanded_value_id: u64;
-    expanded_expr_hash: u64;
-    expanded_leaves_single_activation: bool8;
+public machine fixed_array_length(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    pool: @|types|::TypePool,
+    array: u32,
+    machine_id: u32,
+    captured: Extent
+) -> Extent {
+    let empty: Extent = literal_extent(0u32, 0u64);
+    let matched: bool8 = array != 0u32 && captured.array == array && captured.reference != 0u64 && captured.term != 0u32;
+    let result_value: Extent = match |types|::array_length(pool, array) {
+        |types|::FixedArrayLength::Missing -> empty,
+        |types|::FixedArrayLength::Literal { value as length } -> literal_extent(array, length),
+        |types|::FixedArrayLength::ConstParameter { symbol } -> {
+            let id: u32 = |terms|::handle(captured.reference);
+            let index: u64 = id as u64;
+            let rows: @[|values|::ValueRow] = inputs.values;
+            match matched && machine_id != 0u32 && captured.machine == machine_id && symbol != 0u32 && captured.symbol == symbol && index > 0u64
+                    && index <= rows.length && rows[index - 1u64].origin.kind == |values|::ORIGIN_MACHINE_PARAMETER && |flow|::value(arena, inputs, id) == captured.term {
+                true -> captured,
+                false -> empty
+            }
+        },
+        |types|::FixedArrayLength::Deferred -> {
+            let item: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, captured.term);
+            let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, item.node.a);
+            match matched && captured.machine == 0u32 && captured.symbol == 0u32 && item.found && item.node.kind == |st|::SCALAR_KIND_APPLICATION
+                    && item.node.type_tag == 1u8 && cold.found && cold.row.kind == item.node.kind && cold.row.primary_id == captured.reference {
+                true -> captured,
+                false -> empty
+            }
+        }
+    };
+    result_value
 }
 
-public data ReadCoordinate [copy] {
-    kind: u64;
-    payload: u64;
-}
-
-public data IndexSegmentInput [copy] {
-    parent_shape: u64;
-    has_static_extent: bool8;
-    static_extent: u64;
-    parent_has_referent: bool8;
-    crosses_referent: bool8;
-    has_literal: bool8;
-    literal_non_negative: bool8;
-    literal_value: u64;
-    has_direct_value: bool8;
-    direct_value_id: u64;
-    has_captured_selector: bool8;
-    captured_selector_id: u64;
-}
-
-public data IndexSegmentResult [copy] {
-    status: u64;
-    payload: u64;
-}
-
-public data CapturedSelectorCandidate [copy] {
-    op_kind: u64;
-    dominates_use: bool8;
-    selector_value: u64;
-}
-
-public data EntrySelectorRow [copy] {
-    producer_is_op: bool8;
-    is_read_leaf: bool8;
-    root_ever_written: bool8;
-    has_interned_entry: bool8;
-    entry_value_id: u64;
-}
-
-// Mirrors array_extents.rs::declared_extent_term lines 32-84.
 public machine declared_extent_term(
-    input: ArrayExtentInput
-) -> DeclaredExtentResult {
-    let outcome: DeclaredExtentResult = match input.kind == EXTENT_LITERAL {
-        true -> DeclaredExtentResult { status: EXTENT_OK_LITERAL, value_or_len: input.literal_len },
-        false ->
-            match input.kind == EXTENT_PARAMETER {
-                true ->
-                    match input.owner_machine != input.current_machine {
-                        true -> DeclaredExtentResult { status: EXTENT_ERR_FOREIGN_OWNER, value_or_len: 0u64 },
-                        false ->
-                            match !input.has_decl {
-                                true -> DeclaredExtentResult { status: EXTENT_ERR_MISSING_DECL, value_or_len: 0u64 },
-                                false ->
-                                    match input.scalar_class == SCALAR_U64 {
-                                        true -> DeclaredExtentResult { status: EXTENT_OK_DIRECT_VALUE, value_or_len: input.ref_id },
-                                        false ->
-                                            match input.scalar_class == SCALAR_WIDENABLE_INT {
-                                                true -> DeclaredExtentResult { status: EXTENT_OK_WIDENED_VALUE, value_or_len: input.ref_id },
-                                                false ->
-                                                    match input.scalar_class == SCALAR_NON_INT {
-                                                        true -> DeclaredExtentResult { status: EXTENT_ERR_NON_INT, value_or_len: 0u64 },
-                                                        false -> DeclaredExtentResult { status: EXTENT_ERR_CANNOT_WIDEN, value_or_len: 0u64 }
-                                                    }
-                                            }
-                                    }
-                            }
-                    },
-                false ->
-                    match input.kind == EXTENT_APPLICATION {
-                        false -> DeclaredExtentResult { status: EXTENT_ERR_MISSING_DECL, value_or_len: 0u64 },
-                        true ->
-                            match !input.has_decl {
-                                true -> DeclaredExtentResult { status: EXTENT_ERR_MISSING_DECL, value_or_len: 0u64 },
-                                false ->
-                                    match input.scalar_class == SCALAR_U64 {
-                                        true -> DeclaredExtentResult { status: EXTENT_OK_DIRECT_APP, value_or_len: input.ref_id },
-                                        false ->
-                                            match input.scalar_class == SCALAR_WIDENABLE_INT {
-                                                true -> DeclaredExtentResult { status: EXTENT_OK_WIDENED_APP, value_or_len: input.ref_id },
-                                                false ->
-                                                    match input.scalar_class == SCALAR_NON_INT {
-                                                        true -> DeclaredExtentResult { status: EXTENT_ERR_NON_INT, value_or_len: 0u64 },
-                                                        false -> DeclaredExtentResult { status: EXTENT_ERR_CANNOT_WIDEN, value_or_len: 0u64 }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    arena: @mutable |sa|::SymbolicPropArena,
+    extent: Extent
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: |sa|::ScalarTypeRow = |terms|::unsigned(64u16);
+    let source: |sa|::ScalarTypeLookup = |terms|::term_type(@$arena, extent.term);
+    let allowed: bool8 = source.found && |terms|::valid_type(source.row) && source.row.kind == |terms|::INTEGER && source.row.int_sign == |terms|::UNSIGNED
+        && source.row.int_carrier == |terms|::FIXED;
+    let term: u32 = match {
+        extent.array == 0u32 -> 0u32,
+        extent.term == 0u32 && extent.machine == 0u32 && extent.symbol == 0u32 -> |terms|::literal(arena, count, extent.reference, false),
+        !allowed -> 0u32,
+        |terms|::same_type(source.row, count) -> extent.term,
+        source.row.int_bits < count.int_bits -> {
+            let from: u32 = |terms|::int_id(arena, source.row);
+            let target: u32 = |terms|::int_id(arena, count);
+            |sa|::symbolic_arena_intern_scalar_unary(arena, |st|::SCALAR_KIND_INTEGER_WIDEN, extent.term, from, target)
+        },
+        _ -> 0u32
     };
-    outcome
+    term
 }
 
-// Mirrors read_selectors.rs::single_activation_leaves lines 44-58 for one leaf.
-public machine is_single_activation_leaf(
-    info: ValueOriginInfo
-) -> bool8 {
-    let outcome: bool8 = match info.origin_kind == ORIGIN_MACHINE_PARAM {
-        true -> true,
-        false ->
-            match info.origin_kind == ORIGIN_BLOCK_PARAM || info.origin_kind == ORIGIN_OPERATION {
-                true -> !info.in_cycle,
-                false -> false
-            }
+public machine fixed_array_length_equation(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    pool: @|types|::TypePool,
+    array: u32,
+    machine_id: u32,
+    captured: Extent,
+    operation: u64,
+    result_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let extent: Extent = fixed_array_length(@$arena, inputs, pool, array, machine_id, captured);
+    let value: u32 = declared_extent_term(arena, extent);
+    let produced: u32 = |flow|::produced(@$arena, inputs, result_id, operation);
+    let measured: bool8 = |flow|::instruction_kind(@inputs.graph, operation) == |ir|::OP_COLLECTION_LENGTH;
+    transition measured {
+        true -> |terms|::equal(arena, produced, value),
+        false -> 0u32
+    }
+}
+
+public machine expand_selector_term_in_place(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    term: @mutable u32,
+    scratch: @mutable |substitute|::Substitute
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source: u32 = $term;
+    let item: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$arena, source);
+    let expanded: u32 = match {
+        !item.found -> 0u32,
+        item.node.kind == |st|::SCALAR_KIND_VALUE -> |expressions|::expanded_value(@$arena, inputs, source, scratch),
+        item.node.kind == |st|::SCALAR_KIND_INTEGER || item.node.kind == |st|::SCALAR_KIND_WIDE_INTEGER -> source,
+        _ -> |expressions|::expand_operands(arena, inputs, source, scratch)
     };
-    outcome
+    let original: |sa|::ScalarTypeLookup = |terms|::term_type(@$arena, source);
+    let valid: bool8 = original.found && |terms|::matches_type(@$arena, expanded, original.row);
+    match valid {
+        true -> {
+            $term = expanded;
+        },
+        false -> {
+            $term = 0u32;
+        }
+    };
+    valid
+}
+
+public machine expand_selector_term(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    term: u32,
+    scratch: @mutable |substitute|::Substitute
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable expanded: u32 = term;
+    let valid: bool8 = expand_selector_term_in_place(arena, inputs, @mutable expanded, scratch);
+    transition valid {
+        true -> expanded,
+        false -> 0u32
+    }
+}
+
+public data Index [copy] {
+    literal: bool8;
+    valid: bool8;
+    position: u64;
+}
+
+public machine unknown(
+) -> Index {
+    Index { literal: false, valid: false, position: 0u64 }
+}
+
+public machine fixed_index(
+    arena: @|sa|::SymbolicPropArena,
+    term: u32
+) -> Index {
+    let fixed: |terms|::FixedIndex = |terms|::fixed_index(arena, term);
+    Index {
+        literal: fixed.literal,
+        valid: fixed.valid,
+        position: fixed.position
+    }
+}
+
+public machine selector_literal(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    selector: u32
+) -> Index {
+    let expression: u32 = |flow|::expression(arena, inputs, selector);
+    fixed_index(arena, expression)
+}
+
+public machine index_literal(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    term: u32,
+    scratch: @mutable |substitute|::Substitute
+) -> Index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let direct: Index = fixed_index(@$arena, term);
+    let answer: Index = match direct.literal {
+        true -> direct,
+        false -> {
+            let expanded: u32 = expand_selector_term(arena, inputs, term, scratch);
+            let literal: Index = fixed_index(@$arena, expanded);
+            let id: u32 = |flow|::value_id(@$arena, term);
+            match {
+                literal.literal -> literal,
+                id != 0u32 -> selector_literal(@$arena, inputs, id),
+                _ -> unknown()
+            }
+        }
+    };
+    answer
+}
+
+public const COORD_EXPRESSION: u8 = 6u8;
+public const BAD_COORDINATE: u8 = 255u8;
+
+machine invalid(
+) -> |places|::PlaceSegment {
+    |places|::PlaceSegment { kind: BAD_COORDINATE, value: 0u64 }
+}
+
+machine from_term(
+    arena: @|sa|::SymbolicPropArena,
+    term: u32
+) -> |places|::PlaceSegment {
+    let fixed: Index = fixed_index(arena, term);
+    let value: u32 = |flow|::value_id(arena, term);
+    let typed: |sa|::ScalarTypeLookup = |terms|::term_type(arena, term);
+    let valid: bool8 = typed.found && typed.row.kind == |terms|::INTEGER && |terms|::valid_type(typed.row);
+    transition {
+        !valid || (fixed.literal && !fixed.valid) -> invalid(),
+        fixed.valid -> |places|::PlaceSegment { kind: |places|::SEG_FIXED_INDEX, value: fixed.position },
+        value != 0u32 -> |places|::PlaceSegment { kind: |places|::SEG_RUNTIME_INDEX, value: value as u64 },
+        _ -> |places|::PlaceSegment { kind: COORD_EXPRESSION, value: term as u64 }
+    }
+}
+
+public machine read_coordinate(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    step: |places|::PlaceSegment,
+    scratch: @mutable |substitute|::Substitute
+) -> |places|::PlaceSegment
+    reaches |virtual_memory|::OsPageMemory
+{
+    let coordinate: |places|::PlaceSegment = match {
+        step.kind == |places|::SEG_FIELD || step.kind == |places|::SEG_CASE ->
+            match step.value != 0u64 {
+                true -> step,
+                false -> invalid()
+            },
+        step.kind == |places|::SEG_FIXED_INDEX -> step,
+        step.kind == |places|::SEG_RUNTIME_INDEX -> {
+            let selector: u32 = |flow|::value(arena, inputs, |terms|::handle(step.value));
+            let term: u32 = |expressions|::expanded_value(arena, inputs, selector, scratch);
+            from_term(arena, term)
+        },
+        step.kind == |places|::SEG_REFERENT || step.kind == |places|::SEG_EXTENT ->
+            match step.value == 0u64 {
+                true -> step,
+                false -> invalid()
+            },
+        _ -> invalid()
+    };
+    coordinate
 }
 
 public machine read_coordinate_eq(
-    left: ReadCoordinate,
-    right: ReadCoordinate
+    left: |places|::PlaceSegment,
+    right: |places|::PlaceSegment
 ) -> bool8 {
-    left.kind == right.kind && left.payload == right.payload
+    left.kind <= COORD_EXPRESSION && left.kind == right.kind && left.value == right.value
 }
 
-// Mirrors read_selectors.rs::read_coordinate lines 99-119.
-public machine resolve_read_coordinate(
-    step: ReadCoordinate,
-    values: @[ValueOriginInfo]
-) -> ReadCoordinate {
-    let outcome: ReadCoordinate = match step.kind == SEG_RUNTIME_INDEX && step.payload < values.length {
-        false -> step,
-        true -> {
-            let info: ValueOriginInfo = values[step.payload];
-            match info.origin_kind == ORIGIN_OPERATION && info.has_expanded_expr && info.expanded_leaves_single_activation {
-                false -> step,
-                true ->
-                    match info.expanded_is_literal {
-                        true -> ReadCoordinate { kind: SEG_FIXED_INDEX, payload: info.expanded_literal },
-                        false ->
-                            match info.expanded_is_value {
-                                true -> ReadCoordinate { kind: SEG_RUNTIME_INDEX, payload: info.expanded_value_id },
-                                false -> ReadCoordinate { kind: COORD_EXPRESSION, payload: info.expanded_expr_hash }
-                            }
-                    }
-            }
-        }
-    };
-    outcome
+public data ReadCell [copy] {
+    root: u64;
+    start: u64;
+    count: u64;
 }
 
-machine resolve_observation_key_step(
-    segments: @[ReadCoordinate],
-    values: @[ValueOriginInfo],
-    out_coords: @mutable [ReadCoordinate],
-    count: u64,
-    index: u64
+// Store the coordinates from leaf to root. Both insertion and lookup
+// follow parent links in that order, even for a deeply nested projection.
+machine key_path(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    table: @|places|::PlaceTable,
+    exact: u32,
+    coordinates: @mutable |db|::DynamicBuffer<|places|::PlaceSegment>,
+    scratch: @mutable |substitute|::Substitute,
+    remaining: u64
 ) -> u64
-    requires count <= segments.length
-    requires count <= out_coords.length
-    requires index <= count
-    terminates by count - index
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u64 = match index < count {
-        false -> count,
+    let item: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let parent: u32 = |locations|::parent_of(table, exact);
+    let saved: bool8 = match item.found && parent > 0u32 && parent < exact && item.node.origin_kind == |places|::PLACE_ORIGIN_PROJECTION {
         true -> {
-            out_coords[index] = resolve_read_coordinate(segments[index], values);
-            resolve_observation_key_step(segments, values, out_coords, count, index + 1u64)
-        }
+            let step: |places|::PlaceSegment = read_coordinate(arena, inputs, item.node.segment, scratch);
+            step.kind != BAD_COORDINATE && |db|::push_in_place::<|places|::PlaceSegment>(coordinates, step)
+        },
+        false -> false
     };
-    outcome
-}
-
-// Mirrors read_selectors.rs::observation_key lines 166-179.
-public machine build_observation_key(
-    segments: @[ReadCoordinate],
-    values: @[ValueOriginInfo],
-    out_coords: @mutable [ReadCoordinate],
-    count: u64
-) -> u64 {
-    transition count <= segments.length && count <= out_coords.length {
-        false -> 0u64,
-        true -> resolve_observation_key_step(segments, values, out_coords, count, 0u64)
+    transition {
+        item.found && item.node.origin_kind == |places|::PLACE_ORIGIN_ROOT -> item.node.root_place_id,
+        saved && remaining > 0u64 -> key_path(arena, inputs, table, parent, coordinates, scratch, remaining - 1u64),
+        _ -> 0u64
     }
 }
 
-machine is_selector_capturing_op(
-    op_kind: u64
-) -> bool8 {
-    op_kind == OP_BYTE_SEQ_READ || op_kind == OP_BYTE_SEQ_WRITE || op_kind == OP_STRUCT_BYTE_FIELD_READ || op_kind == OP_ELEM_VIEW_READ || op_kind == OP_ELEM_VIEW_WRITE
-        || op_kind == OP_PRIMITIVE_SCALAR_READ
+public machine observation_key(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    table: @|places|::PlaceTable,
+    exact: u32,
+    coordinates: @mutable |db|::DynamicBuffer<|places|::PlaceSegment>,
+    scratch: @mutable |substitute|::Substitute
+) -> ReadCell
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = coordinates.length;
+    let root: u64 = key_path(arena, inputs, table, exact, coordinates, scratch, table.nodes.length);
+    let end: u64 = match root == 0u64 {
+        true -> mark,
+        false -> coordinates.length
+    };
+    |db|::truncate::<|places|::PlaceSegment>(coordinates, end);
+    ReadCell { root: root, start: mark, count: end -| mark }
 }
 
-machine captured_read_selector_step(
-    candidates: @[CapturedSelectorCandidate],
-    values: @[ValueOriginInfo],
-    expected: ReadCoordinate,
+public const BYTE_SEQUENCE_READ: u8 = 1u8;
+public const BYTE_SEQUENCE_WRITE: u8 = 2u8;
+public const BYTE_FIELD_READ: u8 = 3u8;
+public const ELEMENT_VIEW_READ: u8 = 4u8;
+public const ELEMENT_VIEW_WRITE: u8 = 5u8;
+public const PRIMITIVE_SCALAR_READ: u8 = 6u8;
+
+public data Capture [copy] {
+    at: |flow|::Point;
+    kind: u8;
+    selector: u32;
+}
+
+machine capture(
+    arena: @|sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    candidates: @[Capture],
+    expected: |places|::PlaceSegment,
+    at: |flow|::Point,
+    scratch: @mutable |substitute|::Substitute,
     index: u64
-) -> u64
+) -> u32
     requires index <= candidates.length
     terminates by candidates.length - index
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u64 = match index < candidates.length {
-        false -> NO_ID,
+    let selected: u32 = match index < candidates.length {
         true -> {
-            let candidate: CapturedSelectorCandidate = candidates[index];
-            match candidate.dominates_use && is_selector_capturing_op(candidate.op_kind) {
-                false -> captured_read_selector_step(candidates, values, expected, index + 1u64),
-                true -> {
-                    let actual: ReadCoordinate = resolve_read_coordinate(ReadCoordinate { kind: SEG_RUNTIME_INDEX, payload: candidate.selector_value }, values);
-                    match read_coordinate_eq(actual, expected) {
-                        true -> candidate.selector_value,
-                        false -> captured_read_selector_step(candidates, values, expected, index + 1u64)
-                    }
-                }
+            let candidate: Capture = candidates[index];
+            let accepted: bool8 = candidate.kind >= BYTE_SEQUENCE_READ && candidate.kind <= PRIMITIVE_SCALAR_READ && candidate.at.position != 0u64
+                && |flow|::dominates(@inputs.graph, candidate.at, at);
+            let step: |places|::PlaceSegment = |places|::PlaceSegment {
+                kind: |places|::SEG_RUNTIME_INDEX,
+                value: candidate.selector as u64
+            };
+            match accepted && read_coordinate_eq(expected, read_coordinate(arena, inputs, step, scratch)) {
+                true -> candidate.selector,
+                false -> 0u32
+            }
+        },
+        false -> 0u32
+    };
+    transition {
+        selected != 0u32 -> selected,
+        index < candidates.length -> capture(arena, inputs, candidates, expected, at, scratch, index + 1u64),
+        _ -> 0u32
+    }
+}
+
+public machine captured_read_selector(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    candidates: @[Capture],
+    term: u32,
+    at: |flow|::Point,
+    scratch: @mutable |substitute|::Substitute
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let expanded: u32 = expand_selector_term(arena, inputs, term, scratch);
+    let expected: |places|::PlaceSegment = from_term(@$arena, expanded);
+    transition expected.kind != BAD_COORDINATE {
+        true -> capture(@$arena, inputs, candidates, expected, at, scratch, 0u64),
+        false -> 0u32
+    }
+}
+
+// A descriptor capture preserves the backing array, the visible window,
+// and the last point before a replacement. Project onto that exact array
+// before trying the uncaptured descriptor's runtime selector.
+public data Window [copy] {
+    descriptor: u32;
+    array: u32;
+    first: u64;
+    length: u64;
+    captured: |flow|::Point;
+    until: u64;
+}
+
+public data Projection<'wave> [copy] {
+    inputs: @'wave |flow|::Inputs<'wave>;
+    places: @'wave |places|::PlaceTable;
+    cells: @'wave [|layout|::Cell];
+    candidates: @'wave [Capture];
+    windows: @'wave [Window];
+    at: |flow|::Point;
+}
+
+machine has_referent(
+    table: @|places|::PlaceTable,
+    exact: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let node: |places|::PlaceLookup = |places|::place_table_get(table, exact);
+    let parent: u32 = |locations|::parent_of(table, exact);
+    transition {
+        !node.found -> false,
+        node.node.origin_kind == |places|::PLACE_ORIGIN_ROOT -> false,
+        node.node.segment.kind == |places|::SEG_REFERENT -> true,
+        remaining > 0u64 && parent > 0u32 -> has_referent(table, parent, remaining - 1u64),
+        _ -> false
+    }
+}
+
+machine crosses_referent(
+    steps: @[|sa|::ReadStepRow],
+    offset: u64
+) -> bool8
+    requires offset <= steps.length
+    terminates by steps.length - offset
+{
+    transition {
+        offset == steps.length -> false,
+        offset < steps.length && (steps[offset].proj_kind == |st|::PROJ_REFERENT || (steps[offset].proj_kind == |st|::PROJ_STATIC && steps[offset].path_seg_kind == |st|::PATH_SEG_REFERENT)) ->
+            true,
+        _ -> crosses_referent(steps, offset + 1u64)
+    }
+}
+
+public machine index_segment(
+    arena: @mutable |sa|::SymbolicPropArena,
+    context: @Projection,
+    parent: u32,
+    term: u32,
+    literal: Index,
+    crosses: bool8,
+    scratch: @mutable |substitute|::Substitute
+) -> |places|::PlaceSegment
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cell: |layout|::Cell = |layout|::at(context.cells, parent);
+    let view: bool8 = !cell.known_length && (cell.shape == |layout|::SHAPE_BYTE_VIEW || cell.shape == |layout|::SHAPE_ELEMENT_VIEW);
+    let indexed: bool8 = view || cell.shape == |layout|::SHAPE_FIXED_ARRAY || cell.shape == |layout|::SHAPE_BYTE_VIEW;
+    let dynamic: bool8 = view && !has_referent(context.places, parent, context.places.nodes.length);
+    let actual: |sa|::ScalarTypeLookup = |terms|::term_type(@$arena, term);
+    let direct: u32 = |flow|::value_id(@$arena, term);
+    let valid: bool8 = indexed && actual.found && actual.row.kind == |terms|::INTEGER && |terms|::valid_type(actual.row) && (!view || !crosses)
+        && (!literal.literal || (literal.valid && (!cell.known_length || literal.position < cell.length)));
+    let coordinate: |places|::PlaceSegment = match {
+        !valid -> invalid(),
+        literal.valid && (cell.known_length || dynamic) -> |places|::PlaceSegment { kind: |places|::SEG_FIXED_INDEX, value: literal.position },
+        direct != 0u32 && |flow|::value(@$arena, context.inputs, direct) == term ->
+            |places|::PlaceSegment { kind: |places|::SEG_RUNTIME_INDEX, value: direct as u64 },
+        _ -> {
+            let captured: u32 = captured_read_selector(arena, context.inputs, context.candidates, term, context.at, scratch);
+            match captured != 0u32 {
+                true -> |places|::PlaceSegment { kind: |places|::SEG_RUNTIME_INDEX, value: captured as u64 },
+                false -> invalid()
             }
         }
     };
-    outcome
+    coordinate
 }
 
-// Mirrors read_selectors.rs::captured_read_selector lines 125-164.
-public machine captured_read_selector(
-    candidates: @[CapturedSelectorCandidate],
-    values: @[ValueOriginInfo],
-    expected: ReadCoordinate
-) -> u64 {
-    captured_read_selector_step(candidates, values, expected, 0u64)
+data Selected [copy] {
+    captured: bool8;
+    exact: u32;
 }
 
-// Mirrors read_selectors.rs::index_segment lines 277-354.
-public machine resolve_index_segment(
-    input: IndexSegmentInput
-) -> IndexSegmentResult {
-    let is_view: bool8 = input.parent_shape == PARENT_DYNAMIC_VIEW;
-    let outcome: IndexSegmentResult = match is_view && input.crosses_referent {
-        true -> IndexSegmentResult { status: INDEX_SEG_ERR_VIEW_REFERENT, payload: 0u64 },
-        false ->
-            match input.has_literal {
-                true ->
-                    match !input.literal_non_negative {
-                        true -> IndexSegmentResult { status: INDEX_SEG_ERR_OUT_OF_RANGE, payload: 0u64 },
-                        false ->
-                            match input.has_static_extent {
-                                true ->
-                                    match input.literal_value < input.static_extent {
-                                        true -> IndexSegmentResult { status: INDEX_SEG_FIXED, payload: input.literal_value },
-                                        false -> IndexSegmentResult { status: INDEX_SEG_ERR_OUT_OF_EXTENT, payload: 0u64 }
-                                    },
-                                false ->
-                                    match is_view && !input.parent_has_referent {
-                                        true -> IndexSegmentResult { status: INDEX_SEG_FIXED, payload: input.literal_value },
-                                        false ->
-                                            match input.has_direct_value {
-                                                true -> IndexSegmentResult { status: INDEX_SEG_RUNTIME, payload: input.direct_value_id },
-                                                false ->
-                                                    match input.has_captured_selector {
-                                                        true -> IndexSegmentResult {
-                                                                status: INDEX_SEG_RUNTIME,
-                                                                payload: input.captured_selector_id
-                                                            },
-                                                        false -> IndexSegmentResult { status: INDEX_SEG_ERR_NO_SELECTOR, payload: 0u64 }
-                                                    }
-                                            }
-                                    }
-                            }
+machine captured_array_cell(
+    table: @|places|::PlaceTable,
+    cells: @[|layout|::Cell],
+    windows: @[Window],
+    at: |flow|::Point,
+    parent: u32,
+    position: u64,
+    index: u64,
+    previous: Selected
+) -> Selected
+    requires index <= windows.length
+    terminates by windows.length - index
+{
+    let result_value: Selected = match index < windows.length {
+        true -> {
+            let row: Window = windows[index];
+            let applies: bool8 = row.descriptor == parent && row.captured.block_id == at.block_id && row.captured.position <= at.position && at.position < row.until;
+            let base: |layout|::Cell = |layout|::at(cells, row.array);
+            let valid: bool8 = !previous.captured && base.shape == |layout|::SHAPE_FIXED_ARRAY && base.known_length && row.first <= base.length
+                && row.length <= base.length - row.first && position < row.length;
+            match {
+                !applies -> previous,
+                valid -> Selected {
+                        captured: true,
+                        exact: |locations|::child(table, row.array, |places|::SEG_FIXED_INDEX, row.first +| position)
                     },
-                false ->
-                    match input.has_direct_value {
-                        true -> IndexSegmentResult { status: INDEX_SEG_RUNTIME, payload: input.direct_value_id },
-                        false ->
-                            match input.has_captured_selector {
-                                true -> IndexSegmentResult {
-                                        status: INDEX_SEG_RUNTIME,
-                                        payload: input.captured_selector_id
-                                    },
-                                false -> IndexSegmentResult { status: INDEX_SEG_ERR_NO_SELECTOR, payload: 0u64 }
-                            }
-                    }
+                _ -> Selected { captured: true, exact: 0u32 }
             }
+        },
+        false -> previous
     };
-    outcome
+    transition {
+        index < windows.length -> captured_array_cell(table, cells, windows, at, parent, position, index + 1u64, result_value),
+        _ -> result_value
+    }
 }
 
-// Mirrors read_selectors.rs::entry_value_of_selector lines 362-380.
-public machine entry_value_of_selector(
-    row: EntrySelectorRow
-) -> u64 {
-    transition row.producer_is_op && row.is_read_leaf && !row.root_ever_written && row.has_interned_entry {
-        true -> row.entry_value_id,
-        false -> NO_ID
+machine index_step(
+    arena: @mutable |sa|::SymbolicPropArena,
+    context: @Projection,
+    parent: u32,
+    term: u32,
+    crosses: bool8,
+    scratch: @mutable |substitute|::Substitute
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let literal: Index = index_literal(arena, context.inputs, term, scratch);
+    let missing: Selected = Selected { captured: false, exact: 0u32 };
+    let cell: |layout|::Cell = |layout|::at(context.cells, parent);
+    let view: bool8 = cell.shape == |layout|::SHAPE_BYTE_VIEW || cell.shape == |layout|::SHAPE_ELEMENT_VIEW;
+    let selected: Selected = match literal.valid && view {
+        true -> captured_array_cell(context.places, context.cells, context.windows, context.at, parent, literal.position, 0u64, missing),
+        false -> missing
+    };
+    let exact: u32 = match selected.captured {
+        true -> selected.exact,
+        false -> {
+            let step: |places|::PlaceSegment = index_segment(arena, context, parent, term, literal, crosses, scratch);
+            match step.kind == |places|::SEG_FIXED_INDEX || step.kind == |places|::SEG_RUNTIME_INDEX {
+                true -> |places|::place_table_lookup_child(context.places, parent, step),
+                false -> 0u32
+            }
+        }
+    };
+    exact
+}
+
+machine indexed(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    table: @|places|::PlaceTable,
+    cells: @[|layout|::Cell],
+    candidates: @[Capture],
+    windows: @[Window],
+    at: |flow|::Point,
+    parent: u32,
+    steps: @[|sa|::ReadStepRow],
+    offset: u64,
+    scratch: @mutable |substitute|::Substitute
+) -> u32
+    requires offset <= steps.length
+    terminates by steps.length - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid: bool8 = parent != 0u32 && |layout|::concrete(|layout|::at(cells, parent));
+    let next: u32 = match valid && offset < steps.length {
+        true -> {
+            let projection: Projection = Projection {
+                inputs: inputs,
+                places: table,
+                cells: cells,
+                candidates: candidates,
+                windows: windows,
+                at: at
+            };
+            let step: |sa|::ReadStepRow = steps[offset];
+            let suffix: bool8 = offset + 1u64 < steps.length;
+            let plain: bool8 = step.index_term_id == 0u32 && step.path_seg_kind == 0u8 && step.payload == 0u64;
+            let kind: u8 = |locations|::place_kind(step.path_seg_kind);
+            match {
+                step.proj_kind == |st|::PROJ_STATIC && step.index_term_id == 0u32 && kind != BAD_COORDINATE ->
+                    |locations|::child(table, parent, kind, step.payload),
+                step.proj_kind == |st|::PROJ_REFERENT && plain -> |locations|::child(table, parent, |places|::SEG_REFERENT, 0u64),
+                step.proj_kind == |st|::PROJ_EXTENT && plain && !suffix -> |locations|::child(table, parent, |places|::SEG_EXTENT, 0u64),
+                step.proj_kind == |st|::PROJ_INDEX && step.index_term_id != 0u32 && step.payload == 0u64 && step.path_seg_kind == 0u8 ->
+                    index_step(arena, @projection, parent, step.index_term_id, crosses_referent(steps, offset + 1u64), scratch),
+                _ -> 0u32
+            }
+        },
+        false -> 0u32
+    };
+    transition {
+        valid && offset == steps.length -> parent,
+        next != 0u32 && offset < steps.length -> indexed(arena, inputs, table, cells, candidates, windows, at, next, steps, offset + 1u64, scratch),
+        _ -> 0u32
     }
+}
+
+public machine indexed_place(
+    arena: @mutable |sa|::SymbolicPropArena,
+    context: @Projection,
+    root: u32,
+    steps: @[|sa|::ReadStepRow],
+    scratch: @mutable |substitute|::Substitute
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid: bool8 = |flow|::valid(@context.inputs.graph, context.at) && context.cells.length == context.places.nodes.length;
+    let exact: u32 = match valid {
+        true -> indexed(arena, context.inputs, context.places, context.cells, context.candidates, context.windows, context.at, root, steps, 0u64, scratch),
+        false -> 0u32
+    };
+    exact
+}
+
+public machine entry_value_of_selector(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    storage: @|held|::Storage,
+    schema: @|decl|::Schema,
+    selector: u32,
+    operation: u64,
+    leaf: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let location: |locations|::Location = |locations|::describe(storage.places, leaf);
+    let cell: |layout|::Cell = |layout|::at(schema.cells, leaf);
+    let result_term: u32 = |flow|::produced(@$arena, inputs, selector, operation);
+    let typed: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@$arena, cell.scalar_type);
+    let eligible: bool8 = |flow|::scalar_read(|flow|::instruction_kind(@inputs.graph, operation)) && location.root != 0u64 && cell.shape == |layout|::SHAPE_SCALAR
+        && typed.found && typed.row.kind == |terms|::INTEGER && |terms|::matches_type(@$arena, result_term, typed.row) && !|entry_cells|::storage_ever_written(
+        storage.places,
+        storage.facts,
+        location.root,
+        0u64
+    );
+    let observed: u32 = match eligible {
+        true -> |held|::observation(storage, arena, 0u64, leaf, typed.row),
+        false -> 0u32
+    };
+    |flow|::value_id(@$arena, observed)
 }

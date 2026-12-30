@@ -1,0 +1,57 @@
+// A query reuses its path, dominance and selector storage across all
+// fixed elements. None of these lengths limit the represented program.
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {stage06_storage_establishment}/entry_cells.omg;
+
+public data Workspace [linear] {
+    path: |db|::DynamicBuffer<|sa|::ReadStepRow>;
+    writes: |db|::DynamicBuffer<|entry_cells|::WriteDominanceRow>;
+    parts: |db|::DynamicBuffer<u32>;
+}
+
+public data Created {
+    case Ok(workspace: Workspace);
+    case Failed;
+}
+
+public machine create(
+) -> Created
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result_value: Created = match |db|::allocate::<|sa|::ReadStepRow>(0u64) {
+        |db|::CreateOutcome::Failed -> Created::Failed,
+        |db|::CreateOutcome::Ok { buffer as path } ->
+            match |db|::allocate::<|entry_cells|::WriteDominanceRow>(0u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|sa|::ReadStepRow>(move path);
+                    Created::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as writes } ->
+                    match |db|::allocate::<u32>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|entry_cells|::WriteDominanceRow>(move writes);
+                            |db|::release::<|sa|::ReadStepRow>(move path);
+                            Created::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as parts } ->
+                            Created::Ok {
+                                workspace: Workspace { path: move path, writes: move writes, parts: move parts }
+                            }
+                    }
+            }
+    };
+    result_value
+}
+
+public machine release(
+    workspace: Workspace
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { path, writes, parts } = move workspace;
+    |db|::release::<u32>(move parts);
+    |db|::release::<|entry_cells|::WriteDominanceRow>(move writes);
+    |db|::release::<|sa|::ReadStepRow>(move path);
+}

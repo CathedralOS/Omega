@@ -1,0 +1,146 @@
+// A structural callable read can widen a descriptor without proving a new
+// contract. Compare lowered declaration identities, never name strings or
+// digests. Each range refers to checked IDs in the same declaration pool.
+use {stage06_storage_bindings}/terms.omg;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+
+public data Span [copy] {
+    start: u32;
+    length: u32;
+}
+
+// Parameter order, structural parameter shapes (including multiplicity,
+// access and projected qualifications), lifetime and claim lists are
+// canonical handles. Scalar parameters refer to the body's scalar types.
+// An absent write frame places no restriction on writes. An empty frame
+// explicitly promises to leave all storage untouched.
+public data Contract [copy] {
+    id: u32;
+    scalar_parameters: Span;
+    structural_parameters: Span;
+    parameter_order: u32;
+    result_type: u64;
+    proof_result: u32;
+    result_lifetimes: u32;
+    crash_routes: u32;
+    entry_claim_paths: u32;
+    result_claim_paths: u32;
+    evidence_contract: u32;
+    proof_clause_count: u32;
+    requirement: u32;
+    termination: u32;
+    termination_premises: u32;
+    services: Span;
+    invocations: Span;
+    writes: Span;
+    has_write_frame: bool8;
+    suspends: bool8;
+    blocks: bool8;
+}
+
+machine end_of(
+    span: Span
+) -> u64 {
+    (span.start as u64) +| (span.length as u64)
+}
+
+machine same_parameters(
+    arena: @|sa|::SymbolicPropArena,
+    ids: @[u32],
+    source: Span,
+    target: Span,
+    scalar: bool8,
+    offset: u32
+) -> bool8
+    requires offset <= source.length
+    terminates by source.length - offset
+{
+    let left: u64 = (source.start as u64) +| (offset as u64);
+    let right: u64 = (target.start as u64) +| (offset as u64);
+    let valid: bool8 = source.length == target.length && end_of(source) <= ids.length && end_of(target) <= ids.length;
+    let agrees: bool8 = match offset < source.length && left < ids.length && right < ids.length {
+        true -> {
+            let parameter: u32 = ids[left];
+            let checked: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, parameter);
+            parameter != 0u32 && parameter == ids[right] && (!scalar || (checked.found && |terms|::valid_type(checked.row)))
+        },
+        false -> false
+    };
+    transition {
+        !valid -> false,
+        offset == source.length -> true,
+        agrees -> same_parameters(arena, ids, source, target, scalar, offset + 1u32),
+        _ -> false
+    }
+}
+
+machine subset(
+    ids: @[u32],
+    source: Span,
+    target: Span,
+    offset: u32
+) -> bool8
+    requires offset <= source.length
+    terminates by source.length - offset
+{
+    let start: u64 = target.start as u64;
+    let end: u64 = end_of(target);
+    let index: u64 = (source.start as u64) +| (offset as u64);
+    let valid: bool8 = end_of(source) <= ids.length && start <= end && end <= ids.length;
+    let present: bool8 = offset < source.length && index < ids.length && ids[index] != 0u32 && start <= end && end <= ids.length && |terms|::contains (
+        @ids[start..end],
+        ids[index],
+        0u64
+    );
+    transition {
+        !valid -> false,
+        offset == source.length -> true,
+        present -> subset(ids, source, target, offset + 1u32),
+        _ -> false
+    }
+}
+
+machine compatible(
+    arena: @|sa|::SymbolicPropArena,
+    ids: @[u32],
+    source: Contract,
+    target: Contract
+) -> bool8 {
+    let structural: bool8 = target.requirement == 0u32 && source.proof_clause_count == 0u32 && target.proof_clause_count == 0u32 && (!source.suspends
+        || target.suspends) && (!source.blocks || target.blocks);
+    let signature: bool8 = source.parameter_order == target.parameter_order && source.result_type == target.result_type && source.proof_result == target.proof_result
+        && source.result_lifetimes == target.result_lifetimes && source.crash_routes == target.crash_routes && source.entry_claim_paths == target.entry_claim_paths
+        && source.result_claim_paths == target.result_claim_paths && source.evidence_contract == target.evidence_contract;
+    let termination_valid: bool8 = target.termination == 0u32 || (source.termination == target.termination && source.termination_premises == target.termination_premises);
+    let frames: bool8 = (source.has_write_frame || source.writes.length == 0u32) && (target.has_write_frame || target.writes.length == 0u32) && (!target.has_write_frame
+        || (source.has_write_frame && subset(ids, source.writes, target.writes, 0u32)));
+    structural && signature && termination_valid && frames && same_parameters(arena, ids, source.scalar_parameters, target.scalar_parameters, true, 0u32)
+        && same_parameters(arena, ids, source.structural_parameters, target.structural_parameters, false, 0u32) && subset(
+        ids,
+        source.services,
+        target.services,
+        0u32
+    ) && subset(ids, source.invocations, target.invocations, 0u32)
+}
+
+// The lowered catalog is dense and one-based, as are the contract IDs
+// in the type table. A missing or misnumbered row supplies no widening.
+public machine structural_widens_from(
+    arena: @|sa|::SymbolicPropArena,
+    contracts: @[Contract],
+    ids: @[u32],
+    destination: u32,
+    actual: u32
+) -> bool8 {
+    let from_slot: u64 = actual as u64;
+    let into_slot: u64 = destination as u64;
+    let valid: bool8 = match actual != destination && from_slot != 0u64 && into_slot != 0u64 && from_slot <= contracts.length && into_slot <= contracts.length {
+        true -> {
+            let source: Contract = contracts[from_slot - 1u64];
+            let target: Contract = contracts[into_slot - 1u64];
+            source.id == actual && target.id == destination && compatible(arena, ids, source, target)
+        },
+        false -> false
+    };
+    valid
+}

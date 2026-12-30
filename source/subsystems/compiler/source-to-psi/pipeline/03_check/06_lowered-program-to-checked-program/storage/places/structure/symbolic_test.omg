@@ -1,0 +1,2666 @@
+// Both execution paths exercise the same public storage operations.
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {lowered_program_names}/values/bindings.omg as places;
+use {stage06_storage_bindings}/terms.omg;
+use {stage06_storage_establishment}/establishment.omg as layout;
+use {stage06_storage_establishment}/declarations.omg as decl;
+use shapes.omg;
+use collection.omg;
+use {lowered_program_names}/values/values.omg;
+use {lowered_program_names}/proofs/obligations.omg;
+use safety.omg;
+use alignment.omg;
+use {stage06_storage_bindings}/arguments.omg as args;
+use contents.omg;
+use snapshots.omg;
+use {lowered_program_names}/control_flow/edges.omg;
+use owners.omg;
+use {stage06_storage_bindings}/substitute.omg;
+use {stage06_storage_bindings}/held.omg;
+use {stage06_storage_reaching}/lattice_and_solver.omg as reach;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
+use arrivals.omg;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {stage06_storage_bindings}/arrivals.omg as edges_in;
+use leaves.omg;
+use aggregate.omg;
+public trait SymbolicStructureTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool8
+)
+    ensures ok
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine declaration(
+    type_id: u64,
+    kind: u64,
+    target: u64,
+    access: u64
+) -> |shapes|::StructuralTypeDecl {
+    mutable row: |shapes|::StructuralTypeDecl = |shapes|::empty_type_decl();
+    row.type_id = type_id;
+    row.shape_kind = kind;
+    row.target_id = target;
+    row.access = access;
+    row
+}
+
+machine root(
+    place: u64,
+    kind: u64,
+    carrier: u64,
+    producer: u64,
+    access: u64
+) -> |shapes|::StructuralPlaceDecl {
+    |shapes|::StructuralPlaceDecl {
+        place_id: place,
+        structural_type: carrier,
+        kind: kind,
+        producer_or_block: producer,
+        position: 0u64,
+        access: access
+    }
+}
+
+machine field(
+    id: u64,
+    identity: u64,
+    kind: u64,
+    target: u64
+) -> |shapes|::StructuralFieldDecl {
+    |shapes|::StructuralFieldDecl {
+        erased: false,
+        field_id: id,
+        identity: identity,
+        field_kind: kind,
+        target_id: target
+    }
+}
+
+machine count_value(
+    kind: u8,
+    origin: u64
+) -> |values|::ValueRow {
+    |values|::ValueRow {
+        scalar_type: |terms|::INTEGER,
+        origin: |values|::ValueOrigin {
+            kind: kind,
+            primary_id: origin,
+            secondary_id: 0u64,
+            after_op: 0u64
+        },
+        is_rigid: false,
+        rigid_param: 0u32
+    }
+}
+
+machine obligation(
+    kind: u8,
+    owner: u64,
+    point: |obligations|::ProgramPoint
+) -> |obligations|::ObligationRow {
+    |obligations|::ObligationRow {
+        kind: kind,
+        primary_id: owner,
+        secondary_id: 0u64,
+        aux_tag: 0u8,
+        aux_id: 0u64,
+        created_at: point
+    }
+}
+
+machine storage_value(
+    kind: u8,
+    exact: u32,
+    after: u64,
+    case_id: u64
+) -> |values|::ValueRow {
+    let scalar_type: u8 = match kind == |values|::ORIGIN_STORAGE_CASE {
+        true -> |terms|::BOOLEAN,
+        false -> |terms|::INTEGER
+    };
+    let secondary: u64 = match kind == |values|::ORIGIN_STORAGE_CASE {
+        true -> case_id,
+        false -> after
+    };
+    let operation: u64 = match kind == |values|::ORIGIN_STORAGE_CASE {
+        true -> after,
+        false -> 0u64
+    };
+    |values|::ValueRow {
+        scalar_type: scalar_type,
+        origin: |values|::ValueOrigin {
+            kind: kind,
+            primary_id: exact as u64,
+            secondary_id: secondary,
+            after_op: operation
+        },
+        is_rigid: false,
+        rigid_param: 0u32
+    }
+}
+
+machine instruction(
+    opcode: u8,
+    first: u32,
+    second: u32,
+    immediate: u64
+) -> |ir|::LoweredInst {
+    |ir|::LoweredInst {
+        imm_u64: immediate,
+        selection: 0u32,
+        arg_a: first,
+        arg_b: second,
+        type_id: 1u32,
+        op: opcode,
+        implicit_discard: false
+    }
+}
+
+public machine typed_fields_resolve_by_identity_and_reject_the_wrong_carrier()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let base: u32 = |places|::place_table_intern_root(@mutable wave.places, 1u32);
+                    let item: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        base,
+                        |places|::PlaceSegment { kind: |places|::SEG_FIELD, value: 11u64 }
+                    );
+                    let leaf: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        item,
+                        |places|::PlaceSegment { kind: |places|::SEG_FIELD, value: 3u64 }
+                    );
+                    let scalar: |sa|::ScalarTypeRow = |terms|::unsigned(16u16);
+                    let type_id: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, scalar);
+                    mutable outer: |shapes|::StructuralTypeDecl = declaration(1u64, |shapes|::TYPE_RECORD, 0u64, |layout|::NO_ID);
+                    outer.fields_len = 1u64;
+                    mutable inner: |shapes|::StructuralTypeDecl = declaration(2u64, |shapes|::TYPE_RECORD, 0u64, |layout|::NO_ID);
+                    inner.fields_off = 1u64;
+                    inner.fields_len = 1u64;
+                    let types: [|shapes|::StructuralTypeDecl; 2] = [outer, inner];
+                    let fields: [|shapes|::StructuralFieldDecl; 2] = [
+                        field(11u64, 27u64, |shapes|::FIELD_STRUCTURAL, 2u64),
+                        field(3u64, 81u64, |shapes|::FIELD_SCALAR, type_id as u64)
+                    ];
+                    let cases: [|shapes|::StructuralCaseDecl; 0] = [];
+                    let declared: [|shapes|::StructuralPlaceDecl; 1] = [root(1u64, |shapes|::ROOT_PARAMETER, 1u64, 0u64, |layout|::ACCESS_SHARED_BORROW)];
+                    let params: [|shapes|::StructuralParamDecl; 1] = [|shapes|::StructuralParamDecl { place_id: 1u64, block_id: 0u64, position: 0u64, structural_type: 1u64, access: |layout|::ACCESS_SHARED_BORROW }];
+                    let declarations: |shapes|::Declarations = |shapes|::Declarations {
+                        roots: @declared[..],
+                        parameters: @params[..],
+                        types: @types[..],
+                        fields: @fields[..],
+                        cases: @cases[..],
+                        result_place: 0u64,
+                        result_type: 0u64
+                    };
+                    match |db|::allocate::<|layout|::Root>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |db|::CreateOutcome::Ok { buffer as resolved_roots_init } -> {
+                            mutable resolved_roots: |db|::DynamicBuffer<|layout|::Root> = move resolved_roots_init;
+                            match |db|::allocate::<|layout|::Cell>(0u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |db|::CreateOutcome::Ok { buffer as resolved_cells_init } -> {
+                                    mutable resolved_cells: |db|::DynamicBuffer<|layout|::Cell> = move resolved_cells_init;
+                                    require_true(|shapes|::prepare(
+                                        @mutable wave.body_props,
+                                        @declarations,
+                                        @wave.places,
+                                        @mutable resolved_roots,
+                                        @mutable resolved_cells
+                                    ));
+                                    let qualifiers: [|decl|::Qualification; 0] = [];
+                                    let paths: [|layout|::PathStep; 0] = [];
+                                    let schema: |decl|::Schema = |decl|::Schema {
+                                        roots: |db|::as_slice::<|layout|::Root>(@resolved_roots),
+                                        cells: |db|::as_slice::<|layout|::Cell>(@resolved_cells),
+                                        qualifications: @qualifiers[..],
+                                        paths: @paths[..]
+                                    };
+                                    let path: [|layout|::PathStep; 2] = [
+                                        |layout|::PathStep { kind: |layout|::STEP_FIELD, value: 27u64 },
+                                        |layout|::PathStep { kind: |layout|::STEP_FIELD, value: 81u64 }
+                                    ];
+                                    let canonical: [|sa|::PathSegmentRow; 2] = [
+                                        |sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 11u64 },
+                                        |sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 3u64 }
+                                    ];
+                                    let bad: [|layout|::PathStep; 1] = [|layout|::PathStep { kind: |layout|::STEP_FIELD, value: 11u64 }];
+                                    let valid: |shapes|::Read = |shapes|::read(|shapes|::READ_SCALAR_FIELD, item, 3u64, 0u32, type_id);
+                                    let boolean_id: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, |terms|::boolean());
+                                    let mismatched: |shapes|::Read = |shapes|::read(|shapes|::READ_SCALAR_FIELD, item, 3u64, 0u32, boolean_id);
+                                    require_true(boolean_id != 0u32 && boolean_id != type_id);
+                                    require_true(leaf != 0u32 && type_id != 0u32);
+                                    require_true(|shapes|::stored_at(@wave.places, schema.cells, 1u64, @path[..]) == leaf);
+                                    require_true(|shapes|::canonical_stored_at(@wave.places, schema.cells, 1u64, @canonical[..]) == leaf);
+                                    require_true(|shapes|::read_leaf(@wave.body_props, @wave.places, @schema, valid) == leaf);
+                                    require_true(|shapes|::read_leaf(@wave.body_props, @wave.places, @schema, mismatched) == 0u32);
+                                    require_true(|shapes|::stored_at(@wave.places, schema.cells, 1u64, @bad[..]) == 0u32);
+                                    require_true(!|shapes|::storage_access(@wave.places, @schema, leaf, |layout|::ACCESS_MUTABLE_BORROW));
+                                    |db|::release::<|layout|::Cell>(move resolved_cells);
+                                }
+                            };
+                            |db|::release::<|layout|::Root>(move resolved_roots);
+                        }
+                    };
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
+
+public machine collection_contract_uses_the_same_measurement_and_obligation()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let bytes: u32 = |places|::place_table_intern_root(@mutable wave.places, 1u32);
+                    let extent: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        bytes,
+                        |places|::PlaceSegment { kind: |places|::SEG_EXTENT, value: 0u64 }
+                    );
+                    let byte_type: |shapes|::StructuralTypeDecl = declaration(1u64, |shapes|::TYPE_BYTE_VIEW, 0u64, |layout|::ACCESS_SHARED_BORROW);
+                    let types: [|shapes|::StructuralTypeDecl; 1] = [byte_type];
+                    let fields: [|shapes|::StructuralFieldDecl; 0] = [];
+                    let cases: [|shapes|::StructuralCaseDecl; 0] = [];
+                    let declared: [|shapes|::StructuralPlaceDecl; 1] = [root(1u64, |shapes|::ROOT_PARAMETER, 1u64, 0u64, |layout|::ACCESS_SHARED_BORROW)];
+                    let params: [|shapes|::StructuralParamDecl; 1] = [|shapes|::StructuralParamDecl { place_id: 1u64, block_id: 0u64, position: 0u64, structural_type: 1u64, access: |layout|::ACCESS_SHARED_BORROW }];
+                    let declarations: |shapes|::Declarations = |shapes|::Declarations {
+                        roots: @declared[..],
+                        parameters: @params[..],
+                        types: @types[..],
+                        fields: @fields[..],
+                        cases: @cases[..],
+                        result_place: 0u64,
+                        result_type: 0u64
+                    };
+                    let count: |sa|::ScalarTypeRow = |terms|::unsigned(64u16);
+                    let word: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, |terms|::unsigned(32u16));
+                    let projected: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        bytes,
+                        |places|::PlaceSegment { kind: |places|::SEG_RUNTIME_INDEX, value: 2u64 }
+                    );
+                    let unrelated: u32 = |terms|::literal(@mutable wave.body_props, count, 22u64, false);
+                    let index: u32 = |terms|::value(@mutable wave.body_props, 1u32, count);
+                    let length: u32 = |terms|::value(@mutable wave.body_props, 2u32, count);
+                    let result: u32 = |terms|::value(@mutable wave.body_props, 3u32, |terms|::unsigned(32u16));
+                    let words: [u32; 3] = [index, length, result];
+                    let value_rows: [|values|::ValueRow; 3] = [
+                        count_value(|values|::ORIGIN_MACHINE_PARAMETER, 1u64),
+                        count_value(|values|::ORIGIN_OPERATION, 3u64),
+                        count_value(|values|::ORIGIN_OPERATION, 4u64)
+                    ];
+                    require_true(|db|::extend_from_slice_in_place::<|values|::ValueRow>(@mutable wave.values, @value_rows[..]));
+                    let before: |obligations|::ProgramPoint = |obligations|::ProgramPoint {
+                        kind: |obligations|::PT_AFTER_OPERATION,
+                        primary_id: 3u64,
+                        action_ordinal: 0u32
+                    };
+                    let after: |obligations|::ProgramPoint = |obligations|::ProgramPoint {
+                        kind: |obligations|::PT_AFTER_OPERATION,
+                        primary_id: 4u64,
+                        action_ordinal: 0u32
+                    };
+                    let owned: u32 = |obligations|::obligation_table_push(
+                        @mutable wave.obligations,
+                        |obligations|::ObligationRow {
+                            kind: |obligations|::OBL_COLLECTION_REQUIREMENT,
+                            primary_id: bytes as u64,
+                            secondary_id: 4u64,
+                            aux_tag: |ir|::OP_BYTE_WORD_READ,
+                            aux_id: 2u64,
+                            created_at: after
+                        }
+                    );
+                    let other: u32 = |obligations|::obligation_table_push(
+                        @mutable wave.obligations,
+                        obligation(|obligations|::OBL_OPERATION_SAFETY, 4u64, after)
+                    );
+                    let measured_type: u32 = |terms|::int_id(@mutable wave.body_props, count);
+                    let start: u32 = |sa|::symbolic_arena_intern_math_value(@mutable wave.body_props, measured_type, 1u32);
+                    let width: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable wave.body_props, 4u64, false);
+                    let end: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable wave.body_props, |st|::MATH_KIND_ADD, start, width);
+                    let limit: u32 = |sa|::symbolic_arena_intern_math_value(@mutable wave.body_props, measured_type, 2u32);
+                    let expected: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable wave.body_props, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, end, limit);
+                    let actuals: [u32; 2] = [index, 1u32];
+                    let authored: [u32; 0] = [];
+                    let owed: [u32; 1] = [owned];
+                    let contract: u32 = |tables|::wave_tables_push_collection_contract(
+                        @mutable wave,
+                        1u32,
+                        4u32,
+                        6u8,
+                        true,
+                        owned,
+                        after,
+                        bytes,
+                        false,
+                        3u32,
+                        false,
+                        0u32,
+                        true,
+                        projected,
+                        @actuals[0..1],
+                        @authored[..],
+                        @authored[..],
+                        @owed[..]
+                    );
+                    let wrong_id: u32 = |tables|::wave_tables_push_collection_contract(
+                        @mutable wave,
+                        1u32,
+                        4u32,
+                        6u8,
+                        true,
+                        owned,
+                        after,
+                        bytes,
+                        false,
+                        3u32,
+                        false,
+                        0u32,
+                        true,
+                        projected,
+                        @actuals[1..2],
+                        @authored[..],
+                        @authored[..],
+                        @owed[..]
+                    );
+                    let wrong_time: u32 = |tables|::wave_tables_push_collection_contract(
+                        @mutable wave,
+                        1u32,
+                        4u32,
+                        6u8,
+                        true,
+                        owned,
+                        before,
+                        bytes,
+                        false,
+                        3u32,
+                        false,
+                        0u32,
+                        true,
+                        projected,
+                        @actuals[0..1],
+                        @authored[..],
+                        @authored[..],
+                        @owed[..]
+                    );
+                    let operations: [|ir|::LoweredInst; 4] = [
+                        instruction(|ir|::OP_PARAM, 1u32, 0u32, 0u64),
+                        instruction(|ir|::OP_PARAM, 0u32, 0u32, 0u64),
+                        instruction(|ir|::OP_COLLECTION_LENGTH, 1u32, 0u32, 0u64),
+                        instruction(|ir|::OP_BYTE_WORD_READ, 1u32, 2u32, 0u64)
+                    ];
+                    let measurements: [|collection|::Measurement; 2] = [
+                        |collection|::Measurement {
+                            block: 1u32,
+                            operation: 3u32,
+                            extent_place: extent,
+                            length: 2u32
+                        },
+                        |collection|::Measurement {
+                            block: 1u32,
+                            operation: 2u32,
+                            extent_place: extent,
+                            length: 2u32
+                        }
+                    ];
+                    let valid: |collection|::Inputs = |collection|::Inputs {
+                        operations: @operations[..],
+                        terms: @words[..],
+                        measurements: @measurements[0..1]
+                    };
+                    let stale: |collection|::Inputs = |collection|::Inputs {
+                        operations: @operations[..],
+                        terms: @words[..],
+                        measurements: @measurements[1..2]
+                    };
+                    mutable operation: |collection|::Operation = |collection|::Operation {
+                        block: 1u32,
+                        operation: 4u32,
+                        point: before,
+                        obligation: owned,
+                        form: |collection|::BYTE_ACCESS,
+                        primitive: |collection|::READ,
+                        collection: bytes,
+                        index: 1u32,
+                        end: 0u32,
+                        length: 2u32,
+                        extent_term: 0u32,
+                        result_place: projected,
+                        scalar_type: word,
+                        value: 0u32
+                    };
+                    require_true(owned != 0u32 && other != 0u32 && expected != 0u32 && contract == 1u32 && extent != 0u32);
+                    match |db|::allocate::<|layout|::Root>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |db|::CreateOutcome::Ok { buffer as resolved_roots_init } -> {
+                            mutable resolved_roots: |db|::DynamicBuffer<|layout|::Root> = move resolved_roots_init;
+                            match |db|::allocate::<|layout|::Cell>(0u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |db|::CreateOutcome::Ok { buffer as resolved_cells_init } -> {
+                                    mutable resolved_cells: |db|::DynamicBuffer<|layout|::Cell> = move resolved_cells_init;
+                                    require_true(|shapes|::prepare(
+                                        @mutable wave.body_props,
+                                        @declarations,
+                                        @wave.places,
+                                        @mutable resolved_roots,
+                                        @mutable resolved_cells
+                                    ));
+                                    let qualifiers: [|decl|::Qualification; 0] = [];
+                                    let paths: [|layout|::PathStep; 0] = [];
+                                    let schema: |decl|::Schema = |decl|::Schema {
+                                        roots: |db|::as_slice::<|layout|::Root>(@resolved_roots),
+                                        cells: |db|::as_slice::<|layout|::Cell>(@resolved_cells),
+                                        qualifications: @qualifiers[..],
+                                        paths: @paths[..]
+                                    };
+                                    require_true(unrelated == 1u32 && index != 1u32 && wrong_id != 0u32 && wrong_time != 0u32);
+                                    let substituted_id: |collection|::Goal = |shapes|::collection_contract_canonical_goal(
+                                        @mutable wave,
+                                        @schema,
+                                        wrong_id,
+                                        operation,
+                                        @valid
+                                    );
+                                    let earlier: |collection|::Goal = |shapes|::collection_contract_canonical_goal(
+                                        @mutable wave,
+                                        @schema,
+                                        wrong_time,
+                                        operation,
+                                        @valid
+                                    );
+                                    require_true(!substituted_id.valid && !earlier.valid);
+                                    let checked: |collection|::Goal = |shapes|::collection_contract_canonical_goal(
+                                        @mutable wave,
+                                        @schema,
+                                        contract,
+                                        operation,
+                                        @valid
+                                    );
+                                    let old: |collection|::Goal = |shapes|::collection_contract_canonical_goal(
+                                        @mutable wave,
+                                        @schema,
+                                        contract,
+                                        operation,
+                                        @stale
+                                    );
+                                    require_true(checked.valid && checked.required && checked.prop == expected);
+                                    require_true(!old.valid && old.prop == 0u32);
+                                    operation.index = 2u32;
+                                    let swapped: |collection|::Goal = |shapes|::collection_contract_canonical_goal(
+                                        @mutable wave,
+                                        @schema,
+                                        contract,
+                                        operation,
+                                        @valid
+                                    );
+                                    require_true(!swapped.valid);
+                                    operation.index = 1u32;
+                                    operation.obligation = other;
+                                    let wrong: |collection|::Goal = |shapes|::collection_contract_canonical_goal(
+                                        @mutable wave,
+                                        @schema,
+                                        contract,
+                                        operation,
+                                        @valid
+                                    );
+                                    require_true(!wrong.valid);
+                                    let geometries: [|safety|::Geometry; 0] = [];
+                                    let restrictions: [|safety|::Restriction; 0] = [];
+                                    let metadata: |safety|::Declarations = |safety|::Declarations {
+                                        layouts: @geometries[..],
+                                        restrictions: @restrictions[..],
+                                        clauses: @source
+                                    };
+                                    let safety_bound: u32 = |shapes|::safety_goal(@mutable wave, @schema, other, operation, @valid, @metadata);
+                                    let not_owned: u32 = |shapes|::safety_goal(@mutable wave, @schema, owned, operation, @valid, @metadata);
+                                    let not_measured: u32 = |shapes|::safety_goal(@mutable wave, @schema, other, operation, @stale, @metadata);
+                                    require_true(safety_bound == expected && not_owned == 0u32 && not_measured == 0u32);
+                                    operation.operation = 9u32;
+                                    let stolen: u32 = |shapes|::safety_goal(@mutable wave, @schema, other, operation, @valid, @metadata);
+                                    require_true(stolen == 0u32);
+                                    |db|::release::<|layout|::Cell>(move resolved_cells);
+                                }
+                            };
+                            |db|::release::<|layout|::Root>(move resolved_roots);
+                        }
+                    };
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
+
+public machine fixed_array_and_window_check_measurement_size_and_every_alignment()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let bytes: u32 = |places|::place_table_intern_root(@mutable wave.places, 1u32);
+                    let extent: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        bytes,
+                        |places|::PlaceSegment { kind: |places|::SEG_EXTENT, value: 0u64 }
+                    );
+                    let byte_type: |shapes|::StructuralTypeDecl = declaration(1u64, |shapes|::TYPE_BYTE_VIEW, 0u64, |layout|::ACCESS_SHARED_BORROW);
+                    let reference: u32 = |places|::place_table_intern_root(@mutable wave.places, 2u32);
+                    let referent: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        reference,
+                        |places|::PlaceSegment { kind: |places|::SEG_REFERENT, value: 0u64 }
+                    );
+                    let ref_type: |shapes|::StructuralTypeDecl = declaration(2u64, |shapes|::TYPE_REFERENCE, 3u64, |layout|::ACCESS_SHARED_BORROW);
+                    mutable fixed_type: |shapes|::StructuralTypeDecl = declaration(3u64, |shapes|::TYPE_FIXED_ARRAY, 4u64, |layout|::NO_ID);
+                    fixed_type.has_literal_length = true;
+                    fixed_type.literal_length = 4u64;
+                    let byte_id: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, |terms|::unsigned(8u16));
+                    let scalar: |shapes|::StructuralTypeDecl = declaration(4u64, |shapes|::TYPE_PRIMITIVE_SCALAR, byte_id as u64, |layout|::NO_ID);
+                    let types: [|shapes|::StructuralTypeDecl; 4] = [byte_type, ref_type, fixed_type, scalar];
+                    let fields: [|shapes|::StructuralFieldDecl; 0] = [];
+                    let cases: [|shapes|::StructuralCaseDecl; 0] = [];
+                    let declared: [|shapes|::StructuralPlaceDecl; 2] = [
+                        root(1u64, |shapes|::ROOT_PARAMETER, 1u64, 0u64, |layout|::ACCESS_SHARED_BORROW),
+                        root(2u64, |shapes|::ROOT_OP_RESULT, 2u64, 4u64, |layout|::ACCESS_OWNED)
+                    ];
+                    let params: [|shapes|::StructuralParamDecl; 1] = [|shapes|::StructuralParamDecl { place_id: 1u64, block_id: 0u64, position: 0u64, structural_type: 1u64, access: |layout|::ACCESS_SHARED_BORROW }];
+                    let declarations: |shapes|::Declarations = |shapes|::Declarations {
+                        roots: @declared[..],
+                        parameters: @params[..],
+                        types: @types[..],
+                        fields: @fields[..],
+                        cases: @cases[..],
+                        result_place: 0u64,
+                        result_type: 0u64
+                    };
+                    let count: |sa|::ScalarTypeRow = |terms|::unsigned(64u16);
+                    let word: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, |terms|::unsigned(32u16));
+                    let index: u32 = |terms|::value(@mutable wave.body_props, 1u32, count);
+                    let length: u32 = |terms|::value(@mutable wave.body_props, 2u32, count);
+                    let words: [u32; 2] = [index, length];
+                    let value_rows: [|values|::ValueRow; 2] = [
+                        count_value(|values|::ORIGIN_MACHINE_PARAMETER, 1u64),
+                        count_value(|values|::ORIGIN_OPERATION, 3u64)
+                    ];
+                    require_true(|db|::extend_from_slice_in_place::<|values|::ValueRow>(@mutable wave.values, @value_rows[..]));
+                    let before: |obligations|::ProgramPoint = |obligations|::ProgramPoint {
+                        kind: |obligations|::PT_AFTER_OPERATION,
+                        primary_id: 3u64,
+                        action_ordinal: 0u32
+                    };
+                    let after: |obligations|::ProgramPoint = |obligations|::ProgramPoint {
+                        kind: |obligations|::PT_AFTER_OPERATION,
+                        primary_id: 4u64,
+                        action_ordinal: 0u32
+                    };
+                    let other: u32 = |obligations|::obligation_table_push(
+                        @mutable wave.obligations,
+                        obligation(|obligations|::OBL_OPERATION_SAFETY, 4u64, after)
+                    );
+                    let operations: [|ir|::LoweredInst; 4] = [
+                        instruction(|ir|::OP_PARAM, 1u32, 0u32, 0u64),
+                        instruction(|ir|::OP_PARAM, 0u32, 0u32, 0u64),
+                        instruction(|ir|::OP_COLLECTION_LENGTH, 1u32, 0u32, 0u64),
+                        instruction(|ir|::OP_BYTE_WORD_READ, 1u32, 2u32, 0u64)
+                    ];
+                    let measurements: [|collection|::Measurement; 2] = [
+                        |collection|::Measurement {
+                            block: 1u32,
+                            operation: 3u32,
+                            extent_place: extent,
+                            length: 2u32
+                        },
+                        |collection|::Measurement {
+                            block: 1u32,
+                            operation: 2u32,
+                            extent_place: extent,
+                            length: 2u32
+                        }
+                    ];
+                    let valid: |collection|::Inputs = |collection|::Inputs {
+                        operations: @operations[..],
+                        terms: @words[..],
+                        measurements: @measurements[0..1]
+                    };
+                    let stale: |collection|::Inputs = |collection|::Inputs {
+                        operations: @operations[..],
+                        terms: @words[..],
+                        measurements: @measurements[1..2]
+                    };
+                    mutable operation: |collection|::Operation = |collection|::Operation {
+                        block: 1u32,
+                        operation: 4u32,
+                        point: before,
+                        obligation: other,
+                        form: |collection|::BYTE_ACCESS,
+                        primitive: |collection|::READ,
+                        collection: bytes,
+                        index: 1u32,
+                        end: 0u32,
+                        length: 2u32,
+                        extent_term: 0u32,
+                        result_place: 0u32,
+                        scalar_type: word,
+                        value: 0u32
+                    };
+                    require_true(other != 0u32 && extent != 0u32);
+                    match |db|::allocate::<|layout|::Root>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |db|::CreateOutcome::Ok { buffer as resolved_roots_init } -> {
+                            mutable resolved_roots: |db|::DynamicBuffer<|layout|::Root> = move resolved_roots_init;
+                            match |db|::allocate::<|layout|::Cell>(0u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |db|::CreateOutcome::Ok { buffer as resolved_cells_init } -> {
+                                    mutable resolved_cells: |db|::DynamicBuffer<|layout|::Cell> = move resolved_cells_init;
+                                    require_true(|shapes|::prepare(
+                                        @mutable wave.body_props,
+                                        @declarations,
+                                        @wave.places,
+                                        @mutable resolved_roots,
+                                        @mutable resolved_cells
+                                    ));
+                                    let qualifiers: [|decl|::Qualification; 0] = [];
+                                    let paths: [|layout|::PathStep; 0] = [];
+                                    let schema: |decl|::Schema = |decl|::Schema {
+                                        roots: |db|::as_slice::<|layout|::Root>(@resolved_roots),
+                                        cells: |db|::as_slice::<|layout|::Cell>(@resolved_cells),
+                                        qualifications: @qualifiers[..],
+                                        paths: @paths[..]
+                                    };
+                                    require_true(referent != 0u32);
+                                    let geometry: |safety|::Geometry = |safety|::Geometry {
+                                        source: bytes,
+                                        result_place: reference,
+                                        extent: 64u64,
+                                        target_size: 4u64,
+                                        target_alignment: 4u64,
+                                        start_residue: 2u64,
+                                        readable: true,
+                                        writable: false
+                                    };
+                                    mutable malformed: |safety|::Geometry = geometry;
+                                    malformed.start_residue = 4u64;
+                                    let geometries: [|safety|::Geometry; 3] = [geometry, geometry, malformed];
+                                    let restrictions: [|safety|::Restriction; 0] = [];
+                                    let metadata: |safety|::Declarations = |safety|::Declarations {
+                                        layouts: @geometries[0..2],
+                                        restrictions: @restrictions[..],
+                                        clauses: @source
+                                    };
+                                    let wrong_layout: |safety|::Declarations = |safety|::Declarations {
+                                        layouts: @geometries[..],
+                                        restrictions: @restrictions[..],
+                                        clauses: @source
+                                    };
+                                    operation.form = |collection|::FIXED_ARRAY_REF;
+                                    operation.result_place = reference;
+                                    operation.scalar_type = 0u32;
+                                    operation.index = 0u32;
+                                    let four: u32 = |terms|::literal(@mutable wave.body_props, count, 4u64, false);
+                                    let same: u32 = |terms|::equal(@mutable wave.body_props, length, four);
+                                    let fixed_bound: u32 = |shapes|::safety_goal(@mutable wave, @schema, other, operation, @valid, @metadata);
+                                    let stale_bound: u32 = |shapes|::safety_goal(@mutable wave, @schema, other, operation, @stale, @metadata);
+                                    require_true(fixed_bound == same && same != 0u32 && stale_bound == 0u32);
+                                    operation.form = |collection|::REFERENCE_WINDOW;
+                                    operation.index = 1u32;
+                                    operation.end = 2u32;
+                                    operation.length = 0u32;
+                                    let count_type: u32 = |terms|::int_id(@mutable wave.body_props, count);
+                                    let limit_value: u32 = |terms|::literal(@mutable wave.body_props, count, 64u64, false);
+                                    let residue: u32 = |terms|::literal(@mutable wave.body_props, count, 2u64, false);
+                                    let remainder: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                                        @mutable wave.body_props,
+                                        |st|::SCALAR_KIND_EXACT_REMAINDER,
+                                        index,
+                                        four,
+                                        count_type
+                                    );
+                                    let size: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                                        @mutable wave.body_props,
+                                        |st|::SCALAR_KIND_EXACT_SUBTRACT,
+                                        length,
+                                        index,
+                                        count_type
+                                    );
+                                    let order: u32 = |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, index, length);
+                                    let bound: u32 = |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, length, limit_value);
+                                    let exact_size: u32 = |terms|::equal(@mutable wave.body_props, size, four);
+                                    let aligned: u32 = |terms|::equal(@mutable wave.body_props, remainder, residue);
+                                    let clauses: [u32; 4] = [order, bound, exact_size, aligned];
+                                    let expected_window: u32 = |terms|::conjunction(@mutable wave.body_props, @clauses[..]);
+                                    let checked: u32 = |shapes|::safety_goal(@mutable wave, @schema, other, operation, @valid, @metadata);
+                                    let refused: u32 = |shapes|::safety_goal(@mutable wave, @schema, other, operation, @valid, @wrong_layout);
+                                    require_true(checked == expected_window && checked != 0u32 && refused == 0u32);
+                                    |db|::release::<|layout|::Cell>(move resolved_cells);
+                                }
+                            };
+                            |db|::release::<|layout|::Root>(move resolved_roots);
+                        }
+                    };
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
+
+public machine signed_division_excludes_the_wide_minimum_and_checks_its_result()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let carrier: |sa|::ScalarTypeRow = |terms|::integer(|sa|::IntTypeRow { carrier: |terms|::FIXED, sign: |terms|::SIGNED, bits: 130u16 });
+                    let type_id: u32 = |terms|::int_id(@mutable wave.body_props, carrier);
+                    let scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, carrier);
+                    let dividend: u32 = |terms|::value(@mutable wave.body_props, 1u32, carrier);
+                    let divisor: u32 = |terms|::value(@mutable wave.body_props, 2u32, carrier);
+                    let quotient: u32 = |terms|::value(@mutable wave.body_props, 3u32, carrier);
+                    let words: [u32; 3] = [dividend, divisor, quotient];
+                    let value_rows: [|values|::ValueRow; 3] = [
+                        count_value(|values|::ORIGIN_MACHINE_PARAMETER, 1u64),
+                        count_value(|values|::ORIGIN_MACHINE_PARAMETER, 2u64),
+                        count_value(|values|::ORIGIN_OPERATION, 7u64)
+                    ];
+                    require_true(|db|::extend_from_slice_in_place::<|values|::ValueRow>(@mutable wave.values, @value_rows[..]));
+                    let before: |obligations|::ProgramPoint = |obligations|::ProgramPoint {
+                        kind: |obligations|::PT_BLOCK_ENTRY,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    };
+                    let after: |obligations|::ProgramPoint = |obligations|::ProgramPoint {
+                        kind: |obligations|::PT_AFTER_OPERATION,
+                        primary_id: 7u64,
+                        action_ordinal: 0u32
+                    };
+                    let owned: u32 = |obligations|::obligation_table_push(
+                        @mutable wave.obligations,
+                        obligation(|obligations|::OBL_OPERATION_SAFETY, 7u64, after)
+                    );
+                    let operations: [|ir|::LoweredInst; 0] = [];
+                    let measurements: [|collection|::Measurement; 0] = [];
+                    let data_rows: |collection|::Inputs = |collection|::Inputs {
+                        operations: @operations[..],
+                        terms: @words[..],
+                        measurements: @measurements[..]
+                    };
+                    let roots: [|layout|::Root; 0] = [];
+                    let cells: [|layout|::Cell; 0] = [];
+                    let qualifiers: [|decl|::Qualification; 0] = [];
+                    let paths: [|layout|::PathStep; 0] = [];
+                    let schema: |decl|::Schema = |decl|::Schema {
+                        roots: @roots[..],
+                        cells: @cells[..],
+                        qualifications: @qualifiers[..],
+                        paths: @paths[..]
+                    };
+                    let geometries: [|safety|::Geometry; 0] = [];
+                    let restrictions: [|safety|::Restriction; 0] = [];
+                    let metadata: |safety|::Declarations = |safety|::Declarations {
+                        layouts: @geometries[..],
+                        restrictions: @restrictions[..],
+                        clauses: @source
+                    };
+                    mutable operation: |collection|::Operation = |collection|::Operation {
+                        block: 1u32,
+                        operation: 7u32,
+                        point: before,
+                        obligation: owned,
+                        form: |collection|::SCALAR_LEAF,
+                        primitive: |st|::SCALAR_KIND_EXACT_DIVIDE,
+                        collection: 0u32,
+                        index: 1u32,
+                        end: 2u32,
+                        length: 0u32,
+                        extent_term: 0u32,
+                        result_place: 0u32,
+                        scalar_type: scalar,
+                        value: 3u32
+                    };
+                    let limbs: [u64; 3] = [18446744073709551615u64, 18446744073709551615u64, 1u64];
+                    let limit: u32 = |sa|::symbolic_arena_intern_scalar_wide_int(@mutable wave.body_props, type_id, true, @limbs[..]);
+                    let negative_two: u32 = |terms|::literal(@mutable wave.body_props, carrier, 2u64, true);
+                    let negative_one: u32 = |terms|::literal(@mutable wave.body_props, carrier, 1u64, true);
+                    let one: u32 = |terms|::literal(@mutable wave.body_props, carrier, 1u64, false);
+                    let smaller: u32 = |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, divisor, negative_two);
+                    let positive: u32 = |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, one, divisor);
+                    let negative: u32 = |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, divisor, negative_one);
+                    let above_minimum: u32 = |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, limit, dividend);
+                    let special: u32 = |terms|::both(@mutable wave.body_props, negative, above_minimum);
+                    let clauses: [u32; 3] = [smaller, positive, special];
+                    let expected: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable wave.body_props, @clauses[..]);
+                    let checked: u32 = |shapes|::safety_goal(@mutable wave, @schema, owned, operation, @data_rows, @metadata);
+                    operation.value = 2u32;
+                    let foreign: u32 = |shapes|::safety_goal(@mutable wave, @schema, owned, operation, @data_rows, @metadata);
+                    require_true(checked == expected && expected != 0u32 && foreign == 0u32);
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
+
+public machine alignment_preserves_stable_borrowed_paths_and_refuses_moved_storage()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let base: u32 = |places|::place_table_intern_root(@mutable wave.places, 1u32);
+                    let item: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        base,
+                        |places|::PlaceSegment { kind: |places|::SEG_FIELD, value: 11u64 }
+                    );
+                    let leaf: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        item,
+                        |places|::PlaceSegment { kind: |places|::SEG_FIELD, value: 3u64 }
+                    );
+                    let scalar: |sa|::ScalarTypeRow = |terms|::unsigned(16u16);
+                    let type_id: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, scalar);
+                    mutable outer: |shapes|::StructuralTypeDecl = declaration(1u64, |shapes|::TYPE_RECORD, 0u64, |layout|::NO_ID);
+                    outer.fields_len = 1u64;
+                    mutable inner: |shapes|::StructuralTypeDecl = declaration(2u64, |shapes|::TYPE_RECORD, 0u64, |layout|::NO_ID);
+                    inner.fields_off = 1u64;
+                    inner.fields_len = 1u64;
+                    let types: [|shapes|::StructuralTypeDecl; 2] = [outer, inner];
+                    let fields: [|shapes|::StructuralFieldDecl; 2] = [
+                        field(11u64, 27u64, |shapes|::FIELD_STRUCTURAL, 2u64),
+                        field(3u64, 81u64, |shapes|::FIELD_SCALAR, type_id as u64)
+                    ];
+                    let cases: [|shapes|::StructuralCaseDecl; 0] = [];
+                    let declared: [|shapes|::StructuralPlaceDecl; 1] = [root(1u64, |shapes|::ROOT_PARAMETER, 1u64, 0u64, |layout|::ACCESS_SHARED_BORROW)];
+                    let params: [|shapes|::StructuralParamDecl; 1] = [|shapes|::StructuralParamDecl { place_id: 1u64, block_id: 0u64, position: 0u64, structural_type: 1u64, access: |layout|::ACCESS_SHARED_BORROW }];
+                    let declarations: |shapes|::Declarations = |shapes|::Declarations {
+                        roots: @declared[..],
+                        parameters: @params[..],
+                        types: @types[..],
+                        fields: @fields[..],
+                        cases: @cases[..],
+                        result_place: 0u64,
+                        result_type: 0u64
+                    };
+                    match |db|::allocate::<|layout|::Root>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |db|::CreateOutcome::Ok { buffer as resolved_roots_init } -> {
+                            mutable resolved_roots: |db|::DynamicBuffer<|layout|::Root> = move resolved_roots_init;
+                            match |db|::allocate::<|layout|::Cell>(0u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |db|::CreateOutcome::Ok { buffer as resolved_cells_init } -> {
+                                    mutable resolved_cells: |db|::DynamicBuffer<|layout|::Cell> = move resolved_cells_init;
+                                    require_true(|shapes|::prepare(
+                                        @mutable wave.body_props,
+                                        @declarations,
+                                        @wave.places,
+                                        @mutable resolved_roots,
+                                        @mutable resolved_cells
+                                    ));
+                                    let qualifiers: [|decl|::Qualification; 0] = [];
+                                    let paths: [|layout|::PathStep; 0] = [];
+                                    let schema: |decl|::Schema = |decl|::Schema {
+                                        roots: |db|::as_slice::<|layout|::Root>(@resolved_roots),
+                                        cells: |db|::as_slice::<|layout|::Cell>(@resolved_cells),
+                                        qualifications: @qualifiers[..],
+                                        paths: @paths[..]
+                                    };
+                                    let in_cycle: [bool8; 0] = [];
+                                    let blocks: [u32; 0] = [];
+                                    let writes: [|alignment|::Write; 0] = [];
+                                    let ids: [u32; 0] = [];
+                                    let flow: |alignment|::Flow = |alignment|::Flow {
+                                        in_cycle: @in_cycle[..],
+                                        operation_blocks: @blocks[..],
+                                        writes: @writes[..],
+                                        values: @ids[..],
+                                        literals: @ids[..]
+                                    };
+                                    let count: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, |terms|::unsigned(64u16));
+                                    let steps: [|sa|::ReadStepRow; 3] = [
+                                        |sa|::ReadStepRow {
+                                            proj_kind: |st|::PROJ_STATIC,
+                                            path_seg_kind: |st|::PATH_SEG_FIELD,
+                                            payload: 11u64,
+                                            index_term_id: 0u32
+                                        },
+                                        |sa|::ReadStepRow {
+                                            proj_kind: |st|::PROJ_STATIC,
+                                            path_seg_kind: |st|::PATH_SEG_FIELD,
+                                            payload: 3u64,
+                                            index_term_id: 0u32
+                                        },
+                                        |sa|::ReadStepRow {
+                                            proj_kind: |st|::PROJ_ALIGNMENT,
+                                            path_seg_kind: 0u8,
+                                            payload: 0u64,
+                                            index_term_id: 0u32
+                                        }
+                                    ];
+                                    let expected: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable wave.body_props, 1u64, count, @steps[..]);
+                                    let observed: u32 = |alignment|::bind_alignment(@mutable wave.body_props, @wave.places, @schema, @flow, leaf, count);
+                                    let wrong_type: u32 = |alignment|::bind_alignment(@mutable wave.body_props, @wave.places, @schema, @flow, leaf, type_id);
+                                    require_true(observed != 0u32 && observed == expected && wrong_type == 0u32);
+                                    mutable actual: |args|::PlaceActual = |args|::place(9u64, item, |layout|::ACCESS_SHARED_BORROW, 2u32, false);
+                                    mutable limits: |alignment|::Limits = |alignment|::Limits {
+                                        actual: leaf,
+                                        formal_type: 2u32,
+                                        actual_cap: 4u64,
+                                        formal_cap: 4u64,
+                                        known: 2u64
+                                    };
+                                    let known: u32 = |terms|::literal(@mutable wave.body_props, |terms|::unsigned(64u16), 2u64, false);
+                                    let bound: u32 = |alignment|::alignment_at_call(
+                                        @mutable wave.body_props,
+                                        @wave.places,
+                                        @schema,
+                                        @flow,
+                                        actual,
+                                        leaf,
+                                        limits
+                                    );
+                                    limits.actual_cap = 2u64;
+                                    let incompatible: u32 = |alignment|::alignment_at_call(
+                                        @mutable wave.body_props,
+                                        @wave.places,
+                                        @schema,
+                                        @flow,
+                                        actual,
+                                        leaf,
+                                        limits
+                                    );
+                                    limits.actual_cap = 4u64;
+                                    actual.access = |layout|::ACCESS_OWNED;
+                                    let owned: u32 = |alignment|::alignment_at_call(
+                                        @mutable wave.body_props,
+                                        @wave.places,
+                                        @schema,
+                                        @flow,
+                                        actual,
+                                        leaf,
+                                        limits
+                                    );
+                                    require_true(bound == known && known != 0u32 && incompatible == 0u32 && owned == 0u32);
+                                    |db|::release::<|layout|::Cell>(move resolved_cells);
+                                }
+                            };
+                            |db|::release::<|layout|::Root>(move resolved_roots);
+                        }
+                    };
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
+
+public machine test_call_content_boundary_authentication()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let base: u32 = |places|::place_table_intern_root(@mutable wave.places, 1u32);
+                    let item: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        base,
+                        |places|::PlaceSegment { kind: |places|::SEG_FIELD, value: 11u64 }
+                    );
+                    let leaf: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        item,
+                        |places|::PlaceSegment { kind: |places|::SEG_FIELD, value: 3u64 }
+                    );
+                    let scalar: |sa|::ScalarTypeRow = |terms|::unsigned(16u16);
+                    let type_id: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, scalar);
+                    mutable outer: |shapes|::StructuralTypeDecl = declaration(1u64, |shapes|::TYPE_RECORD, 0u64, |layout|::NO_ID);
+                    outer.fields_len = 1u64;
+                    mutable inner: |shapes|::StructuralTypeDecl = declaration(2u64, |shapes|::TYPE_RECORD, 0u64, |layout|::NO_ID);
+                    inner.fields_off = 1u64;
+                    inner.fields_len = 1u64;
+                    let types: [|shapes|::StructuralTypeDecl; 2] = [outer, inner];
+                    let fields: [|shapes|::StructuralFieldDecl; 2] = [
+                        field(11u64, 27u64, |shapes|::FIELD_STRUCTURAL, 2u64),
+                        field(3u64, 81u64, |shapes|::FIELD_SCALAR, type_id as u64)
+                    ];
+                    let cases: [|shapes|::StructuralCaseDecl; 0] = [];
+                    let returned: u32 = |places|::place_table_intern_root(@mutable wave.places, 2u32);
+                    let returned_leaf: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        returned,
+                        |places|::PlaceSegment { kind: |places|::SEG_FIELD, value: 3u64 }
+                    );
+                    let declared: [|shapes|::StructuralPlaceDecl; 2] = [
+                        root(1u64, |shapes|::ROOT_PARAMETER, 1u64, 0u64, |layout|::ACCESS_MUTABLE_BORROW),
+                        root(2u64, |shapes|::ROOT_OP_RESULT, 2u64, 1u64, |layout|::ACCESS_OWNED)
+                    ];
+                    let params: [|shapes|::StructuralParamDecl; 1] = [|shapes|::StructuralParamDecl { place_id: 1u64, block_id: 0u64, position: 0u64, structural_type: 1u64, access: |layout|::ACCESS_MUTABLE_BORROW }];
+                    let declarations: |shapes|::Declarations = |shapes|::Declarations {
+                        roots: @declared[..],
+                        parameters: @params[..],
+                        types: @types[..],
+                        fields: @fields[..],
+                        cases: @cases[..],
+                        result_place: 0u64,
+                        result_type: 0u64
+                    };
+                    let initial: u32 = |terms|::value(@mutable wave.body_props, 1u32, scalar);
+                    let changed: u32 = |terms|::value(@mutable wave.body_props, 2u32, scalar);
+                    let produced: u32 = |terms|::value(@mutable wave.body_props, 3u32, scalar);
+                    let terms: [u32; 3] = [initial, changed, produced];
+                    let rows: [|values|::ValueRow; 3] = [
+                        storage_value(|values|::ORIGIN_STORAGE_CONTENT, leaf, 0u64, 0u64),
+                        storage_value(|values|::ORIGIN_STORAGE_CONTENT, leaf, 1u64, 0u64),
+                        storage_value(|values|::ORIGIN_STORAGE_CONTENT, returned_leaf, 1u64, 0u64)
+                    ];
+                    require_true(|db|::extend_from_slice_in_place::<|values|::ValueRow>(@mutable wave.values, @rows[..]));
+                    let actuals: [|edges|::Actual; 2] = [
+                        |edges|::Actual { kind: |edges|::ACTUAL_PLACE, id: base as u64 },
+                        |edges|::Actual { kind: |edges|::ACTUAL_PLACE, id: item as u64 }
+                    ];
+                    let callee: |edges|::Callee = |edges|::Callee { kind: |edges|::CALLEE_DECLARED, id: 7u64 };
+                    let call: u32 = |edges|::invocation_table_push(
+                        @mutable wave.invocations,
+                        1u32,
+                        1u32,
+                        callee,
+                        @actuals[..],
+                        @terms[0..0],
+                        0u32,
+                        2u32,
+                        false,
+                        true
+                    );
+                    let signatures: [|snapshots|::Call; 1] = [|snapshots|::Call { invocation: call, position: 5u64, first: 0u32, count: 2u32, result_type: 2u32 }];
+                    let shared: |args|::PlaceActual = |args|::place(20u64, base, |layout|::ACCESS_SHARED_BORROW, 1u32, false);
+                    let exclusive: |args|::PlaceActual = |args|::place(21u64, item, |layout|::ACCESS_MUTABLE_BORROW, 2u32, false);
+                    let conflicting: |args|::PlaceActual = |args|::place(20u64, base, |layout|::ACCESS_MUTABLE_BORROW, 1u32, false);
+                    let arguments: [|args|::PlaceActual; 4] = [shared, exclusive, conflicting, exclusive];
+                    let projections: [|args|::Projection; 0] = [];
+                    let backings: [|snapshots|::Backing; 0] = [];
+                    let valid: |snapshots|::Inputs = |snapshots|::Inputs {
+                        entry: 1u32,
+                        terms: @terms[..],
+                        calls: @signatures[..],
+                        arguments: @arguments[0..2],
+                        projections: @projections[..],
+                        backings: @backings[..],
+                        types: @types[..],
+                        cases: @cases[..]
+                    };
+                    let overlap: |snapshots|::Inputs = |snapshots|::Inputs {
+                        entry: 1u32,
+                        terms: @terms[..],
+                        calls: @signatures[..],
+                        arguments: @arguments[2..4],
+                        projections: @projections[..],
+                        backings: @backings[..],
+                        types: @types[..],
+                        cases: @cases[..]
+                    };
+                    require_true(call != 0u32 && leaf != 0u32 && returned_leaf != 0u32);
+                    match |db|::allocate::<|layout|::Root>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |db|::CreateOutcome::Ok { buffer as resolved_roots_init } -> {
+                            mutable resolved_roots: |db|::DynamicBuffer<|layout|::Root> = move resolved_roots_init;
+                            match |db|::allocate::<|layout|::Cell>(0u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |db|::CreateOutcome::Ok { buffer as resolved_cells_init } -> {
+                                    mutable resolved_cells: |db|::DynamicBuffer<|layout|::Cell> = move resolved_cells_init;
+                                    require_true(|shapes|::prepare(
+                                        @mutable wave.body_props,
+                                        @declarations,
+                                        @wave.places,
+                                        @mutable resolved_roots,
+                                        @mutable resolved_cells
+                                    ));
+                                    let qualifiers: [|decl|::Qualification; 0] = [];
+                                    let paths: [|layout|::PathStep; 0] = [];
+                                    let schema: |decl|::Schema = |decl|::Schema {
+                                        roots: |db|::as_slice::<|layout|::Root>(@resolved_roots),
+                                        cells: |db|::as_slice::<|layout|::Cell>(@resolved_cells),
+                                        qualifications: @qualifiers[..],
+                                        paths: @paths[..]
+                                    };
+                                    match |db|::allocate::<|snapshots|::Snapshot>(0u64) {
+                                        |db|::CreateOutcome::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |db|::CreateOutcome::Ok { buffer as names_init } -> {
+                                            mutable names: |db|::DynamicBuffer<|snapshots|::Snapshot> = move names_init;
+                                            let admitted: bool8 = |contents|::initial_contents_are_declared(@wave, @schema, @valid, @mutable names);
+                                            require_true(admitted && names.length == 3u64);
+                                            let snapshots: @[|snapshots|::Snapshot] = |db|::as_slice::<|snapshots|::Snapshot>(@names);
+                                            require_true(snapshots.length == 3u64 && snapshots[0].owner.exact == base && snapshots[0].term == initial
+                                                && snapshots[0].after == 0u32);
+                                            require_true(snapshots.length == 3u64 && snapshots[1].owner.exact == item && snapshots[1].term == changed
+                                                && snapshots[1].after == 1u32);
+                                            require_true(snapshots.length == 3u64 && snapshots[2].owner.exact == returned && snapshots[2].term == produced
+                                                && snapshots[2].owner.direct_result);
+                                            let conflict: bool8 = |contents|::initial_contents_are_declared(@wave, @schema, @overlap, @mutable names);
+                                            require_true(!conflict && names.length == 0u64);
+                                            |db|::release::<|snapshots|::Snapshot>(move names);
+                                        }
+                                    };
+                                    |db|::release::<|layout|::Cell>(move resolved_cells);
+                                }
+                            };
+                            |db|::release::<|layout|::Root>(move resolved_roots);
+                        }
+                    };
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
+
+public machine entry_and_returned_type_premises_use_their_own_snapshots()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let base: u32 = |places|::place_table_intern_root(@mutable wave.places, 1u32);
+                    let item: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        base,
+                        |places|::PlaceSegment { kind: |places|::SEG_FIELD, value: 11u64 }
+                    );
+                    let leaf: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        item,
+                        |places|::PlaceSegment { kind: |places|::SEG_FIELD, value: 3u64 }
+                    );
+                    let scalar: |sa|::ScalarTypeRow = |terms|::unsigned(16u16);
+                    let type_id: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, scalar);
+                    mutable outer: |shapes|::StructuralTypeDecl = declaration(1u64, |shapes|::TYPE_RECORD, 0u64, |layout|::NO_ID);
+                    outer.fields_len = 1u64;
+                    mutable inner: |shapes|::StructuralTypeDecl = declaration(2u64, |shapes|::TYPE_RECORD, 0u64, |layout|::NO_ID);
+                    inner.fields_off = 1u64;
+                    inner.fields_len = 1u64;
+                    let types: [|shapes|::StructuralTypeDecl; 2] = [outer, inner];
+                    let fields: [|shapes|::StructuralFieldDecl; 2] = [
+                        field(11u64, 27u64, |shapes|::FIELD_STRUCTURAL, 2u64),
+                        field(3u64, 81u64, |shapes|::FIELD_SCALAR, type_id as u64)
+                    ];
+                    let cases: [|shapes|::StructuralCaseDecl; 0] = [];
+                    let returned: u32 = |places|::place_table_intern_root(@mutable wave.places, 2u32);
+                    let returned_leaf: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        returned,
+                        |places|::PlaceSegment { kind: |places|::SEG_FIELD, value: 3u64 }
+                    );
+                    let declared: [|shapes|::StructuralPlaceDecl; 2] = [
+                        root(1u64, |shapes|::ROOT_PARAMETER, 1u64, 0u64, |layout|::ACCESS_MUTABLE_BORROW),
+                        root(2u64, |shapes|::ROOT_OP_RESULT, 2u64, 1u64, |layout|::ACCESS_OWNED)
+                    ];
+                    let params: [|shapes|::StructuralParamDecl; 1] = [|shapes|::StructuralParamDecl { place_id: 1u64, block_id: 0u64, position: 0u64, structural_type: 1u64, access: |layout|::ACCESS_MUTABLE_BORROW }];
+                    let declarations: |shapes|::Declarations = |shapes|::Declarations {
+                        roots: @declared[..],
+                        parameters: @params[..],
+                        types: @types[..],
+                        fields: @fields[..],
+                        cases: @cases[..],
+                        result_place: 0u64,
+                        result_type: 0u64
+                    };
+                    let initial: u32 = |terms|::value(@mutable wave.body_props, 1u32, scalar);
+                    let changed: u32 = |terms|::value(@mutable wave.body_props, 2u32, scalar);
+                    let produced: u32 = |terms|::value(@mutable wave.body_props, 3u32, scalar);
+                    let terms: [u32; 3] = [initial, changed, produced];
+                    let rows: [|values|::ValueRow; 3] = [
+                        storage_value(|values|::ORIGIN_STORAGE_CONTENT, leaf, 0u64, 0u64),
+                        storage_value(|values|::ORIGIN_STORAGE_CONTENT, leaf, 1u64, 0u64),
+                        storage_value(|values|::ORIGIN_STORAGE_CONTENT, returned_leaf, 1u64, 0u64)
+                    ];
+                    require_true(|db|::extend_from_slice_in_place::<|values|::ValueRow>(@mutable wave.values, @rows[..]));
+                    let actuals: [|edges|::Actual; 2] = [
+                        |edges|::Actual { kind: |edges|::ACTUAL_PLACE, id: base as u64 },
+                        |edges|::Actual { kind: |edges|::ACTUAL_PLACE, id: item as u64 }
+                    ];
+                    let callee: |edges|::Callee = |edges|::Callee { kind: |edges|::CALLEE_DECLARED, id: 7u64 };
+                    let call: u32 = |edges|::invocation_table_push(
+                        @mutable wave.invocations,
+                        1u32,
+                        1u32,
+                        callee,
+                        @actuals[..],
+                        @terms[0..0],
+                        0u32,
+                        2u32,
+                        false,
+                        true
+                    );
+                    let signatures: [|snapshots|::Call; 1] = [|snapshots|::Call { invocation: call, position: 5u64, first: 0u32, count: 2u32, result_type: 2u32 }];
+                    let shared: |args|::PlaceActual = |args|::place(20u64, base, |layout|::ACCESS_SHARED_BORROW, 1u32, false);
+                    let exclusive: |args|::PlaceActual = |args|::place(21u64, item, |layout|::ACCESS_MUTABLE_BORROW, 2u32, false);
+                    let conflicting: |args|::PlaceActual = |args|::place(20u64, base, |layout|::ACCESS_MUTABLE_BORROW, 1u32, false);
+                    let arguments: [|args|::PlaceActual; 4] = [shared, exclusive, conflicting, exclusive];
+                    let projections: [|args|::Projection; 0] = [];
+                    let backings: [|snapshots|::Backing; 0] = [];
+                    let valid: |snapshots|::Inputs = |snapshots|::Inputs {
+                        entry: 1u32,
+                        terms: @terms[..],
+                        calls: @signatures[..],
+                        arguments: @arguments[0..2],
+                        projections: @projections[..],
+                        backings: @backings[..],
+                        types: @types[..],
+                        cases: @cases[..]
+                    };
+                    let overlap: |snapshots|::Inputs = |snapshots|::Inputs {
+                        entry: 1u32,
+                        terms: @terms[..],
+                        calls: @signatures[..],
+                        arguments: @arguments[2..4],
+                        projections: @projections[..],
+                        backings: @backings[..],
+                        types: @types[..],
+                        cases: @cases[..]
+                    };
+                    require_true(call != 0u32 && leaf != 0u32 && returned_leaf != 0u32);
+                    match |db|::allocate::<|layout|::Root>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |db|::CreateOutcome::Ok { buffer as resolved_roots_init } -> {
+                            mutable resolved_roots: |db|::DynamicBuffer<|layout|::Root> = move resolved_roots_init;
+                            match |db|::allocate::<|layout|::Cell>(0u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |db|::CreateOutcome::Ok { buffer as resolved_cells_init } -> {
+                                    mutable resolved_cells: |db|::DynamicBuffer<|layout|::Cell> = move resolved_cells_init;
+                                    require_true(|shapes|::prepare(
+                                        @mutable wave.body_props,
+                                        @declarations,
+                                        @wave.places,
+                                        @mutable resolved_roots,
+                                        @mutable resolved_cells
+                                    ));
+                                    let qualifiers: [|decl|::Qualification; 1] = [|decl|::qualification(1u64, 9u32, 0u64, 1u64)];
+                                    let paths: [|layout|::PathStep; 1] = [|layout|::PathStep { kind: |layout|::STEP_FIELD, value: 27u64 }];
+                                    let schema: |decl|::Schema = |decl|::Schema {
+                                        roots: |db|::as_slice::<|layout|::Root>(@resolved_roots),
+                                        cells: |db|::as_slice::<|layout|::Cell>(@resolved_cells),
+                                        qualifications: @qualifiers[..],
+                                        paths: @paths[..]
+                                    };
+                                    match |db|::allocate::<|snapshots|::Snapshot>(0u64) {
+                                        |db|::CreateOutcome::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |db|::CreateOutcome::Ok { buffer as names_init } -> {
+                                            mutable names: |db|::DynamicBuffer<|snapshots|::Snapshot> = move names_init;
+                                            require_true(|contents|::initial_contents_are_declared(@wave, @schema, @valid, @mutable names));
+                                            let in_cycle: [bool8; 0] = [];
+                                            let blocks: [u32; 0] = [];
+                                            let writes: [|alignment|::Write; 0] = [];
+                                            let ids: [u32; 0] = [];
+                                            let flow: |alignment|::Flow = |alignment|::Flow {
+                                                in_cycle: @in_cycle[..],
+                                                operation_blocks: @blocks[..],
+                                                writes: @writes[..],
+                                                values: @ids[..],
+                                                literals: @ids[..]
+                                            };
+                                            let established: |held|::StorageFact = |held|::fact(5u64, item, |reach|::reached_established(0u64), 0u32, 1u64);
+                                            let other_write: |held|::StorageFact = |held|::fact(5u64, item, |reach|::reached_established(0u64), 0u32, 2u64);
+                                            let log: [|held|::StorageFact; 2] = [established, other_write];
+                                            let inputs: [|args|::PlaceActual; 0] = [];
+                                            let supplied: [|args|::ScalarActual; 0] = [];
+                                            let initial_storage: |held|::Storage = |held|::Storage { places: @wave.places, facts: @log[0..0] };
+                                            let after_storage: |held|::Storage = |held|::Storage { places: @wave.places, facts: @log[0..1] };
+                                            let foreign_storage: |held|::Storage = |held|::Storage { places: @wave.places, facts: @log[1..2] };
+                                            let before: |args|::TermBindings = |args|::TermBindings {
+                                                origins: |db|::as_slice::<|values|::ValueRow>(@wave.values),
+                                                storage: initial_storage,
+                                                inputs: @inputs[..],
+                                                values: @supplied[..],
+                                                projections: @projections[..]
+                                            };
+                                            let after: |args|::TermBindings = |args|::TermBindings {
+                                                origins: |db|::as_slice::<|values|::ValueRow>(@wave.values),
+                                                storage: after_storage,
+                                                inputs: @inputs[..],
+                                                values: @supplied[..],
+                                                projections: @projections[..]
+                                            };
+                                            let wrong: |args|::TermBindings = |args|::TermBindings {
+                                                origins: |db|::as_slice::<|values|::ValueRow>(@wave.values),
+                                                storage: foreign_storage,
+                                                inputs: @inputs[..],
+                                                values: @supplied[..],
+                                                projections: @projections[..]
+                                            };
+                                            let zero: u32 = |terms|::zero(@mutable wave.body_props, scalar);
+                                            let upper: u32 = |terms|::literal(@mutable wave.body_props, scalar, 24u64, false);
+                                            let expected_first: u32 = |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_THAN, zero, initial);
+                                            let expected_second: u32 = |terms|::relation(
+                                                @mutable wave.body_props,
+                                                |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                                initial,
+                                                upper
+                                            );
+                                            let changed_first: u32 = |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_THAN, zero, changed);
+                                            let changed_second: u32 = |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, changed, upper);
+                                            let made: u32 = |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_THAN, zero, produced);
+                                            match |tables|::symbolic_catalog_create() {
+                                                |tables|::SymbolicCatalogCreateOutcome::Failed -> {
+                                                    crash Trap;
+                                                },
+                                                |tables|::SymbolicCatalogCreateOutcome::Ok { catalog as prepared } -> {
+                                                    mutable catalog: |tables|::SymbolicCatalog = move prepared;
+                                                    let path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 3u64 }];
+                                                    let source_id: u32 = |terms|::int_id(@mutable catalog.contract_props, scalar);
+                                                    let invariant_field: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                                        @mutable catalog.contract_props,
+                                                        |st|::SCALAR_KIND_INTEGER_FIELD,
+                                                        |st|::PLACE_VERSION_CURRENT,
+                                                        0u8,
+                                                        1u64,
+                                                        source_id,
+                                                        @path[..]
+                                                    );
+                                                    let domain_field: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                                        @mutable catalog.contract_props,
+                                                        |st|::SCALAR_KIND_INTEGER_FIELD,
+                                                        |st|::PLACE_VERSION_CURRENT,
+                                                        0u8,
+                                                        87u64,
+                                                        source_id,
+                                                        @path[..]
+                                                    );
+                                                    let floor: u32 = |terms|::zero(@mutable catalog.contract_props, scalar);
+                                                    let ceiling: u32 = |terms|::literal(@mutable catalog.contract_props, scalar, 24u64, false);
+                                                    let first: u32 = |terms|::relation(
+                                                        @mutable catalog.contract_props,
+                                                        |sa|::PROP_NODE_LESS_THAN,
+                                                        floor,
+                                                        invariant_field
+                                                    );
+                                                    let second: u32 = |terms|::relation(
+                                                        @mutable catalog.contract_props,
+                                                        |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                                        domain_field,
+                                                        ceiling
+                                                    );
+                                                    let invariant: u32 = |tables|::symbolic_catalog_push_data_invariant(
+                                                        @mutable catalog,
+                                                        |tables|::DataInvariantRow {
+                                                            type_id: 2u32,
+                                                            clause_index: 0u32,
+                                                            prop_id: first,
+                                                            flags: 0u32
+                                                        }
+                                                    );
+                                                    let qualified: u32 = |tables|::symbolic_catalog_push_domain_predicate(
+                                                        @mutable catalog,
+                                                        |tables|::DomainPredicateRow {
+                                                            domain_id: 9u32,
+                                                            carrier_type_id: 2u32,
+                                                            binder_place_id: 87u32,
+                                                            prop_id: second,
+                                                            flags: 0u32
+                                                        }
+                                                    );
+                                                    let other: u32 = |tables|::symbolic_catalog_push_domain_predicate(
+                                                        @mutable catalog,
+                                                        |tables|::DomainPredicateRow {
+                                                            domain_id: 25u32,
+                                                            carrier_type_id: 13u32,
+                                                            binder_place_id: 87u32,
+                                                            prop_id: second,
+                                                            flags: 0u32
+                                                        }
+                                                    );
+                                                    require_true(invariant != 0u32 && qualified != 0u32 && other != 0u32 && expected_first != 0u32
+                                                        && expected_second != 0u32);
+                                                    match |substitute|::create() {
+                                                        |substitute|::CreateOutcome::Failed -> {
+                                                            crash Trap;
+                                                        },
+                                                        |substitute|::CreateOutcome::Ok { scratch as allocated } -> {
+                                                            mutable scratch: |substitute|::Substitute = move allocated;
+                                                            match |db|::allocate::<u32>(0u64) {
+                                                                |db|::CreateOutcome::Failed -> {
+                                                                    crash Trap;
+                                                                },
+                                                                |db|::CreateOutcome::Ok { buffer as out_init } -> {
+                                                                    mutable out: |db|::DynamicBuffer<u32> = move out_init;
+                                                                    match |contents|::create() {
+                                                                        |contents|::CreateOutcome::Failed -> {
+                                                                            crash Trap;
+                                                                        },
+                                                                        |contents|::CreateOutcome::Ok { pool as owner_pool } -> {
+                                                                            mutable owners: |contents|::Pool = move owner_pool;
+                                                                            let entry_scope: |owners|::Scope = |owners|::at_entry(1u32, 1u32);
+                                                                            let returned_scope: |owners|::Scope = |owners|::after_call(1u32, 1u32, 5u64);
+                                                                            let snapshots: @[|snapshots|::Snapshot] = |db|::as_slice::<|snapshots|::Snapshot>(@names);
+                                                                            let admitted: bool8 = |contents|::entry_type_premises_reusing(
+                                                                                @catalog,
+                                                                                @mutable wave.body_props,
+                                                                                @before,
+                                                                                @schema,
+                                                                                snapshots,
+                                                                                entry_scope,
+                                                                                @flow,
+                                                                                @mutable owners,
+                                                                                @mutable scratch,
+                                                                                @mutable out
+                                                                            );
+                                                                            let initial_props: @[u32] = |db|::as_slice::<u32>(@out);
+                                                                            require_true(admitted && initial_props.length == 2u64 && initial_props[0] == expected_first
+                                                                                && initial_props[1] == expected_second);
+                                                                            |db|::clear::<u32>(@mutable out);
+                                                                            let missing: bool8 = |contents|::entry_type_premises_reusing(
+                                                                                @catalog,
+                                                                                @mutable wave.body_props,
+                                                                                @before,
+                                                                                @schema,
+                                                                                @snapshots[0..0],
+                                                                                entry_scope,
+                                                                                @flow,
+                                                                                @mutable owners,
+                                                                                @mutable scratch,
+                                                                                @mutable out
+                                                                            );
+                                                                            require_true(missing && out.length == 0u64);
+                                                                            let accepted: bool8 = |contents|::returned_type_premises(
+                                                                                @catalog,
+                                                                                @mutable wave.body_props,
+                                                                                @after,
+                                                                                @schema,
+                                                                                snapshots,
+                                                                                returned_scope,
+                                                                                @flow,
+                                                                                @mutable owners,
+                                                                                @mutable scratch,
+                                                                                @mutable out
+                                                                            );
+                                                                            let results: @[u32] = |db|::as_slice::<u32>(@out);
+                                                                            require_true(accepted && results.length == 3u64 && results[0] == changed_first
+                                                                                && results[1] == changed_second && results[2] == made);
+                                                                            |db|::clear::<u32>(@mutable out);
+                                                                            let denied: bool8 = |contents|::returned_type_premises(
+                                                                                @catalog,
+                                                                                @mutable wave.body_props,
+                                                                                @wrong,
+                                                                                @schema,
+                                                                                snapshots,
+                                                                                returned_scope,
+                                                                                @flow,
+                                                                                @mutable owners,
+                                                                                @mutable scratch,
+                                                                                @mutable out
+                                                                            );
+                                                                            require_true(!denied && out.length == 0u64);
+                                                                            |contents|::release(move owners);
+                                                                        }
+                                                                    };
+                                                                    |db|::release::<u32>(move out);
+                                                                }
+                                                            };
+                                                            |substitute|::release(move scratch);
+                                                        }
+                                                    };
+                                                    |tables|::symbolic_catalog_release(move catalog);
+                                                }
+                                            };
+                                            |db|::release::<|snapshots|::Snapshot>(move names);
+                                        }
+                                    };
+                                    |db|::release::<|layout|::Cell>(move resolved_cells);
+                                }
+                            };
+                            |db|::release::<|layout|::Root>(move resolved_roots);
+                        }
+                    };
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
+
+public machine byte_arrivals_belong_to_the_declared_receiving_block()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let bytes: u32 = |places|::place_table_intern_root(@mutable wave.places, 1u32);
+                    let extent: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        bytes,
+                        |places|::PlaceSegment { kind: |places|::SEG_EXTENT, value: 0u64 }
+                    );
+                    let byte_type: |shapes|::StructuralTypeDecl = declaration(1u64, |shapes|::TYPE_BYTE_VIEW, 0u64, |layout|::ACCESS_SHARED_BORROW);
+                    let types: [|shapes|::StructuralTypeDecl; 1] = [byte_type];
+                    let fields: [|shapes|::StructuralFieldDecl; 0] = [];
+                    let cases: [|shapes|::StructuralCaseDecl; 0] = [];
+                    let declared: [|shapes|::StructuralPlaceDecl; 1] = [root(1u64, |shapes|::ROOT_BLOCK_PARAMETER, 1u64, 2u64, |layout|::ACCESS_SHARED_BORROW)];
+                    let params: [|shapes|::StructuralParamDecl; 1] = [|shapes|::StructuralParamDecl { place_id: 1u64, block_id: 2u64, position: 0u64, structural_type: 1u64, access: |layout|::ACCESS_SHARED_BORROW }];
+                    let declarations: |shapes|::Declarations = |shapes|::Declarations {
+                        roots: @declared[..],
+                        parameters: @params[..],
+                        types: @types[..],
+                        fields: @fields[..],
+                        cases: @cases[..],
+                        result_place: 0u64,
+                        result_type: 0u64
+                    };
+                    match |db|::allocate::<|layout|::Root>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |db|::CreateOutcome::Ok { buffer as resolved_roots_init } -> {
+                            mutable resolved_roots: |db|::DynamicBuffer<|layout|::Root> = move resolved_roots_init;
+                            match |db|::allocate::<|layout|::Cell>(0u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |db|::CreateOutcome::Ok { buffer as resolved_cells_init } -> {
+                                    mutable resolved_cells: |db|::DynamicBuffer<|layout|::Cell> = move resolved_cells_init;
+                                    require_true(|shapes|::prepare(
+                                        @mutable wave.body_props,
+                                        @declarations,
+                                        @wave.places,
+                                        @mutable resolved_roots,
+                                        @mutable resolved_cells
+                                    ));
+                                    let qualifiers: [|decl|::Qualification; 1] = [|decl|::qualification(1u64, 5u32, 0u64, 0u64)];
+                                    let paths: [|layout|::PathStep; 0] = [];
+                                    let schema: |decl|::Schema = |decl|::Schema {
+                                        roots: |db|::as_slice::<|layout|::Root>(@resolved_roots),
+                                        cells: |db|::as_slice::<|layout|::Cell>(@resolved_cells),
+                                        qualifications: @qualifiers[..],
+                                        paths: @paths[..]
+                                    };
+                                    match |tables|::symbolic_catalog_create() {
+                                        |tables|::SymbolicCatalogCreateOutcome::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |tables|::SymbolicCatalogCreateOutcome::Ok { catalog as prepared } -> {
+                                            mutable catalog: |tables|::SymbolicCatalog = move prepared;
+                                            match |db|::allocate::<u32>(0u64) {
+                                                |db|::CreateOutcome::Failed -> {
+                                                    crash Trap;
+                                                },
+                                                |db|::CreateOutcome::Ok { buffer as out_init } -> {
+                                                    mutable out: |db|::DynamicBuffer<u32> = move out_init;
+                                                    let empty: [u32; 0] = [];
+                                                    let binder_extent: u32 = |owners|::view_extent(@mutable catalog.contract_props, 73u64);
+                                                    let property: u32 = |sa|::symbolic_arena_intern_scalar_byte_seq_predicate(
+                                                        @mutable catalog.contract_props,
+                                                        |predicates|::BP_ASCII_ONLY,
+                                                        73u64,
+                                                        binder_extent,
+                                                        @empty[..]
+                                                    );
+                                                    let yes: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable catalog.contract_props, true);
+                                                    let condition: u32 = |terms|::equal(@mutable catalog.contract_props, property, yes);
+                                                    let domain: u32 = |tables|::symbolic_catalog_push_domain_predicate(
+                                                        @mutable catalog,
+                                                        |tables|::DomainPredicateRow {
+                                                            domain_id: 5u32,
+                                                            carrier_type_id: 1u32,
+                                                            binder_place_id: 73u32,
+                                                            prop_id: condition,
+                                                            flags: 0u32
+                                                        }
+                                                    );
+                                                    let length: u32 = |owners|::view_extent(@mutable wave.body_props, 1u64);
+                                                    let observed: u32 = |sa|::symbolic_arena_intern_scalar_byte_seq_predicate(
+                                                        @mutable wave.body_props,
+                                                        |predicates|::BP_ASCII_ONLY,
+                                                        1u64,
+                                                        length,
+                                                        @empty[..]
+                                                    );
+                                                    let actual_yes: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable wave.body_props, true);
+                                                    let expected: u32 = |terms|::equal(@mutable wave.body_props, observed, actual_yes);
+                                                    let accepted: bool8 = |contents|::byte_arrival_predicates(
+                                                        @catalog,
+                                                        @mutable wave.body_props,
+                                                        @wave.places,
+                                                        @schema,
+                                                        @params[..],
+                                                        2u32,
+                                                        @mutable out
+                                                    );
+                                                    let emitted: @[u32] = |db|::as_slice::<u32>(@out);
+                                                    require_true(bytes != 0u32 && extent != 0u32 && domain != 0u32 && accepted && expected != 0u32
+                                                        && emitted.length == 1u64 && emitted[0] == expected);
+                                                    let wrong: bool8 = |contents|::byte_arrival_predicates(
+                                                        @catalog,
+                                                        @mutable wave.body_props,
+                                                        @wave.places,
+                                                        @schema,
+                                                        @params[..],
+                                                        3u32,
+                                                        @mutable out
+                                                    );
+                                                    require_true(!wrong && out.length == 1u64);
+                                                    |db|::release::<u32>(move out);
+                                                }
+                                            };
+                                            |tables|::symbolic_catalog_release(move catalog);
+                                        }
+                                    };
+                                    |db|::release::<|layout|::Cell>(move resolved_cells);
+                                }
+                            };
+                            |db|::release::<|layout|::Root>(move resolved_roots);
+                        }
+                    };
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
+
+public machine test_entry_content_and_case_snapshot_authentication()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let first: u32 = |places|::place_table_intern_root(@mutable wave.places, 1u32);
+                    let second: u32 = |places|::place_table_intern_root(@mutable wave.places, 2u32);
+                    let field_leaf: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        second,
+                        |places|::PlaceSegment { kind: |places|::SEG_FIELD, value: 7u64 }
+                    );
+                    mutable sum: |shapes|::StructuralTypeDecl = declaration(1u64, |shapes|::TYPE_SUM, 0u64, |layout|::NO_ID);
+                    sum.cases_len = 1u64;
+                    mutable record: |shapes|::StructuralTypeDecl = declaration(2u64, |shapes|::TYPE_RECORD, 0u64, |layout|::NO_ID);
+                    record.fields_len = 1u64;
+                    let scalar: |sa|::ScalarTypeRow = |terms|::unsigned(32u16);
+                    let scalar_id: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, scalar);
+                    let types: [|shapes|::StructuralTypeDecl; 2] = [sum, record];
+                    let fields: [|shapes|::StructuralFieldDecl; 1] = [field(7u64, 27u64, |shapes|::FIELD_SCALAR, scalar_id as u64)];
+                    let cases: [|shapes|::StructuralCaseDecl; 1] = [|shapes|::StructuralCaseDecl { case_id: 5u64, fields_off: 0u64, fields_len: 0u64 }];
+                    let declared: [|shapes|::StructuralPlaceDecl; 2] = [
+                        root(1u64, |shapes|::ROOT_PARAMETER, 1u64, 0u64, |layout|::ACCESS_SHARED_BORROW),
+                        root(2u64, |shapes|::ROOT_BLOCK_PARAMETER, 2u64, 2u64, |layout|::ACCESS_SHARED_BORROW)
+                    ];
+                    let params: [|shapes|::StructuralParamDecl; 2] = [
+                        |shapes|::StructuralParamDecl {
+                            place_id: 1u64,
+                            block_id: 0u64,
+                            position: 0u64,
+                            structural_type: 1u64,
+                            access: |layout|::ACCESS_SHARED_BORROW
+                        },
+                        |shapes|::StructuralParamDecl {
+                            place_id: 2u64,
+                            block_id: 2u64,
+                            position: 0u64,
+                            structural_type: 2u64,
+                            access: |layout|::ACCESS_SHARED_BORROW
+                        }
+                    ];
+                    let declarations: |shapes|::Declarations = |shapes|::Declarations {
+                        roots: @declared[..],
+                        parameters: @params[..],
+                        types: @types[..],
+                        fields: @fields[..],
+                        cases: @cases[..],
+                        result_place: 0u64,
+                        result_type: 0u64
+                    };
+                    let tag: u32 = |terms|::value(@mutable wave.body_props, 1u32, |terms|::boolean());
+                    let observed: u32 = |terms|::value(@mutable wave.body_props, 2u32, scalar);
+                    let terms: [u32; 2] = [tag, observed];
+                    let named: |values|::ValueRow = storage_value(|values|::ORIGIN_STORAGE_CASE, first, 0u64, 5u64);
+                    let held: |values|::ValueRow = storage_value(|values|::ORIGIN_STORAGE_CONTENT, field_leaf, 0u64, 0u64);
+                    let calls: [|snapshots|::Call; 0] = [];
+                    let arguments: [|args|::PlaceActual; 0] = [];
+                    let projections: [|args|::Projection; 0] = [];
+                    let backings: [|snapshots|::Backing; 1] = [|snapshots|::Backing { block: 2u32, leaf: field_leaf, exact: 0u32, provider: true }];
+                    let supplied: |snapshots|::Inputs = |snapshots|::Inputs {
+                        entry: 1u32,
+                        terms: @terms[..],
+                        calls: @calls[..],
+                        arguments: @arguments[..],
+                        projections: @projections[..],
+                        backings: @backings[..],
+                        types: @types[..],
+                        cases: @cases[..]
+                    };
+                    let direct: |snapshots|::Inputs = |snapshots|::Inputs {
+                        entry: 1u32,
+                        terms: @terms[..],
+                        calls: @calls[..],
+                        arguments: @arguments[..],
+                        projections: @projections[..],
+                        backings: @backings[0..0],
+                        types: @types[..],
+                        cases: @cases[..]
+                    };
+                    require_true(|db|::push_in_place::<|values|::ValueRow>(@mutable wave.values, named));
+                    require_true(|db|::push_in_place::<|values|::ValueRow>(@mutable wave.values, held));
+                    match |db|::allocate::<|layout|::Root>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |db|::CreateOutcome::Ok { buffer as resolved_roots_init } -> {
+                            mutable resolved_roots: |db|::DynamicBuffer<|layout|::Root> = move resolved_roots_init;
+                            match |db|::allocate::<|layout|::Cell>(0u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |db|::CreateOutcome::Ok { buffer as resolved_cells_init } -> {
+                                    mutable resolved_cells: |db|::DynamicBuffer<|layout|::Cell> = move resolved_cells_init;
+                                    require_true(|shapes|::prepare(
+                                        @mutable wave.body_props,
+                                        @declarations,
+                                        @wave.places,
+                                        @mutable resolved_roots,
+                                        @mutable resolved_cells
+                                    ));
+                                    let qualifiers: [|decl|::Qualification; 0] = [];
+                                    let paths: [|layout|::PathStep; 0] = [];
+                                    let schema: |decl|::Schema = |decl|::Schema {
+                                        roots: |db|::as_slice::<|layout|::Root>(@resolved_roots),
+                                        cells: |db|::as_slice::<|layout|::Cell>(@resolved_cells),
+                                        qualifications: @qualifiers[..],
+                                        paths: @paths[..]
+                                    };
+                                    match |db|::allocate::<|snapshots|::Snapshot>(0u64) {
+                                        |db|::CreateOutcome::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |db|::CreateOutcome::Ok { buffer as names_init } -> {
+                                            mutable names: |db|::DynamicBuffer<|snapshots|::Snapshot> = move names_init;
+                                            let accepted: bool8 = |contents|::initial_contents_are_declared(@wave, @schema, @direct, @mutable names);
+                                            let entries: @[|snapshots|::Snapshot] = |db|::as_slice::<|snapshots|::Snapshot>(@names);
+                                            require_true(accepted && entries.length == 2u64 && entries[0].case_id == 5u64 && entries[1].record_block_entry);
+                                            let skipped: bool8 = |contents|::initial_contents_are_declared(@wave, @schema, @supplied, @mutable names);
+                                            let provider_rows: @[|snapshots|::Snapshot] = |db|::as_slice::<|snapshots|::Snapshot>(@names);
+                                            require_true(skipped && provider_rows.length == 2u64 && !provider_rows[1].record_block_entry);
+                                            |db|::clear::<|values|::ValueRow>(@mutable wave.values);
+                                            let foreign_case: |values|::ValueRow = storage_value(|values|::ORIGIN_STORAGE_CASE, first, 0u64, 9u64);
+                                            require_true(|db|::push_in_place::<|values|::ValueRow>(@mutable wave.values, foreign_case));
+                                            let bad: bool8 = |contents|::initial_contents_are_declared(@wave, @schema, @supplied, @mutable names);
+                                            require_true(!bad && names.length == 0u64);
+                                            |db|::clear::<|values|::ValueRow>(@mutable wave.values);
+                                            let foreign_content: |values|::ValueRow = storage_value(|values|::ORIGIN_STORAGE_CONTENT, 99u32, 0u64, 0u64);
+                                            require_true(|db|::push_in_place::<|values|::ValueRow>(@mutable wave.values, named));
+                                            require_true(|db|::push_in_place::<|values|::ValueRow>(@mutable wave.values, foreign_content));
+                                            let out_of_range: bool8 = |contents|::initial_contents_are_declared(@wave, @schema, @supplied, @mutable names);
+                                            require_true(!out_of_range && names.length == 0u64);
+                                            |db|::release::<|snapshots|::Snapshot>(move names);
+                                        }
+                                    };
+                                    |db|::release::<|layout|::Cell>(move resolved_cells);
+                                }
+                            };
+                            |db|::release::<|layout|::Root>(move resolved_roots);
+                        }
+                    };
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
+
+public machine incoming_arms_have_distinct_arguments_and_require_a_noncyclic_source()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let bytes: u32 = |places|::place_table_intern_root(@mutable wave.places, 1u32);
+                    let other: u32 = |places|::place_table_intern_root(@mutable wave.places, 2u32);
+                    let backing: u32 = |places|::place_table_intern_root(@mutable wave.places, 3u32);
+                    let byte_type: |shapes|::StructuralTypeDecl = declaration(1u64, |shapes|::TYPE_BYTE_VIEW, 0u64, |layout|::ACCESS_SHARED_BORROW);
+                    let elements: |shapes|::StructuralTypeDecl = declaration(2u64, |shapes|::TYPE_ELEMENT_VIEW, 3u64, |layout|::ACCESS_SHARED_BORROW);
+                    let record: |shapes|::StructuralTypeDecl = declaration(3u64, |shapes|::TYPE_RECORD, 0u64, |layout|::NO_ID);
+                    let types: [|shapes|::StructuralTypeDecl; 3] = [byte_type, elements, record];
+                    let fields: [|shapes|::StructuralFieldDecl; 0] = [];
+                    let cases: [|shapes|::StructuralCaseDecl; 0] = [];
+                    let declared: [|shapes|::StructuralPlaceDecl; 3] = [
+                        root(1u64, |shapes|::ROOT_BLOCK_PARAMETER, 1u64, 2u64, |layout|::ACCESS_SHARED_BORROW),
+                        root(2u64, |shapes|::ROOT_OP_RESULT, 1u64, 1u64, |layout|::ACCESS_SHARED_BORROW),
+                        root(3u64, |shapes|::ROOT_PARAMETER, 2u64, 0u64, |layout|::ACCESS_SHARED_BORROW)
+                    ];
+                    let params: [|shapes|::StructuralParamDecl; 2] = [
+                        |shapes|::StructuralParamDecl {
+                            place_id: 1u64,
+                            block_id: 2u64,
+                            position: 0u64,
+                            structural_type: 1u64,
+                            access: |layout|::ACCESS_SHARED_BORROW
+                        },
+                        |shapes|::StructuralParamDecl {
+                            place_id: 3u64,
+                            block_id: 0u64,
+                            position: 0u64,
+                            structural_type: 2u64,
+                            access: |layout|::ACCESS_SHARED_BORROW
+                        }
+                    ];
+                    let declarations: |shapes|::Declarations = |shapes|::Declarations {
+                        roots: @declared[..],
+                        parameters: @params[..],
+                        types: @types[..],
+                        fields: @fields[..],
+                        cases: @cases[..],
+                        result_place: 0u64,
+                        result_type: 0u64
+                    };
+                    let dispositions: [|edges|::Disposition; 0] = [];
+                    let true_edge: u32 = |edges|::edge_table_push(
+                        @mutable wave.edges,
+                        1u32,
+                        |edges|::Destination { kind: |edges|::DEST_BLOCK, block_id: 2u64 },
+                        @dispositions[..],
+                        7u32
+                    );
+                    let false_edge: u32 = |edges|::edge_table_push(
+                        @mutable wave.edges,
+                        1u32,
+                        |edges|::Destination { kind: |edges|::DEST_BLOCK, block_id: 2u64 },
+                        @dispositions[..],
+                        7u32
+                    );
+                    let block: |ir|::LoweredBlock = |ir|::LoweredBlock {
+                        selector_id: 0u32,
+                        first_edge: 0u64,
+                        edge_count: 0u32,
+                        opaque_call: false,
+                        exit_origin: |ir|::ExitOrigin { source_id: 1u32, start: 42u32, end: 46u32, statement: 7u32 },
+                        inst_start: 0u32,
+                        inst_count: 0u32,
+                        terminator_kind: |ir|::TERM_BRANCH,
+                        term_val_a: 2u32,
+                        term_val_b: 0u32,
+                        term_target_true: 2u32,
+                        term_target_false: 2u32
+                    };
+
+                    let left: |edges_in|::Span = |edges_in|::Span {
+                        edge: true_edge,
+                        first_value: 0u32,
+                        runtime_count: 0u32,
+                        erased_count: 0u32,
+                        first_place: 0u32,
+                        place_count: 1u32
+                    };
+                    let right: |edges_in|::Span = |edges_in|::Span {
+                        edge: false_edge,
+                        first_value: 0u32,
+                        runtime_count: 0u32,
+                        erased_count: 0u32,
+                        first_place: 1u32,
+                        place_count: 1u32
+                    };
+                    let blocks: [|edges_in|::Successors; 1] = [|edges_in|::Successors { block_id: 1u32, block: block, when_true: left, when_false: right }];
+                    let target: |edges_in|::Header = |edges_in|::Header {
+                        block_id: 2u32,
+                        runtime_count: 0u32,
+                        erased_count: 0u32,
+                        place_count: 1u32
+                    };
+                    let values: [|args|::ScalarActual; 0] = [];
+                    let projections: [|args|::Projection; 0] = [];
+                    let actual: |args|::PlaceActual = |args|::place(1u64, other, |layout|::ACCESS_SHARED_BORROW, 1u32, false);
+                    let cycle: |args|::PlaceActual = |args|::place(1u64, bytes, |layout|::ACCESS_SHARED_BORROW, 1u32, false);
+                    mutable mismatched: |args|::PlaceActual = actual;
+                    mismatched.supplied_access = |layout|::ACCESS_WRITE_ONLY_BORROW;
+                    let actuals: [|args|::PlaceActual; 4] = [cycle, actual, cycle, mismatched];
+                    let graph: |arrivals|::Graph = |arrivals|::Graph {
+                        blocks: @blocks[..],
+                        values: @values[..],
+                        actuals: @actuals[0..2],
+                        projections: @projections[..]
+                    };
+                    let bad: |arrivals|::Graph = |arrivals|::Graph {
+                        blocks: @blocks[..],
+                        values: @values[..],
+                        actuals: @actuals[2..4],
+                        projections: @projections[..]
+                    };
+                    let producers: [|arrivals|::ViewOrigin; 1] = [|arrivals|::ViewOrigin { result_place: other, source: backing, kind: |arrivals|::WHOLE_REPRESENTATION, access: |layout|::ACCESS_SHARED_BORROW }];
+                    match |db|::allocate::<|layout|::Root>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |db|::CreateOutcome::Ok { buffer as resolved_roots_init } -> {
+                            mutable resolved_roots: |db|::DynamicBuffer<|layout|::Root> = move resolved_roots_init;
+                            match |db|::allocate::<|layout|::Cell>(0u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |db|::CreateOutcome::Ok { buffer as resolved_cells_init } -> {
+                                    mutable resolved_cells: |db|::DynamicBuffer<|layout|::Cell> = move resolved_cells_init;
+                                    require_true(|shapes|::prepare(
+                                        @mutable wave.body_props,
+                                        @declarations,
+                                        @wave.places,
+                                        @mutable resolved_roots,
+                                        @mutable resolved_cells
+                                    ));
+                                    let qualifiers: [|decl|::Qualification; 0] = [];
+                                    let paths: [|layout|::PathStep; 0] = [];
+                                    let schema: |decl|::Schema = |decl|::Schema {
+                                        roots: |db|::as_slice::<|layout|::Root>(@resolved_roots),
+                                        cells: |db|::as_slice::<|layout|::Cell>(@resolved_cells),
+                                        qualifications: @qualifiers[..],
+                                        paths: @paths[..]
+                                    };
+                                    match |db|::allocate::<|arrivals|::Incoming>(0u64) {
+                                        |db|::CreateOutcome::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |db|::CreateOutcome::Ok { buffer as incoming_init } -> {
+                                            mutable incoming: |db|::DynamicBuffer<|arrivals|::Incoming> = move incoming_init;
+                                            let valid: bool8 = |arrivals|::visit_incoming_storage(@wave, @schema, @graph, target, params[0], @mutable incoming);
+                                            let arrived: @[|arrivals|::Incoming] = |db|::as_slice::<|arrivals|::Incoming>(@incoming);
+                                            require_true(valid && arrived.length == 2u64 && arrived[0].edge == true_edge && arrived[1].edge == false_edge
+                                                && arrived[0].source == bytes && arrived[1].source == other);
+                                            let views: |arrivals|::Views = |arrivals|::Views {
+                                                types: @types[..],
+                                                incoming: arrived,
+                                                producers: @producers[..]
+                                            };
+                                            let has_source: bool8 = |arrivals|::view_arrives_with_element(
+                                                @wave.places,
+                                                @schema,
+                                                @views,
+                                                bytes,
+                                                3u64,
+                                                |layout|::ACCESS_SHARED_BORROW
+                                            );
+                                            let loop_only: |arrivals|::Views = |arrivals|::Views {
+                                                types: @types[..],
+                                                incoming: @arrived[0..1],
+                                                producers: @producers[..]
+                                            };
+                                            let unfounded: bool8 = |arrivals|::view_arrives_with_element(
+                                                @wave.places,
+                                                @schema,
+                                                @loop_only,
+                                                bytes,
+                                                3u64,
+                                                |layout|::ACCESS_SHARED_BORROW
+                                            );
+                                            require_true(has_source && !unfounded);
+                                            |db|::clear::<|arrivals|::Incoming>(@mutable incoming);
+                                            let denied: bool8 = |arrivals|::visit_incoming_storage(@wave, @schema, @bad, target, params[0], @mutable incoming);
+                                            require_true(!denied && incoming.length == 0u64);
+                                            |db|::release::<|arrivals|::Incoming>(move incoming);
+                                        }
+                                    };
+                                    |db|::release::<|layout|::Cell>(move resolved_cells);
+                                }
+                            };
+                            |db|::release::<|layout|::Root>(move resolved_roots);
+                        }
+                    };
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
+
+public machine typed_storage_leaves_need_exact_observations()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let base: u32 = |places|::place_table_intern_root(@mutable wave.places, 1u32);
+                    let item: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        base,
+                        |places|::PlaceSegment { kind: |places|::SEG_FIELD, value: 11u64 }
+                    );
+                    let leaf: u32 = |places|::place_table_intern_projection(
+                        @mutable wave.places,
+                        item,
+                        |places|::PlaceSegment { kind: |places|::SEG_FIELD, value: 3u64 }
+                    );
+                    let scalar: |sa|::ScalarTypeRow = |terms|::unsigned(16u16);
+                    let type_id: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, scalar);
+                    mutable outer: |shapes|::StructuralTypeDecl = declaration(1u64, |shapes|::TYPE_RECORD, 0u64, |layout|::NO_ID);
+                    outer.fields_len = 1u64;
+                    mutable inner: |shapes|::StructuralTypeDecl = declaration(2u64, |shapes|::TYPE_RECORD, 0u64, |layout|::NO_ID);
+                    inner.fields_off = 1u64;
+                    inner.fields_len = 1u64;
+                    let types: [|shapes|::StructuralTypeDecl; 2] = [outer, inner];
+                    let fields: [|shapes|::StructuralFieldDecl; 2] = [
+                        field(11u64, 27u64, |shapes|::FIELD_STRUCTURAL, 2u64),
+                        field(3u64, 81u64, |shapes|::FIELD_SCALAR, type_id as u64)
+                    ];
+                    let cases: [|shapes|::StructuralCaseDecl; 0] = [];
+                    let declared: [|shapes|::StructuralPlaceDecl; 1] = [root(1u64, |shapes|::ROOT_PARAMETER, 1u64, 0u64, |layout|::ACCESS_SHARED_BORROW)];
+                    let params: [|shapes|::StructuralParamDecl; 1] = [|shapes|::StructuralParamDecl { place_id: 1u64, block_id: 0u64, position: 0u64, structural_type: 1u64, access: |layout|::ACCESS_SHARED_BORROW }];
+                    let declarations: |shapes|::Declarations = |shapes|::Declarations {
+                        roots: @declared[..],
+                        parameters: @params[..],
+                        types: @types[..],
+                        fields: @fields[..],
+                        cases: @cases[..],
+                        result_place: 0u64,
+                        result_type: 0u64
+                    };
+                    match |db|::allocate::<|layout|::Root>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |db|::CreateOutcome::Ok { buffer as resolved_roots_init } -> {
+                            mutable resolved_roots: |db|::DynamicBuffer<|layout|::Root> = move resolved_roots_init;
+                            match |db|::allocate::<|layout|::Cell>(0u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |db|::CreateOutcome::Ok { buffer as resolved_cells_init } -> {
+                                    mutable resolved_cells: |db|::DynamicBuffer<|layout|::Cell> = move resolved_cells_init;
+                                    require_true(|shapes|::prepare(
+                                        @mutable wave.body_props,
+                                        @declarations,
+                                        @wave.places,
+                                        @mutable resolved_roots,
+                                        @mutable resolved_cells
+                                    ));
+                                    let qualifiers: [|decl|::Qualification; 0] = [];
+                                    let paths: [|layout|::PathStep; 0] = [];
+                                    let schema: |decl|::Schema = |decl|::Schema {
+                                        roots: |db|::as_slice::<|layout|::Root>(@resolved_roots),
+                                        cells: |db|::as_slice::<|layout|::Cell>(@resolved_cells),
+                                        qualifications: @qualifiers[..],
+                                        paths: @paths[..]
+                                    };
+                                    match |db|::allocate::<|leaves|::Leaf>(0u64) {
+                                        |db|::CreateOutcome::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |db|::CreateOutcome::Ok { buffer as leaves_init } -> {
+                                            mutable leaves: |db|::DynamicBuffer<|leaves|::Leaf> = move leaves_init;
+                                            let supplied: u32 = |terms|::value(@mutable wave.body_props, 4u32, scalar);
+                                            let facts: [|held|::StorageFact; 2] = [
+                                                |held|::value_write(1u64, leaf, 4u32, supplied),
+                                                |held|::fact(2u64, item, |reach|::reached_unestablished(), 0u32, 0u64)
+                                            ];
+                                            let storage: |held|::Storage = |held|::Storage { places: @wave.places, facts: @facts[..] };
+                                            let before: |leaves|::Search = |leaves|::any_leaf(
+                                                @mutable wave.body_props,
+                                                @storage,
+                                                @declarations,
+                                                @schema,
+                                                |leaves|::query(base, 1u64, true),
+                                                @mutable leaves
+                                            );
+                                            let observed: @[|leaves|::Leaf] = |db|::as_slice::<|leaves|::Leaf>(@leaves);
+                                            require_true(before.valid && before.first_missing == 0u32 && observed.length == 1u64 && observed[0u64].exact == leaf
+                                                && observed[0u64].established && observed[0u64].term == supplied && supplied != 0u32);
+                                            let after: |leaves|::Search = |leaves|::any_leaf(
+                                                @mutable wave.body_props,
+                                                @storage,
+                                                @declarations,
+                                                @schema,
+                                                |leaves|::query(base, 2u64, true),
+                                                @mutable leaves
+                                            );
+                                            let both: @[|leaves|::Leaf] = |db|::as_slice::<|leaves|::Leaf>(@leaves);
+                                            require_true(after.valid && after.first_missing == leaf && both.length == 2u64 && !both[1u64].established
+                                                && both[1u64].term == 0u32);
+                                            |db|::release::<|leaves|::Leaf>(move leaves);
+                                        }
+                                    };
+                                    |db|::release::<|layout|::Cell>(move resolved_cells);
+                                }
+                            };
+                            |db|::release::<|layout|::Root>(move resolved_roots);
+                        }
+                    };
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
+
+public machine whole_array_proofs_require_noncyclic_inline_elements()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let base: u32 = |places|::place_table_intern_root(@mutable wave.places, 1u32);
+                    let scalar: |sa|::ScalarTypeRow = |terms|::unsigned(8u16);
+                    let type_id: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, scalar);
+                    mutable outer: |shapes|::StructuralTypeDecl = declaration(1u64, |shapes|::TYPE_FIXED_ARRAY, 2u64, |layout|::NO_ID);
+                    outer.has_literal_length = true;
+                    outer.literal_length = 4294967311u64;
+                    mutable recursive: |shapes|::StructuralTypeDecl = declaration(3u64, |shapes|::TYPE_FIXED_ARRAY, 3u64, |layout|::NO_ID);
+                    recursive.has_literal_length = true;
+                    recursive.literal_length = 1u64;
+                    mutable linear: |shapes|::StructuralTypeDecl = declaration(4u64, |shapes|::TYPE_RECORD, 0u64, |layout|::NO_ID);
+                    linear.owns_linear_claim = true;
+                    let types: [|shapes|::StructuralTypeDecl; 4] = [
+                        outer,
+                        declaration(2u64, |shapes|::TYPE_PRIMITIVE_SCALAR, type_id as u64, |layout|::NO_ID),
+                        recursive,
+                        linear
+                    ];
+                    let fields: [|shapes|::StructuralFieldDecl; 0] = [];
+                    let cases: [|shapes|::StructuralCaseDecl; 0] = [];
+                    let declared: [|shapes|::StructuralPlaceDecl; 1] = [root(1u64, |shapes|::ROOT_PARAMETER, 1u64, 0u64, |layout|::ACCESS_SHARED_BORROW)];
+                    let params: [|shapes|::StructuralParamDecl; 1] = [|shapes|::StructuralParamDecl { place_id: 1u64, block_id: 0u64, position: 0u64, structural_type: 1u64, access: |layout|::ACCESS_SHARED_BORROW }];
+                    let declarations: |shapes|::Declarations = |shapes|::Declarations {
+                        roots: @declared[..],
+                        parameters: @params[..],
+                        types: @types[..],
+                        fields: @fields[..],
+                        cases: @cases[..],
+                        result_place: 0u64,
+                        result_type: 0u64
+                    };
+                    match |db|::allocate::<|layout|::Root>(0u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |db|::CreateOutcome::Ok { buffer as resolved_roots_init } -> {
+                            mutable resolved_roots: |db|::DynamicBuffer<|layout|::Root> = move resolved_roots_init;
+                            match |db|::allocate::<|layout|::Cell>(0u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |db|::CreateOutcome::Ok { buffer as resolved_cells_init } -> {
+                                    mutable resolved_cells: |db|::DynamicBuffer<|layout|::Cell> = move resolved_cells_init;
+                                    require_true(|shapes|::prepare(
+                                        @mutable wave.body_props,
+                                        @declarations,
+                                        @wave.places,
+                                        @mutable resolved_roots,
+                                        @mutable resolved_cells
+                                    ));
+                                    let qualifiers: [|decl|::Qualification; 0] = [];
+                                    let paths: [|layout|::PathStep; 0] = [];
+                                    let schema: |decl|::Schema = |decl|::Schema {
+                                        roots: |db|::as_slice::<|layout|::Root>(@resolved_roots),
+                                        cells: |db|::as_slice::<|layout|::Cell>(@resolved_cells),
+                                        qualifications: @qualifiers[..],
+                                        paths: @paths[..]
+                                    };
+                                    match |db|::allocate::<|leaves|::Leaf>(0u64) {
+                                        |db|::CreateOutcome::Failed -> {
+                                            crash Trap;
+                                        },
+                                        |db|::CreateOutcome::Ok { buffer as leaves_init } -> {
+                                            mutable leaves: |db|::DynamicBuffer<|leaves|::Leaf> = move leaves_init;
+                                            let facts: [|held|::StorageFact; 1] = [|held|::fact(1u64, base, |reach|::reached_established(0u64), 0u32, 1u64)];
+                                            let storage: |held|::Storage = |held|::Storage { places: @wave.places, facts: @facts[..] };
+                                            let all: |leaves|::Search = |leaves|::any_leaf(
+                                                @mutable wave.body_props,
+                                                @storage,
+                                                @declarations,
+                                                @schema,
+                                                |leaves|::query(base, 1u64, false),
+                                                @mutable leaves
+                                            );
+                                            let individual: |leaves|::Search = |leaves|::any_leaf(
+                                                @mutable wave.body_props,
+                                                @storage,
+                                                @declarations,
+                                                @schema,
+                                                |leaves|::query(base, 1u64, true),
+                                                @mutable leaves
+                                            );
+                                            let absent: |leaves|::Search = |leaves|::any_leaf(
+                                                @mutable wave.body_props,
+                                                @storage,
+                                                @declarations,
+                                                @schema,
+                                                |leaves|::query(base, 0u64, false),
+                                                @mutable leaves
+                                            );
+                                            let cycle: bool8 = |aggregate|::inline_array_element(@declarations, 3u64);
+                                            let owns: bool8 = |aggregate|::inline_array_element(@declarations, 4u64);
+                                            require_true(all.valid && all.first_missing == 0u32 && !individual.valid && !absent.valid && !cycle
+                                                && !owns && leaves.length == 0u64);
+                                            |db|::release::<|leaves|::Leaf>(move leaves);
+                                        }
+                                    };
+                                    |db|::release::<|layout|::Cell>(move resolved_cells);
+                                }
+                            };
+                            |db|::release::<|layout|::Root>(move resolved_roots);
+                        }
+                    };
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
+
+public machine natural_subtraction_requires_a_lower_bound_even_without_an_upper_limit()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let carrier: |sa|::ScalarTypeRow = |terms|::integer(|sa|::IntTypeRow { carrier: |terms|::UNBOUNDED, sign: |terms|::UNSIGNED, bits: 0u16 });
+                    let scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, carrier);
+                    let initial: u32 = |terms|::value(@mutable wave.body_props, 1u32, carrier);
+                    let amount: u32 = |terms|::value(@mutable wave.body_props, 2u32, carrier);
+                    let remaining: u32 = |terms|::value(@mutable wave.body_props, 3u32, carrier);
+                    let words: [u32; 3] = [initial, amount, remaining];
+                    let value_rows: [|values|::ValueRow; 3] = [
+                        count_value(|values|::ORIGIN_MACHINE_PARAMETER, 1u64),
+                        count_value(|values|::ORIGIN_MACHINE_PARAMETER, 2u64),
+                        count_value(|values|::ORIGIN_OPERATION, 7u64)
+                    ];
+                    require_true(|db|::extend_from_slice_in_place::<|values|::ValueRow>(@mutable wave.values, @value_rows[..]));
+                    let before: |obligations|::ProgramPoint = |obligations|::ProgramPoint {
+                        kind: |obligations|::PT_BLOCK_ENTRY,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    };
+                    let after: |obligations|::ProgramPoint = |obligations|::ProgramPoint {
+                        kind: |obligations|::PT_AFTER_OPERATION,
+                        primary_id: 7u64,
+                        action_ordinal: 0u32
+                    };
+                    let owned: u32 = |obligations|::obligation_table_push(
+                        @mutable wave.obligations,
+                        obligation(|obligations|::OBL_OPERATION_SAFETY, 7u64, after)
+                    );
+                    let operations: [|ir|::LoweredInst; 0] = [];
+                    let measurements: [|collection|::Measurement; 0] = [];
+                    let data_rows: |collection|::Inputs = |collection|::Inputs {
+                        operations: @operations[..],
+                        terms: @words[..],
+                        measurements: @measurements[..]
+                    };
+                    let roots: [|layout|::Root; 0] = [];
+                    let cells: [|layout|::Cell; 0] = [];
+                    let qualifiers: [|decl|::Qualification; 0] = [];
+                    let paths: [|layout|::PathStep; 0] = [];
+                    let schema: |decl|::Schema = |decl|::Schema {
+                        roots: @roots[..],
+                        cells: @cells[..],
+                        qualifications: @qualifiers[..],
+                        paths: @paths[..]
+                    };
+                    let geometries: [|safety|::Geometry; 0] = [];
+                    let restrictions: [|safety|::Restriction; 0] = [];
+                    let metadata: |safety|::Declarations = |safety|::Declarations {
+                        layouts: @geometries[..],
+                        restrictions: @restrictions[..],
+                        clauses: @source
+                    };
+                    mutable operation: |collection|::Operation = |collection|::Operation {
+                        block: 1u32,
+                        operation: 7u32,
+                        point: before,
+                        obligation: owned,
+                        form: |collection|::SCALAR_LEAF,
+                        primitive: |st|::SCALAR_KIND_EXACT_SUBTRACT,
+                        collection: 0u32,
+                        index: 1u32,
+                        end: 2u32,
+                        length: 0u32,
+                        extent_term: 0u32,
+                        result_place: 0u32,
+                        scalar_type: scalar,
+                        value: 3u32
+                    };
+                    let zero: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable wave.body_props, 0u64, false);
+                    let left: u32 = |terms|::mathematical(@mutable wave.body_props, initial);
+                    let right: u32 = |terms|::mathematical(@mutable wave.body_props, amount);
+                    let difference: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable wave.body_props, |st|::MATH_KIND_SUBTRACT, left, right);
+                    let nonnegative: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable wave.body_props,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        zero,
+                        difference
+                    );
+                    let truth: u32 = |sa|::symbolic_arena_intern_truth(@mutable wave.body_props);
+                    let checked: u32 = |shapes|::safety_goal(@mutable wave, @schema, owned, operation, @data_rows, @metadata);
+                    require_true(checked == nonnegative && checked != truth && checked != 0u32);
+                    operation.primitive = |st|::SCALAR_KIND_EXACT_ADD;
+                    require_true(|shapes|::safety_goal(@mutable wave, @schema, owned, operation, @data_rows, @metadata) == truth);
+                    operation.primitive = |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT;
+                    require_true(|shapes|::safety_goal(@mutable wave, @schema, owned, operation, @data_rows, @metadata) == 0u32);
+                    operation.primitive = |st|::SCALAR_KIND_WRAPPING_DIVIDE;
+                    require_true(|shapes|::safety_goal(@mutable wave, @schema, owned, operation, @data_rows, @metadata) == 0u32);
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
+
+public machine shift_and_cast_bounds_preserve_the_operand_types()
+    satisfies SymbolicStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as source_init } -> {
+            mutable source: |sa|::SymbolicPropArena = move source_init;
+            match |tables|::wave_check_tables_create() {
+                |tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move source);
+                    crash Trap;
+                },
+                |tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> {
+                    mutable wave: |tables|::WaveCheckTables = move wave_init;
+                    let carrier: |sa|::ScalarTypeRow = |terms|::integer(|sa|::IntTypeRow { carrier: |terms|::FIXED, sign: |terms|::UNSIGNED, bits: 8u16 });
+                    let scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, carrier);
+                    let initial: u32 = |terms|::value(@mutable wave.body_props, 1u32, carrier);
+                    let amount: u32 = |terms|::value(@mutable wave.body_props, 2u32, |terms|::unsigned(16u16));
+                    let remaining: u32 = |terms|::value(@mutable wave.body_props, 3u32, carrier);
+                    let words: [u32; 3] = [initial, amount, remaining];
+                    let value_rows: [|values|::ValueRow; 3] = [
+                        count_value(|values|::ORIGIN_MACHINE_PARAMETER, 1u64),
+                        count_value(|values|::ORIGIN_MACHINE_PARAMETER, 2u64),
+                        count_value(|values|::ORIGIN_OPERATION, 7u64)
+                    ];
+                    require_true(|db|::extend_from_slice_in_place::<|values|::ValueRow>(@mutable wave.values, @value_rows[..]));
+                    let before: |obligations|::ProgramPoint = |obligations|::ProgramPoint {
+                        kind: |obligations|::PT_BLOCK_ENTRY,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    };
+                    let after: |obligations|::ProgramPoint = |obligations|::ProgramPoint {
+                        kind: |obligations|::PT_AFTER_OPERATION,
+                        primary_id: 7u64,
+                        action_ordinal: 0u32
+                    };
+                    let owned: u32 = |obligations|::obligation_table_push(
+                        @mutable wave.obligations,
+                        obligation(|obligations|::OBL_OPERATION_SAFETY, 7u64, after)
+                    );
+                    let operations: [|ir|::LoweredInst; 0] = [];
+                    let measurements: [|collection|::Measurement; 0] = [];
+                    let data_rows: |collection|::Inputs = |collection|::Inputs {
+                        operations: @operations[..],
+                        terms: @words[..],
+                        measurements: @measurements[..]
+                    };
+                    let roots: [|layout|::Root; 0] = [];
+                    let cells: [|layout|::Cell; 0] = [];
+                    let qualifiers: [|decl|::Qualification; 0] = [];
+                    let paths: [|layout|::PathStep; 0] = [];
+                    let schema: |decl|::Schema = |decl|::Schema {
+                        roots: @roots[..],
+                        cells: @cells[..],
+                        qualifications: @qualifiers[..],
+                        paths: @paths[..]
+                    };
+                    let geometries: [|safety|::Geometry; 0] = [];
+                    let restrictions: [|safety|::Restriction; 0] = [];
+                    let metadata: |safety|::Declarations = |safety|::Declarations {
+                        layouts: @geometries[..],
+                        restrictions: @restrictions[..],
+                        clauses: @source
+                    };
+                    mutable operation: |collection|::Operation = |collection|::Operation {
+                        block: 1u32,
+                        operation: 7u32,
+                        point: before,
+                        obligation: owned,
+                        form: |collection|::SCALAR_LEAF,
+                        primitive: |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT,
+                        collection: 0u32,
+                        index: 1u32,
+                        end: 2u32,
+                        length: 0u32,
+                        extent_term: 0u32,
+                        result_place: 0u32,
+                        scalar_type: scalar,
+                        value: 3u32
+                    };
+                    let seven: u32 = |terms|::literal(@mutable wave.body_props, |terms|::unsigned(16u16), 7u64, false);
+                    let count_goal: u32 = |terms|::relation(@mutable wave.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, amount, seven);
+                    let shift: u32 = |shapes|::safety_goal(@mutable wave, @schema, owned, operation, @data_rows, @metadata);
+                    require_true(shift == count_goal && shift != 0u32);
+                    operation.primitive = |st|::SCALAR_KIND_INTEGER_EXACT_CAST;
+                    operation.index = 2u32;
+                    require_true(|shapes|::safety_goal(@mutable wave, @schema, owned, operation, @data_rows, @metadata) == 0u32);
+                    operation.end = 0u32;
+                    let value: u32 = |terms|::mathematical(@mutable wave.body_props, amount);
+                    let maximum: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable wave.body_props, 255u64, false);
+                    let bound: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable wave.body_props, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, value, maximum);
+                    let cast: u32 = |shapes|::safety_goal(@mutable wave, @schema, owned, operation, @data_rows, @metadata);
+                    require_true(cast == bound && cast != 0u32);
+                    operation.primitive = |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT;
+                    operation.end = 1u32;
+                    require_true(|shapes|::safety_goal(@mutable wave, @schema, owned, operation, @data_rows, @metadata) == 0u32);
+                    |tables|::wave_check_tables_release(move wave);
+                    |sa|::symbolic_arena_release(move source);
+                }
+            };
+        }
+    };
+}
