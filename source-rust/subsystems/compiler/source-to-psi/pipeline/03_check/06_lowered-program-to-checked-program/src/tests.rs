@@ -603,6 +603,30 @@ machine entry(
 }
 
 #[test]
+fn arithmetic_on_an_indexed_read_preserves_the_exact_selector() {
+    let source = r#"
+machine read(entries: @[u64], index: u64, length: u64) -> u64
+    requires index < entries.length
+{
+    let offset: u64 = entries[index + 0u64];
+    let advanced: u64 = match offset <= length && 8u64 <= length - offset {
+        true -> offset + 8u64,
+        false -> 0u64
+    };
+    advanced
+}
+"#;
+    let mut input = crate::test_pipeline::lower_entry_with_core(source);
+    let checked = crate::discharge(&mut input, &mut crate::ProofSearchActivity::default()).unwrap();
+    for machine in &input.module.machines {
+        let result = checked.machines.get(machine.id).unwrap();
+        for (obligation_id, verdict) in result.verdicts.iter() {
+            assert!(verdict.is_ok(), "{obligation_id:?}: {verdict:?}");
+        }
+    }
+}
+
+#[test]
 fn transported_structural_read_equality_preserves_disjunctive_bounds_and_rejects_cycles() {
     let check = |source: &str| -> Result<(), String> {
         let mut input = crate::test_pipeline::lower_entry_with_core(source);

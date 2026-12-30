@@ -17,6 +17,29 @@ use semantic_vocabulary::IntegerMathLiteral;
 const MAX_CHAIN_EQUATIONS: usize = 32;
 const MAX_EQUATIONS: usize = 1024;
 
+#[derive(Clone, Copy)]
+enum Substitution {
+    All,
+    Linear,
+    LiftedOrder,
+}
+
+impl Substitution {
+    fn admits(self, definition: &ScalarTerm) -> bool {
+        match self {
+            Self::All => true,
+            Self::Linear => Form::is_linear_scalar(definition),
+            // Order premises are lifted before substitution. A saved integer
+            // read is then one opaque Embed atom, with its exact projected
+            // path (including the normalized selector) in the atom key.
+            Self::LiftedOrder => {
+                matches!(definition, ScalarTerm::StructuralRead { .. })
+                    || Form::is_linear_scalar(definition)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct AtomId(u32);
 
@@ -1596,7 +1619,7 @@ impl Prover<'_> {
                 {
                     return None;
                 }
-                let values = self.acyclic_value_equalities(false);
+                let values = self.acyclic_value_equalities(Substitution::All);
                 let checked = if values.is_empty() {
                     None
                 } else {
@@ -2023,7 +2046,7 @@ impl Prover<'_> {
     fn linear_only_equalities(&self) -> Option<&Arc<LinearOnlyEqualities>> {
         self.linear_only_equalities
             .get_or_init(|| {
-                let values = self.acyclic_value_equalities(true);
+                let values = self.acyclic_value_equalities(Substitution::LiftedOrder);
                 let mut has_non_value_equality_subject = false;
                 let mut equality_value_ids = Vec::with_capacity(values.len());
                 let mut equalities = Vec::with_capacity(values.len());
@@ -2117,7 +2140,11 @@ impl Prover<'_> {
         if count == 0 {
             return None;
         }
-        let values = self.acyclic_value_equalities(linear_only);
+        let values = self.acyclic_value_equalities(if linear_only {
+            Substitution::Linear
+        } else {
+            Substitution::All
+        });
         // Every `Proposition::Equal` included in `values` substitutes its LHS to
         // its RHS under `checked_equalities`, producing `t == t` which
         // `linear_equations` always discards. When there are no `IntegerMathEqual`
@@ -2504,13 +2531,13 @@ impl Prover<'_> {
     /// a cycle: each defines a subject not yet defined, by a term that does
     /// not reach that subject through the definitions already kept.
     ///
-    /// When `linear_only` is set, skip replacing a `ScalarTerm::Value` with a
+    /// In scalar linear systems, skip replacing a `ScalarTerm::Value` with a
     /// term `Form::of_scalar` cannot expand (such as a layout `Application` or
     /// `StructuralRead`): substituting that opaque term inside `ExactInteger*`
     /// prevents both `Form::of_scalar` and the kernel's `lift_exact_integer_term`
     /// from expanding the arithmetic, while the equality itself still enters
     /// `linear_equations` as a linear equation.
-    fn acyclic_value_equalities(&self, linear_only: bool) -> Vec<usize> {
+    fn acyclic_value_equalities(&self, substitution: Substitution) -> Vec<usize> {
         let mut kept = Vec::new();
         let mut definitions: CandidateMap<&ScalarTerm, usize> = CandidateMap::default();
         let mut def_uses: Vec<Vec<ScalarTerm>> = Vec::new();
@@ -2527,9 +2554,7 @@ impl Prover<'_> {
             };
             if subject == definition
                 || subject.scalar_type().as_integer().is_none()
-                || (linear_only
-                    && matches!(subject, ScalarTerm::Value { .. })
-                    && !Form::is_linear_scalar(definition))
+                || (matches!(subject, ScalarTerm::Value { .. }) && !substitution.admits(definition))
                 || definitions.contains_key(subject)
             {
                 continue;

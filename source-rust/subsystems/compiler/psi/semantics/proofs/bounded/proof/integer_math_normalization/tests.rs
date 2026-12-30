@@ -231,6 +231,42 @@ fn embedded_endpoints_preserve_projection_and_operation_meaning() {
     let literal = unsigned_lit(integer_type, 10);
     let scalar = int_var(1, integer_type);
     let wrapping = wrapping_add(integer_type, scalar.clone(), literal.clone());
+    // Only the enclosing exact arithmetic cancels. A read from a
+    // different index must remain a different mathematical atom.
+    let read = |position| {
+        ScalarTerm::structural_read(
+            root,
+            vec![semantic_vocabulary::ScalarReadProjection::Index(Box::new(
+                unsigned_lit(unsigned_type(64), position),
+            ))],
+            ScalarType::Integer(integer_type),
+        )
+        .unwrap()
+    };
+    let difference = math_embed(exact_sub(integer_type, scalar.clone(), read(0)));
+    for (offset, expected) in [(read(0), true), (read(1), false)] {
+        let goal = canonical_math_eq(
+            math_add(difference.clone(), math_embed(offset)),
+            math_embed(scalar.clone()),
+        );
+        let proof = closed_int_proof(goal.clone());
+        assert_eq!(
+            check_proof_evidence(&context, &goal, &[], &[], &proof).is_ok(),
+            expected
+        );
+        assert_eq!(
+            crate::verify_bounded_proof_evidence(
+                &context,
+                &goal,
+                &[],
+                &[],
+                &proof,
+                &mut crate::Budget::default(),
+            )
+            .is_ok(),
+            expected
+        );
+    }
     for endpoint in [field, wrapping] {
         let finite = prop_lt(endpoint, literal.clone());
         let mathematical = lift_fixed_integer_relation(&finite).unwrap();

@@ -371,7 +371,11 @@ fn lift_exact_integer_term_inner(
     if matches!(
         term,
         ScalarTerm::Value { .. } | ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. }
-    ) || (allow_applications && matches!(term, ScalarTerm::Application { .. }))
+    ) || (allow_applications
+        && matches!(
+            term,
+            ScalarTerm::Application { .. } | ScalarTerm::StructuralRead { .. }
+        ))
     {
         let integer = term.scalar_type().as_integer()?;
         return (exact_ring_carrier(&integer) || integer.is_address())
