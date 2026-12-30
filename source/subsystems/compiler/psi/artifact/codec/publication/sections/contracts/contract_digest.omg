@@ -657,7 +657,7 @@ machine commit_crash_route_bucket(
                         true -> guard.carrier.width,
                         false -> |decl_places|::BOOLEAN_STORAGE_BITS
                     };
-                    match guard.literal > 1u64 || width_bits == 0u16 || width_bits > 4096u16 {
+                    match guard.relation != |canon|::CRASH_GUARD_EQ || guard.literal > 1u64 || width_bits == 0u16 || width_bits > 4096u16 {
                         true -> false,
                         false -> {
                             |digest|::dde_u64(enc, 1u64); // CrashRouteGuard::Predicate
@@ -675,7 +675,18 @@ machine commit_crash_route_bucket(
                 guard.carrier.tag == |decl_places|::SCALAR_INTEGER -> {
                     let is_signed: bool8 = guard.carrier.signed && !guard.carrier.is_address;
                     let value: i128 = decode_guard_literal_i128(guard.literal, guard.carrier);
-                    match !guard_literal_fits(value, guard.carrier.width, is_signed) {
+                    let relation_valid: bool8 = guard.relation == |canon|::CRASH_GUARD_EQ || guard.relation == |canon|::CRASH_GUARD_LT || guard.relation == |canon|::CRASH_GUARD_LE
+                        || guard.relation == |canon|::CRASH_GUARD_GT || guard.relation == |canon|::CRASH_GUARD_GE;
+                    let prop_disc: u64 = match guard.relation == |canon|::CRASH_GUARD_EQ {
+                        true -> 4u64, // Proposition::Equal
+                        false ->
+                            match guard.relation == |canon|::CRASH_GUARD_LT || guard.relation == |canon|::CRASH_GUARD_GT {
+                                true -> 5u64, // Proposition::LessThan
+                                false -> 6u64 // Proposition::LessOrEqual
+                            }
+                    };
+                    let swapped: bool8 = guard.relation == |canon|::CRASH_GUARD_GT || guard.relation == |canon|::CRASH_GUARD_GE;
+                    match !relation_valid || !guard_literal_fits(value, guard.carrier.width, is_signed) {
                         true -> false,
                         false -> {
                             let sign_disc: u64 = match is_signed {
@@ -683,22 +694,17 @@ machine commit_crash_route_bucket(
                                 false -> 1u64 // IntegerValue::Unsigned
                             };
                             |digest|::dde_u64(enc, 1u64); // CrashRouteGuard::Predicate
-                            |digest|::dde_u64(enc, 4u64); // Proposition::Equal
-                            |digest|::dde_u64(enc, 4u64); // ScalarTerm::Value
-                            |digest|::dde_u64(enc, guard.value_id);
-                            |digest|::dde_u64(enc, 1u64); // ScalarType::Integer
-                            commit_commitment_integer_type(enc, guard.carrier);
-                            |digest|::dde_u64(enc, 34u64); // ScalarTerm::Integer
-                            commit_commitment_integer_type(enc, guard.carrier);
-                            |digest|::dde_u64(enc, sign_disc);
-                            |digest|::dde_u64(enc, (value & 18446744073709551615i128) as u64);
-                            |digest|::dde_u64(
-                                enc,
-                                match value < 0i128 {
-                                    true -> 18446744073709551615u64,
-                                    false -> 0u64
+                            |digest|::dde_u64(enc, prop_disc);
+                            match swapped {
+                                false -> {
+                                    commit_value_term(enc, guard.value_id, guard.carrier);
+                                    commit_integer_term(enc, guard.carrier, sign_disc, value);
+                                },
+                                true -> {
+                                    commit_integer_term(enc, guard.carrier, sign_disc, value);
+                                    commit_value_term(enc, guard.value_id, guard.carrier);
                                 }
-                            );
+                            };
                             true
                         }
                     }
@@ -708,6 +714,36 @@ machine commit_crash_route_bucket(
         }
     };
     outcome
+
+    machine commit_value_term(
+        enc: @mutable |digest|::DomainDigestEncoder,
+        value_id: u64,
+        carrier: |scalar|::ScalarType
+    ) {
+        |digest|::dde_u64(enc, 4u64); // ScalarTerm::Value
+        |digest|::dde_u64(enc, value_id);
+        |digest|::dde_u64(enc, 1u64); // ScalarType::Integer
+        commit_commitment_integer_type(enc, carrier);
+    }
+
+    machine commit_integer_term(
+        enc: @mutable |digest|::DomainDigestEncoder,
+        carrier: |scalar|::ScalarType,
+        sign_disc: u64,
+        value: i128
+    ) {
+        |digest|::dde_u64(enc, 34u64); // ScalarTerm::Integer
+        commit_commitment_integer_type(enc, carrier);
+        |digest|::dde_u64(enc, sign_disc);
+        |digest|::dde_u64(enc, (value & 18446744073709551615i128) as u64);
+        |digest|::dde_u64(
+            enc,
+            match value < 0i128 {
+                true -> 18446744073709551615u64,
+                false -> 0u64
+            }
+        );
+    }
 }
 
 machine commit_crash_routes(

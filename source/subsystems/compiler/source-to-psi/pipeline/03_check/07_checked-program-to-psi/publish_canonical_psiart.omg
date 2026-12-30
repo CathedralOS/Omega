@@ -125,6 +125,10 @@ public data CanonicalPublicationCustody [copy] {
     requested_target_id: u32;
     selection_target_id: u32;
     package_key: [u8; 32];
+    enforce_unsafe_policy: bool8;
+    product_enabled_unsafe_atoms: u8;
+    dependency_edge_allowed_unsafe_atoms: u8;
+    is_dependency_crossing: bool8;
 }
 
 public data CanonicalPsiCustodyPublishResult [copy] {
@@ -755,8 +759,26 @@ public machine default_portable_publication_custody(
         has_invocation_consent: false,
         requested_target_id: 1u32,
         selection_target_id: 1u32,
-        package_key: |publication_checks|::default_package_key()
+        package_key: |publication_checks|::default_package_key(),
+        enforce_unsafe_policy: false,
+        product_enabled_unsafe_atoms: 0u8,
+        dependency_edge_allowed_unsafe_atoms: 0u8,
+        is_dependency_crossing: false
     }
+}
+
+public machine custody_with_unsafe_policy(
+    base: CanonicalPublicationCustody,
+    product_enabled_unsafe_atoms: u8,
+    dependency_edge_allowed_unsafe_atoms: u8,
+    is_dependency_crossing: bool8
+) -> CanonicalPublicationCustody {
+    mutable updated: CanonicalPublicationCustody = base;
+    updated.enforce_unsafe_policy = true;
+    updated.product_enabled_unsafe_atoms = product_enabled_unsafe_atoms;
+    updated.dependency_edge_allowed_unsafe_atoms = dependency_edge_allowed_unsafe_atoms;
+    updated.is_dependency_crossing = is_dependency_crossing;
+    updated
 }
 
 // Check the request before encoding. Selection custody must also match
@@ -764,7 +786,9 @@ public machine default_portable_publication_custody(
 public machine validate_publication_custody(
     custody: @CanonicalPublicationCustody
 ) -> bool8 {
-    |publication_checks|::validate_publication_custody(custody)
+    let invalid_bits: u8 = |checked_verdict|::UNSAFE_ATOM_ALL_BITS_MASK ^ 255u8;
+    let masks_valid: bool8 = (custody.product_enabled_unsafe_atoms & invalid_bits) == 0u8 && (custody.dependency_edge_allowed_unsafe_atoms & invalid_bits) == 0u8;
+    masks_valid && |publication_checks|::validate_publication_custody(custody)
 }
 
 // The caller supplies a checked program. Check and publication must select
@@ -2406,14 +2430,158 @@ machine finish_waves_in(
         receiver_type
     );
     let instruction_count: u64 = stream.next_instruction;
+    let product_unsafe_status: u8 = match status == CANONICAL_PUB_OK && (purpose in CallablePurpose::Product) {
+        false -> CANONICAL_PUB_OK,
+        true -> check_product_published_unsafe_services(program, verdict, custody, numbering, workspace)
+    };
     let outcome: CanonicalPsiPublishResult = match {
         status != CANONICAL_PUB_OK -> failed_publish_result(status, 0, 0),
+        product_unsafe_status != CANONICAL_PUB_OK -> {
+            workspace.diagnostic_step = 16u8;
+            workspace.diagnostic_code = product_unsafe_status;
+            failed_publish_result(product_unsafe_status, 0, 0)
+        },
         purpose in CallablePurpose::Product -> {
             workspace.product_instructions = instruction_count;
             workspace.product_ready = true;
             CanonicalPsiPublishResult { ok: true, machine_count: machine_count, .. }
         },
-        _ -> bind_target(program, custody, purpose, entry_id, numbering, receiver_matches, workspace)
+        _ -> {
+            let unsafe_status: u8 = check_publication_unsafe_policy(program, verdict, custody, entry_id, numbering, workspace);
+            match unsafe_status != CANONICAL_PUB_OK {
+                true -> {
+                    workspace.diagnostic_step = 16u8;
+                    workspace.diagnostic_code = unsafe_status;
+                    failed_publish_result(unsafe_status, 0, 0)
+                },
+                false -> bind_target(program, custody, purpose, entry_id, numbering, receiver_matches, workspace)
+            }
+        }
+    };
+    outcome
+}
+
+machine unsafe_admission_to_publish_status(
+    status: |build_requests|::UnsafeAdmissionStatus
+) -> u8 {
+    transition status {
+        |build_requests|::UnsafeAdmissionStatus::Admitted -> CANONICAL_PUB_OK,
+        |build_requests|::UnsafeAdmissionStatus::VerdictNotAdmitted -> CANONICAL_PUB_NOT_ADMITTED,
+        |build_requests|::UnsafeAdmissionStatus::BuildExecutionForbidden { .. } -> CANONICAL_PUB_CUSTODY_REFUSED,
+        |build_requests|::UnsafeAdmissionStatus::UnauthorizedProductAtom { .. } -> CANONICAL_PUB_CUSTODY_REFUSED,
+        |build_requests|::UnsafeAdmissionStatus::UnauthorizedDependencyEdge { .. } -> CANONICAL_PUB_CUSTODY_REFUSED,
+        |build_requests|::UnsafeAdmissionStatus::InvalidPolicyMask -> CANONICAL_PUB_CUSTODY_REFUSED,
+        |build_requests|::UnsafeAdmissionStatus::MissingPublishedUnsafeService { .. } -> CANONICAL_PUB_CUSTODY_REFUSED,
+        |build_requests|::UnsafeAdmissionStatus::MissingPublishedUnsafeParent { .. } -> CANONICAL_PUB_CUSTODY_REFUSED,
+        |build_requests|::UnsafeAdmissionStatus::ConflictingCoreUnsafeService { .. } -> CANONICAL_PUB_CUSTODY_REFUSED
+    }
+}
+
+machine check_product_published_unsafe_services(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    numbering: |machine_order|::Numbering,
+    workspace: @CanonicalPsiPublishWorkspace
+) -> u8 {
+    let machine_count: u64 = program.machine_count as u64;
+    let atom_count: u64 = verdict.machine_unsafe_atoms_count as u64;
+    let outcome: u8 = match {
+        !custody.enforce_unsafe_policy && atom_count == 0u64 -> CANONICAL_PUB_OK,
+        atom_count < machine_count -> CANONICAL_PUB_NOT_ADMITTED,
+        _ ->
+            unsafe_admission_to_publish_status(|build_requests|::verify_published_unsafe_services(
+                @program.types.publication,
+                verdict,
+                numbering,
+                @workspace.boundaries.owners[..],
+                @workspace.input
+            ))
+    };
+    outcome
+}
+
+// Live Stage 07 publication unsafe-policy gate delegating to
+// `build_requests::admit_publication_unsafe_policy`.
+// Enforces Build no-unsafe execution, Product opt-in + dependency-edge
+// ceilings when configured on `custody`, and Core `Unsafe` service
+// authentication on every Stage 06 admitted verdict.
+machine check_publication_unsafe_policy(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    entry_id: u64,
+    numbering: |machine_order|::Numbering,
+    workspace: @CanonicalPsiPublishWorkspace
+) -> u8 {
+    let machine_count: u64 = program.machine_count as u64;
+    let atom_count: u64 = verdict.machine_unsafe_atoms_count as u64;
+    let is_build: bool8 = workspace.boundaries.collect_requests;
+    let original_entry: u64 = |machine_order|::original(numbering, entry_id);
+    let entry_slot: u64 = original_entry -| 1u64;
+    let outcome: u8 = match {
+        !custody.enforce_unsafe_policy && atom_count == 0u64 -> CANONICAL_PUB_OK,
+        original_entry == 0u64 || atom_count < machine_count -> CANONICAL_PUB_NOT_ADMITTED,
+        workspace.boundaries.requests.length == 0u64 -> CANONICAL_PUB_CAPACITY,
+        _ -> {
+            let enabled_atoms: u8 = match custody.enforce_unsafe_policy {
+                true -> custody.product_enabled_unsafe_atoms,
+                false -> |checked_verdict|::UNSAFE_ATOM_ALL_BITS_MASK
+            };
+            let edge_atoms: u8 = match custody.enforce_unsafe_policy {
+                true -> custody.dependency_edge_allowed_unsafe_atoms,
+                false -> |checked_verdict|::UNSAFE_ATOM_ALL_BITS_MASK
+            };
+            let crossing: bool8 = custody.enforce_unsafe_policy && custody.is_dependency_crossing;
+            let res: |build_requests|::UnsafeAdmissionResult = |build_requests|::admit_publication_unsafe_policy(
+                @program.types.publication,
+                verdict,
+                numbering,
+                entry_slot,
+                is_build,
+                @workspace.boundaries.requests[0],
+                enabled_atoms,
+                edge_atoms,
+                crossing,
+                @workspace.boundaries.owners[..],
+                @workspace.input
+            );
+            unsafe_admission_to_publish_status(res.status)
+        }
+    };
+    outcome
+}
+
+machine check_frozen_entry_unsafe_policy(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    checked_entry: u64
+) -> u8 {
+    let machine_count: u64 = program.machine_count as u64;
+    let atom_count: u64 = verdict.machine_unsafe_atoms_count as u64;
+    let outcome: u8 = match {
+        !custody.enforce_unsafe_policy && atom_count == 0u64 -> CANONICAL_PUB_OK,
+        checked_entry == 0u64 || atom_count < machine_count -> CANONICAL_PUB_NOT_ADMITTED,
+        _ -> {
+            let enabled_atoms: u8 = match custody.enforce_unsafe_policy {
+                true -> custody.product_enabled_unsafe_atoms,
+                false -> |checked_verdict|::UNSAFE_ATOM_ALL_BITS_MASK
+            };
+            let edge_atoms: u8 = match custody.enforce_unsafe_policy {
+                true -> custody.dependency_edge_allowed_unsafe_atoms,
+                false -> |checked_verdict|::UNSAFE_ATOM_ALL_BITS_MASK
+            };
+            let crossing: bool8 = custody.enforce_unsafe_policy && custody.is_dependency_crossing;
+            let res: |build_requests|::UnsafeAdmissionResult = |build_requests|::admit_product_unsafe_atoms(
+                verdict,
+                checked_entry -| 1u64,
+                enabled_atoms,
+                edge_atoms,
+                crossing
+            );
+            unsafe_admission_to_publish_status(res.status)
+        }
     };
     outcome
 }
@@ -2431,7 +2599,9 @@ machine same_custody(
             }
     };
     same_owner && left.requested_target_id == right.requested_target_id && left.selection_target_id == right.selection_target_id && left.requires_anonymous_source == right.requires_anonymous_source
-        && left.has_invocation_consent == right.has_invocation_consent && |closed_module|::digest32_eq(@left.package_key, @right.package_key)
+        && left.has_invocation_consent == right.has_invocation_consent && left.enforce_unsafe_policy == right.enforce_unsafe_policy && left.product_enabled_unsafe_atoms == right.product_enabled_unsafe_atoms
+        && left.dependency_edge_allowed_unsafe_atoms == right.dependency_edge_allowed_unsafe_atoms && left.is_dependency_crossing == right.is_dependency_crossing
+        && |closed_module|::digest32_eq(@left.package_key, @right.package_key)
 }
 
 // The captured bodies use original machine IDs. Only the entry, root
@@ -2656,7 +2826,17 @@ machine stage_selected_with_names_arena(
         !|lowered_ir|::is_ok(program) -> failed_publish_result(CANONICAL_PUB_LOWERING_REFUSED, 0, 0),
         _ ->
             match frozen {
-                OptionalPublishArena::Present { arena as product } -> bind_product(program, custody, checked_entry, purpose, product, arena),
+                OptionalPublishArena::Present { arena as product } -> {
+                    let frozen_unsafe_status: u8 = check_frozen_entry_unsafe_policy(program, verdict, custody, checked_entry);
+                    match frozen_unsafe_status != CANONICAL_PUB_OK {
+                        true -> {
+                            arena.diagnostic_step = 16u8;
+                            arena.diagnostic_code = frozen_unsafe_status;
+                            failed_publish_result(frozen_unsafe_status, 0, 0)
+                        },
+                        false -> bind_product(program, custody, checked_entry, purpose, product, arena)
+                    }
+                },
                 OptionalPublishArena::Absent ->
                     match program.wave_start != 0 || (program.wave_end != 0 && program.wave_end != program.machine_count) || (program.summarized
                             && program.total_instructions != (program.inst_count as u64)) {

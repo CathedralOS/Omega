@@ -302,9 +302,10 @@ machine encode_guard_literal_bits(
     outcome
 }
 
-machine decode_equal_guard(
+machine decode_compare_guard(
     program: @|lowered_ir|::LoweredProgram,
     parameter: u32,
+    relation: u8,
     literal: i128,
     param_start: u64,
     param_count: u64,
@@ -315,21 +316,22 @@ machine decode_equal_guard(
 ) -> |canonical_publish|::PublishedCrashGuard {
     let none: |canonical_publish|::PublishedCrashGuard = |canonical_publish|::PublishedCrashGuard { .. };
     let local_slot: u64 = param_start +| (parameter as u64);
-    let outcome: |canonical_publish|::PublishedCrashGuard = match (parameter as u64) >= param_count || local_slot >= program.locals.length || !|arenas_mod|::contains_local(
-            arenas,
-            local_slot
-        ) || !|lowered_ir|::locals_at(program, local_slot).is_param || |lowered_ir|::locals_at(program, local_slot).is_mutable {
+    let outcome: |canonical_publish|::PublishedCrashGuard = match relation > |canonical_publish|::CRASH_GUARD_GE || (parameter as u64) >= param_count
+            || local_slot >= program.locals.length || !|arenas_mod|::contains_local(arenas, local_slot) || !|lowered_ir|::locals_at(program, local_slot).is_param
+            || |lowered_ir|::locals_at(program, local_slot).is_mutable {
         true -> none,
         false -> {
             let value_id: u64 = |arenas_mod|::local_val_at(arenas, local_slot);
             let carrier: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, local_slot));
             let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(carrier);
             let param_pos: u64 = find_scalar_param_index(input, first_scalar, scalar_count, value_id, 0u64);
-            match value_id != 0u64 && range.valid && carrier.width <= 64u16 && literal >= range.minimum && literal <= range.maximum && param_pos < scalar_count
-                    && param_pos <= 4294967295u64 {
+            let relation_ok: bool8 = relation == |canonical_publish|::CRASH_GUARD_EQ || !|scalar_body|::is_boolean(carrier);
+            match relation_ok && value_id != 0u64 && range.valid && carrier.width <= 64u16 && literal >= range.minimum && literal <= range.maximum
+                    && param_pos < scalar_count && param_pos <= 4294967295u64 {
                 true ->
                     |canonical_publish|::PublishedCrashGuard {
                         present: true,
+                        relation: relation,
                         value_id: value_id,
                         param_index: param_pos as u32,
                         literal: encode_guard_literal_bits(literal, carrier),
@@ -358,16 +360,85 @@ machine decode_word_guard(
         false ->
             match |lowered_ir|::crash_conditions_at(program, slot) {
                 |lowered_ir|::CrashCondition::Word { parameter, literal } ->
-                    decode_equal_guard(program, parameter, literal as i128, param_start, param_count, first_scalar, scalar_count, arenas, input),
+                    decode_compare_guard(
+                        program,
+                        parameter,
+                        |canonical_publish|::CRASH_GUARD_EQ,
+                        literal as i128,
+                        param_start,
+                        param_count,
+                        first_scalar,
+                        scalar_count,
+                        arenas,
+                        input
+                    ),
                 |lowered_ir|::CrashCondition::Compare { parameter, operator, literal } ->
                     match operator {
                         |lowered_ir|::CRASH_COMPARE_EQ ->
-                            decode_equal_guard(program, parameter, literal, param_start, param_count, first_scalar, scalar_count, arenas, input),
-                        // Inequality crash guards require relation-tagged wire guards; fail closed to unconditional Truth.
-                        |lowered_ir|::CRASH_COMPARE_LT -> none,
-                        |lowered_ir|::CRASH_COMPARE_LE -> none,
-                        |lowered_ir|::CRASH_COMPARE_GT -> none,
-                        |lowered_ir|::CRASH_COMPARE_GE -> none,
+                            decode_compare_guard(
+                                program,
+                                parameter,
+                                |canonical_publish|::CRASH_GUARD_EQ,
+                                literal,
+                                param_start,
+                                param_count,
+                                first_scalar,
+                                scalar_count,
+                                arenas,
+                                input
+                            ),
+                        |lowered_ir|::CRASH_COMPARE_LT ->
+                            decode_compare_guard(
+                                program,
+                                parameter,
+                                |canonical_publish|::CRASH_GUARD_LT,
+                                literal,
+                                param_start,
+                                param_count,
+                                first_scalar,
+                                scalar_count,
+                                arenas,
+                                input
+                            ),
+                        |lowered_ir|::CRASH_COMPARE_LE ->
+                            decode_compare_guard(
+                                program,
+                                parameter,
+                                |canonical_publish|::CRASH_GUARD_LE,
+                                literal,
+                                param_start,
+                                param_count,
+                                first_scalar,
+                                scalar_count,
+                                arenas,
+                                input
+                            ),
+                        |lowered_ir|::CRASH_COMPARE_GT ->
+                            decode_compare_guard(
+                                program,
+                                parameter,
+                                |canonical_publish|::CRASH_GUARD_GT,
+                                literal,
+                                param_start,
+                                param_count,
+                                first_scalar,
+                                scalar_count,
+                                arenas,
+                                input
+                            ),
+                        |lowered_ir|::CRASH_COMPARE_GE ->
+                            decode_compare_guard(
+                                program,
+                                parameter,
+                                |canonical_publish|::CRASH_GUARD_GE,
+                                literal,
+                                param_start,
+                                param_count,
+                                first_scalar,
+                                scalar_count,
+                                arenas,
+                                input
+                            ),
                         _ -> none
                     },
                 |lowered_ir|::CrashCondition::Unknown -> none,

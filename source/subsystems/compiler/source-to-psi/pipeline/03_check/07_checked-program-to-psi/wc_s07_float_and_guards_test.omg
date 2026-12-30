@@ -569,7 +569,7 @@ public machine test_s07_crash_condition_compare_positive_and_negative_twins()
                             ));
                             require_ok(!|crash_routes|::resolve_crash_guards(@program, 0u64, 0u64, 3u64, 0u64, 3u64, @tr, @ws.input).trap.present);
 
-                            // Negative 3: inequality operators (`LT/LE/GT/GE`) and unknown tag (`99u8`) fail closed to unconditional Truth.
+                            // Positive 3..6: relation-tagged inequality crash guards (`LT/LE/GT/GE`) resolve with exact relation & literal bits.
                             require_ok(|lowered|::set_crash_conditions_at(
                                 @mutable program,
                                 0u64,
@@ -579,11 +579,97 @@ public machine test_s07_crash_condition_compare_positive_and_negative_twins()
                                     literal: 0i128
                                 }
                             ));
-                            require_ok(!|crash_routes|::resolve_crash_guards(@program, 0u64, 0u64, 3u64, 0u64, 3u64, @tr, @ws.input).trap.present);
+                            let g_lt: |crash_routes|::ResolvedCrashGuards = |crash_routes|::resolve_crash_guards(
+                                @program,
+                                0u64,
+                                0u64,
+                                3u64,
+                                0u64,
+                                3u64,
+                                @tr,
+                                @ws.input
+                            );
+                            require_ok(g_lt.trap.present && g_lt.trap.relation == |codec|::CRASH_GUARD_LT && g_lt.trap.value_id == 1u64 && g_lt.trap.literal == 0u64);
+
+                            require_ok(|lowered|::set_crash_conditions_at(
+                                @mutable program,
+                                0u64,
+                                |lowered|::CrashCondition::Compare {
+                                    parameter: 1u32,
+                                    operator: |lowered|::CRASH_COMPARE_LE,
+                                    literal: -1i128
+                                }
+                            ));
+                            let g_le: |crash_routes|::ResolvedCrashGuards = |crash_routes|::resolve_crash_guards(
+                                @program,
+                                0u64,
+                                0u64,
+                                3u64,
+                                0u64,
+                                3u64,
+                                @tr,
+                                @ws.input
+                            );
+                            require_ok(g_le.trap.present && g_le.trap.relation == |codec|::CRASH_GUARD_LE && g_le.trap.value_id == 2u64 && g_le.trap.literal == 0xffu64);
+
+                            require_ok(|lowered|::set_crash_conditions_at(
+                                @mutable program,
+                                0u64,
+                                |lowered|::CrashCondition::Compare {
+                                    parameter: 0u32,
+                                    operator: |lowered|::CRASH_COMPARE_GT,
+                                    literal: 7i128
+                                }
+                            ));
+                            let g_gt: |crash_routes|::ResolvedCrashGuards = |crash_routes|::resolve_crash_guards(
+                                @program,
+                                0u64,
+                                0u64,
+                                3u64,
+                                0u64,
+                                3u64,
+                                @tr,
+                                @ws.input
+                            );
+                            require_ok(g_gt.trap.present && g_gt.trap.relation == |codec|::CRASH_GUARD_GT && g_gt.trap.value_id == 1u64 && g_gt.trap.literal == 7u64);
+
+                            require_ok(|lowered|::set_crash_conditions_at(
+                                @mutable program,
+                                0u64,
+                                |lowered|::CrashCondition::Compare {
+                                    parameter: 1u32,
+                                    operator: |lowered|::CRASH_COMPARE_GE,
+                                    literal: -128i128
+                                }
+                            ));
+                            let g_ge: |crash_routes|::ResolvedCrashGuards = |crash_routes|::resolve_crash_guards(
+                                @program,
+                                0u64,
+                                0u64,
+                                3u64,
+                                0u64,
+                                3u64,
+                                @tr,
+                                @ws.input
+                            );
+                            require_ok(g_ge.trap.present && g_ge.trap.relation == |codec|::CRASH_GUARD_GE && g_ge.trap.value_id == 2u64 && g_ge.trap.literal == 0x80u64);
+
+                            // Negative 3: unknown operator (`99u8`) and inequality on boolean carrier fail closed to unconditional Truth.
                             require_ok(|lowered|::set_crash_conditions_at(
                                 @mutable program,
                                 0u64,
                                 |lowered|::CrashCondition::Compare { parameter: 0u32, operator: 99u8, literal: 0i128 }
+                            ));
+                            require_ok(!|crash_routes|::resolve_crash_guards(@program, 0u64, 0u64, 3u64, 0u64, 3u64, @tr, @ws.input).trap.present);
+                            |arenas_mod|::set_local_types(@mutable tr, 1u64, |value_bindings|::pack_scalar_type(|scalar_body|::boolean_type()));
+                            require_ok(|lowered|::set_crash_conditions_at(
+                                @mutable program,
+                                0u64,
+                                |lowered|::CrashCondition::Compare {
+                                    parameter: 1u32,
+                                    operator: |lowered|::CRASH_COMPARE_LT,
+                                    literal: 1i128
+                                }
                             ));
                             require_ok(!|crash_routes|::resolve_crash_guards(@program, 0u64, 0u64, 3u64, 0u64, 3u64, @tr, @ws.input).trap.present);
                             |arenas_mod|::release(move tr);

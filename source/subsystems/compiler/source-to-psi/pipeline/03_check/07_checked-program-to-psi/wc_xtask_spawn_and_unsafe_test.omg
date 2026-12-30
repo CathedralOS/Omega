@@ -8,6 +8,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {lowered_program_names}/publication_facts.omg as resolved;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {lowered_program_names}/lowered_types.omg as typed;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
@@ -650,6 +651,228 @@ public machine test_pthread_create_callback_member_args_fail_closed_twins()
             require_ok(!|boundary_calls|::valid_member_arguments(@typed_table.publication, @typed_table, 1u32, 105u32, 1u32));
 
             |typed|::lowered_types_release(move typed_table);
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Test 5: Live Stage 07 `publish_canonical_psiart` enforcement of
+// `build_requests::admit_publication_unsafe_policy` (positive + fail-closed)
+// ---------------------------------------------------------------------------
+
+machine set_test5_pool_kind(
+    pool: @mutable |typed|::TypePool,
+    slot: u64,
+    kind: u8
+)
+    crashes? Trap
+{
+    let kinds: @mutable [u8] = |typed|::pool_kind_mut_slice(pool);
+    require_ok(slot < kinds.length);
+    kinds[slot] = kind;
+}
+
+machine set_test5_pub_symbol(
+    pub_table: @mutable |resolved|::Publication,
+    slot: u64,
+    kind: u8,
+    name: u32,
+    parent: u32
+)
+    crashes? Trap
+{
+    set_kind(pub_table, slot, kind);
+    set_name(pub_table, slot, name);
+    set_parent(pub_table, slot, parent);
+
+    machine set_kind(
+        pub_table: @mutable |resolved|::Publication,
+        slot: u64,
+        kind: u8
+    )
+        crashes? Trap
+    {
+        let kinds: @mutable [u8] = |resolved|::symbol_kind_mut_slice(pub_table);
+        require_ok(slot < kinds.length);
+        kinds[slot] = kind;
+    }
+
+    machine set_name(
+        pub_table: @mutable |resolved|::Publication,
+        slot: u64,
+        name: u32
+    )
+        crashes? Trap
+    {
+        let names: @mutable [u32] = |resolved|::symbol_name_mut_slice(pub_table);
+        require_ok(slot < names.length);
+        names[slot] = name;
+    }
+
+    machine set_parent(
+        pub_table: @mutable |resolved|::Publication,
+        slot: u64,
+        parent: u32
+    )
+        crashes? Trap
+    {
+        let parents: @mutable [u32] = |resolved|::symbol_parent_mut_slice(pub_table);
+        require_ok(slot < parents.length);
+        parents[slot] = parent;
+    }
+}
+
+public machine test_live_publish_enforces_unsafe_policy_twins()
+    satisfies WcXtaskSpawnAndUnsafeTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |lowered_ir|::lowered_program_create() {
+        |lowered_ir|::LoweredProgramCreateOutcome::Failed -> require_ok(false),
+        |lowered_ir|::LoweredProgramCreateOutcome::Ok { program as owned_prog } -> {
+            mutable program: |lowered_ir|::LoweredProgram = move owned_prog;
+            // Minimal single-machine program: machine 1 (`main`, sym 2, 1 block, TERM_RETURN).
+            let total_syms: u64 = 3u64;
+            program.types.publication.symbol_count = total_syms as u32;
+            program.types.symbol_count = total_syms;
+            require_ok(|resolved|::ensure_publication_symbol_capacity(@mutable program.types.publication, total_syms));
+            require_ok(|typed|::ensure_sym_types_capacity(@mutable program.types, total_syms));
+            require_ok(|typed|::ensure_type_pool_capacity(@mutable program.types.pool, 17u64));
+            program.types.pool.count = 17u32;
+            set_test5_pool_kind(@mutable program.types.pool, 0u64, |typed|::TY_KIND_UNIT);
+            let main_name: u32 = |resolved|::intern_name(@mutable program.types.publication.names, "main");
+            require_ok(main_name != 0u32);
+            set_test5_pub_symbol(@mutable program.types.publication, 1u64, |resolved|::KIND_MACHINE, main_name, 1u32);
+            require_ok(|lowered_ir|::append_machine(
+                @mutable program,
+                |lowered_ir|::LoweredMachine {
+                    sym_id: 2u32,
+                    spec_id: 17u32,
+                    return_type: |typed|::TYPE_UNIT,
+                    block_start: 0u32,
+                    entry_block: 1u32,
+                    block_count: 1u32,
+                    ..
+                }
+            ) == 1u32);
+            let blk_id: u32 = |lowered_ir|::append_block(@mutable program);
+            require_ok(blk_id == 1u32);
+            |lowered_ir|::set_block_terminator(@mutable program, blk_id, |lowered_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            program.total_instructions = 0u64;
+
+            match |checked_verdict|::verdict_create() {
+                |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                    |lowered_ir|::lowered_program_release(move program);
+                    require_ok(false);
+                },
+                |checked_verdict|::VerdictCreateOutcome::Ok { verdict as owned_verdict } -> {
+                    mutable verdict_obj: |checked_verdict|::CheckedProgramVerdict = move owned_verdict;
+                    |checked_verdict|::init_checked_verdict_for_values(@mutable verdict_obj, 0u64);
+                    verdict_obj.admitted = true;
+                    verdict_obj.checked_machine_count = 1u32;
+                    |checked_verdict|::set_machine_unsafe_atoms(@mutable verdict_obj, 0u64, 0u8, 0u8);
+
+                    match |stage07|::create_arena() {
+                        |stage07|::CreateArenaOutcome::Failed -> {
+                            |checked_verdict|::verdict_release(move verdict_obj);
+                            |lowered_ir|::lowered_program_release(move program);
+                            require_ok(false);
+                        },
+                        |stage07|::CreateArenaOutcome::Ok { arena as owned_arena } -> {
+                            mutable arena: |stage07|::CanonicalPublishArena = move owned_arena;
+                            mutable out_bytes: [u8; 16384];
+                            let base_custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+
+                            // Positive twin 1: safe entry with strict zero-unsafe custody publishes cleanly.
+                            let strict_zero: |stage07|::CanonicalPublicationCustody = |stage07|::custody_with_unsafe_policy(base_custody, 0u8, 0u8, false);
+                            require_ok(|stage07|::validate_publication_custody(@strict_zero));
+                            let pub_safe: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict_obj,
+                                @strict_zero,
+                                @mutable arena,
+                                @mutable out_bytes[..]
+                            );
+                            require_ok(pub_safe.result.ok && pub_safe.result.written > 0u64);
+
+                            // Negative twin 1: invalid unsafe mask bit (>= 16) refused at custody validation & publish!
+                            let bad_mask: |stage07|::CanonicalPublicationCustody = |stage07|::custody_with_unsafe_policy(base_custody, 16u8, 0u8, false);
+                            require_ok(!|stage07|::validate_publication_custody(@bad_mask));
+                            let pub_bad_mask: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict_obj,
+                                @bad_mask,
+                                @mutable arena,
+                                @mutable out_bytes[..]
+                            );
+                            require_ok(!pub_bad_mask.result.ok && pub_bad_mask.result.error_code == |stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
+
+                            // Negative twin 2: entry reaches RawMemoryRead without product opt-in -> CANONICAL_PUB_CUSTODY_REFUSED!
+                            |checked_verdict|::set_machine_unsafe_atoms(
+                                @mutable verdict_obj,
+                                0u64,
+                                |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+                                |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ
+                            );
+                            let pub_unauth_prod: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict_obj,
+                                @strict_zero,
+                                @mutable arena,
+                                @mutable out_bytes[..]
+                            );
+                            require_ok(!pub_unauth_prod.result.ok && pub_unauth_prod.result.error_code == |stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
+
+                            // Negative twin 3: entry reaches RawMemoryRead with product opt-in, but dependency edge lacks it -> CANONICAL_PUB_CUSTODY_REFUSED!
+                            let bad_edge: |stage07|::CanonicalPublicationCustody = |stage07|::custody_with_unsafe_policy(
+                                base_custody,
+                                |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+                                0u8,
+                                true
+                            );
+                            let pub_unauth_edge: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict_obj,
+                                @bad_edge,
+                                @mutable arena,
+                                @mutable out_bytes[..]
+                            );
+                            require_ok(!pub_unauth_edge.result.ok && pub_unauth_edge.result.error_code == |stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
+
+                            // Negative twin 4: entry reaches RawMemoryRead with full policy opt-in, but published artifact dropped Core Unsafe service reach -> CANONICAL_PUB_CUSTODY_REFUSED!
+                            let allow_read: |stage07|::CanonicalPublicationCustody = |stage07|::custody_with_unsafe_policy(
+                                base_custody,
+                                |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+                                |checked_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+                                false
+                            );
+                            let pub_missing_svc: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict_obj,
+                                @allow_read,
+                                @mutable arena,
+                                @mutable out_bytes[..]
+                            );
+                            require_ok(!pub_missing_svc.result.ok && pub_missing_svc.result.error_code == |stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
+
+                            // Negative twin 5: verdict missing unsafe-atom table while enforce_unsafe_policy=true -> CANONICAL_PUB_NOT_ADMITTED!
+                            verdict_obj.machine_unsafe_atoms_count = 0u32;
+                            let pub_no_table: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict_obj,
+                                @strict_zero,
+                                @mutable arena,
+                                @mutable out_bytes[..]
+                            );
+                            require_ok(!pub_no_table.result.ok && pub_no_table.result.error_code == |stage07|::CANONICAL_PUB_NOT_ADMITTED);
+
+                            |stage07|::release_arena(move arena);
+                        }
+                    };
+                    |checked_verdict|::verdict_release(move verdict_obj);
+                }
+            };
+            |lowered_ir|::lowered_program_release(move program);
         }
     };
 }
