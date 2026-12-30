@@ -20,6 +20,7 @@
 // into Stage 07+08 encoding/emission and drops all working IR before moving to
 // the next function, keeping live memory O(workers) instead of O(program).
 
+use selected_instruction_analyses::live_ranges::compute::InterferenceView;
 use std::sync::Arc;
 
 use frame_admission::frame_layout::{
@@ -75,7 +76,7 @@ use selected_instruction_analyses::{
     AllocationRecoveryRule, AllocatorAvailabilityRequirement, PreparedAllocationLegality,
     RecoverySearch, SelectedOptimizationInput, SelectedOptimizationRecord, SelectedProgramRef,
     SelectedProgramView, ValidatedAllocatorAvailability, analyze_allocation_legality,
-    analyze_function_legality, analyze_live_ranges, analyze_liveness, derive_machine_effects,
+    analyze_live_ranges, analyze_liveness, derive_machine_effects,
     materialize_availability_for_environment, prepared_machine_effect_catalog,
     selected_allocation_recovery, stage_optimized_allocation_legality_for_recovery,
     stage_optimized_live_ranges, stage_optimized_liveness, validate_machine_effect_catalog,
@@ -843,11 +844,20 @@ impl PreparedAllocationSession {
         let selected_mutated =
             use_staged_policy || had_runtime_spill || !recorded_transformations.is_empty();
         let preverified = selected_preverified && !selected_mutated;
+        let interference = if use_staged_policy || had_runtime_spill {
+            InterferenceView::published(&ranges.interference)
+        } else {
+            scratch
+                .recovery
+                .reanalysis_scratch
+                .placement_interference(&ranges)
+        };
         verify_streamed_function_invariants(
             &self.contracts,
             value_ranges.as_deref(),
             &final_fn,
             &ranges,
+            interference,
             &homes,
             &self.environment,
             &self.footprints,
@@ -860,7 +870,7 @@ impl PreparedAllocationSession {
 
         // 3. Record manifest statistics before dropping ranges.
         let assignment_count = homes.assignments.len();
-        let interference_count = ranges.interference.len();
+        let interference_count = interference.pair_count();
         let mut views_mask = RegisterMask::EMPTY;
         let mut high_views = Vec::new();
         let mut max_home_vreg = 0usize;
@@ -2829,8 +2839,7 @@ impl PreparedAllocationSession {
             function = Arc::unwrap_or_clone(updated);
         }
 
-        let facts = match analyze_function_legality(
-            &mut scratch.recovery.reanalysis_scratch,
+        let mut facts = match scratch.recovery.reanalysis_scratch.analyze_for_placement(
             Some(&mut alloc.flow),
             &function,
             &self.contracts,
@@ -2864,6 +2873,14 @@ impl PreparedAllocationSession {
             }
         };
 
+        let interference = if had_runtime_spill {
+            InterferenceView::published(&facts.ranges.interference)
+        } else {
+            scratch
+                .recovery
+                .reanalysis_scratch
+                .placement_interference(&facts.ranges)
+        };
         let mut probe_once = |placement_scratch: &mut PlacementScratch| {
             let legality = &facts.legality;
             let ranges = &facts.ranges;
@@ -2914,6 +2931,7 @@ impl PreparedAllocationSession {
                         avoid_mask,
                         avoid_views,
                     },
+                    interference,
                     Some(&mut pressure),
                     placement_scratch,
                     &mut alloc.tree,
@@ -2948,6 +2966,9 @@ impl PreparedAllocationSession {
                 pressure.pop();
                 let callees = self.ipra_ctx.as_ref().map(|context| (context, &ipra.inner));
                 let current_program = self.single_function_program(Arc::new(function));
+                if !had_runtime_spill {
+                    facts.ranges.interference = interference.materialize();
+                }
                 let unsealed = facts.into_recovery(&current_program, &self.availability);
                 let mut recovered = recover_with_callees(
                     SingleFunctionRecoveryInput {
@@ -3984,6 +4005,72 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         entry: machine,
         functions: Arc::from([]),
     };
+
+    // Exercise the actual placement handoff with a live copy source.
+    // The copy can share its source's home, while the frame address
+    // interferes with the source at the store.
+    let mut body = final_fn.clone();
+    let mut block = body.blocks[0].clone();
+    block.instructions.truncate(4);
+    body.blocks = vec![block].into();
+    body.virtual_registers.truncate(3);
+    let published = selected_instruction_analyses::analyze_function_legality(
+        &mut Default::default(),
+        None,
+        &body,
+        &contracts,
+        &session.availability,
+        physical,
+        environment.reservations(),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(!published.ranges.interference.is_empty());
+    let mut worker = session.new_worker_scratch();
+    let mut alloc = AllocScratch::default();
+    let placed = session
+        .allocate_streamed_member(
+            0,
+            body.clone(),
+            &ipra,
+            false,
+            false,
+            false,
+            &mut worker,
+            &mut alloc,
+        )
+        .unwrap();
+    assert!(!placed.had_runtime_spill);
+    assert!(placed.ranges.interference.is_empty());
+    let graph = worker
+        .recovery
+        .reanalysis_scratch
+        .placement_interference(&placed.ranges);
+    assert_eq!(graph.materialize(), published.ranges.interference);
+    assert!(!graph.contains(selected_instructions::VirtualInterference {
+        lower: VirtualRegisterId(0),
+        higher: VirtualRegisterId(1),
+    }));
+    let handoff = session
+        .allocate_and_frame_function(
+            0,
+            body,
+            None,
+            false,
+            &ipra,
+            false,
+            false,
+            &semantic,
+            true,
+            true,
+            &mut worker,
+            &mut alloc,
+        )
+        .unwrap();
+    assert_eq!(
+        handoff.facts.interference_count,
+        published.ranges.interference.len()
+    );
 
     // Alternate a busy frame with a leaf on each worker. The first leaf
     // after reuse must look exactly like one built with fresh scratch.

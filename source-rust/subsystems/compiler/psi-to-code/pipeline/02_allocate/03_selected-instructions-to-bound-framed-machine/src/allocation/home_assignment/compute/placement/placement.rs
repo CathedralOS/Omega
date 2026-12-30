@@ -12,6 +12,7 @@ pub(crate) mod tree_scan;
 
 use bitmask::*;
 use preference::*;
+use selected_instruction_analyses::live_ranges::compute::InterferenceView;
 
 use crate::register_mask::RegisterMask;
 
@@ -261,13 +262,21 @@ pub(crate) fn place_function(
         inputs.avoid_mask,
         inputs.avoid_views,
     );
-    let result = assign_with_scratch(inputs, pressure, scratch, &mut tree, &preference);
+    let result = assign_with_scratch(
+        inputs,
+        InterferenceView::published(&inputs.ranges.interference),
+        pressure,
+        scratch,
+        &mut tree,
+        &preference,
+    );
     scratch.tree = tree;
     result
 }
 
 pub(crate) fn assign_with_scratch(
     inputs: PlacementInputs<'_>,
+    interference: InterferenceView<'_>,
     pressure: Option<&mut Vec<RegisterHomeError>>,
     scratch: &mut PlacementScratch,
     tree: &mut tree_scan::TreeScan,
@@ -285,14 +294,25 @@ pub(crate) fn assign_with_scratch(
     // Keep the domain arena independent of the mutable coloring tables.
     // Reclaim it on both successful placement and recoverable pressure.
     let mut storage = std::mem::take(&mut scratch.domain_scratch);
-    let result = build_domains_reusing(function, legality, ranges, &mut storage)
-        .and_then(|domains| assign_domains(inputs, pressure, scratch, tree, preference, domains));
+    let result = build_domains_reusing(function, legality, ranges, interference, &mut storage)
+        .and_then(|domains| {
+            assign_domains(
+                inputs,
+                interference,
+                pressure,
+                scratch,
+                tree,
+                preference,
+                domains,
+            )
+        });
     scratch.domain_scratch = storage;
     result
 }
 
 fn assign_domains(
     inputs: PlacementInputs<'_>,
+    interference: InterferenceView<'_>,
     pressure: Option<&mut Vec<RegisterHomeError>>,
     scratch: &mut PlacementScratch,
     tree: &mut tree_scan::TreeScan,
@@ -314,7 +334,13 @@ fn assign_domains(
         });
     }
     fill_domain_indices(legality, domains, &mut scratch.domain_of);
-    if let Some(homes) = tree.allocate(inputs, domains, &scratch.domain_of, preference) {
+    if let Some(homes) = tree.allocate(
+        inputs,
+        interference,
+        domains,
+        &scratch.domain_of,
+        preference,
+    ) {
         #[cfg(test)]
         {
             scratch.used_tree = true;
@@ -364,6 +390,7 @@ fn assign_domains(
         domains,
         &scratch.domain_of,
         ranges,
+        interference,
         physical,
         &scratch.affinities,
         &mut scratch.conflicts_scratch,
@@ -576,7 +603,13 @@ pub(crate) fn reuse_caller_scratch(
     homes: &mut FunctionRegisterHomes,
 ) -> Result<(), RegisterHomeError> {
     let mut domain_scratch = DomainScratch::default();
-    let domains = build_domains_reusing(function, legality, ranges, &mut domain_scratch)?;
+    let domains = build_domains_reusing(
+        function,
+        legality,
+        ranges,
+        InterferenceView::published(&ranges.interference),
+        &mut domain_scratch,
+    )?;
     if domains.is_empty() || domains.len() > recolor::exchange::MAX_DOMAINS {
         return Ok(());
     }

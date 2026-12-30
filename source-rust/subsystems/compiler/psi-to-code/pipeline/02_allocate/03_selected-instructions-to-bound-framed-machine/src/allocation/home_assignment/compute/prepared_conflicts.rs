@@ -3,6 +3,7 @@
 // wide byte-matrix fallback when the register model has more than 256 views).
 
 use crate::register_mask::RegisterMask;
+use selected_instruction_analyses::live_ranges::compute::InterferenceView;
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -610,6 +611,7 @@ impl PreparedConflicts {
             domains,
             domain_of,
             ranges,
+            InterferenceView::published(&ranges.interference),
             physical,
             affinities,
             &mut scratch,
@@ -623,6 +625,7 @@ impl PreparedConflicts {
         domains: &[AllocationDomain],
         domain_of: &[u32],
         ranges: &FunctionLiveRanges,
+        interference: InterferenceView<'_>,
         physical: &ValidatedPhysicalRegisterModel,
         affinities: &PreparedAffinities,
         scratch: &mut PreparedConflictsScratch,
@@ -644,12 +647,12 @@ impl PreparedConflicts {
         self.domains.clear();
         self.domains
             .resize(domain_count, DomainConflictRange::default());
-        for (lower, higher_ids) in ranges.interference.runs() {
+        for (lower, higher_ids) in interference.runs() {
             let Some(left) = lookup(lower) else {
                 continue;
             };
             let mut left_degree = 0u32;
-            for &higher in higher_ids {
+            for higher in higher_ids {
                 if let Some(right) = lookup(higher)
                     && left != right
                 {
@@ -693,7 +696,7 @@ impl PreparedConflicts {
         let mut any_row_unsorted = false;
         let mut prev_lower: Option<VirtualRegisterId> = None;
         let entries = &mut self.entries;
-        for (lower, higher_ids) in ranges.interference.runs() {
+        for (lower, higher_ids) in interference.runs() {
             if neighbors_strictly_sorted && prev_lower.is_some_and(|prev| lower <= prev) {
                 neighbors_strictly_sorted = false;
             }
@@ -706,7 +709,7 @@ impl PreparedConflicts {
             let l_start = self.domains[left].start as usize;
             let mut prev_higher = lower;
             if neighbors_strictly_sorted {
-                for &higher in higher_ids {
+                for higher in higher_ids {
                     if higher <= prev_higher {
                         neighbors_strictly_sorted = false;
                         if let Some(right) = lookup(higher)
@@ -750,7 +753,7 @@ impl PreparedConflicts {
                     right_range.end = (r_pos + 1) as u32;
                 }
             } else {
-                for &higher in higher_ids {
+                for higher in higher_ids {
                     let Some(right) = lookup(higher) else {
                         continue;
                     };
