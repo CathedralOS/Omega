@@ -440,6 +440,17 @@ public data NamePosition [copy] {
     position: u64;
 }
 
+public data ForeignExportCallingCandidate [copy] {
+    machine_id: u64;
+    boundary_id: u64;
+    has_calling_policy: bool8;
+}
+
+public data ForeignExportCallingCollection [copy] {
+    status: u64;
+    boundary_count: u64;
+}
+
 data MachineDeclarationLookup [copy] {
     found: bool8;
     proof_declaration_id: u64;
@@ -2056,5 +2067,88 @@ public machine resolve_provider_provenance_schemas(
                 resolve_loop(declarations, declaration_count, index + 1u64, leaves, leaf_count, order, output_schema_hashes)
             }
         };
+    }
+}
+
+// 1:1 with foreign shared-library calling-boundary collection in
+// `published_application.rs` and `provider_execution_inputs.rs`:
+// collects sorted, deduplicated calling-ABI boundaries for exported functions
+// and data-export relocation target machines even when never called outbound.
+public machine collect_foreign_export_calling_boundaries(
+    export_machines: @[u64],
+    export_machine_count: u64,
+    candidates: @[ForeignExportCallingCandidate],
+    candidate_count: u64,
+    out_boundaries: @mutable [u64]
+) -> ForeignExportCallingCollection
+    requires export_machine_count <= export_machines.length && candidate_count <= candidates.length
+{
+    let scan_result: ForeignExportCallingCollection = scan_candidates(
+        export_machines,
+        export_machine_count,
+        candidates,
+        candidate_count,
+        0u64,
+        out_boundaries,
+        0u64
+    );
+    let outcome: ForeignExportCallingCollection = match scan_result.status != EXPORT_COLLECTION_OK {
+        true -> scan_result,
+        false ->
+            match scan_result.boundary_count <= out_boundaries.length {
+                false -> ForeignExportCallingCollection { status: EXPORT_ERR_CAPACITY_EXCEEDED, boundary_count: 0u64 },
+                true -> {
+                    sort_u64_slice(out_boundaries, scan_result.boundary_count);
+                    let unique_count: u64 = dedup_sorted_u64_slice(out_boundaries, scan_result.boundary_count);
+                    ForeignExportCallingCollection { status: EXPORT_COLLECTION_OK, boundary_count: unique_count }
+                }
+            }
+    };
+    outcome
+
+    machine scan_candidates(
+        export_machines: @[u64],
+        export_machine_count: u64,
+        candidates: @[ForeignExportCallingCandidate],
+        candidate_count: u64,
+        candidate_index: u64,
+        out_boundaries: @mutable [u64],
+        written: u64
+    ) -> ForeignExportCallingCollection
+        requires export_machine_count <= export_machines.length
+            && candidate_count <= candidates.length
+            && candidate_index <= candidate_count
+            && written <= out_boundaries.length
+        terminates by candidate_count - candidate_index
+    {
+        let outcome: ForeignExportCallingCollection = match candidate_index < candidate_count {
+            false -> ForeignExportCallingCollection { status: EXPORT_COLLECTION_OK, boundary_count: written },
+            true -> {
+                let candidate: ForeignExportCallingCandidate = candidates[candidate_index];
+                let selected: bool8 = candidate.has_calling_policy && contains_u64(export_machines, export_machine_count, candidate.machine_id, 0u64);
+                match selected {
+                    false ->
+                        scan_candidates(export_machines, export_machine_count, candidates, candidate_count, candidate_index + 1u64, out_boundaries, written),
+                    true ->
+                        match {
+                            candidate.boundary_id == 0u64 -> ForeignExportCallingCollection { status: EXPORT_ERR_MISSING_DECLARATION, boundary_count: 0u64 },
+                            written >= out_boundaries.length -> ForeignExportCallingCollection { status: EXPORT_ERR_CAPACITY_EXCEEDED, boundary_count: 0u64 },
+                            _ -> {
+                                out_boundaries[written] = candidate.boundary_id;
+                                scan_candidates(
+                                    export_machines,
+                                    export_machine_count,
+                                    candidates,
+                                    candidate_count,
+                                    candidate_index + 1u64,
+                                    out_boundaries,
+                                    written + 1u64
+                                )
+                            }
+                        }
+                }
+            }
+        };
+        outcome
     }
 }

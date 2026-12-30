@@ -189,3 +189,82 @@ public machine test_matching_region_soa_sorted_and_unsorted()
     require_true(|component_object_and_shared|::find_matching_region_soa(@u_offsets[..], @u_sizes[..], 0u64, 16u64, unsorted) == 1u64);
     require_true(|component_object_and_shared|::find_matching_region_soa(@u_offsets[..], @u_sizes[..], 99u64, 4u64, unsorted) == 3u64);
 }
+
+public machine test_foreign_export_entry_bridges_and_borrowed_ref_result_transport()
+    satisfies ComponentObjectAndSharedTests::run
+    crashes? Trap
+{
+    // 1. Pure integer identity foreign export skips bridge and exports raw body span.
+    mutable entry: |component_object_and_shared|::ForeignExportEntryInput = |component_object_and_shared|::ForeignExportEntryInput {
+        has_hosted_receiver_binding: false,
+        has_physical_entry_binding: false,
+        has_installed_handler_plan: false,
+        is_identity_transport: true,
+        body_state_reads: 0u64,
+        body_state_writes: 0u64,
+        internal_has_result: true,
+        inbound_has_result: true,
+        internal_result_class: |component_object_and_shared|::TRANSPORT_CLASS_INTEGER,
+        internal_result_bytes: 8u32,
+        internal_result_align: 8u16,
+        inbound_result_class: |component_object_and_shared|::TRANSPORT_CLASS_INTEGER,
+        inbound_result_bytes: 8u32,
+        inbound_result_align: 8u16,
+        body_target_id: 4u32,
+        body_text_len: 20u64,
+        body_entry_offset: 0u64,
+        body_entry_size: 20u64,
+        has_entry_bridge: false,
+        bridge_target_id: 4u32,
+        bridge_byte_len: 24u64,
+        bridge_call_relocation_offset: 8u64
+    };
+    let identity_plan: |component_object_and_shared|::ForeignExportEntryPlan = |component_object_and_shared|::prepare_foreign_export_entry_plan(@entry);
+    require_true(identity_plan.status == |component_object_and_shared|::COMP_OBJ_OK && !identity_plan.uses_bridge && identity_plan.export_offset == 0u64
+        && identity_plan.export_size == 20u64);
+
+    // 2. Identity transport touching floating-point control or vector state forces a bridge;
+    //    omitting the bridge fails closed, supplying it aligns .text offset up to 32.
+    entry.body_state_writes = |component_object_and_shared|::BODY_STATE_CONTROL;
+    require_true(|component_object_and_shared|::prepare_foreign_export_entry_plan(@entry).status == |component_object_and_shared|::COMP_OBJ_ERR_FOREIGN_EXPORT_BRIDGE_REQUIRED);
+    entry.has_entry_bridge = true;
+    let floating_plan: |component_object_and_shared|::ForeignExportEntryPlan = |component_object_and_shared|::prepare_foreign_export_entry_plan(@entry);
+    require_true(floating_plan.status == |component_object_and_shared|::COMP_OBJ_OK && floating_plan.uses_bridge && floating_plan.export_offset == 32u64
+        && floating_plan.export_size == 24u64 && floating_plan.call_relocation_offset == 40u64);
+
+    entry.body_state_writes = 0u64;
+    entry.body_state_reads = |component_object_and_shared|::BODY_STATE_VECTOR;
+    entry.has_entry_bridge = false;
+    require_true(|component_object_and_shared|::prepare_foreign_export_entry_plan(@entry).status == |component_object_and_shared|::COMP_OBJ_ERR_FOREIGN_EXPORT_BRIDGE_REQUIRED);
+    entry.body_state_reads = 0u64;
+
+    // 3. Non-identity foreign export returning BorrowedReference -> 8-byte Integer pointer succeeds with bridge.
+    entry.is_identity_transport = false;
+    entry.has_entry_bridge = true;
+    entry.internal_result_class = |component_object_and_shared|::TRANSPORT_CLASS_BORROWED_REF;
+    entry.internal_result_bytes = 16u32;
+    entry.internal_result_align = 8u16;
+    entry.inbound_result_class = |component_object_and_shared|::TRANSPORT_CLASS_INTEGER;
+    entry.inbound_result_bytes = 8u32;
+    entry.inbound_result_align = 8u16;
+    let borrowed_ref_plan: |component_object_and_shared|::ForeignExportEntryPlan = |component_object_and_shared|::prepare_foreign_export_entry_plan(@entry);
+    require_true(borrowed_ref_plan.status == |component_object_and_shared|::COMP_OBJ_OK && borrowed_ref_plan.uses_bridge && borrowed_ref_plan.export_offset == 32u64);
+
+    // 4. Negative twins for result transport: BorrowedScalarReference, 4-byte Integer, and Float destinations fail closed.
+    entry.internal_result_class = |component_object_and_shared|::TRANSPORT_CLASS_BORROWED_SCALAR_REF;
+    require_true(|component_object_and_shared|::prepare_foreign_export_entry_plan(@entry).status == |component_object_and_shared|::COMP_OBJ_ERR_UNSUPPORTED_RESULT_TRANSPORT);
+    entry.internal_result_class = |component_object_and_shared|::TRANSPORT_CLASS_BORROWED_REF;
+    entry.inbound_result_bytes = 4u32;
+    require_true(|component_object_and_shared|::prepare_foreign_export_entry_plan(@entry).status == |component_object_and_shared|::COMP_OBJ_ERR_UNSUPPORTED_RESULT_TRANSPORT);
+    entry.inbound_result_bytes = 8u32;
+    entry.inbound_result_class = |component_object_and_shared|::TRANSPORT_CLASS_FLOAT;
+    require_true(|component_object_and_shared|::prepare_foreign_export_entry_plan(@entry).status == |component_object_and_shared|::COMP_OBJ_ERR_UNSUPPORTED_RESULT_TRANSPORT);
+    entry.inbound_result_class = |component_object_and_shared|::TRANSPORT_CLASS_INTEGER;
+
+    // 5. Negative twins: privileged installed handler plan and bridge target mismatch fail closed.
+    entry.has_installed_handler_plan = true;
+    require_true(|component_object_and_shared|::prepare_foreign_export_entry_plan(@entry).status == |component_object_and_shared|::COMP_OBJ_ERR_FOREIGN_EXPORT_PRIVILEGED);
+    entry.has_installed_handler_plan = false;
+    entry.bridge_target_id = 9u32;
+    require_true(|component_object_and_shared|::prepare_foreign_export_entry_plan(@entry).status == |component_object_and_shared|::COMP_OBJ_ERR_BRIDGE_TARGET_MISMATCH);
+}

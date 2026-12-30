@@ -5,6 +5,7 @@
 // - `conformance_identity.omg`: machine application commitment helpers
 // - `encoding.omg`: identity byte writer primitives
 // - `opaque_representations.omg`: selected opaque representation commitments
+// - `result_dispatch.omg`: canonical result-dispatch projection for callable requirements
 // - `system_boundary.omg`: reserved toolchain system-boundary entry identities
 // - `const_and_framing/`, `display_and_package_apps/`, `type_identity_grammar/`,
 //   `type_identity_index/`: subpackages for framing, display, grammar, and indexing
@@ -19,6 +20,7 @@ use closed_callables.omg as closed;
 use conformance_identity.omg;
 use encoding.omg;
 use opaque_representations.omg as orep;
+use result_dispatch.omg;
 use system_boundary.omg;
 
 public machine framing_is_canonical_decimal(
@@ -108,7 +110,23 @@ public machine apps_selected_application_commitment(
     |orep|::selected_application_commitment(encoder, conformance_commitment, lifecycle, copy_disposition, origin)
 }
 
-// 6. system_boundary.omg
+// 6. result_dispatch.omg
+public machine apps_normalized_result_dispatch(
+    result_type: @[u8],
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool8 {
+    |result_dispatch|::normalized_result_dispatch(result_type, output, writer)
+}
+
+public machine apps_result_dispatch_matches_result_type(
+    dispatch: @[u8],
+    result_type: @[u8]
+) -> bool8 {
+    |result_dispatch|::result_dispatch_matches_result_type(dispatch, result_type)
+}
+
+// 7. system_boundary.omg
 public machine apps_system_boundary_entry(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer,

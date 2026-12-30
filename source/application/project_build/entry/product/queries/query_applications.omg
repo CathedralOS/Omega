@@ -237,6 +237,32 @@ machine expansion(
     outcome
 }
 
+public data CarrierEncoding [copy] {
+    carrier: u32;
+    spelling: |records|::ByteSpan;
+    err: u8;
+}
+
+public machine simple_with_carrier(
+    file: @|custody|::SourceFile,
+    reference: |syntax|::PageHandle,
+    generation: u32,
+    qualified: bool8,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    expected: u32,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> CarrierEncoding {
+    let base: Base = simple(file, reference, generation, qualified, tables, product, typed, expected, output, writer);
+    CarrierEncoding {
+        carrier: base.carrier,
+        spelling: base.spelling,
+        err: base.err
+    }
+}
+
 data Base [copy] {
     carrier: u32;
     spelling: |records|::ByteSpan;

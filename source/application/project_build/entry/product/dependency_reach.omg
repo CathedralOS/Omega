@@ -260,7 +260,7 @@ machine check_with_buffers(
                         false -> Result::Admitted
                     };
                     match uses in Result::Admitted && typed.boundary_count != 0 {
-                        true -> bindings(closure, closure_buffers, product, resolved, typed, program, queue, walk_length, owners, scratch, 0),
+                        true -> bindings(closure, closure_buffers, product, resolved, typed, program, entries, queue, walk_length, owners, scratch, 0),
                         false -> uses
                     }
                 }
@@ -505,6 +505,7 @@ machine bindings(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
+    entries: @[u64],
     queue: @[u64],
     walk_length: u64,
     owners: @[|symbols|::FileOwner],
@@ -525,9 +526,22 @@ machine bindings(
             match {
                 slot >= owners.length || first > end || end > program.blocks.length || end >(program.block_count as u64) -> Result::Unresolved,
                 _ -> {
-                    let result: Result = blocks_in_body(closure, closure_bufs, product, resolved, typed, program, scratch, slot, owners[slot], first, end);
+                    let result: Result = blocks_in_body(
+                        closure,
+                        closure_bufs,
+                        product,
+                        resolved,
+                        typed,
+                        program,
+                        entries,
+                        scratch,
+                        slot,
+                        owners[slot],
+                        first,
+                        end
+                    );
                     match result in Result::Admitted {
-                        true -> bindings(closure, closure_bufs, product, resolved, typed, program, queue, walk_length, owners, scratch, index + 1),
+                        true -> bindings(closure, closure_bufs, product, resolved, typed, program, entries, queue, walk_length, owners, scratch, index + 1),
                         false -> result
                     }
                 }
@@ -543,6 +557,7 @@ machine bindings(
         resolved: @|symbols|::Publication,
         typed: @|types|::LoweredTypes,
         program: @|ir|::LoweredProgram,
+        entries: @[u64],
         scratch: @mutable |canonical|::CanonicalPublishInput,
         caller: u64,
         owner: |symbols|::FileOwner,
@@ -562,9 +577,22 @@ machine bindings(
                 match first > program.service_edges.length || count > program.service_edges.length - first || end_edge < first || end_edge > program.service_edges.length {
                     true -> Result::Unresolved,
                     false -> {
-                        let result: Result = sites(closure, closure_buffers, product, resolved, typed, program, scratch, caller, owner, first, end_edge);
+                        let result: Result = sites(
+                            closure,
+                            closure_buffers,
+                            product,
+                            resolved,
+                            typed,
+                            program,
+                            entries,
+                            scratch,
+                            caller,
+                            owner,
+                            first,
+                            end_edge
+                        );
                         match result in Result::Admitted {
-                            true -> blocks_in_body(closure, closure_buffers, product, resolved, typed, program, scratch, caller, owner, index + 1, end),
+                            true -> blocks_in_body(closure, closure_buffers, product, resolved, typed, program, entries, scratch, caller, owner, index + 1, end),
                             false -> result
                         }
                     }
@@ -581,6 +609,7 @@ machine bindings(
         resolved: @|symbols|::Publication,
         typed: @|types|::LoweredTypes,
         program: @|ir|::LoweredProgram,
+        entries: @[u64],
         scratch: @mutable |canonical|::CanonicalPublishInput,
         caller: u64,
         owner: |symbols|::FileOwner,
@@ -614,7 +643,7 @@ machine bindings(
                             true -> {
                                 let binding: |ir|::NativeBinding = |ir|::native_bindings_at(program, binding_index);
                                 match binding.binding_kind == |ir|::NATIVE_BINDING_FUNCTION_FIELD {
-                                    true -> admit_function_field_binding(resolved, typed, program, member, binding),
+                                    true -> admit_function_field_binding(resolved, typed, program, entries, member, binding),
                                     false -> Result::Admitted
                                 }
                             }
@@ -652,7 +681,7 @@ machine bindings(
                 };
                 match result in Result::Admitted {
                     false -> result,
-                    true -> sites(closure, closure_buffers, product, resolved, typed, program, scratch, caller, owner, index + 1, end)
+                    true -> sites(closure, closure_buffers, product, resolved, typed, program, entries, scratch, caller, owner, index + 1, end)
                 }
             }
         };
@@ -847,90 +876,140 @@ machine permits(
 // Fail-closed structural and foreign-issuer provenance admission for a
 // reachable `FunctionFieldBinding`. Mirrors Rust's
 // `native_binding_admission::resolve_function_field` and
-// `function_field::check_table_issuers`.
+// `function_field::check_table_issuers` (including acyclic chained
+// `FunctionFieldBinding` issuers through a shared `visited` cycle guard).
+const PROVENANCE_MAX_DEPTH: u64 = 64u64;
+const PROVENANCE_DEFAULT_FUEL: u64 = 65536u64;
+
+data TableDomainResolution [copy] {
+    case Invalid;
+    case Unproven;
+    case Restricted(domain_sym: u32);
+}
+
+data ProvenanceFrame [copy] {
+    domain_sym: u32;
+    cursor: u64;
+    saw_route: bool8;
+}
+
+data ProvenanceStepAction [copy] {
+    case Done;
+    case Reject;
+    case Continue(next_depth: u64);
+}
+
 machine admit_function_field_binding(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
+    entries: @[u64],
     member: u32,
     binding: |ir|::NativeBinding
 ) -> Result {
-    let bytes: @[u8] = |ir|::native_binding_bytes_slice(program);
-    let bytes_used: u64 = program.native_binding_bytes_used;
-    let obj_start: u64 = binding.object_start as u64;
-    let obj_len: u64 = binding.object_len as u64;
-    let obj_end: u64 = obj_start +| obj_len;
-    let sym_start: u64 = binding.symbol_start as u64;
-    let sym_len: u64 = binding.symbol_len as u64;
-    let sym_end: u64 = sym_start +| sym_len;
-    let ver_start: u64 = binding.version_start as u64;
-    let ver_len: u64 = binding.version_len as u64;
-    let ver_end: u64 = ver_start +| ver_len;
-    let member_slot: u64 = (member as u64) -| 1u64;
-    let outcome: Result = match {
-        binding.field_is_erased -> Result::InvalidFunctionField { member: member },
-        bytes_used > bytes.length || obj_len == 0u64 || sym_len == 0u64 || ver_len == 0u64 -> Result::InvalidFunctionField { member: member },
-        obj_start > bytes.length || obj_len > bytes.length - obj_start || obj_end < obj_start || obj_end > bytes_used || obj_end > bytes.length ->
-            Result::InvalidFunctionField { member: member },
-        sym_start > bytes.length || sym_len > bytes.length - sym_start || sym_end < sym_start || sym_end > bytes_used || sym_end > bytes.length ->
-            Result::InvalidFunctionField { member: member },
-        ver_start > bytes.length || ver_len > bytes.length - ver_start || ver_end < ver_start || ver_end > bytes_used || ver_end > bytes.length ->
-            Result::InvalidFunctionField { member: member },
-        member == 0u32 || member > resolved.symbol_count || member_slot >= typed.sym_types.length -> Result::InvalidFunctionField { member: member },
-        _ -> {
-            let signature: u32 = |types|::sym_type_at(typed, member_slot);
-            let param_start: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
-            let param_count: u64 = |types|::type_data_b(@typed.pool, signature) as u64;
-            let param_pos: u64 = binding.table_parameter_position;
-            let args_limit: u64 = match (typed.pool.args_count as u64) <= typed.pool.args.length {
-                true -> typed.pool.args_count as u64,
-                false -> typed.pool.args.length
+    let resolved_table: TableDomainResolution = resolve_function_field_table_domain(resolved, typed, program, member, binding);
+    let outcome: Result = match resolved_table {
+        TableDomainResolution::Invalid -> Result::InvalidFunctionField { member: member },
+        TableDomainResolution::Unproven -> Result::UnprovenFunctionTable { member: member },
+        TableDomainResolution::Restricted { domain_sym } -> {
+            let routes: @[|types|::DomainIssuerRoute] = |types|::domain_issuer_routes_slice(typed);
+            let total_routes: u64 = |types|::domain_issuer_route_count(typed);
+            let route_limit: u64 = match total_routes <= routes.length {
+                true -> total_routes,
+                false -> routes.length
             };
-            match {
-                |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || param_pos >= param_count ->
-                    Result::InvalidFunctionField { member: member },
-                param_start > args_limit || param_pos >= args_limit - param_start -> Result::InvalidFunctionField { member: member },
-                _ -> {
-                    let table_param_type: u32 = |types|::pool_arg_at(@typed.pool, param_start + param_pos);
-                    match |types|::type_kind(@typed.pool, table_param_type) != |types|::TY_KIND_REFERENCE {
-                        true -> Result::InvalidFunctionField { member: member },
-                        false -> {
-                            let referent: u32 = |types|::type_data_a(@typed.pool, table_param_type);
-                            let referent_kind: u8 = |types|::type_kind(@typed.pool, referent);
-                            let record_sym: u32 = |types|::type_data_a(@typed.pool, referent);
-                            let record_slot: u64 = (record_sym as u64) -| 1u64;
-                            let owner_identity: @[u8] = @bytes[obj_start..obj_end];
-                            let field_name: @[u8] = @bytes[sym_start..sym_end];
-                            match {
-                                (referent_kind != |types|::TY_KIND_DATA && referent_kind != |types|::TY_KIND_GENERIC_INSTANCE) || record_sym == 0u32 || record_sym > resolved.symbol_count ->
-                                    Result::InvalidFunctionField { member: member },
-                                |symbols|::symbol_kind_at(resolved, record_slot) != |symbols|::KIND_DATA || |types|::is_erased_data_symbol(typed, record_sym) ->
-                                    Result::InvalidFunctionField { member: member },
-                                !owner_identity_matches_record(resolved, record_sym, owner_identity) -> Result::InvalidFunctionField { member: member },
-                                !has_unique_live_address_field(resolved, typed, referent, record_sym, field_name) ->
-                                    Result::InvalidFunctionField { member: member },
-                                _ -> {
-                                    let param_sym: u32 = nth_parameter_symbol(
-                                        resolved,
-                                        |symbols|::first_child_symbol(resolved, member),
-                                        param_pos,
-                                        resolved.symbol_count
-                                    );
-                                    match param_sym == 0u32 || param_sym > resolved.symbol_count {
-                                        true -> Result::InvalidFunctionField { member: member },
-                                        false -> {
-                                            let param_slot: u64 = (param_sym as u64) -| 1u64;
-                                            let prov_dom: u32 = |types|::param_provenance_domain_at(typed, param_slot);
-                                            let dom_sym: u32 = match prov_dom != 0u32 {
-                                                true -> prov_dom,
-                                                false -> |types|::binding_domain_at(typed, param_slot)
-                                            };
-                                            match dom_sym != 0u32 && dom_sym <= resolved.symbol_count && |types|::domain_access_state_at(
-                                                    typed,
-                                                    (dom_sym as u64) -| 1u64
-                                                ) == |types|::DOMAIN_ACCESS_RESTRICTED {
-                                                true -> Result::Admitted,
-                                                false -> Result::UnprovenFunctionTable { member: member }
+            mutable stack: [ProvenanceFrame; PROVENANCE_MAX_DEPTH];
+            stack[0u64] = ProvenanceFrame { domain_sym: domain_sym, cursor: 0u64, saw_route: false };
+            match verify_provenance_step(resolved, typed, program, entries, routes, route_limit, @mutable stack[..], 1u64, PROVENANCE_DEFAULT_FUEL) {
+                true -> Result::Admitted,
+                false -> Result::UnprovenFunctionTable { member: member }
+            }
+        }
+    };
+    outcome
+
+    machine resolve_function_field_table_domain(
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
+        program: @|ir|::LoweredProgram,
+        member: u32,
+        binding: |ir|::NativeBinding
+    ) -> TableDomainResolution {
+        let bytes: @[u8] = |ir|::native_binding_bytes_slice(program);
+        let bytes_used: u64 = program.native_binding_bytes_used;
+        let obj_start: u64 = binding.object_start as u64;
+        let obj_len: u64 = binding.object_len as u64;
+        let obj_end: u64 = obj_start +| obj_len;
+        let sym_start: u64 = binding.symbol_start as u64;
+        let sym_len: u64 = binding.symbol_len as u64;
+        let sym_end: u64 = sym_start +| sym_len;
+        let ver_start: u64 = binding.version_start as u64;
+        let ver_len: u64 = binding.version_len as u64;
+        let ver_end: u64 = ver_start +| ver_len;
+        let member_slot: u64 = (member as u64) -| 1u64;
+        let outcome: TableDomainResolution = match {
+            binding.field_is_erased -> TableDomainResolution::Invalid,
+            bytes_used > bytes.length || obj_len == 0u64 || sym_len == 0u64 || ver_len == 0u64 -> TableDomainResolution::Invalid,
+            obj_start > bytes.length || obj_len > bytes.length - obj_start || obj_end < obj_start || obj_end > bytes_used || obj_end > bytes.length ->
+                TableDomainResolution::Invalid,
+            sym_start > bytes.length || sym_len > bytes.length - sym_start || sym_end < sym_start || sym_end > bytes_used || sym_end > bytes.length ->
+                TableDomainResolution::Invalid,
+            ver_start > bytes.length || ver_len > bytes.length - ver_start || ver_end < ver_start || ver_end > bytes_used || ver_end > bytes.length ->
+                TableDomainResolution::Invalid,
+            member == 0u32 || member > resolved.symbol_count || member_slot >= typed.sym_types.length -> TableDomainResolution::Invalid,
+            _ -> {
+                let signature: u32 = |types|::sym_type_at(typed, member_slot);
+                let param_start: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
+                let param_count: u64 = |types|::type_data_b(@typed.pool, signature) as u64;
+                let param_pos: u64 = binding.table_parameter_position;
+                let args_limit: u64 = match (typed.pool.args_count as u64) <= typed.pool.args.length {
+                    true -> typed.pool.args_count as u64,
+                    false -> typed.pool.args.length
+                };
+                match {
+                    |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || param_pos >= param_count -> TableDomainResolution::Invalid,
+                    param_start > args_limit || param_pos >= args_limit - param_start -> TableDomainResolution::Invalid,
+                    _ -> {
+                        let table_param_type: u32 = |types|::pool_arg_at(@typed.pool, param_start + param_pos);
+                        match |types|::type_kind(@typed.pool, table_param_type) != |types|::TY_KIND_REFERENCE {
+                            true -> TableDomainResolution::Invalid,
+                            false -> {
+                                let referent: u32 = |types|::type_data_a(@typed.pool, table_param_type);
+                                let referent_kind: u8 = |types|::type_kind(@typed.pool, referent);
+                                let record_sym: u32 = |types|::type_data_a(@typed.pool, referent);
+                                let record_slot: u64 = (record_sym as u64) -| 1u64;
+                                let owner_identity: @[u8] = @bytes[obj_start..obj_end];
+                                let field_name: @[u8] = @bytes[sym_start..sym_end];
+                                match {
+                                    (referent_kind != |types|::TY_KIND_DATA && referent_kind != |types|::TY_KIND_GENERIC_INSTANCE) || record_sym == 0u32 || record_sym > resolved.symbol_count ->
+                                        TableDomainResolution::Invalid,
+                                    |symbols|::symbol_kind_at(resolved, record_slot) != |symbols|::KIND_DATA || |types|::is_erased_data_symbol(typed, record_sym) ->
+                                        TableDomainResolution::Invalid,
+                                    !owner_identity_matches_record(resolved, record_sym, owner_identity) -> TableDomainResolution::Invalid,
+                                    !has_unique_live_address_field(resolved, typed, referent, record_sym, field_name) -> TableDomainResolution::Invalid,
+                                    _ -> {
+                                        let param_sym: u32 = nth_parameter_symbol(
+                                            resolved,
+                                            |symbols|::first_child_symbol(resolved, member),
+                                            param_pos,
+                                            resolved.symbol_count
+                                        );
+                                        match param_sym == 0u32 || param_sym > resolved.symbol_count {
+                                            true -> TableDomainResolution::Invalid,
+                                            false -> {
+                                                let param_slot: u64 = (param_sym as u64) -| 1u64;
+                                                let prov_dom: u32 = |types|::param_provenance_domain_at(typed, param_slot);
+                                                let dom_sym: u32 = match prov_dom != 0u32 {
+                                                    true -> prov_dom,
+                                                    false -> |types|::binding_domain_at(typed, param_slot)
+                                                };
+                                                match dom_sym != 0u32 && dom_sym <= resolved.symbol_count && |types|::domain_access_state_at(
+                                                        typed,
+                                                        (dom_sym as u64) -| 1u64
+                                                    ) == |types|::DOMAIN_ACCESS_RESTRICTED {
+                                                    true -> TableDomainResolution::Restricted { domain_sym: dom_sym },
+                                                    false -> TableDomainResolution::Unproven
+                                                }
                                             }
                                         }
                                     }
@@ -940,9 +1019,210 @@ machine admit_function_field_binding(
                     }
                 }
             }
+        };
+        outcome
+    }
+
+    machine stack_contains_domain(
+        stack: @[ProvenanceFrame],
+        depth: u64,
+        target: u32,
+        index: u64
+    ) -> bool8
+        requires depth <= stack.length && index <= depth
+        terminates by depth - index
+    {
+        transition {
+            index == depth -> false,
+            stack[index].domain_sym == target -> true,
+            _ -> stack_contains_domain(stack, depth, target, index + 1u64)
         }
-    };
-    outcome
+    }
+
+    machine machine_parameters_supply_domain(
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
+        child: u32,
+        domain_sym: u32,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let child_id: u64 = child as u64;
+        let valid_child: bool8 = child != 0u32 && remaining != 0u32 && child <= resolved.symbol_count && child_id <= resolved.symbol_kind.length;
+        let supplies: bool8 = match valid_child {
+            false -> false,
+            true ->
+                |symbols|::symbol_kind_at(resolved, child_id - 1u64) == |symbols|::KIND_PARAMETER && (|types|::param_provenance_domain_at(
+                    typed,
+                    child_id - 1u64
+                ) == domain_sym || |types|::binding_domain_at(typed, child_id - 1u64) == domain_sym)
+        };
+        let next_child: u32 = match valid_child {
+            true -> |symbols|::next_sibling_symbol(resolved, child),
+            false -> 0u32
+        };
+        transition {
+            !valid_child -> false,
+            supplies -> true,
+            _ -> machine_parameters_supply_domain(resolved, typed, next_child, domain_sym, remaining - 1u32)
+        }
+    }
+
+    machine entries_supply_domain(
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
+        program: @|ir|::LoweredProgram,
+        entries: @[u64],
+        domain_sym: u32,
+        index: u64
+    ) -> bool8
+        requires index <= entries.length
+        terminates by entries.length - index
+    {
+        let in_bounds: bool8 = index < entries.length;
+        let supplies: bool8 = match in_bounds {
+            false -> false,
+            true -> {
+                let entry_one_based: u64 = entries[index];
+                let slot: u64 = entry_one_based -| 1u64;
+                match entry_one_based > 0u64 && slot < (program.machine_count as u64) && slot < program.machines.length {
+                    false -> false,
+                    true -> {
+                        let entry_sym: u32 = |ir|::machines_at(program, slot).sym_id;
+                        match entry_sym == 0u32 || entry_sym > resolved.symbol_count {
+                            true -> false,
+                            false ->
+                                machine_parameters_supply_domain(
+                                    resolved,
+                                    typed,
+                                    |symbols|::first_child_symbol(resolved, entry_sym),
+                                    domain_sym,
+                                    resolved.symbol_count
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        transition {
+            !in_bounds -> false,
+            supplies -> true,
+            _ -> entries_supply_domain(resolved, typed, program, entries, domain_sym, index + 1u64)
+        }
+    }
+
+    machine evaluate_provenance_frame(
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
+        program: @|ir|::LoweredProgram,
+        entries: @[u64],
+        routes: @[|types|::DomainIssuerRoute],
+        route_limit: u64,
+        stack: @mutable [ProvenanceFrame],
+        depth: u64
+    ) -> ProvenanceStepAction
+        requires route_limit <= routes.length && depth > 0u64 && depth <= stack.length
+    {
+        let top_index: u64 = depth - 1u64;
+        let frame: ProvenanceFrame = stack[top_index];
+        let outcome: ProvenanceStepAction = match frame.cursor >= route_limit {
+            true -> {
+                let domain_ok: bool8 = match frame.saw_route {
+                    true -> true,
+                    false -> entries_supply_domain(resolved, typed, program, entries, frame.domain_sym, 0u64)
+                };
+                match domain_ok {
+                    true -> ProvenanceStepAction::Continue { next_depth: top_index },
+                    false -> ProvenanceStepAction::Reject
+                }
+            },
+            false -> {
+                let row: |types|::DomainIssuerRoute = routes[frame.cursor];
+                stack[top_index] = ProvenanceFrame {
+                    domain_sym: frame.domain_sym,
+                    cursor: frame.cursor + 1u64,
+                    saw_route: frame.saw_route || row.domain_sym == frame.domain_sym
+                };
+                match row.domain_sym != frame.domain_sym {
+                    true -> ProvenanceStepAction::Continue { next_depth: depth },
+                    false -> {
+                        let issuer_index: u64 = |ir|::find_native_binding(program, row.route_sym);
+                        match issuer_index < program.native_binding_count {
+                            false -> ProvenanceStepAction::Reject,
+                            true -> {
+                                let issuer_binding: |ir|::NativeBinding = |ir|::native_bindings_at(program, issuer_index);
+                                match {
+                                    issuer_binding.binding_kind == |ir|::NATIVE_BINDING_DLL_IMPORT -> ProvenanceStepAction::Continue { next_depth: depth },
+                                    issuer_binding.binding_kind == |ir|::NATIVE_BINDING_SYSCALL -> ProvenanceStepAction::Continue { next_depth: depth },
+                                    issuer_binding.binding_kind == |ir|::NATIVE_BINDING_FUNCTION_FIELD ->
+                                        match resolve_function_field_table_domain(resolved, typed, program, row.route_sym, issuer_binding) {
+                                            TableDomainResolution::Restricted { domain_sym as parent_domain } -> {
+                                                let in_cycle: bool8 = stack_contains_domain(@stack[..], depth, parent_domain, 0u64);
+                                                match parent_domain == 0u32 || parent_domain > resolved.symbol_count || depth >= stack.length
+                                                        || in_cycle {
+                                                    true -> ProvenanceStepAction::Reject,
+                                                    false -> {
+                                                        stack[depth] = ProvenanceFrame { domain_sym: parent_domain, cursor: 0u64, saw_route: false };
+                                                        ProvenanceStepAction::Continue { next_depth: depth + 1u64 }
+                                                    }
+                                                }
+                                            },
+                                            TableDomainResolution::Invalid -> ProvenanceStepAction::Reject,
+                                            TableDomainResolution::Unproven -> ProvenanceStepAction::Reject
+                                        },
+                                    issuer_binding.binding_kind == |ir|::NATIVE_BINDING_INTRINSIC -> ProvenanceStepAction::Reject,
+                                    _ -> ProvenanceStepAction::Reject
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine verify_provenance_step(
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
+        program: @|ir|::LoweredProgram,
+        entries: @[u64],
+        routes: @[|types|::DomainIssuerRoute],
+        route_limit: u64,
+        stack: @mutable [ProvenanceFrame],
+        depth: u64,
+        fuel: u64
+    ) -> bool8
+        requires route_limit <= routes.length && depth <= stack.length
+        terminates by fuel
+    {
+        let action: ProvenanceStepAction = match {
+            depth == 0u64 -> ProvenanceStepAction::Done,
+            fuel == 0u64 -> ProvenanceStepAction::Reject,
+            _ -> evaluate_provenance_frame(resolved, typed, program, entries, routes, route_limit, stack, depth)
+        };
+        let is_done: bool8 = match action {
+            ProvenanceStepAction::Done -> true,
+            ProvenanceStepAction::Reject -> false,
+            ProvenanceStepAction::Continue { next_depth } -> false
+        };
+        let is_reject: bool8 = match action {
+            ProvenanceStepAction::Reject -> true,
+            ProvenanceStepAction::Done -> false,
+            ProvenanceStepAction::Continue { next_depth } -> false
+        };
+        let next_depth: u64 = match action {
+            ProvenanceStepAction::Continue { next_depth } -> next_depth,
+            ProvenanceStepAction::Done -> 0u64,
+            ProvenanceStepAction::Reject -> 0u64
+        };
+        transition {
+            is_done -> true,
+            is_reject || fuel == 0u64 || next_depth > stack.length -> false,
+            _ -> verify_provenance_step(resolved, typed, program, entries, routes, route_limit, stack, next_depth, fuel - 1u64)
+        }
+    }
 
     machine bytes_equal_slice(
         left: @[u8],

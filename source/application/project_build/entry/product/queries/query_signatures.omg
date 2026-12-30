@@ -4,11 +4,13 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 // A requirement's key includes its complete ordered signature. A formal's
 // key uses its authored path and its descriptive type is qualified.
 use product/queries/query_answers.omg as answers;
+use product/queries/query_domains.omg as domains;
 use product/queries/query_identities.omg as identities;
 use product/queries/query_applications.omg as applications;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
+use {psi_application_identity}/result_dispatch.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
@@ -36,6 +38,7 @@ machine encode(
     member: @[u8],
     label: @[u8],
     parameters: @[u8],
+    dispatch: @[u8],
     parent: @mutable |answers|::Declaration,
     child: @mutable |answers|::Declaration,
     output: @mutable [u8],
@@ -57,7 +60,7 @@ machine encode(
     |encoding|::append(@mutable path[..], @mutable local, member);
     transition {
         !local.ok || local.length > path.length -> false,
-        _ -> encode_callable(file, @path[..local.length], label, parameters, parent, child, output, writer)
+        _ -> encode_callable(file, @path[..local.length], label, parameters, dispatch, parent, child, output, writer)
     }
 }
 
@@ -70,6 +73,7 @@ machine encode_callable_in(
     local_path: @[u8],
     label: @[u8],
     parameters: @[u8],
+    dispatch: @[u8],
     parent: @mutable |answers|::Declaration,
     child: @mutable |answers|::Declaration,
     output: @mutable [u8],
@@ -86,7 +90,7 @@ machine encode_callable_in(
         },
         _ -> {
             mutable key: |encoding|::Writer = |encoding|::start();
-            |encoding|::named_callable(callable, @mutable key, @nominal[..item.length], parameters, "");
+            |encoding|::named_callable(callable, @mutable key, @nominal[..item.length], parameters, dispatch);
             match {
                 !key.ok || key.length > callable.length -> {
                     writer.ok = false;
@@ -118,6 +122,7 @@ machine encode_callable(
     local_path: @[u8],
     label: @[u8],
     parameters: @[u8],
+    dispatch: @[u8],
     parent: @mutable |answers|::Declaration,
     child: @mutable |answers|::Declaration,
     output: @mutable [u8],
@@ -144,6 +149,7 @@ machine encode_callable(
                         local_path,
                         label,
                         parameters,
+                        dispatch,
                         parent,
                         child,
                         output,
@@ -320,36 +326,358 @@ machine signature_parameters(
     outcome
 }
 
-// A constrained return contributes to the callable's overload identity.
-// Admit empty dispatch only for an implicit unit or direct atom.
-machine plain_return(
+// Encode a requirement's return type under package qualification so
+// `normalized_result_dispatch` can project outer reference and domain
+// constraints into the canonical `result-dispatch(...)` coordinate.
+// Uses an explicit layer stack (no non-tail recursion) to keep static stack
+// demand bounded while supporting arbitrary outer `Reference`/`Constrained`
+// nesting.
+data ReturnTypeOut [copy] {
+    ok: bool8;
+    carrier: u32;
+}
+
+const RETURN_LAYER_REF: u8 = 1u8;
+const RETURN_LAYER_CONSTRAINED: u8 = 2u8;
+const RETURN_ENCODING_DEPTH_CAP: u64 = 16u64;
+const RETURN_SCRATCH_MIN_BYTES: u64 = 16384u64;
+
+data ReturnLayer [copy] {
+    kind: u8;
+    constraints: |syntax|::PageHandleSpan;
+}
+
+machine encode_return_type(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    reference: |syntax|::PageHandle,
+    generation: u32,
     tables: @|trees|::SyntaxTreeTables,
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,
-    reference: |syntax|::PageHandle,
-    generation: u32,
-    result: u32
-) -> bool8 {
-    mutable bytes: [u8; 128];
-    mutable writer: |encoding|::Writer = |encoding|::start();
-    let outcome: bool8 = match reference.arena_index == 0 {
-        true -> result == |typing|::TYPE_UNIT,
-        false -> {
-            let name: |records|::ByteSpan = |identities|::builtin_type(
-                reference,
-                generation,
-                false,
-                tables,
-                product,
-                typed,
-                result,
-                @mutable bytes[..],
-                @mutable writer
-            );
-            writer.ok && name.len != 0
+    expected: u32,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> ReturnTypeOut
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable layers: [ReturnLayer; RETURN_ENCODING_DEPTH_CAP];
+    unwrap_return_layers(file, source, reference, generation, tables, product, typed, expected, @mutable layers[..], 0u64, output, writer)
+
+    machine close_return_layers(
+        file: @|custody|::SourceFile,
+        source: @[u8],
+        generation: u32,
+        tables: @|trees|::SyntaxTreeTables,
+        product: @|symbols|::ResolvedSyntaxSideTable,
+        layers: @[ReturnLayer],
+        remaining: u64,
+        carrier: u32,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer
+    ) -> ReturnTypeOut
+        requires remaining <= layers.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let failed: ReturnTypeOut = ReturnTypeOut { ok: false, carrier: 0u32 };
+        transition {
+            !writer.ok -> failed,
+            remaining == 0u64 -> ReturnTypeOut { ok: true, carrier: carrier },
+            _ -> close_one_layer(file, source, generation, tables, product, layers, remaining, carrier, output, writer)
         }
-    };
-    outcome
+    }
+
+    machine close_one_layer(
+        file: @|custody|::SourceFile,
+        source: @[u8],
+        generation: u32,
+        tables: @|trees|::SyntaxTreeTables,
+        product: @|symbols|::ResolvedSyntaxSideTable,
+        layers: @[ReturnLayer],
+        remaining: u64,
+        carrier: u32,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer
+    ) -> ReturnTypeOut
+        requires remaining > 0u64 && remaining <= layers.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let failed: ReturnTypeOut = ReturnTypeOut { ok: false, carrier: 0u32 };
+        let layer: ReturnLayer = layers[remaining - 1u64];
+        let step_ok: bool8 = match {
+            layer.kind == RETURN_LAYER_REF -> {
+                |encoding|::append(output, writer, ",elided-region)");
+                writer.ok
+            },
+            layer.kind == RETURN_LAYER_CONSTRAINED ->
+                match carrier == 0u32 {
+                    true -> false,
+                    false -> {
+                        let domain_ok: bool8 = |domains|::append(
+                            file,
+                            source,
+                            product,
+                            @tables.type_references,
+                            generation,
+                            carrier,
+                            true,
+                            layer.constraints,
+                            output,
+                            writer
+                        );
+                        |encoding|::append(output, writer, ")");
+                        domain_ok && writer.ok
+                    }
+                },
+            _ -> false
+        };
+        transition step_ok {
+            false -> failed,
+            true -> close_return_layers(file, source, generation, tables, product, layers, remaining - 1u64, carrier, output, writer)
+        }
+    }
+
+    machine unwrap_return_layers(
+        file: @|custody|::SourceFile,
+        source: @[u8],
+        reference: |syntax|::PageHandle,
+        generation: u32,
+        tables: @|trees|::SyntaxTreeTables,
+        product: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typing|::TypedSyntaxSideTable,
+        expected: u32,
+        layers: @mutable [ReturnLayer],
+        depth: u64,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer
+    ) -> ReturnTypeOut
+        requires layers.length >= RETURN_ENCODING_DEPTH_CAP && depth <= RETURN_ENCODING_DEPTH_CAP
+        reaches |virtual_memory|::OsPageMemory
+        terminates by RETURN_ENCODING_DEPTH_CAP - depth
+    {
+        let failed: ReturnTypeOut = ReturnTypeOut { ok: false, carrier: 0u32 };
+        let slot: u64 = (reference.arena_index as u64) -| 1u64;
+        let in_bounds: bool8 = reference.arena_index != 0u32 && generation != 0u32 && reference.generation == generation && slot < tables.type_references.count
+            && slot < tables.type_references.nodes.length && slot < typed.type_ref_types.length;
+        let matches_expected: bool8 = match in_bounds {
+            true -> |typing|::type_ref_types_get(typed, slot) == expected,
+            false -> false
+        };
+        transition {
+            reference.arena_index == 0u32 -> finish_implicit_unit(file, source, generation, tables, product, expected, @layers[..], depth, output, writer),
+            !in_bounds || !matches_expected || slot >= tables.type_references.nodes.length -> failed,
+            _ -> dispatch_return_node(file, source, reference, slot, generation, tables, product, typed, expected, layers, depth, output, writer)
+        }
+    }
+
+    machine finish_implicit_unit(
+        file: @|custody|::SourceFile,
+        source: @[u8],
+        generation: u32,
+        tables: @|trees|::SyntaxTreeTables,
+        product: @|symbols|::ResolvedSyntaxSideTable,
+        expected: u32,
+        layers: @[ReturnLayer],
+        depth: u64,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer
+    ) -> ReturnTypeOut
+        requires depth <= layers.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let failed: ReturnTypeOut = ReturnTypeOut { ok: false, carrier: 0u32 };
+        let outcome: ReturnTypeOut = match expected == |typing|::TYPE_UNIT {
+            false -> failed,
+            true -> {
+                |encoding|::append(output, writer, "unit");
+                close_return_layers(file, source, generation, tables, product, layers, depth, 0u32, output, writer)
+            }
+        };
+        outcome
+    }
+
+    machine dispatch_return_node(
+        file: @|custody|::SourceFile,
+        source: @[u8],
+        reference: |syntax|::PageHandle,
+        slot: u64,
+        generation: u32,
+        tables: @|trees|::SyntaxTreeTables,
+        product: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typing|::TypedSyntaxSideTable,
+        expected: u32,
+        layers: @mutable [ReturnLayer],
+        depth: u64,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer
+    ) -> ReturnTypeOut
+        requires slot < tables.type_references.nodes.length && layers.length >= RETURN_ENCODING_DEPTH_CAP && depth <= RETURN_ENCODING_DEPTH_CAP
+        reaches |virtual_memory|::OsPageMemory
+        terminates by RETURN_ENCODING_DEPTH_CAP - depth
+    {
+        let node: |types|::TypeReferenceNode = |types|::tref_nodes_get(@tables.type_references, slot);
+        transition node {
+            |types|::TypeReferenceNode::Unit -> finish_implicit_unit(file, source, generation, tables, product, expected, @layers[..], depth, output, writer),
+            |types|::TypeReferenceNode::Reference { referee, access, lifetime } ->
+                step_ref_layer(file, source, referee, access, lifetime, generation, tables, product, typed, expected, layers, depth, output, writer),
+            |types|::TypeReferenceNode::Constrained { base_type, constraints } ->
+                step_constrained_layer(file, source, base_type, constraints, generation, tables, product, typed, expected, layers, depth, output, writer),
+            _ -> finish_leaf(file, source, reference, generation, tables, product, typed, expected, @layers[..], depth, output, writer)
+        }
+    }
+
+    machine step_ref_layer(
+        file: @|custody|::SourceFile,
+        source: @[u8],
+        referee: |syntax|::PageHandle,
+        access: u8,
+        lifetime: |ids|::Identifier,
+        generation: u32,
+        tables: @|trees|::SyntaxTreeTables,
+        product: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typing|::TypedSyntaxSideTable,
+        expected: u32,
+        layers: @mutable [ReturnLayer],
+        depth: u64,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer
+    ) -> ReturnTypeOut
+        requires layers.length >= RETURN_ENCODING_DEPTH_CAP && depth <= RETURN_ENCODING_DEPTH_CAP
+        reaches |virtual_memory|::OsPageMemory
+        terminates by RETURN_ENCODING_DEPTH_CAP - depth
+    {
+        let failed: ReturnTypeOut = ReturnTypeOut { ok: false, carrier: 0u32 };
+        let mode: u32 = access as u32;
+        let valid_mode: bool8 = mode == |typing|::REF_ACCESS_SHARED || mode == |typing|::REF_ACCESS_MUTABLE || mode == |typing|::REF_ACCESS_WRITE_ONLY;
+        let expected_ok: bool8 = |typing|::type_kind(@typed.pool, expected) == |typing|::TY_KIND_REFERENCE && |typing|::type_data_b(@typed.pool, expected) == mode
+            && |typing|::type_data_c(@typed.pool, expected) == 0u32;
+        transition {
+            depth >= RETURN_ENCODING_DEPTH_CAP || lifetime.kind != |ids|::IDENT_KIND_MISSING || !valid_mode || !expected_ok -> failed,
+            _ -> push_ref_and_continue(file, source, referee, mode, generation, tables, product, typed, expected, layers, depth, output, writer)
+        }
+    }
+
+    machine push_ref_and_continue(
+        file: @|custody|::SourceFile,
+        source: @[u8],
+        referee: |syntax|::PageHandle,
+        mode: u32,
+        generation: u32,
+        tables: @|trees|::SyntaxTreeTables,
+        product: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typing|::TypedSyntaxSideTable,
+        expected: u32,
+        layers: @mutable [ReturnLayer],
+        depth: u64,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer
+    ) -> ReturnTypeOut
+        requires layers.length >= RETURN_ENCODING_DEPTH_CAP && depth < RETURN_ENCODING_DEPTH_CAP
+        reaches |virtual_memory|::OsPageMemory
+        terminates by RETURN_ENCODING_DEPTH_CAP - depth
+    {
+        match {
+            mode == |typing|::REF_ACCESS_MUTABLE -> |encoding|::append(output, writer, "ref-mut("),
+            mode == |typing|::REF_ACCESS_WRITE_ONLY -> |encoding|::append(output, writer, "ref-write("),
+            _ -> |encoding|::append(output, writer, "ref(")
+        };
+        layers[depth] = ReturnLayer {
+            kind: RETURN_LAYER_REF,
+            constraints: |syntax|::PageHandleSpan { .. }
+        };
+        let referee_expected: u32 = |typing|::type_data_a(@typed.pool, expected);
+        unwrap_return_layers(file, source, referee, generation, tables, product, typed, referee_expected, layers, depth + 1u64, output, writer)
+    }
+
+    machine step_constrained_layer(
+        file: @|custody|::SourceFile,
+        source: @[u8],
+        base_type: |syntax|::PageHandle,
+        constraints: |syntax|::PageHandleSpan,
+        generation: u32,
+        tables: @|trees|::SyntaxTreeTables,
+        product: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typing|::TypedSyntaxSideTable,
+        expected: u32,
+        layers: @mutable [ReturnLayer],
+        depth: u64,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer
+    ) -> ReturnTypeOut
+        requires layers.length >= RETURN_ENCODING_DEPTH_CAP && depth <= RETURN_ENCODING_DEPTH_CAP
+        reaches |virtual_memory|::OsPageMemory
+        terminates by RETURN_ENCODING_DEPTH_CAP - depth
+    {
+        let failed: ReturnTypeOut = ReturnTypeOut { ok: false, carrier: 0u32 };
+        transition depth >= RETURN_ENCODING_DEPTH_CAP {
+            true -> failed,
+            false ->
+                push_constrained_and_continue(file, source, base_type, constraints, generation, tables, product, typed, expected, layers, depth, output, writer)
+        }
+    }
+
+    machine push_constrained_and_continue(
+        file: @|custody|::SourceFile,
+        source: @[u8],
+        base_type: |syntax|::PageHandle,
+        constraints: |syntax|::PageHandleSpan,
+        generation: u32,
+        tables: @|trees|::SyntaxTreeTables,
+        product: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typing|::TypedSyntaxSideTable,
+        expected: u32,
+        layers: @mutable [ReturnLayer],
+        depth: u64,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer
+    ) -> ReturnTypeOut
+        requires layers.length >= RETURN_ENCODING_DEPTH_CAP && depth < RETURN_ENCODING_DEPTH_CAP
+        reaches |virtual_memory|::OsPageMemory
+        terminates by RETURN_ENCODING_DEPTH_CAP - depth
+    {
+        |encoding|::append(output, writer, "constrained(");
+        layers[depth] = ReturnLayer { kind: RETURN_LAYER_CONSTRAINED, constraints: constraints };
+        unwrap_return_layers(file, source, base_type, generation, tables, product, typed, expected, layers, depth + 1u64, output, writer)
+    }
+
+    machine finish_leaf(
+        file: @|custody|::SourceFile,
+        source: @[u8],
+        reference: |syntax|::PageHandle,
+        generation: u32,
+        tables: @|trees|::SyntaxTreeTables,
+        product: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typing|::TypedSyntaxSideTable,
+        expected: u32,
+        layers: @[ReturnLayer],
+        depth: u64,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer
+    ) -> ReturnTypeOut
+        requires depth <= layers.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let failed: ReturnTypeOut = ReturnTypeOut { ok: false, carrier: 0u32 };
+        let encoded: |applications|::CarrierEncoding = |applications|::simple_with_carrier(
+            file,
+            reference,
+            generation,
+            true,
+            tables,
+            product,
+            typed,
+            expected,
+            output,
+            writer
+        );
+        let outcome: ReturnTypeOut = match encoded.spelling.len != 0u64 && writer.ok {
+            false -> failed,
+            true -> close_return_layers(file, source, generation, tables, product, layers, depth, encoded.carrier, output, writer)
+        };
+        outcome
+    }
 }
 
 // Use the declaration page, symbol table and typed argument pool together.
@@ -457,8 +785,6 @@ public machine prepare_reason(
                                     19u8,
                                 span.start.arena_index == 0 || span.start.generation != first.generation || at < start || at >= start + (span.count as u64) || span.count != |typing|::type_data_b(@typed.pool, header) ->
                                     20u8,
-                                !plain_return(tables, product, typed, signature.return_type, first.generation, |typing|::type_data_c(@typed.pool, header)) ->
-                                    21u8,
                                 _ ->
                                     encode_signature(
                                         file,
@@ -481,6 +807,8 @@ public machine prepare_reason(
                                         parameters,
                                         span,
                                         |typing|::type_data_a(@typed.pool, header),
+                                        signature.return_type,
+                                        |typing|::type_data_c(@typed.pool, header),
                                         rows,
                                         output
                                     )
@@ -515,6 +843,121 @@ machine encode_signature(
     parameters: @|machines|::ParameterPage,
     span: |syntax|::PageHandleSpan,
     first_argument: u32,
+    return_reference: |syntax|::PageHandle,
+    return_type: u32,
+    rows: @mutable [|answers|::Declaration],
+    output: @mutable [u8]
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    requires 3 <= rows.length
+        && outer < |symbols|::SYMBOL_HANDLE_LIMIT
+        && index < |symbols|::SYMBOL_HANDLE_LIMIT
+        && slot < |symbols|::SYMBOL_HANDLE_LIMIT
+        && slot < typed.sym_types.length
+{
+    let scratch_bytes: u64 = match output.length >= RETURN_SCRATCH_MIN_BYTES {
+        true -> output.length,
+        false -> RETURN_SCRATCH_MIN_BYTES
+    };
+    let outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<u8>(scratch_bytes) {
+        |dynamic_buffer|::CreateOutcome::Failed -> 21u8,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as return_backing } ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(scratch_bytes) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move return_backing);
+                    21u8
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as dispatch_backing } -> {
+                    mutable encoded_return_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move return_backing;
+                    mutable dispatch_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move dispatch_backing;
+                    let encoded_return_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable encoded_return_buffer);
+                    let dispatch_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable dispatch_buffer);
+                    mutable return_writer: |encoding|::Writer = |encoding|::start();
+                    let encoded_return: ReturnTypeOut = encode_return_type(
+                        file,
+                        source,
+                        return_reference,
+                        generation,
+                        tables,
+                        product,
+                        typed,
+                        return_type,
+                        encoded_return_slice,
+                        @mutable return_writer
+                    );
+                    let result: u8 = match {
+                        !return_writer.ok -> OUTPUT_FULL,
+                        !encoded_return.ok || return_writer.length > encoded_return_slice.length -> 21u8,
+                        _ -> {
+                            mutable dispatch_writer: |encoding|::Writer = |encoding|::start();
+                            let dispatch_ok: bool8 = |result_dispatch|::normalized_result_dispatch(
+                                @encoded_return_slice[..return_writer.length],
+                                dispatch_slice,
+                                @mutable dispatch_writer
+                            );
+                            match {
+                                !dispatch_writer.ok -> OUTPUT_FULL,
+                                !dispatch_ok || dispatch_writer.length > dispatch_slice.length -> 21u8,
+                                _ ->
+                                    encode_signature_parameters_and_finish(
+                                        file,
+                                        source,
+                                        source_pool,
+                                        product,
+                                        typed,
+                                        tables,
+                                        owner_name_span,
+                                        member_ident,
+                                        parameter,
+                                        generation,
+                                        owner,
+                                        outer,
+                                        requirement,
+                                        index,
+                                        selected,
+                                        slot,
+                                        position,
+                                        parameters,
+                                        span,
+                                        first_argument,
+                                        @dispatch_slice[..dispatch_writer.length],
+                                        rows,
+                                        output
+                                    )
+                            }
+                        }
+                    };
+                    |dynamic_buffer|::release::<u8>(move dispatch_buffer);
+                    |dynamic_buffer|::release::<u8>(move encoded_return_buffer);
+                    result
+                }
+            }
+    };
+    outcome
+}
+
+machine encode_signature_parameters_and_finish(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    source_pool: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    tables: @|trees|::SyntaxTreeTables,
+    owner_name_span: |syntax|::SyntaxSourceSpan,
+    member_ident: |ids|::Identifier,
+    parameter: |machines|::StateParameterNode,
+    generation: u32,
+    owner: u32,
+    outer: u64,
+    requirement: u32,
+    index: u64,
+    selected: u32,
+    slot: u64,
+    position: u64,
+    parameters: @|machines|::ParameterPage,
+    span: |syntax|::PageHandleSpan,
+    first_argument: u32,
+    dispatch: @[u8],
     rows: @mutable [|answers|::Declaration],
     output: @mutable [u8]
 ) -> u8
@@ -569,6 +1012,7 @@ machine encode_signature(
                         slot,
                         position,
                         @text[..names.length],
+                        dispatch,
                         rows,
                         output
                     )
@@ -599,6 +1043,7 @@ machine finish_prepared_signature(
     slot: u64,
     position: u64,
     parameter_names: @[u8],
+    dispatch: @[u8],
     rows: @mutable [|answers|::Declaration],
     output: @mutable [u8]
 ) -> u8
@@ -633,7 +1078,7 @@ machine finish_prepared_signature(
     let outcome: u8 = match {
         !writer.ok -> OUTPUT_FULL,
         child.qualified_type.len == 0 -> 24u8,
-        !encode(file, source_pool, |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, outer)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, index)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot)), parameter_names, @mutable parent, @mutable child, output, @mutable writer) ->
+        !encode(file, source_pool, |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, outer)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, index)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot)), parameter_names, dispatch, @mutable parent, @mutable child, output, @mutable writer) ->
             match writer.ok {
                 true -> 25u8,
                 false -> OUTPUT_FULL
