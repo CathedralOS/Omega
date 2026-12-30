@@ -1,4 +1,4 @@
-use build_bindings.omg as bind;
+use {omega}/language/core/process/external_binding.omg as native;
 use filesystem/platforms/posix/posix_libc_io.omg;
 use filesystem/platforms/darwin/x86_64/posix_filesystem_io.omg as x86_io;
 use filesystem/platforms/darwin/arm64/posix_filesystem_io.omg as arm64_io;
@@ -25,156 +25,1271 @@ machine configure(
     Build::select_provider::<|posix_host|::PosixFilesystemTarget, |darwin_target|::MacosArm64PosixFilesystemTarget>(builder, ios_arm64);
     Build::select_provider::<|posix_host|::PosixFilesystemTarget, |darwin_target|::MacosArm64PosixFilesystemTarget>(builder, ios_arm64_simulator);
     Build::select_provider::<|posix_host|::PosixFilesystemTarget, |darwin_target|::MacosArm64PosixFilesystemTarget>(builder, macos_x86_64);
-    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(builder, macos_arm64, |bind|::libsystem_symbol::<9>("_realpath"));
-    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(builder, ios_arm64, |bind|::libsystem_symbol::<9>("_realpath"));
-    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<9>("_realpath"));
-    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(builder, macos_x86_64, |bind|::libsystem_symbol::<9>("_realpath"));
-    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(builder, macos_arm64, |bind|::libsystem_symbol::<8>("___error"));
-    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(builder, ios_arm64, |bind|::libsystem_symbol::<8>("___error"));
-    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<8>("___error"));
-    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(builder, macos_x86_64, |bind|::libsystem_symbol::<8>("___error"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open>(builder, macos_arm64, |bind|::libsystem_symbol::<5>("_open"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open>(builder, ios_arm64, |bind|::libsystem_symbol::<5>("_open"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<5>("_open"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open>(builder, macos_x86_64, |bind|::libsystem_symbol::<5>("_open"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_create>(builder, macos_arm64, |bind|::libsystem_symbol::<7>("___open"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_create>(builder, ios_arm64, |bind|::libsystem_symbol::<7>("___open"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_create>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<7>("___open"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_create>(builder, macos_x86_64, |bind|::libsystem_symbol::<7>("___open"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_creat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_creat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_creat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_creat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read>(builder, macos_arm64, |bind|::libsystem_symbol::<5>("_read"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read>(builder, ios_arm64, |bind|::libsystem_symbol::<5>("_read"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<5>("_read"));
-    Build::bind_native::<|x86_io|::PosixFilesystemDarwinX86ByteViews::c_read>(builder, macos_x86_64, |bind|::libsystem_symbol::<5>("_read"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_write>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_write"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_write>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_write"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_write>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_write"));
-    Build::bind_native::<|x86_io|::PosixFilesystemDarwinX86ByteViews::c_write>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_write"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_at>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_pread"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_at>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_pread"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_at>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_pread"));
-    Build::bind_native::<|x86_io|::PosixFilesystemDarwinX86ByteViews::c_read_at>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_pread"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_write_at>(builder, macos_arm64, |bind|::libsystem_symbol::<7>("_pwrite"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_write_at>(builder, ios_arm64, |bind|::libsystem_symbol::<7>("_pwrite"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_write_at>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<7>("_pwrite"));
-    Build::bind_native::<|x86_io|::PosixFilesystemDarwinX86ByteViews::c_write_at>(builder, macos_x86_64, |bind|::libsystem_symbol::<7>("_pwrite"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_close>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_close"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_close>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_close"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_close>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_close"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_close>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_close"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove>(builder, macos_arm64, |bind|::libsystem_symbol::<7>("_unlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove>(builder, ios_arm64, |bind|::libsystem_symbol::<7>("_unlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<7>("_unlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove>(builder, macos_x86_64, |bind|::libsystem_symbol::<7>("_unlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_seek>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_lseek"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_seek>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_lseek"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_seek>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_lseek"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_seek>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_lseek"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_mkdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_mkdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_mkdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_mkdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_rmdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_rmdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_rmdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_rmdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir_name>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_mkdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir_name>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_mkdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir_name>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_mkdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir_name>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_mkdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_at>(builder, macos_arm64, |bind|::libsystem_symbol::<7>("_openat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_at>(builder, ios_arm64, |bind|::libsystem_symbol::<7>("_openat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_at>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<7>("_openat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_at>(builder, macos_x86_64, |bind|::libsystem_symbol::<7>("_openat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_unlink_at>(builder, macos_arm64, |bind|::libsystem_symbol::<9>("_unlinkat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_unlink_at>(builder, ios_arm64, |bind|::libsystem_symbol::<9>("_unlinkat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_unlink_at>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<9>("_unlinkat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_unlink_at>(builder, macos_x86_64, |bind|::libsystem_symbol::<9>("_unlinkat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_permissions>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_chmod"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_permissions>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_chmod"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_permissions>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_chmod"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_permissions>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_chmod"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_permissions>(builder, macos_arm64, |bind|::libsystem_symbol::<7>("_fchmod"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_permissions>(builder, ios_arm64, |bind|::libsystem_symbol::<7>("_fchmod"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_permissions>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<7>("_fchmod"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_permissions>(builder, macos_x86_64, |bind|::libsystem_symbol::<7>("_fchmod"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_rename>(builder, macos_arm64, |bind|::libsystem_symbol::<7>("_rename"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_rename>(builder, ios_arm64, |bind|::libsystem_symbol::<7>("_rename"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_rename>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<7>("_rename"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_rename>(builder, macos_x86_64, |bind|::libsystem_symbol::<7>("_rename"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_hard_link>(builder, macos_arm64, |bind|::libsystem_symbol::<5>("_link"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_hard_link>(builder, ios_arm64, |bind|::libsystem_symbol::<5>("_link"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_hard_link>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<5>("_link"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_hard_link>(builder, macos_x86_64, |bind|::libsystem_symbol::<5>("_link"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_symlink>(builder, macos_arm64, |bind|::libsystem_symbol::<8>("_symlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_symlink>(builder, ios_arm64, |bind|::libsystem_symbol::<8>("_symlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_symlink>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<8>("_symlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_symlink>(builder, macos_x86_64, |bind|::libsystem_symbol::<8>("_symlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_link>(builder, macos_arm64, |bind|::libsystem_symbol::<9>("_readlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_link>(builder, ios_arm64, |bind|::libsystem_symbol::<9>("_readlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_link>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<9>("_readlink"));
-    Build::bind_native::<|x86_io|::PosixFilesystemDarwinX86ByteViews::c_read_link>(builder, macos_x86_64, |bind|::libsystem_symbol::<9>("_readlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_dir>(builder, macos_arm64, |bind|::libsystem_symbol::<18>("___getdirentries64"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_dir>(builder, ios_arm64, |bind|::libsystem_symbol::<18>("___getdirentries64"));
+    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_realpath"
+            }
+        }
+    );
+    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_realpath"
+            }
+        }
+    );
+    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_realpath"
+            }
+        }
+    );
+    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_realpath"
+            }
+        }
+    );
+    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___error"
+            }
+        }
+    );
+    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___error"
+            }
+        }
+    );
+    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___error"
+            }
+        }
+    );
+    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___error"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_open" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_open" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_open" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_open" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_create>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___open"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_create>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___open"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_create>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___open"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_create>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___open"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_creat" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_creat" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_creat" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_creat" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
+    Build::bind_native::<|x86_io|::PosixFilesystemDarwinX86ByteViews::c_read>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_write>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_write>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_write>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|x86_io|::PosixFilesystemDarwinX86ByteViews::c_write>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_at>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pread" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_at>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pread" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_at>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pread" }
+        }
+    );
+    Build::bind_native::<|x86_io|::PosixFilesystemDarwinX86ByteViews::c_read_at>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pread" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_write_at>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_pwrite"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_write_at>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_pwrite"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_write_at>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_pwrite"
+            }
+        }
+    );
+    Build::bind_native::<|x86_io|::PosixFilesystemDarwinX86ByteViews::c_write_at>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_pwrite"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_close>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_close" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_close>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_close" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_close>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_close" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_close>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_close" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_unlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_unlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_unlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_unlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_seek>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_lseek" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_seek>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_lseek" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_seek>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_lseek" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_seek>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_lseek" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mkdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mkdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mkdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mkdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_rmdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_rmdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_rmdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_rmdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir_name>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mkdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir_name>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mkdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir_name>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mkdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_create_dir_name>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mkdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_at>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_openat"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_at>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_openat"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_at>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_openat"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_open_at>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_openat"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_unlink_at>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_unlinkat"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_unlink_at>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_unlinkat"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_unlink_at>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_unlinkat"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_unlink_at>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_unlinkat"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_permissions>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_chmod" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_permissions>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_chmod" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_permissions>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_chmod" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_permissions>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_chmod" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_permissions>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fchmod"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_permissions>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fchmod"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_permissions>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fchmod"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_permissions>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fchmod"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_rename>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_rename"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_rename>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_rename"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_rename>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_rename"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_rename>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_rename"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_hard_link>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_link" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_hard_link>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_link" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_hard_link>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_link" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_hard_link>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_link" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_symlink>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_symlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_symlink>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_symlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_symlink>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_symlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_symlink>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_symlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_link>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_readlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_link>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_readlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_link>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_readlink"
+            }
+        }
+    );
+    Build::bind_native::<|x86_io|::PosixFilesystemDarwinX86ByteViews::c_read_link>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_readlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_dir>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___getdirentries64"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_dir>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___getdirentries64"
+            }
+        }
+    );
     Build::bind_native::<|arm64_io|::PosixFilesystemDarwinByteViews::c_read_dir>(
         builder,
         ios_arm64_simulator,
-        |bind|::libsystem_symbol::<18>("___getdirentries64")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___getdirentries64"
+            }
+        }
     );
-    Build::bind_native::<|x86_io|::PosixFilesystemDarwinX86ByteViews::c_read_dir>(builder, macos_x86_64, |bind|::libsystem_symbol::<18>("___getdirentries64"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_name>(builder, macos_arm64, |bind|::libsystem_symbol::<7>("_unlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_name>(builder, ios_arm64, |bind|::libsystem_symbol::<7>("_unlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_name>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<7>("_unlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_name>(builder, macos_x86_64, |bind|::libsystem_symbol::<7>("_unlink"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir_name>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_rmdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir_name>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_rmdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir_name>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_rmdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir_name>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_rmdir"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_file_metadata>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_fstat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_file_metadata>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_fstat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_file_metadata>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_fstat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_file_metadata>(builder, macos_x86_64, |bind|::libsystem_symbol::<14>("_fstat$INODE64"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_metadata_at>(builder, macos_arm64, |bind|::libsystem_symbol::<8>("_fstatat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_metadata_at>(builder, ios_arm64, |bind|::libsystem_symbol::<8>("_fstatat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_metadata_at>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<8>("_fstatat"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_metadata_at>(builder, macos_x86_64, |bind|::libsystem_symbol::<16>("_fstatat$INODE64"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_len>(builder, macos_arm64, |bind|::libsystem_symbol::<10>("_ftruncate"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_len>(builder, ios_arm64, |bind|::libsystem_symbol::<10>("_ftruncate"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_len>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<10>("_ftruncate"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_len>(builder, macos_x86_64, |bind|::libsystem_symbol::<10>("_ftruncate"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_times>(builder, macos_arm64, |bind|::libsystem_symbol::<9>("_futimens"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_times>(builder, ios_arm64, |bind|::libsystem_symbol::<9>("_futimens"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_times>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<9>("_futimens"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_times>(builder, macos_x86_64, |bind|::libsystem_symbol::<9>("_futimens"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_fsync"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_fsync"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_fsync"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_fsync"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync_data>(builder, macos_arm64, |bind|::libsystem_symbol::<10>("_fdatasync"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync_data>(builder, ios_arm64, |bind|::libsystem_symbol::<10>("_fdatasync"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync_data>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<10>("_fdatasync"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync_data>(builder, macos_x86_64, |bind|::libsystem_symbol::<10>("_fdatasync"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_duplicate>(builder, macos_arm64, |bind|::libsystem_symbol::<4>("_dup"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_duplicate>(builder, ios_arm64, |bind|::libsystem_symbol::<4>("_dup"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_duplicate>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<4>("_dup"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_duplicate>(builder, macos_x86_64, |bind|::libsystem_symbol::<4>("_dup"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_lock_file>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_flock"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_lock_file>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_flock"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_lock_file>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_flock"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_lock_file>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_flock"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_chown"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_chown"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_chown"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_chown"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner_no_follow>(builder, macos_arm64, |bind|::libsystem_symbol::<7>("_lchown"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner_no_follow>(builder, ios_arm64, |bind|::libsystem_symbol::<7>("_lchown"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner_no_follow>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<7>("_lchown"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner_no_follow>(builder, macos_x86_64, |bind|::libsystem_symbol::<7>("_lchown"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_file_owner>(builder, macos_arm64, |bind|::libsystem_symbol::<7>("_fchown"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_file_owner>(builder, ios_arm64, |bind|::libsystem_symbol::<7>("_fchown"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_file_owner>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<7>("_fchown"));
-    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_file_owner>(builder, macos_x86_64, |bind|::libsystem_symbol::<7>("_fchown"));
+    Build::bind_native::<|x86_io|::PosixFilesystemDarwinX86ByteViews::c_read_dir>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___getdirentries64"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_name>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_unlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_name>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_unlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_name>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_unlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_name>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_unlink"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir_name>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_rmdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir_name>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_rmdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir_name>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_rmdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_remove_dir_name>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_rmdir" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_file_metadata>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fstat" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_file_metadata>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fstat" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_file_metadata>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fstat" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_file_metadata>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fstat$INODE64"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_metadata_at>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fstatat"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_metadata_at>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fstatat"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_metadata_at>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fstatat"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_read_metadata_at>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fstatat$INODE64"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_len>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_ftruncate"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_len>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_ftruncate"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_len>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_ftruncate"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_len>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_ftruncate"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_times>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_futimens"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_times>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_futimens"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_times>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_futimens"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_set_file_times>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_futimens"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fsync" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fsync" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fsync" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fsync" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync_data>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fdatasync"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync_data>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fdatasync"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync_data>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fdatasync"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_sync_data>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fdatasync"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_duplicate>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dup" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_duplicate>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dup" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_duplicate>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dup" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_duplicate>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dup" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_lock_file>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_flock" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_lock_file>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_flock" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_lock_file>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_flock" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_lock_file>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_flock" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_chown" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_chown" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_chown" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_chown" }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner_no_follow>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_lchown"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner_no_follow>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_lchown"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner_no_follow>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_lchown"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_owner_no_follow>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_lchown"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_file_owner>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fchown"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_file_owner>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fchown"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_file_owner>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fchown"
+            }
+        }
+    );
+    Build::bind_native::<|arm64_io|::PosixFilesystemDarwin::c_change_file_owner>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_fchown"
+            }
+        }
+    );
 }

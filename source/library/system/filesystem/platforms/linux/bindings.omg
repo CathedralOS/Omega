@@ -1,4 +1,3 @@
-use build_bindings.omg as bind;
 use filesystem/platforms/linux/directory_io.omg as beneath;
 use filesystem/platforms/posix/posix_libc_io.omg;
 use filesystem/platforms/linux/arm64/posix_filesystem_io.omg as arm64_io;
@@ -26,10 +25,50 @@ machine configure(
     Build::select_provider::<|posix_host|::PosixFilesystemHost, |arm64_filesystem|::LinuxArm64PosixFilesystem>(builder, linux_arm64);
     Build::select_provider::<|posix_host|::PosixFilesystemTarget, |x86_target|::LinuxX8664PosixFilesystemTarget>(builder, linux_x86_64);
     Build::select_provider::<|posix_host|::PosixFilesystemTarget, |arm64_target|::LinuxArm64PosixFilesystemTarget>(builder, linux_arm64);
-    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(builder, linux_x86_64, |bind|::libc_symbol::<8, 9>("realpath", "GLIBC_2.3"));
-    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(builder, linux_x86_64, |bind|::libc_symbol::<16, 11>("__errno_location", "GLIBC_2.2.5"));
-    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(builder, linux_arm64, |bind|::libc_symbol::<8, 10>("realpath", "GLIBC_2.17"));
-    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(builder, linux_arm64, |bind|::libc_symbol::<16, 10>("__errno_location", "GLIBC_2.17"));
+    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "realpath",
+                version: "GLIBC_2.3"
+            }
+        }
+    );
+    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "__errno_location",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "realpath",
+                version: "GLIBC_2.17"
+            }
+        }
+    );
+    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "__errno_location",
+                version: "GLIBC_2.17"
+            }
+        }
+    );
     Build::bind_native::<|x86_io|::PosixFilesystemLinux::openat>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 257 });
     Build::bind_native::<|x86_io|::PosixFilesystemLinuxX86ByteViews::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
     Build::bind_native::<|x86_io|::PosixFilesystemLinuxX86ByteViews::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });

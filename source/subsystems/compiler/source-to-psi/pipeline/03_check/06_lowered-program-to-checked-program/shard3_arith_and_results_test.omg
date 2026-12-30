@@ -4042,7 +4042,7 @@ machine run_signed_result_const_set_case(
     |support|::check_and_release_refusal_kind(move program)
 }
 
-public boundary trait SignedResultConstSetTests {
+public trait SignedResultConstSetTests {
     machine run()
         crashes? Trap
         reaches |virtual_memory|::OsPageMemory;

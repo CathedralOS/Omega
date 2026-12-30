@@ -1,4 +1,3 @@
-use build_bindings.omg as bind;
 use filesystem/live_directory.omg as live;
 use filesystem/platforms/linux/live_directory.omg as linux;
 use filesystem/platforms/darwin/live_directory.omg as darwin_live;
@@ -21,80 +20,326 @@ machine configure(
     Build::select_provider::<|live|::DirectoryHost, |darwin_live|::Darwin>(builder, macos_arm64);
     Build::select_provider::<|live|::DirectoryHost, |windows_live|::Windows>(builder, windows_x86_64);
     Build::select_provider::<|live|::DirectoryHost, |windows_live|::Windows>(builder, windows_arm64);
-    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_openat_create>(builder, macos_x86_64, |bind|::libsystem_symbol::<9>("___openat"));
-    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_openat_create>(builder, macos_arm64, |bind|::libsystem_symbol::<9>("___openat"));
-    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_mkdirat>(builder, macos_x86_64, |bind|::libsystem_symbol::<8>("_mkdirat"));
-    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_mkdirat>(builder, macos_arm64, |bind|::libsystem_symbol::<8>("_mkdirat"));
-    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_renameat>(builder, macos_x86_64, |bind|::libsystem_symbol::<9>("_renameat"));
-    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_renameat>(builder, macos_arm64, |bind|::libsystem_symbol::<9>("_renameat"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_create_file>(builder, windows_x86_64, |bind|::ntdll_export::<12>("NtCreateFile"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_create_file>(builder, windows_arm64, |bind|::ntdll_export::<12>("NtCreateFile"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_create_directory>(builder, windows_x86_64, |bind|::ntdll_export::<12>("NtCreateFile"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_create_directory>(builder, windows_arm64, |bind|::ntdll_export::<12>("NtCreateFile"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_open_for_namespace>(builder, windows_x86_64, |bind|::ntdll_export::<12>("NtCreateFile"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_open_for_namespace>(builder, windows_arm64, |bind|::ntdll_export::<12>("NtCreateFile"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_set_rename>(builder, windows_x86_64, |bind|::ntdll_export::<20>("NtSetInformationFile"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_set_rename>(builder, windows_arm64, |bind|::ntdll_export::<20>("NtSetInformationFile"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_query_directory>(builder, windows_x86_64, |bind|::ntdll_export::<20>("NtQueryDirectoryFile"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_query_directory>(builder, windows_arm64, |bind|::ntdll_export::<20>("NtQueryDirectoryFile"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::status_to_error>(builder, windows_x86_64, |bind|::ntdll_export::<21>("RtlNtStatusToDosError"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::status_to_error>(builder, windows_arm64, |bind|::ntdll_export::<21>("RtlNtStatusToDosError"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::create_file_root>(builder, windows_x86_64, |bind|::kernel32_export::<11>("CreateFileW"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::create_file_root>(builder, windows_arm64, |bind|::kernel32_export::<11>("CreateFileW"));
+    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_openat_create>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___openat"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_openat_create>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___openat"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_mkdirat>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mkdirat"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_mkdirat>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mkdirat"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_renameat>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_renameat"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_live|::DarwinDirectoryIo::c_renameat>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_renameat"
+            }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_create_file>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ntdll.dll", export: "NtCreateFile" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_create_file>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ntdll.dll", export: "NtCreateFile" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_create_directory>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ntdll.dll", export: "NtCreateFile" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_create_directory>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ntdll.dll", export: "NtCreateFile" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_open_for_namespace>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ntdll.dll", export: "NtCreateFile" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_open_for_namespace>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ntdll.dll", export: "NtCreateFile" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_set_rename>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ntdll.dll", export: "NtSetInformationFile" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_set_rename>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ntdll.dll", export: "NtSetInformationFile" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_query_directory>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ntdll.dll", export: "NtQueryDirectoryFile" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::nt_query_directory>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ntdll.dll", export: "NtQueryDirectoryFile" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::status_to_error>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ntdll.dll", export: "RtlNtStatusToDosError" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::status_to_error>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ntdll.dll", export: "RtlNtStatusToDosError" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::create_file_root>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileW" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::create_file_root>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileW" }
+        }
+    );
     Build::bind_native::<|windows_live|::WindowsDirectoryIo::query_basic>(
         builder,
         windows_x86_64,
-        |bind|::kernel32_export::<28>("GetFileInformationByHandleEx")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetFileInformationByHandleEx"
+            }
+        }
     );
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::query_basic>(builder, windows_arm64, |bind|::kernel32_export::<28>("GetFileInformationByHandleEx"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::query_basic>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetFileInformationByHandleEx"
+            }
+        }
+    );
     Build::bind_native::<|windows_live|::WindowsDirectoryIo::query_standard>(
         builder,
         windows_x86_64,
-        |bind|::kernel32_export::<28>("GetFileInformationByHandleEx")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetFileInformationByHandleEx"
+            }
+        }
     );
     Build::bind_native::<|windows_live|::WindowsDirectoryIo::query_standard>(
         builder,
         windows_arm64,
-        |bind|::kernel32_export::<28>("GetFileInformationByHandleEx")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetFileInformationByHandleEx"
+            }
+        }
     );
     Build::bind_native::<|windows_live|::WindowsDirectoryIo::query_file_id>(
         builder,
         windows_x86_64,
-        |bind|::kernel32_export::<28>("GetFileInformationByHandleEx")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetFileInformationByHandleEx"
+            }
+        }
     );
     Build::bind_native::<|windows_live|::WindowsDirectoryIo::query_file_id>(
         builder,
         windows_arm64,
-        |bind|::kernel32_export::<28>("GetFileInformationByHandleEx")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetFileInformationByHandleEx"
+            }
+        }
     );
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_basic>(builder, windows_x86_64, |bind|::kernel32_export::<26>("SetFileInformationByHandle"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_basic>(builder, windows_arm64, |bind|::kernel32_export::<26>("SetFileInformationByHandle"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_basic>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "SetFileInformationByHandle"
+            }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_basic>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "SetFileInformationByHandle"
+            }
+        }
+    );
     Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_end_of_file>(
         builder,
         windows_x86_64,
-        |bind|::kernel32_export::<26>("SetFileInformationByHandle")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "SetFileInformationByHandle"
+            }
+        }
     );
     Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_end_of_file>(
         builder,
         windows_arm64,
-        |bind|::kernel32_export::<26>("SetFileInformationByHandle")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "SetFileInformationByHandle"
+            }
+        }
     );
     Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_disposition>(
         builder,
         windows_x86_64,
-        |bind|::kernel32_export::<26>("SetFileInformationByHandle")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "SetFileInformationByHandle"
+            }
+        }
     );
     Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_disposition>(
         builder,
         windows_arm64,
-        |bind|::kernel32_export::<26>("SetFileInformationByHandle")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "SetFileInformationByHandle"
+            }
+        }
     );
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_file_pointer>(builder, windows_x86_64, |bind|::kernel32_export::<16>("SetFilePointerEx"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_file_pointer>(builder, windows_arm64, |bind|::kernel32_export::<16>("SetFilePointerEx"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::close_handle>(builder, windows_x86_64, |bind|::kernel32_export::<11>("CloseHandle"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::close_handle>(builder, windows_arm64, |bind|::kernel32_export::<11>("CloseHandle"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::last_error>(builder, windows_x86_64, |bind|::kernel32_export::<12>("GetLastError"));
-    Build::bind_native::<|windows_live|::WindowsDirectoryIo::last_error>(builder, windows_arm64, |bind|::kernel32_export::<12>("GetLastError"));
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_file_pointer>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "SetFilePointerEx" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::set_file_pointer>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "SetFilePointerEx" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::close_handle>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::close_handle>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::last_error>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetLastError" }
+        }
+    );
+    Build::bind_native::<|windows_live|::WindowsDirectoryIo::last_error>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetLastError" }
+        }
+    );
     Build::select_provider::<|mapping|::NativeMapping, |linux_map|::X86Provider>(builder, linux_x86_64);
     Build::bind_native::<|linux_mapping_io|::X86Io::map>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9 });
     Build::bind_native::<|linux_mapping_io|::WritableX86Io::map_shared>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9 });
@@ -115,52 +360,376 @@ machine configure(
     Build::select_provider::<|mapping|::NativeMapping, |darwin_map|::Provider>(builder, macos_arm64);
     Build::select_provider::<|mapping|::NativeMapping, |darwin_map|::Provider>(builder, ios_arm64);
     Build::select_provider::<|mapping|::NativeMapping, |darwin_map|::Provider>(builder, ios_arm64_simulator);
-    Build::bind_native::<|darwin_mapping_io|::Views::map>(builder, macos_x86_64, |bind|::libsystem_symbol::<5>("_mmap"));
-    Build::bind_native::<|darwin_mapping_io|::Views::map>(builder, macos_arm64, |bind|::libsystem_symbol::<5>("_mmap"));
-    Build::bind_native::<|darwin_mapping_io|::Views::map>(builder, ios_arm64, |bind|::libsystem_symbol::<5>("_mmap"));
-    Build::bind_native::<|darwin_mapping_io|::Views::map>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<5>("_mmap"));
-    Build::bind_native::<|darwin_mapping_io|::WritableViews::map_shared>(builder, macos_x86_64, |bind|::libsystem_symbol::<5>("_mmap"));
-    Build::bind_native::<|darwin_mapping_io|::WritableViews::map_shared>(builder, macos_arm64, |bind|::libsystem_symbol::<5>("_mmap"));
-    Build::bind_native::<|darwin_mapping_io|::WritableViews::map_shared>(builder, ios_arm64, |bind|::libsystem_symbol::<5>("_mmap"));
-    Build::bind_native::<|darwin_mapping_io|::WritableViews::map_shared>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<5>("_mmap"));
-    Build::bind_native::<|darwin_mapping_io|::Views::unmap>(builder, macos_x86_64, |bind|::libsystem_symbol::<7>("_munmap"));
-    Build::bind_native::<|darwin_mapping_io|::Views::unmap>(builder, macos_arm64, |bind|::libsystem_symbol::<7>("_munmap"));
-    Build::bind_native::<|darwin_mapping_io|::Views::unmap>(builder, ios_arm64, |bind|::libsystem_symbol::<7>("_munmap"));
-    Build::bind_native::<|darwin_mapping_io|::Views::unmap>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<7>("_munmap"));
-    Build::bind_native::<|darwin_mapping_io|::Views::current_task>(builder, macos_x86_64, |bind|::libsystem_symbol::<15>("_task_self_trap"));
-    Build::bind_native::<|darwin_mapping_io|::Views::current_task>(builder, macos_arm64, |bind|::libsystem_symbol::<15>("_task_self_trap"));
-    Build::bind_native::<|darwin_mapping_io|::Views::current_task>(builder, ios_arm64, |bind|::libsystem_symbol::<15>("_task_self_trap"));
-    Build::bind_native::<|darwin_mapping_io|::Views::current_task>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<15>("_task_self_trap"));
-    Build::bind_native::<|darwin_mapping_io|::Views::read>(builder, macos_x86_64, |bind|::libsystem_symbol::<23>("_mach_vm_read_overwrite"));
-    Build::bind_native::<|darwin_mapping_io|::Views::read>(builder, macos_arm64, |bind|::libsystem_symbol::<23>("_mach_vm_read_overwrite"));
-    Build::bind_native::<|darwin_mapping_io|::Views::read>(builder, ios_arm64, |bind|::libsystem_symbol::<23>("_mach_vm_read_overwrite"));
-    Build::bind_native::<|darwin_mapping_io|::Views::read>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<23>("_mach_vm_read_overwrite"));
-    Build::bind_native::<|darwin_mapping_io|::WritableViews::store>(builder, macos_x86_64, |bind|::libsystem_symbol::<14>("_mach_vm_write"));
-    Build::bind_native::<|darwin_mapping_io|::WritableViews::store>(builder, macos_arm64, |bind|::libsystem_symbol::<14>("_mach_vm_write"));
-    Build::bind_native::<|darwin_mapping_io|::WritableViews::store>(builder, ios_arm64, |bind|::libsystem_symbol::<14>("_mach_vm_write"));
-    Build::bind_native::<|darwin_mapping_io|::WritableViews::store>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<14>("_mach_vm_write"));
-    Build::bind_native::<|darwin_mapping_io|::WritableViews::flush>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_msync"));
-    Build::bind_native::<|darwin_mapping_io|::WritableViews::flush>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_msync"));
-    Build::bind_native::<|darwin_mapping_io|::WritableViews::flush>(builder, ios_arm64, |bind|::libsystem_symbol::<6>("_msync"));
-    Build::bind_native::<|darwin_mapping_io|::WritableViews::flush>(builder, ios_arm64_simulator, |bind|::libsystem_symbol::<6>("_msync"));
+    Build::bind_native::<|darwin_mapping_io|::Views::map>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::map>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::map>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::map>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::map_shared>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::map_shared>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::map_shared>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::map_shared>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::unmap>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::unmap>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::unmap>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::unmap>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::current_task>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_task_self_trap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::current_task>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_task_self_trap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::current_task>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_task_self_trap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::current_task>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_task_self_trap"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::read>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mach_vm_read_overwrite"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::read>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mach_vm_read_overwrite"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::read>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mach_vm_read_overwrite"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::Views::read>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mach_vm_read_overwrite"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::store>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mach_vm_write"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::store>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mach_vm_write"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::store>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mach_vm_write"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::store>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mach_vm_write"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::flush>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_msync" }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::flush>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_msync" }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::flush>(
+        builder,
+        ios_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_msync" }
+        }
+    );
+    Build::bind_native::<|darwin_mapping_io|::WritableViews::flush>(
+        builder,
+        ios_arm64_simulator,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_msync" }
+        }
+    );
     Build::select_provider::<|mapping|::NativeMapping, |windows_map|::Provider>(builder, windows_x86_64);
     Build::select_provider::<|mapping|::NativeMapping, |windows_map|::Provider>(builder, windows_arm64);
-    Build::bind_native::<|windows_mapping_io|::Views::create>(builder, windows_x86_64, |bind|::kernel32_export::<18>("CreateFileMappingW"));
-    Build::bind_native::<|windows_mapping_io|::Views::create>(builder, windows_arm64, |bind|::kernel32_export::<18>("CreateFileMappingW"));
-    Build::bind_native::<|windows_mapping_io|::WritableViews::create_shared>(builder, windows_x86_64, |bind|::kernel32_export::<18>("CreateFileMappingW"));
-    Build::bind_native::<|windows_mapping_io|::WritableViews::create_shared>(builder, windows_arm64, |bind|::kernel32_export::<18>("CreateFileMappingW"));
-    Build::bind_native::<|windows_mapping_io|::Views::view>(builder, windows_x86_64, |bind|::kernel32_export::<13>("MapViewOfFile"));
-    Build::bind_native::<|windows_mapping_io|::Views::view>(builder, windows_arm64, |bind|::kernel32_export::<13>("MapViewOfFile"));
-    Build::bind_native::<|windows_mapping_io|::WritableViews::view_shared>(builder, windows_x86_64, |bind|::kernel32_export::<13>("MapViewOfFile"));
-    Build::bind_native::<|windows_mapping_io|::WritableViews::view_shared>(builder, windows_arm64, |bind|::kernel32_export::<13>("MapViewOfFile"));
-    Build::bind_native::<|windows_mapping_io|::Views::close>(builder, windows_x86_64, |bind|::kernel32_export::<11>("CloseHandle"));
-    Build::bind_native::<|windows_mapping_io|::Views::close>(builder, windows_arm64, |bind|::kernel32_export::<11>("CloseHandle"));
-    Build::bind_native::<|windows_mapping_io|::Views::read>(builder, windows_x86_64, |bind|::kernel32_export::<17>("ReadProcessMemory"));
-    Build::bind_native::<|windows_mapping_io|::Views::read>(builder, windows_arm64, |bind|::kernel32_export::<17>("ReadProcessMemory"));
-    Build::bind_native::<|windows_mapping_io|::WritableViews::store>(builder, windows_x86_64, |bind|::kernel32_export::<18>("WriteProcessMemory"));
-    Build::bind_native::<|windows_mapping_io|::WritableViews::store>(builder, windows_arm64, |bind|::kernel32_export::<18>("WriteProcessMemory"));
-    Build::bind_native::<|windows_mapping_io|::WritableViews::flush>(builder, windows_x86_64, |bind|::kernel32_export::<15>("FlushViewOfFile"));
-    Build::bind_native::<|windows_mapping_io|::WritableViews::flush>(builder, windows_arm64, |bind|::kernel32_export::<15>("FlushViewOfFile"));
-    Build::bind_native::<|windows_mapping_io|::Views::release>(builder, windows_x86_64, |bind|::kernel32_export::<15>("UnmapViewOfFile"));
-    Build::bind_native::<|windows_mapping_io|::Views::release>(builder, windows_arm64, |bind|::kernel32_export::<15>("UnmapViewOfFile"));
+    Build::bind_native::<|windows_mapping_io|::Views::create>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileMappingW" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::Views::create>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileMappingW" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::WritableViews::create_shared>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileMappingW" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::WritableViews::create_shared>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileMappingW" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::Views::view>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MapViewOfFile" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::Views::view>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MapViewOfFile" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::WritableViews::view_shared>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MapViewOfFile" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::WritableViews::view_shared>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "MapViewOfFile" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::Views::close>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::Views::close>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::Views::read>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ReadProcessMemory" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::Views::read>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ReadProcessMemory" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::WritableViews::store>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WriteProcessMemory" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::WritableViews::store>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WriteProcessMemory" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::WritableViews::flush>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FlushViewOfFile" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::WritableViews::flush>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FlushViewOfFile" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::Views::release>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "UnmapViewOfFile" }
+        }
+    );
+    Build::bind_native::<|windows_mapping_io|::Views::release>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "UnmapViewOfFile" }
+        }
+    );
 }
