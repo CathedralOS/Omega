@@ -4,21 +4,22 @@
 use {compiler_foundation}/semantic-records/scalars/scalars.omg as descriptors;
 use limbs.omg;
 use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
 use {compiler_foundation}/semantic-records/scalars/integer_types.omg as integers;
 use {compiler_foundation}/numerics/integer_carrier.omg as signs;
 
-public const BOOLEAN: u8 = |descriptors|::SCALAR_TYPE_BOOLEAN;
-public const INTEGER: u8 = |descriptors|::SCALAR_TYPE_INTEGER;
-public const FLOAT: u8 = |descriptors|::SCALAR_TYPE_IEEE_FLOAT;
-public const CALLABLE: u8 = |descriptors|::SCALAR_TYPE_CALLABLE;
-public const FIXED: u8 = |descriptors|::INT_CARRIER_FIXED;
-public const ADDRESS: u8 = |descriptors|::INT_CARRIER_ADDRESS;
-public const UNBOUNDED: u8 = |descriptors|::INT_CARRIER_UNBOUNDED;
-public const BINARY32: u8 = |descriptors|::IEEE_FMT_BINARY32;
-public const BINARY64: u8 = |descriptors|::IEEE_FMT_BINARY64;
-public const UNSIGNED: u8 = 0u8;
-public const SIGNED: u8 = 1u8;
+public const BOOLEAN: u8 = |lp_val|::SCALAR_TYPE_BOOLEAN;
+public const INTEGER: u8 = |lp_val|::SCALAR_TYPE_INTEGER;
+public const FLOAT: u8 = |lp_val|::SCALAR_TYPE_IEEE_FLOAT;
+public const CALLABLE: u8 = |lp_val|::SCALAR_TYPE_CALLABLE;
+public const FIXED: u8 = |lp_val|::INT_CARRIER_FIXED;
+public const ADDRESS: u8 = |lp_val|::INT_CARRIER_ADDRESS;
+public const UNBOUNDED: u8 = |lp_val|::INT_CARRIER_UNBOUNDED;
+public const BINARY32: u8 = |lp_val|::IEEE_FMT_BINARY32;
+public const BINARY64: u8 = |lp_val|::IEEE_FMT_BINARY64;
+public const UNSIGNED: u8 = |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED;
+public const SIGNED: u8 = |lp_val|::SYMBOLIC_INT_SIGN_SIGNED;
 
 public data Carrier [copy] {
     valid: bool8;

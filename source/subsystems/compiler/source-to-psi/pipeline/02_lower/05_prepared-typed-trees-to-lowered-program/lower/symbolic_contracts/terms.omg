@@ -8,8 +8,8 @@
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as arith;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
-use {compiler_foundation}/semantic-records/scalars/scalars.omg as scalar_desc;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_side;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_side;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -222,9 +222,10 @@ public machine intern_const_value_scalar(
             }
         },
         const_val.kind == |prepared_side|::CONST_FLOAT -> {
-            let format: u8 = match |sc|::float_format_for_type(pool, type_id) {
-                0u8 -> |scalar_desc|::IEEE_FMT_BINARY64,
-                known -> known
+            let raw_format: u8 = |sc|::float_format_for_type(pool, type_id);
+            let format: u8 = match raw_format == |lp_val|::IEEE_FMT_NONE {
+                true -> |lp_val|::IEEE_FMT_BINARY64,
+                false -> raw_format
             };
             let term_id: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(arena, format, const_val.u64_val);
             match term_id != |sa|::SYMBOLIC_NONE {
@@ -766,9 +767,9 @@ public machine lower_scalar_term(
                                         let dst_row: |sc|::IntTypeRowOutcome = |sc|::typed_to_int_type_row(@typed.pool, dst_type);
                                         let src_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, src_type);
                                         let dst_tid: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, dst_type);
-                                        let is_widen: bool8 = src_row.ok && dst_row.ok && src_row.row.carrier == |scalar_desc|::INT_CARRIER_FIXED
-                                            && dst_row.row.carrier == |scalar_desc|::INT_CARRIER_FIXED && ((src_row.row.sign == dst_row.row.sign
-                                            && dst_row.row.bits > src_row.row.bits) || (src_row.row.sign == 0u8 && dst_row.row.sign == 1u8 && dst_row.row.bits > src_row.row.bits));
+                                        let is_widen: bool8 = src_row.ok && dst_row.ok && src_row.row.carrier == |lp_val|::INT_CARRIER_FIXED && dst_row.row.carrier == |lp_val|::INT_CARRIER_FIXED
+                                            && ((src_row.row.sign == dst_row.row.sign && dst_row.row.bits > src_row.row.bits) || (src_row.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+                                            && dst_row.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED && dst_row.row.bits > src_row.row.bits));
                                         let cast_kind: u8 = match is_widen {
                                             true -> |st|::SCALAR_KIND_INTEGER_WIDEN,
                                             false -> |st|::SCALAR_KIND_INTEGER_EXACT_CAST
@@ -947,13 +948,14 @@ public machine lower_scalar_term(
                                     },
                                     |exprs|::ExpressionNode::Float { slot as float_slot } -> {
                                         let flt_expr: |float_spell|::FloatSpelling = |exprs|::float_at(@tables.expressions, float_slot);
-                                        let format: u8 = match |sc|::float_format_for_type(@typed.pool, expr_type) {
-                                            0u8 ->
+                                        let raw_format: u8 = |sc|::float_format_for_type(@typed.pool, expr_type);
+                                        let format: u8 = match raw_format == |lp_val|::IEEE_FMT_NONE {
+                                            true ->
                                                 match flt_expr.format == |float_spell|::FLOAT_FMT_F32 {
-                                                    true -> |scalar_desc|::IEEE_FMT_BINARY32,
-                                                    false -> |scalar_desc|::IEEE_FMT_BINARY64
+                                                    true -> |lp_val|::IEEE_FMT_BINARY32,
+                                                    false -> |lp_val|::IEEE_FMT_BINARY64
                                                 },
-                                            known -> known
+                                            false -> raw_format
                                         };
                                         let bits: u64 = match expr_const.kind == |prepared_side|::CONST_FLOAT {
                                             true -> expr_const.u64_val,

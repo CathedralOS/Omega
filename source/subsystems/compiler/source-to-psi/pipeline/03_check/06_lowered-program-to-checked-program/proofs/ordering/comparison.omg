@@ -14,9 +14,9 @@
 // Also hosts `OrderComparisonTests::run` covering positive + fail-closed negative twins
 // for both `order.omg` and `comparison.omg`.
 
-use {compiler_foundation}/numerics/integer_carrier.omg as ic;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use order.omg as ord;
@@ -240,7 +240,7 @@ public machine relation_bfs(
     let outcome: ComparisonOutcome = match !from_ty.found || !to_ty.found || !|ord|::int_types_equal(from_ty.row, to_ty.row) {
         true -> cmp_outcome_unproved(),
         false -> {
-            let is_unsigned: bool8 = from_ty.row.sign == |ic|::SIGN_UNSIGNED;
+            let is_unsigned: bool8 = from_ty.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED;
             let root_marked: bool8 = mark_visited(@mutable scratch.visited_bits, from_term, false);
             let root_pushed: bool8 = root_marked && |dynamic_buffer|::push_in_place::<RelationNode>(
                 @mutable scratch.bfs_nodes,
@@ -617,7 +617,7 @@ public machine remainder_below_divisor(
         false -> {
             let ty_lookup: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, expr_id);
             let div_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, right_term, order_scratch);
-            match ty_lookup.found && ty_lookup.row.sign == |ic|::SIGN_UNSIGNED && div_iv.has_lower && div_iv.lower > 0i128 {
+            match ty_lookup.found && ty_lookup.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED && div_iv.has_lower && div_iv.lower > 0i128 {
                 true -> cmp_outcome_proved(CMP_RULE_REMAINDER_DIVISOR, 1u32, div_iv.lower_source, left_def.source_id),
                 false -> cmp_outcome_unproved()
             }
@@ -646,7 +646,7 @@ public machine saturating_subtract_order(
         true -> cmp_outcome_unproved(),
         false -> {
             let ty_lookup: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, expr_id);
-            match !ty_lookup.found || ty_lookup.row.sign != |ic|::SIGN_UNSIGNED {
+            match !ty_lookup.found || ty_lookup.row.sign != |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED {
                 true -> cmp_outcome_unproved(),
                 false ->
                     match !strict {
@@ -691,7 +691,7 @@ public machine unsigned_difference_order(
     let both_sub: bool8 = l_node.found && r_node.found && (l_node.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || l_node.node.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT)
         && (r_node.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || r_node.node.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT);
     let ty_lookup: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, left_expr);
-    let outcome: ComparisonOutcome = match !both_sub || !ty_lookup.found || ty_lookup.row.sign != |ic|::SIGN_UNSIGNED {
+    let outcome: ComparisonOutcome = match !both_sub || !ty_lookup.found || ty_lookup.row.sign != |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED {
         true -> cmp_outcome_unproved(),
         false -> {
             let min_le: u32 = match l_node.node.a == r_node.node.a {

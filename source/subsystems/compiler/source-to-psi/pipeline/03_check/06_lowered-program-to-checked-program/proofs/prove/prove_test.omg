@@ -9,10 +9,9 @@
 // 6. Unified `Prover` + `ProverScratchPool` fast path + `ordering/{order,comparison}` escalation
 //    + `#30362` high-water scratch trim verification.
 
-use {compiler_foundation}/numerics/integer_carrier.omg as ic;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
-use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_proof_ordering}/comparison.omg as cmp;
 use {stage06_proof_ordering}/order.omg as ord;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -50,9 +49,9 @@ machine intern_u64_scalar(
     |sa|::symbolic_arena_intern_scalar_type(
         arena,
         |sa|::ScalarTypeRow {
-            kind: |sc|::SCALAR_TYPE_INTEGER,
-            int_carrier: |sc|::INT_CARRIER_FIXED,
-            int_sign: |ic|::SIGN_UNSIGNED,
+            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
             float_format: 0u8,
             int_bits: 64u16,
             callable_contract_id: 0u64
@@ -68,9 +67,9 @@ machine intern_i64_scalar(
     |sa|::symbolic_arena_intern_scalar_type(
         arena,
         |sa|::ScalarTypeRow {
-            kind: |sc|::SCALAR_TYPE_INTEGER,
-            int_carrier: |sc|::INT_CARRIER_FIXED,
-            int_sign: |ic|::SIGN_SIGNED,
+            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
             float_format: 0u8,
             int_bits: 64u16,
             callable_contract_id: 0u64
@@ -86,7 +85,7 @@ machine intern_bool_scalar(
     |sa|::symbolic_arena_intern_scalar_type(
         arena,
         |sa|::ScalarTypeRow {
-            kind: |sc|::SCALAR_TYPE_BOOLEAN,
+            kind: |lp_val|::SCALAR_TYPE_BOOLEAN,
             int_carrier: 0u8,
             int_sign: 0u8,
             float_format: 0u8,
@@ -123,8 +122,8 @@ public machine test_watermark_size_and_sibling_rollback_twins()
                     let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
                         @mutable arena,
                         |sa|::IntTypeRow {
-                            carrier: |sc|::INT_CARRIER_FIXED,
-                            sign: |ic|::SIGN_UNSIGNED,
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
                             bits: 64u16
                         }
                     );
@@ -203,16 +202,16 @@ public machine test_arith_saturating_wrapping_and_safety_twins()
                     let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
                         @mutable arena,
                         |sa|::IntTypeRow {
-                            carrier: |sc|::INT_CARRIER_FIXED,
-                            sign: |ic|::SIGN_UNSIGNED,
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
                             bits: 64u16
                         }
                     );
                     let i64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
                         @mutable arena,
                         |sa|::IntTypeRow {
-                            carrier: |sc|::INT_CARRIER_FIXED,
-                            sign: |ic|::SIGN_SIGNED,
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
                             bits: 64u16
                         }
                     );
@@ -362,8 +361,8 @@ public machine test_disequality_case_images_and_join_twins()
                     let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
                         @mutable arena,
                         |sa|::IntTypeRow {
-                            carrier: |sc|::INT_CARRIER_FIXED,
-                            sign: |ic|::SIGN_UNSIGNED,
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
                             bits: 64u16
                         }
                     );
@@ -484,8 +483,8 @@ public machine test_trail_batch_stream_and_tamper_twins()
                     let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
                         @mutable arena,
                         |sa|::IntTypeRow {
-                            carrier: |sc|::INT_CARRIER_FIXED,
-                            sign: |ic|::SIGN_UNSIGNED,
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
                             bits: 64u16
                         }
                     );
@@ -565,8 +564,8 @@ public machine test_unified_prover_escalation_and_trim_twins()
                     let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
                         @mutable arena,
                         |sa|::IntTypeRow {
-                            carrier: |sc|::INT_CARRIER_FIXED,
-                            sign: |ic|::SIGN_UNSIGNED,
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
                             bits: 64u16
                         }
                     );
@@ -647,9 +646,9 @@ public machine test_order_carrier_and_difference_descent_twins()
                     let u64_scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(
                         @mutable arena,
                         |sa|::ScalarTypeRow {
-                            kind: |sc|::SCALAR_TYPE_INTEGER,
-                            int_carrier: |sc|::INT_CARRIER_FIXED,
-                            int_sign: |ic|::SIGN_UNSIGNED,
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
                             float_format: 0u8,
                             int_bits: 64u16,
                             callable_contract_id: 0u64
@@ -658,9 +657,9 @@ public machine test_order_carrier_and_difference_descent_twins()
                     let u16_scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(
                         @mutable arena,
                         |sa|::ScalarTypeRow {
-                            kind: |sc|::SCALAR_TYPE_INTEGER,
-                            int_carrier: |sc|::INT_CARRIER_FIXED,
-                            int_sign: |ic|::SIGN_UNSIGNED,
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
                             float_format: 0u8,
                             int_bits: 16u16,
                             callable_contract_id: 0u64
@@ -669,16 +668,16 @@ public machine test_order_carrier_and_difference_descent_twins()
                     let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(
                         @mutable arena,
                         |sa|::IntTypeRow {
-                            carrier: |sc|::INT_CARRIER_FIXED,
-                            sign: |ic|::SIGN_UNSIGNED,
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
                             bits: 64u16
                         }
                     );
                     let u16_int: u32 = |sa|::symbolic_arena_intern_int_type(
                         @mutable arena,
                         |sa|::IntTypeRow {
-                            carrier: |sc|::INT_CARRIER_FIXED,
-                            sign: |ic|::SIGN_UNSIGNED,
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
                             bits: 16u16
                         }
                     );
@@ -783,9 +782,9 @@ public machine test_comparison_bfs_arith_and_fail_closed_twins()
                     let u64_scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(
                         @mutable arena,
                         |sa|::ScalarTypeRow {
-                            kind: |sc|::SCALAR_TYPE_INTEGER,
-                            int_carrier: |sc|::INT_CARRIER_FIXED,
-                            int_sign: |ic|::SIGN_UNSIGNED,
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
                             float_format: 0u8,
                             int_bits: 64u16,
                             callable_contract_id: 0u64
@@ -794,8 +793,8 @@ public machine test_comparison_bfs_arith_and_fail_closed_twins()
                     let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(
                         @mutable arena,
                         |sa|::IntTypeRow {
-                            carrier: |sc|::INT_CARRIER_FIXED,
-                            sign: |ic|::SIGN_UNSIGNED,
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
                             bits: 64u16
                         }
                     );
