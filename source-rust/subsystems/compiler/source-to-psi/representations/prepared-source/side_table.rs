@@ -18,9 +18,8 @@
 //   `spec_expr_consts`).
 // - Closed call targets, provider bindings, settled `FixedLayout` evaluations,
 //   metrics, and fail-closed `PrepareRefusal` records live alongside in flat
-//   vectors. Open-addressed indices track `indexed_len` / `indexed_specs` and
-//   fall back cleanly to a scan (then rebuild on the next write) if a caller
-//   mutates the backing `Vec` directly.
+//   vectors. Recording updates the open-addressed indexes alongside their rows.
+//   Lookups reject stale indexes.
 
 // Scope boundary: this module holds pure `u32` slot indices and carries no
 // dependency on `syntax-trees` or `symbol-resolved-trees` so `check-boundary`
@@ -504,7 +503,7 @@ impl<const INTERN: bool> SparseEntryIndex<INTERN> {
                 let slot = self.buckets[bucket];
                 if slot == 0 || key_of(&entries[(slot - 1) as usize]) == key {
                     // Interning keeps the first ID. Updatable tables prefer
-                    // the last row, matching their reverse-linear fallback.
+                    // the last row.
                     if slot == 0 || !INTERN {
                         self.buckets[bucket] = (index as u32) + 1;
                     }
@@ -568,23 +567,22 @@ impl<const INTERN: bool> SparseEntryIndex<INTERN> {
         if entries.is_empty() {
             return None;
         }
-        if self.indexed_len == entries.len() && !self.buckets.is_empty() {
-            let mask = self.buckets.len() - 1;
-            let mut bucket = hash_key(key) & mask;
-            loop {
-                let slot = self.buckets[bucket];
-                if slot == 0 {
-                    return None;
-                }
-                let position = (slot - 1) as usize;
-                if key_of(&entries[position]) == key {
-                    return Some(position);
-                }
-                bucket = (bucket + 1) & mask;
-            }
+        if self.indexed_len != entries.len() || self.buckets.is_empty() {
+            return None;
         }
-        // Fallback if `entries` was mutated directly outside the indexed setters.
-        entries.iter().rposition(|entry| key_of(entry) == key)
+        let mask = self.buckets.len() - 1;
+        let mut bucket = hash_key(key) & mask;
+        loop {
+            let slot = self.buckets[bucket];
+            if slot == 0 {
+                return None;
+            }
+            let position = (slot - 1) as usize;
+            if key_of(&entries[position]) == key {
+                return Some(position);
+            }
+            bucket = (bucket + 1) & mask;
+        }
     }
 }
 
@@ -600,6 +598,18 @@ struct EvaluatedConstantIndex {
 }
 
 impl EvaluatedConstantIndex {
+    fn value_id(&self, index: usize, const_values: &[PreparedConstValue]) -> ConstValueId {
+        let id = self.const_ids[index];
+        assert_eq!(
+            const_values.get(id.zero_based_index()),
+            Some(&PreparedConstValue::EvaluatedRef {
+                index: index as u32
+            }),
+            "invalid evaluated constant ID"
+        );
+        id
+    }
+
     fn rebuild(
         &mut self,
         entries: &[PreparedConstant],
@@ -610,23 +620,14 @@ impl EvaluatedConstantIndex {
         let capacity = needed.saturating_mul(2).next_power_of_two().max(16);
         self.buckets.clear();
         self.buckets.resize(capacity, 0);
-        if self.const_ids.len() != entries.len() {
-            self.const_ids.clear();
-            self.const_ids.reserve(entries.len());
-            for entry_index in 0..entries.len() {
-                let target = PreparedConstValue::EvaluatedRef {
-                    index: entry_index as u32,
-                };
-                let value_id = const_values
-                    .iter()
-                    .position(|existing| *existing == target)
-                    .map(ConstValueId::from_zero_based)
-                    .unwrap_or_else(|| ConstValueId::from_zero_based(0));
-                self.const_ids.push(value_id);
-            }
-        }
+        assert_eq!(
+            self.const_ids.len(),
+            entries.len(),
+            "missing evaluated constant ID"
+        );
         let mask = capacity - 1;
         for (index, entry) in entries.iter().enumerate() {
+            self.value_id(index, const_values);
             let mut bucket = hash_evaluated_constant(&entry.receipt) & mask;
             loop {
                 let slot = self.buckets[bucket];
@@ -922,8 +923,6 @@ impl PreparedSideTable {
         self.unbound_extent_slots = Vec::new();
         self.const_eval_states = Vec::new();
         self.const_eval_states_index = SparseEntryIndex::default();
-        self.spec_type_arg_refs = Vec::new();
-        self.spec_lookup_index = SpecLookupIndex::default();
         self.spec_expr_types = Vec::new();
         self.spec_expr_symbols = Vec::new();
         self.spec_expr_coercions = Vec::new();
@@ -1145,7 +1144,9 @@ impl PreparedSideTable {
             }
             let existing_index = (slot - 1) as usize;
             if self.evaluated_constants[existing_index] == constant {
-                return self.evaluated_constants_index.const_ids[existing_index];
+                return self
+                    .evaluated_constants_index
+                    .value_id(existing_index, &self.const_values);
             }
             bucket = (bucket + 1) & mask;
         }
@@ -1372,8 +1373,7 @@ impl PreparedSideTable {
     }
 
     /// Finds an existing specialization matching `(declaration_symbol_id, type_args)`
-    /// in O(1) using the open-addressed lookup table (falling back to a linear scan
-    /// if [`Self::specs`] was mutated externally).
+    /// in O(1) using the open-addressed lookup table.
     pub fn find_specialization(
         &self,
         declaration_symbol_id: u32,
@@ -1384,32 +1384,19 @@ impl PreparedSideTable {
         }
         let key_hash = hash_specialization_key(declaration_symbol_id, type_arguments);
         let type_arg_count = u32::try_from(type_arguments.len()).ok()?;
-        if self.spec_lookup_index.indexed_specs == self.specs.len()
-            && !self.spec_lookup_index.buckets.is_empty()
+        if self.spec_lookup_index.indexed_specs != self.specs.len()
+            || self.spec_lookup_index.buckets.is_empty()
         {
-            let mask = self.spec_lookup_index.buckets.len() - 1;
-            let mut bucket = (key_hash as usize) & mask;
-            loop {
-                let raw = self.spec_lookup_index.buckets[bucket];
-                if raw == 0 {
-                    return None;
-                }
-                let slot_index = (raw - 1) as usize;
-                if self.spec_slot_matches(
-                    slot_index,
-                    None,
-                    key_hash,
-                    declaration_symbol_id,
-                    type_arg_count,
-                    type_arguments,
-                    &[],
-                ) {
-                    return SpecId::new(raw);
-                }
-                bucket = (bucket + 1) & mask;
-            }
+            return None;
         }
-        for slot_index in 0..self.specs.len() {
+        let mask = self.spec_lookup_index.buckets.len() - 1;
+        let mut bucket = (key_hash as usize) & mask;
+        loop {
+            let raw = self.spec_lookup_index.buckets[bucket];
+            if raw == 0 {
+                return None;
+            }
+            let slot_index = (raw - 1) as usize;
             if self.spec_slot_matches(
                 slot_index,
                 None,
@@ -1419,10 +1406,10 @@ impl PreparedSideTable {
                 type_arguments,
                 &[],
             ) {
-                return Some(SpecId::from_zero_based(slot_index));
+                return SpecId::new(raw);
             }
+            bucket = (bucket + 1) & mask;
         }
-        None
     }
 
     /// Convenience lookup for a monomorphic specialization (`type_args = &[]`).
@@ -2019,9 +2006,7 @@ impl PreparedSideTable {
     }
 
     /// Looks up the resolved [`PreparedCallTarget`] for `(caller_spec, local_expression_index)`
-    /// in O(1) using the open-addressed index (falling back to a reverse linear scan if
-    /// [`Self::closed_calls`] was mutated externally).
-    #[inline]
+    /// in O(1) using the open-addressed index.
     pub fn closed_call_target(
         &self,
         caller_spec: SpecId,
@@ -2252,8 +2237,7 @@ mod spec_lookup_index_tests {
         }
         let receipt = PreparedPayload::Bytes(std::sync::Arc::from([1, 2]));
         let rich = table.push_payload(receipt.clone());
-        // A direct append forces the next insertion to rebuild the index.
-        table.const_values.push(Uint(0));
+        table.push_const_value(FloatBits(512));
         let length = table.const_values.len();
         for (value, id) in values.into_iter().zip(ids) {
             assert_eq!(table.push_const_value(value), id);
@@ -2282,7 +2266,7 @@ mod spec_lookup_index_tests {
     }
 
     #[test]
-    fn const_sparse_indices_handle_rehashes_updates_and_external_mutation() {
+    fn const_sparse_indices_handle_rehashes_and_updates() {
         let mut table = PreparedSideTable::new();
         let mut ids = Vec::new();
         for value in 0..120u64 {
@@ -2340,16 +2324,9 @@ mod spec_lookup_index_tests {
         assert_eq!(table.expression_const_id(999_999), None);
         assert_eq!(table.const_eval_state(999_999), ConstEvalState::Unvisited);
 
-        // Direct external mutation falls back cleanly and self-heals on next record_*.
-        table.symbol_consts.push(SymbolConstEntry {
-            symbol_id: 88_888,
-            value_id: replacement_id,
-        });
+        assert!(table.record_symbol_const(88_888, replacement_id));
         table.record_expression_const(77_777, replacement_id);
-        table.const_eval_states.push(SymbolConstEvalStateEntry {
-            symbol_id: 88_888,
-            state: ConstEvalState::InProgress,
-        });
+        assert!(table.set_const_eval_state(88_888, ConstEvalState::InProgress));
         assert_eq!(table.symbol_const_id(88_888), Some(replacement_id));
         assert_eq!(table.expression_const_id(77_777), Some(replacement_id));
         assert_eq!(table.const_eval_state(88_888), ConstEvalState::InProgress);
@@ -2366,7 +2343,7 @@ mod spec_lookup_index_tests {
     }
 
     #[test]
-    fn closed_call_index_handles_rehashes_updates_and_external_mutation() {
+    fn closed_call_index_handles_rehashes_and_updates() {
         let mut table = PreparedSideTable::new();
         let spec_a = table
             .register_monomorphic_specialization(10, 0, false, 0, 200)
@@ -2407,18 +2384,12 @@ mod spec_lookup_index_tests {
         );
         assert_eq!(table.closed_call_target(spec_a, 199), None);
 
-        // External mutation falls back cleanly and self-heals on next record_closed_call.
-        let manual_target = PreparedCallTarget::Machine { spec_id: spec_b };
-        table.closed_calls.push(ClosedCallEntry {
-            caller_spec: spec_a,
-            local_expression_index: 180,
-            target: manual_target,
-        });
-        assert_eq!(table.closed_call_target(spec_a, 180), Some(manual_target));
-        let healed_target = PreparedCallTarget::Selection { request_id: 999 };
-        assert!(table.record_closed_call(spec_a, 181, healed_target));
-        assert_eq!(table.closed_call_target(spec_a, 180), Some(manual_target));
-        assert_eq!(table.closed_call_target(spec_a, 181), Some(healed_target));
+        let machine = PreparedCallTarget::Machine { spec_id: spec_b };
+        assert!(table.record_closed_call(spec_a, 180, machine));
+        let selection = PreparedCallTarget::Selection { request_id: 999 };
+        assert!(table.record_closed_call(spec_a, 181, selection));
+        assert_eq!(table.closed_call_target(spec_a, 180), Some(machine));
+        assert_eq!(table.closed_call_target(spec_a, 181), Some(selection));
     }
 
     #[test]
@@ -2442,7 +2413,7 @@ mod spec_lookup_index_tests {
     }
 
     #[test]
-    fn specialization_index_deduplicates_across_rehashes_and_external_mutation() {
+    fn specialization_index_deduplicates_across_rehashes_and_rebuild() {
         let mut table = PreparedSideTable::new();
         let mut mono_ids = Vec::new();
         for symbol in 1..=120u32 {
@@ -2482,30 +2453,21 @@ mod spec_lookup_index_tests {
         }
         assert_eq!(table.find_specialization(500, &[999, 1000]), None);
 
-        // External mutation falls back cleanly on lookup and self-heals on next registration.
-        let manual_offset = u32::try_from(table.spec_type_args.len()).unwrap();
-        table.spec_type_args.extend_from_slice(&[777, 888]);
-        let manual_id = SpecId::from_zero_based(table.specs.len());
-        table.specs.push(SpecializationEntry {
-            enclosing_method: None,
-            declaration_symbol_id: 900,
-            declaration_index: 1,
-            is_nested: false,
-            type_args: DenseSliceRange::new(manual_offset, 2),
-            type_arg_refs: DenseSliceRange::EMPTY,
-            key_hash: hash_specialization_key(900, &[777, 888]),
-            body_expression_base: 0,
-            body_expression_count: 0,
-            specialized_types: DenseSliceRange::EMPTY,
-            specialized_symbols: DenseSliceRange::EMPTY,
-            specialized_coercions: DenseSliceRange::EMPTY,
-            specialized_consts: DenseSliceRange::EMPTY,
-        });
-        assert_eq!(table.find_specialization(900, &[777, 888]), Some(manual_id));
+        let registered = table
+            .register_specialization(900, 1, false, &[777, 888], 0, 0)
+            .unwrap();
+        table.rebuild_spec_lookup_index(0);
+        assert_eq!(
+            table.find_specialization(900, &[777, 888]),
+            Some(registered)
+        );
         let next = table
             .register_monomorphic_specialization(901, 2, false, 0, 0)
             .unwrap();
-        assert_eq!(table.find_specialization(900, &[777, 888]), Some(manual_id));
+        assert_eq!(
+            table.find_specialization(900, &[777, 888]),
+            Some(registered)
+        );
         assert_eq!(table.find_monomorphic_specialization(901), Some(next));
     }
 
@@ -2514,6 +2476,7 @@ mod spec_lookup_index_tests {
         let mut table = PreparedSideTable::new();
         let mut ids = Vec::new();
         for index in 0..40u32 {
+            table.push_const_value(PreparedConstValue::Uint(index.into()));
             let id = table
                 .push_evaluated_constant(EvaluatedConstant::from(format!("string:entry-{index}")));
             ids.push(id);

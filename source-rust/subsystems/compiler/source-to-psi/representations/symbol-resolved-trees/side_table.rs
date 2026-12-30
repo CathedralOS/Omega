@@ -7,14 +7,9 @@
 // reference, item, and local-binding statement gets a flat `u32` slot in
 // `DenseSentinelTable` where `0` (`SymbolId::NONE`) means unbound and nonzero
 // values are 1-based `SymbolId`s. Call routes use a dense position column.
-// Sparse facts that only apply to a subset of
-// nodes (`constraint_domains`, `static_descriptors`,
-// `conformance_members`, `file_aliases`, `machine_overloads`) live in flat
-// `Vec`s paired with `#[record(skip)]` open-addressed `SparseKeyIndex` bucket
-// tables (power-of-two capacity, 0.7 load factor, linear probing). If a caller
-// mutates a backing `Vec` directly, `SparseKeyIndex::find` detects the length
-// mismatch and falls back to a linear scan, and the next `upsert` rebuilds the
-// buckets. Sorted tables (`variant_owners`, `intrinsics`, `attached_owners`,
+// SparseKeyIndex owns the rows and derived buckets for sparse facts. Only
+// rows are serialized. Decoding reconstructs buckets in declaration order.
+// Sorted tables (`variant_owners`, `intrinsics`, `attached_owners`,
 // `domain_names`, `imported_symbol_bindings`, `imported_machine_summaries`)
 // use binary search directly with no auxiliary index.
 //
@@ -340,7 +335,8 @@ struct ConstraintDomain {
     symbol: SymbolId,
 }
 
-impl ConstraintDomain {
+impl SparseRow for ConstraintDomain {
+    type Key = (u32, u32);
     fn key(&self) -> (u32, u32) {
         (self.type_slot, self.ordinal)
     }
@@ -513,12 +509,98 @@ pub struct ResolveRefusal {
     pub type_lookup: Option<TypeLookup>,
 }
 
-// Open-addressed hash index over a parallel `Vec<T>`, storing 1-based slot
-// indices (`0` = empty bucket) so we get O(1) lookup without `HashMap`.
-#[derive(Debug, Clone, Default)]
-struct SparseKeyIndex {
-    buckets: Vec<u32>,  // Power-of-two table; 0 = empty, nonzero = `slot_index + 1`.
-    indexed_len: usize, // Backing `Vec::len()` at last sync; mismatch triggers linear fallback.
+/// Sparse rows with an open-addressed index. Zero denotes an empty bucket.
+#[derive(Debug, Clone)]
+pub struct SparseKeyIndex<T> {
+    rows: Vec<T>,
+    buckets: Vec<u32>,
+}
+
+impl<T> Default for SparseKeyIndex<T> {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+}
+
+impl<T: PartialEq> PartialEq for SparseKeyIndex<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.rows == other.rows
+    }
+}
+
+impl<T> std::ops::Deref for SparseKeyIndex<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.rows
+    }
+}
+
+impl<'rows, T> IntoIterator for &'rows SparseKeyIndex<T> {
+    type Item = &'rows T;
+    type IntoIter = std::slice::Iter<'rows, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.rows.iter()
+    }
+}
+
+/// The same key and hash drive recording, decoding and lookup.
+pub trait SparseRow {
+    type Key: Copy + Eq;
+    fn key(&self) -> Self::Key;
+    fn hash(key: Self::Key) -> usize;
+}
+
+impl SparseRow for FileAliasEntry {
+    type Key = (usize, u32);
+    fn key(&self) -> Self::Key {
+        (self.importer_source.0, self.alias_name)
+    }
+    fn hash(key: Self::Key) -> usize {
+        hash_file_alias_key(key)
+    }
+}
+
+impl SparseRow for MachineOverloadEntry {
+    type Key = u32;
+    fn key(&self) -> u32 {
+        self.machine_symbol.raw()
+    }
+    fn hash(key: u32) -> usize {
+        hash_u32_key(key)
+    }
+}
+
+impl SparseRow for (SourceSpan, StaticDescriptor) {
+    type Key = SourceSpan;
+    fn key(&self) -> SourceSpan {
+        self.0
+    }
+    fn hash(key: SourceSpan) -> usize {
+        hash_argument_span(key)
+    }
+}
+
+impl SparseRow for (SourceSpan, SymbolId) {
+    type Key = SourceSpan;
+    fn key(&self) -> SourceSpan {
+        self.0
+    }
+    fn hash(key: SourceSpan) -> usize {
+        hash_source_span(key)
+    }
+}
+
+impl SparseRow for (u64, SymbolId) {
+    type Key = u64;
+    fn key(&self) -> u64 {
+        self.0
+    }
+    fn hash(key: u64) -> usize {
+        mix_u64(key) as usize
+    }
 }
 
 #[inline]
@@ -544,177 +626,97 @@ fn hash_argument_span(span: SourceSpan) -> usize {
     mix_u64(mix_u64(span.source_id.0 as u64) ^ span.span.start as u64) as usize
 }
 
-impl SparseKeyIndex {
-    fn rebuild<T, K: Copy + Eq>(
-        &mut self,
-        entries: &[T],
-        min_capacity: usize,
-        key_of: impl Fn(&T) -> K,
-        hash_key: impl Fn(K) -> usize,
-    ) {
-        let capacity = min_capacity
-            .max(entries.len().saturating_mul(2))
-            .next_power_of_two()
-            .max(32);
+impl<T: SparseRow + record_storage::Record> record_storage::Record for SparseKeyIndex<T> {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        self.rows.write(output)
+    }
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let rows = Vec::<T>::read(input)?;
+        let mut table = Self {
+            rows,
+            buckets: Vec::new(),
+        };
+        if !table.is_empty() {
+            let capacity = table
+                .len()
+                .checked_mul(2)
+                .and_then(usize::checked_next_power_of_two)
+                .ok_or_else(|| input.error("sparse index exceeds address space"))?
+                .max(32);
+            input.allocate(
+                capacity
+                    .checked_mul(size_of::<u32>())
+                    .ok_or_else(|| input.error("sparse buckets exceed address space"))?,
+            )?;
+            table.rebuild(capacity);
+        }
+        Ok(table)
+    }
+}
+
+impl<T: SparseRow> SparseKeyIndex<T> {
+    fn rebuild(&mut self, capacity: usize) {
+        self.buckets.clear();
+        self.buckets.resize(capacity, 0);
         let mask = capacity - 1;
-        let mut buckets = vec![0u32; capacity];
-        for (slot_index, entry) in entries.iter().enumerate() {
-            let mut bucket = hash_key(key_of(entry)) & mask;
-            while buckets[bucket] != 0 {
+        for (position, row) in self.rows.iter().enumerate() {
+            let mut bucket = T::hash(row.key()) & mask;
+            while self.buckets[bucket] != 0 {
                 bucket = (bucket + 1) & mask;
             }
-            buckets[bucket] = u32::try_from(slot_index)
-                .ok()
-                .and_then(|value| value.checked_add(1))
-                .expect("sparse resolved side-table entry count exceeds u32");
+            self.buckets[bucket] = u32::try_from(position + 1).expect("sparse row exceeds u32");
         }
-        self.buckets = buckets;
-        self.indexed_len = entries.len();
     }
 
-    #[inline]
-    fn find<T, K: Copy + Eq>(
-        &self,
-        entries: &[T],
-        key: K,
-        key_of: impl Fn(&T) -> K,
-        hash_key: impl Fn(K) -> usize,
-    ) -> Option<usize> {
-        if entries.is_empty() {
-            return None;
-        }
-        if self.indexed_len == entries.len() && !self.buckets.is_empty() {
-            let mask = self.buckets.len() - 1;
-            let mut bucket = hash_key(key) & mask;
-            loop {
-                let raw = self.buckets[bucket];
-                if raw == 0 {
-                    return None;
-                }
-                let slot_index = (raw - 1) as usize;
-                if let Some(entry) = entries.get(slot_index)
-                    && key_of(entry) == key
-                {
-                    return Some(slot_index);
-                }
-                bucket = (bucket + 1) & mask;
-            }
-        }
-        entries.iter().position(|entry| key_of(entry) == key)
+    fn find(&self, key: T::Key) -> Option<usize> {
+        self.find_matching(key, |_| true)
     }
 
-    fn upsert<T, K: Copy + Eq>(
-        &mut self,
-        entries: &mut Vec<T>,
-        entry: T,
-        key_of: impl Fn(&T) -> K,
-        hash_key: impl Fn(K) -> usize,
-    ) {
-        let key = key_of(&entry);
-        // Integer load-factor check (`>= 70%`) avoids floating-point division on every insert.
-        if self.indexed_len != entries.len()
-            || self.buckets.is_empty()
-            || (entries.len() + 1) * 10 >= self.buckets.len() * 7
-        {
-            let target_cap = self
-                .buckets
-                .len()
-                .saturating_mul(2)
-                .max(entries.len().saturating_mul(2))
-                .max(32);
-            self.rebuild(entries, target_cap, &key_of, &hash_key);
-        }
-        let mask = self.buckets.len() - 1;
-        let mut bucket = hash_key(key) & mask;
+    fn find_matching(&self, key: T::Key, mut predicate: impl FnMut(&T) -> bool) -> Option<usize> {
+        let mask = self.buckets.len().checked_sub(1)?;
+        let mut bucket = T::hash(key) & mask;
         loop {
-            let raw = self.buckets[bucket];
-            if raw == 0 {
-                let slot_index = entries.len();
-                let encoded = u32::try_from(slot_index)
-                    .ok()
-                    .and_then(|value| value.checked_add(1))
-                    .expect("sparse resolved side-table entry count exceeds u32");
-                entries.push(entry);
-                self.buckets[bucket] = encoded;
-                self.indexed_len = entries.len();
-                return;
-            }
-            let slot_index = (raw - 1) as usize;
-            if key_of(&entries[slot_index]) == key {
-                entries[slot_index] = entry;
-                return;
+            let position = self.buckets[bucket].checked_sub(1)? as usize;
+            let row = &self.rows[position];
+            if row.key() == key && predicate(row) {
+                return Some(position);
             }
             bucket = (bucket + 1) & mask;
         }
     }
 
-    fn find_matching<T, K: Copy + Eq>(
-        &self,
-        entries: &[T],
-        key: K,
-        key_of: impl Fn(&T) -> K,
-        hash_key: impl Fn(K) -> usize,
-        mut predicate: impl FnMut(&T) -> bool,
-    ) -> Option<usize> {
-        if entries.is_empty() {
-            return None;
-        }
-        if self.indexed_len == entries.len() && !self.buckets.is_empty() {
-            let mask = self.buckets.len() - 1;
-            let mut bucket = hash_key(key) & mask;
-            loop {
-                let raw = self.buckets[bucket];
-                if raw == 0 {
-                    return None;
-                }
-                let slot_index = (raw - 1) as usize;
-                if let Some(entry) = entries.get(slot_index)
-                    && key_of(entry) == key
-                    && predicate(entry)
-                {
-                    return Some(slot_index);
-                }
-                bucket = (bucket + 1) & mask;
-            }
-        }
-        entries
-            .iter()
-            .position(|entry| key_of(entry) == key && predicate(entry))
+    fn upsert(&mut self, entry: T) {
+        self.record::<true>(entry);
     }
 
-    fn push_entry<T, K: Copy + Eq>(
-        &mut self,
-        entries: &mut Vec<T>,
-        entry: T,
-        key_of: impl Fn(&T) -> K,
-        hash_key: impl Fn(K) -> usize,
-    ) {
-        let key = key_of(&entry);
-        if self.indexed_len != entries.len()
-            || self.buckets.is_empty()
-            || (entries.len() + 1) * 10 >= self.buckets.len() * 7
-        {
-            let target_cap = self
-                .buckets
-                .len()
-                .saturating_mul(2)
-                .max(entries.len().saturating_mul(2))
-                .max(32);
-            self.rebuild(entries, target_cap, &key_of, &hash_key);
+    fn record<const REPLACE: bool>(&mut self, entry: T) {
+        if (self.len() + 1) * 10 >= self.buckets.len() * 7 {
+            self.rebuild((self.buckets.len() * 2).max(32));
         }
         let mask = self.buckets.len() - 1;
-        let mut bucket = hash_key(key) & mask;
-        while self.buckets[bucket] != 0 {
+        let key = entry.key();
+        let mut bucket = T::hash(key) & mask;
+        while let Some(position) = self.buckets[bucket].checked_sub(1) {
+            if REPLACE && self.rows[position as usize].key() == key {
+                self.rows[position as usize] = entry;
+                return;
+            }
             bucket = (bucket + 1) & mask;
         }
-        let slot_index = entries.len();
-        let encoded = u32::try_from(slot_index)
-            .ok()
-            .and_then(|value| value.checked_add(1))
-            .expect("sparse resolved side-table entry count exceeds u32");
-        entries.push(entry);
-        self.buckets[bucket] = encoded;
-        self.indexed_len = entries.len();
+        self.buckets[bucket] = u32::try_from(self.len() + 1).expect("sparse row exceeds u32");
+        self.rows.push(entry);
+    }
+}
+
+impl SparseKeyIndex<(SourceSpan, SymbolId)> {
+    /// Multiple parameters may share a span. Preserve their binding order.
+    pub fn push(&mut self, entry: (SourceSpan, SymbolId)) {
+        self.record::<false>(entry);
     }
 }
 
@@ -973,15 +975,15 @@ pub struct ResolvedSideTable {
     /// Case declarations in increasing symbol order, paired with their data declaration.
     variant_owners: Vec<(SymbolId, SymbolId, u32)>, // Sorted by variant `SymbolId` for binary search.
     pub call_routes: CallRoutes,
-    constraint_domains: Vec<ConstraintDomain>,
-    static_descriptors: Vec<(SourceSpan, StaticDescriptor)>,
+    constraint_domains: SparseKeyIndex<ConstraintDomain>,
+    static_descriptors: SparseKeyIndex<(SourceSpan, StaticDescriptor)>,
     /// Embedded machines have no item handle. Preserve their declaration symbols
     /// by the enclosing conformance and the ordinal in its frozen member list.
-    conformance_members: Vec<(u64, SymbolId)>, // Key packs `(owner.raw() << 32) | ordinal`.
-    pub file_aliases: Vec<FileAliasEntry>,
+    conformance_members: SparseKeyIndex<(u64, SymbolId)>, // Key packs `(owner.raw() << 32) | ordinal`.
+    pub file_aliases: SparseKeyIndex<FileAliasEntry>,
     pub sibling_imports: Vec<(SourceId, SourceId)>,
     pub product_aliases: Vec<(SourceId, Box<str>, SourceId)>,
-    pub machine_overloads: Vec<MachineOverloadEntry>,
+    pub machine_overloads: SparseKeyIndex<MachineOverloadEntry>,
     pub build_sources: Vec<SourceId>,
     /// Selected Build-scoped files authenticated against the installed source bytes.
     pub build_companions: Vec<(SourceId, language_core::bundled_files::BuildCompanionFile)>,
@@ -1030,7 +1032,7 @@ pub struct ResolvedSideTable {
     pub conformance_traits: Vec<(SymbolId, SymbolId)>,
     pub satisfied_traits: Vec<(SourceSpan, SymbolId)>,
     pub state_symbols: Vec<(syntax_trees::item::StateHandle, SymbolId)>,
-    pub parameter_symbols: Vec<(SourceSpan, SymbolId)>,
+    pub parameter_symbols: SparseKeyIndex<(SourceSpan, SymbolId)>,
     pub parameter_bounds: Vec<(SymbolId, SymbolId)>,
     pub nominal_contracts: Vec<(SymbolId, SymbolId)>,
     /// Boundary members in the installed Build prelude, in declaration order.
@@ -1065,24 +1067,8 @@ pub struct ResolvedSideTable {
     /// All resolved file import aliases `(importer_source, alias_spelling, target_source)` for diagnostic disambiguation.
     #[record(skip)]
     pub file_alias_spellings: Vec<(SourceId, Box<str>, SourceId)>,
-
-    // --- Derived lookup indices (omitted from wire encoding and `PartialEq`) ---
-    #[record(skip)]
-    constraint_domain_index: SparseKeyIndex,
-    #[record(skip)]
-    static_descriptor_index: SparseKeyIndex,
-    #[record(skip)]
-    conformance_member_index: SparseKeyIndex,
-    #[record(skip)]
-    file_alias_index: SparseKeyIndex,
-    #[record(skip)]
-    machine_overload_index: SparseKeyIndex,
-    #[record(skip)]
-    parameter_symbol_index: SparseKeyIndex,
 }
 
-// Compare only serialized semantic fields; derived `SparseKeyIndex` tables may
-// differ in bucket capacity or sync state for logically identical tables.
 impl PartialEq for ResolvedSideTable {
     fn eq(&self, other: &Self) -> bool {
         self.expr_syms == other.expr_syms
@@ -1166,7 +1152,7 @@ impl ResolvedSideTable {
         self.expr_syms = DenseSentinelTable::default();
         self.local_syms = DenseSentinelTable::default();
         self.call_routes = CallRoutes::default();
-        self.machine_overloads = Vec::new();
+        self.machine_overloads = SparseKeyIndex::default();
         self.cast_domains = Vec::new();
         self.proof_memberships = Vec::new();
     }
@@ -1179,13 +1165,13 @@ impl ResolvedSideTable {
             item_syms: DenseSentinelTable::new(counts.item_count),
             local_syms: DenseSentinelTable::new(counts.statement_count),
             call_routes: CallRoutes::default(),
-            constraint_domains: Vec::new(),
-            static_descriptors: Vec::new(),
-            conformance_members: Vec::new(),
-            file_aliases: Vec::new(),
+            constraint_domains: SparseKeyIndex::default(),
+            static_descriptors: SparseKeyIndex::default(),
+            conformance_members: SparseKeyIndex::default(),
+            file_aliases: SparseKeyIndex::default(),
             sibling_imports: Vec::new(),
             product_aliases: Vec::new(),
-            machine_overloads: Vec::new(),
+            machine_overloads: SparseKeyIndex::default(),
             build_sources: Vec::new(),
             build_companions: Vec::new(),
             mathematical_definitions: Vec::new(),
@@ -1219,7 +1205,7 @@ impl ResolvedSideTable {
             conformance_traits: Vec::new(),
             satisfied_traits: Vec::new(),
             state_symbols: Vec::new(),
-            parameter_symbols: Vec::new(),
+            parameter_symbols: SparseKeyIndex::default(),
             parameter_bounds: Vec::new(),
             nominal_contracts: Vec::new(),
             build_prelude_members: Vec::new(),
@@ -1235,12 +1221,6 @@ impl ResolvedSideTable {
             deferred_body_symbols: Vec::new(),
             registered_test_machines: Vec::new(),
             file_alias_spellings: Vec::new(),
-            constraint_domain_index: SparseKeyIndex::default(),
-            static_descriptor_index: SparseKeyIndex::default(),
-            conformance_member_index: SparseKeyIndex::default(),
-            file_alias_index: SparseKeyIndex::default(),
-            machine_overload_index: SparseKeyIndex::default(),
-            parameter_symbol_index: SparseKeyIndex::default(),
         }
     }
 
@@ -1395,17 +1375,12 @@ impl ResolvedSideTable {
             self.call_routes.record(entry);
         }
 
-        for mut entry in chunk.constraint_domains {
+        for mut entry in chunk.constraint_domains.rows {
             entry.symbol = remap_id(entry.symbol);
-            self.constraint_domain_index.upsert(
-                &mut self.constraint_domains,
-                entry,
-                ConstraintDomain::key,
-                ConstraintDomain::hash,
-            );
+            self.constraint_domains.upsert(entry);
         }
 
-        for (span, descriptor) in chunk.static_descriptors {
+        for (span, descriptor) in chunk.static_descriptors.rows {
             let remapped = match descriptor {
                 StaticDescriptor::Declaration(symbol) => {
                     StaticDescriptor::Declaration(remap_id(symbol))
@@ -1502,6 +1477,7 @@ impl ResolvedSideTable {
         if chunk.parameter_symbols.len() > base_parameter_symbols_len {
             for (span, symbol) in chunk
                 .parameter_symbols
+                .rows
                 .into_iter()
                 .skip(base_parameter_symbols_len)
             {
@@ -1637,22 +1613,12 @@ impl ResolvedSideTable {
         if let Some(existing) = self.static_descriptor(span) {
             return existing == descriptor;
         }
-        self.static_descriptor_index.upsert(
-            &mut self.static_descriptors,
-            (span, descriptor),
-            |row| row.0,
-            hash_argument_span,
-        );
+        self.static_descriptors.upsert((span, descriptor));
         true
     }
 
     fn static_descriptor(&self, span: SourceSpan) -> Option<StaticDescriptor> {
-        let position = self.static_descriptor_index.find(
-            &self.static_descriptors,
-            span,
-            |row| row.0,
-            hash_argument_span,
-        )?;
+        let position = self.static_descriptors.find(span)?;
         Some(self.static_descriptors[position].1)
     }
 
@@ -1842,21 +1808,11 @@ impl ResolvedSideTable {
     }
 
     pub fn bind_parameter_symbol(&mut self, span: SourceSpan, symbol: SymbolId) {
-        self.parameter_symbol_index.push_entry(
-            &mut self.parameter_symbols,
-            (span, symbol),
-            |entry| entry.0,
-            hash_source_span,
-        );
+        self.parameter_symbols.push((span, symbol));
     }
 
     pub fn parameter_symbol(&self, span: SourceSpan) -> Option<SymbolId> {
-        let position = self.parameter_symbol_index.find(
-            &self.parameter_symbols,
-            span,
-            |entry| entry.0,
-            hash_source_span,
-        )?;
+        let position = self.parameter_symbols.find(span)?;
         Some(self.parameter_symbols[position].1)
     }
 
@@ -1865,13 +1821,9 @@ impl ResolvedSideTable {
         span: SourceSpan,
         mut predicate: impl FnMut(SymbolId) -> bool,
     ) -> Option<SymbolId> {
-        let position = self.parameter_symbol_index.find_matching(
-            &self.parameter_symbols,
-            span,
-            |entry| entry.0,
-            hash_source_span,
-            |entry| predicate(entry.1),
-        )?;
+        let position = self
+            .parameter_symbols
+            .find_matching(span, |entry| predicate(entry.1))?;
         Some(self.parameter_symbols[position].1)
     }
 
@@ -1900,22 +1852,12 @@ impl ResolvedSideTable {
     pub fn bind_conformance_member(&mut self, owner: SymbolId, ordinal: usize, member: SymbolId) {
         let ordinal = u32::try_from(ordinal).expect("member belongs to a u32 syntax span");
         let key = u64::from(owner.raw()) << 32 | u64::from(ordinal);
-        self.conformance_member_index.upsert(
-            &mut self.conformance_members,
-            (key, member),
-            |entry| entry.0,
-            |key| mix_u64(key) as usize,
-        );
+        self.conformance_members.upsert((key, member));
     }
 
     pub fn conformance_member_symbol(&self, owner: u32, ordinal: usize) -> Option<SymbolId> {
         let key = u64::from(owner) << 32 | u64::from(u32::try_from(ordinal).ok()?);
-        let position = self.conformance_member_index.find(
-            &self.conformance_members,
-            key,
-            |entry| entry.0,
-            |key| mix_u64(key) as usize,
-        )?;
+        let position = self.conformance_members.find(key)?;
         Some(self.conformance_members[position].1)
     }
 
@@ -1939,20 +1881,10 @@ impl ResolvedSideTable {
             ordinal,
             symbol,
         };
-        if let Some(position) = self.constraint_domain_index.find(
-            &self.constraint_domains,
-            entry.key(),
-            ConstraintDomain::key,
-            ConstraintDomain::hash,
-        ) {
+        if let Some(position) = self.constraint_domains.find(entry.key()) {
             return self.constraint_domains[position].symbol == symbol;
         }
-        self.constraint_domain_index.upsert(
-            &mut self.constraint_domains,
-            entry,
-            ConstraintDomain::key,
-            ConstraintDomain::hash,
-        );
+        self.constraint_domains.upsert(entry);
         true
     }
 
@@ -1965,12 +1897,7 @@ impl ResolvedSideTable {
     ) -> Option<SymbolId> {
         let type_slot = dense_index.type_reference_slot(type_reference)?;
         let ordinal = u32::try_from(ordinal).ok()?;
-        let position = self.constraint_domain_index.find(
-            &self.constraint_domains,
-            (type_slot, ordinal),
-            ConstraintDomain::key,
-            ConstraintDomain::hash,
-        )?;
+        let position = self.constraint_domains.find((type_slot, ordinal))?;
         Some(self.constraint_domains[position].symbol)
     }
 
@@ -2081,46 +2008,26 @@ impl ResolvedSideTable {
     /// Records or updates a file-import alias entry keyed by `(importer_source, alias_name)`
     /// in O(1) amortized time.
     pub fn record_file_alias(&mut self, entry: FileAliasEntry) {
-        self.file_alias_index.upsert(
-            &mut self.file_aliases,
-            entry,
-            |row| (row.importer_source.0, row.alias_name),
-            hash_file_alias_key,
-        );
+        self.file_aliases.upsert(entry);
     }
 
     /// Looks up a file alias scoped to `importer_source` in O(1).
     #[inline]
     pub fn file_alias(&self, importer_source: SourceId, alias_name: u32) -> Option<FileAliasEntry> {
         let key = (importer_source.0, alias_name);
-        let position = self.file_alias_index.find(
-            &self.file_aliases,
-            key,
-            |row| (row.importer_source.0, row.alias_name),
-            hash_file_alias_key,
-        )?;
+        let position = self.file_aliases.find(key)?;
         Some(self.file_aliases[position])
     }
 
     /// Records or updates a machine overload entry keyed by `machine_symbol` in O(1) amortized time.
     pub fn record_machine_overload(&mut self, entry: MachineOverloadEntry) {
-        self.machine_overload_index.upsert(
-            &mut self.machine_overloads,
-            entry,
-            |row| row.machine_symbol.raw(),
-            hash_u32_key,
-        );
+        self.machine_overloads.upsert(entry);
     }
 
     /// Looks up overload metadata for `machine_symbol` in O(1).
     #[inline]
     pub fn machine_overload(&self, machine_symbol: SymbolId) -> Option<MachineOverloadEntry> {
-        let position = self.machine_overload_index.find(
-            &self.machine_overloads,
-            machine_symbol.raw(),
-            |row| row.machine_symbol.raw(),
-            hash_u32_key,
-        )?;
+        let position = self.machine_overloads.find(machine_symbol.raw())?;
         Some(self.machine_overloads[position])
     }
 
