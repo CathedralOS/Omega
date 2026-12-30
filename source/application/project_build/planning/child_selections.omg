@@ -183,12 +183,16 @@ public machine reset(
     |dynamic_buffer|::clear::<u8>(@mutable retained.text);
 }
 
-public machine truncate_natives(
+public machine truncate_root_captures(
     retained: @mutable Retained,
+    provider_len: u64,
     native_len: u64,
+    type_arg_len: u64,
     text_len: u64
 ) {
+    |dynamic_buffer|::truncate::<ChildProvider>(@mutable retained.providers, provider_len);
     |dynamic_buffer|::truncate::<ChildNative>(@mutable retained.natives, native_len);
+    |dynamic_buffer|::truncate::<TypeArg>(@mutable retained.type_args, type_arg_len);
     |dynamic_buffer|::truncate::<u8>(@mutable retained.text, text_len);
 }
 
@@ -1218,7 +1222,7 @@ machine capture_providers(
                     ),
                 false -> {
                     match {
-                        row.mode != |catalog|::COMP_MODE_FUSED -> false,
+                        row.mode != |catalog|::COMP_MODE_FUSED && row.mode != |catalog|::COMP_MODE_INDEPENDENT -> false,
                         _ -> {
                             mutable subject: Operand;
                             mutable provider: Operand;
@@ -1284,6 +1288,133 @@ machine capture_providers(
         }
     };
     outcome
+}
+
+public machine capture_root_provider_selection(
+    package_key: |provenance|::PackageKeyIdentity,
+    build: @|sources|::Workspace,
+    build_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    row: |providers|::Selection,
+    policy_names: @|retained_inputs|::CompanionNames,
+    retained: @mutable Retained
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        row.mode != |catalog|::COMP_MODE_FUSED && row.mode != |catalog|::COMP_MODE_INDEPENDENT -> false,
+        row.request.source_span.source_id != 0u64 -> false,
+        _ -> {
+            mutable subject: Operand;
+            mutable provider: Operand;
+            match resolve_operand_in_roots(build, build_pool, roots, 0u64, row.request.subject, policy_names, retained, @mutable subject) && resolve_operand_in_roots(
+                    build,
+                    build_pool,
+                    roots,
+                    0u64,
+                    row.request.provider,
+                    policy_names,
+                    retained,
+                    @mutable provider
+                ) {
+                false -> false,
+                true ->
+                    |dynamic_buffer|::push_in_place::<ChildProvider>(
+                        @mutable retained.providers,
+                        ChildProvider {
+                            package_key: package_key,
+                            subject: subject,
+                            provider: provider,
+                            target: row.target,
+                            mode: row.mode
+                        }
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+public machine capture_root_applied_providers(
+    package_key: |provenance|::PackageKeyIdentity,
+    target_profile: u8,
+    build: @|sources|::Workspace,
+    build_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    policy: @|providers|::Targeted,
+    policy_names: @|retained_inputs|::CompanionNames,
+    policy_bufs: @|providers|::ExecutedBuffers,
+    retained: @mutable Retained
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let catalog_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target_profile));
+    let count: u64 = policy.requests.count;
+    let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
+    let outcome: bool8 = match {
+        count == 0u64 -> true,
+        catalog_target >= |catalog|::TARGET_COUNT || count > policy_rows.length -> false,
+        _ -> capture_applied_rows(package_key, catalog_target, build, build_pool, roots, policy_names, policy_rows, count, retained, 0u64)
+    };
+    outcome
+
+    machine capture_applied_rows(
+        package_key: |provenance|::PackageKeyIdentity,
+        catalog_target: u8,
+        build: @|sources|::Workspace,
+        build_pool: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        policy_names: @|retained_inputs|::CompanionNames,
+        policy_rows: @[|providers|::Selection],
+        count: u64,
+        retained: @mutable Retained,
+        row_index: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        requires row_index <= count
+        terminates by count - row_index
+    {
+        let outcome: bool8 = match {
+            row_index == count -> true,
+            row_index >= policy_rows.length -> false,
+            _ -> {
+                let row: |providers|::Selection = policy_rows[row_index];
+                match !|providers|::applies(row, catalog_target) || !row.request.provider.applied {
+                    true ->
+                        capture_applied_rows(
+                            package_key,
+                            catalog_target,
+                            build,
+                            build_pool,
+                            roots,
+                            policy_names,
+                            policy_rows,
+                            count,
+                            retained,
+                            row_index + 1u64
+                        ),
+                    false ->
+                        match capture_root_provider_selection(package_key, build, build_pool, roots, row, policy_names, retained) {
+                            false -> false,
+                            true ->
+                                capture_applied_rows(
+                                    package_key,
+                                    catalog_target,
+                                    build,
+                                    build_pool,
+                                    roots,
+                                    policy_names,
+                                    policy_rows,
+                                    count,
+                                    retained,
+                                    row_index + 1u64
+                                )
+                        }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 public machine capture_root_natives(
@@ -1703,10 +1834,32 @@ machine find_loaded_page(
                         false -> !file.has_package_identity && file.origin == |custody|::SOURCE_ORIGIN_USER
                     }
             };
-            let matches: bool8 = owner_matches && start <= pages_pool.length && byte_length <= pages_pool.length - start && |targets|::bytes_eq(
+            let direct: bool8 = start <= pages_pool.length && byte_length <= pages_pool.length - start && |targets|::bytes_eq(
                 @pages_pool[start..start + byte_length],
                 file_path
             );
+            let path_matches: bool8 = match direct {
+                true -> true,
+                false ->
+                    match is_toolchain {
+                        true -> false,
+                        false -> {
+                            mutable path_buffer: [u8; 4096];
+                            mutable segment_starts: [u64; |custody|::LOGICAL_PATH_SEGMENT_SCRATCH];
+                            mutable segment_lengths: [u64; |custody|::LOGICAL_PATH_SEGMENT_SCRATCH];
+                            let logical: |custody|::LogicalFilenameResult = |custody|::logical_filename(
+                                file,
+                                pages_pool,
+                                @mutable path_buffer[..],
+                                @mutable segment_starts[..],
+                                @mutable segment_lengths[..]
+                            );
+                            logical.status == |custody|::CUSTODY_OK && logical.written <= path_buffer.length && logical.written == file_path.length
+                                && |targets|::bytes_eq(@path_buffer[..logical.written], file_path)
+                        }
+                    }
+            };
+            let matches: bool8 = owner_matches && path_matches;
             match matches {
                 true -> page_index,
                 false -> find_loaded_page(files, pages_pool, limit, package_key, is_toolchain, file_path, page_index + 1u64)
@@ -4355,12 +4508,7 @@ machine matches_single_captured_type(
     }
 }
 
-data OptionalPrepared<'prep> [copy] {
-    case None;
-    case Present(prepared: @'prep |prepared_table|::PreparedSyntaxSideTable);
-}
-
-machine bind_parameterized_provider_members<'prep>(
+machine bind_parameterized_provider_members(
     retained: @Retained,
     pages: |sources|::ProductView,
     package_buffers: @|packages|::ClosureBuffers,
@@ -4370,7 +4518,7 @@ machine bind_parameterized_provider_members<'prep>(
     row: ChildProvider,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    optional_prepared: OptionalPrepared<'prep>,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
     subject: u32,
     receiver: u32,
@@ -4405,7 +4553,7 @@ machine bind_parameterized_provider_members<'prep>(
                 row,
                 resolved,
                 typed,
-                optional_prepared,
+                prepared,
                 program,
                 edges,
                 edge_count,
@@ -4494,35 +4642,6 @@ machine bind_parameterized_provider_members<'prep>(
             rows[index].requirement_member == member && rows[index].receiver == receiver -> rows[index].provider_machine,
             _ -> existing_selection(rows, member, receiver, index + 1u64)
         }
-    }
-
-    machine find_unique_machine(
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        program: @|ir|::LoweredProgram,
-        member: u32,
-        provider: u32,
-        index: u64,
-        found: u32
-    ) -> u32
-        requires index <= program.machines.length
-        terminates by program.machines.length - index
-    {
-        let outcome: u32 = match {
-            index == (program.machine_count as u64) -> found,
-            index >= program.machines.length || index >= program.machine_meta.length || index >= 4294967295u64 -> 0u32,
-            _ -> {
-                let symbol: u32 = |ir|::machines_at(program, index).sym_id;
-                let sym_slot: u64 = (symbol as u64) -| 1u64;
-                match {
-                    symbol == 0u32 || symbol > resolved.symbol_count || sym_slot >= resolved.symbol_parent.length -> 0u32,
-                    |ir|::machine_requirement_at(program, index) != member || |symbols|::symbol_parent_get(resolved, sym_slot) != provider ->
-                        find_unique_machine(resolved, program, member, provider, index + 1u64, found),
-                    found != 0u32 -> 0u32,
-                    _ -> find_unique_machine(resolved, program, member, provider, index + 1u64, (index + 1u64) as u32)
-                }
-            }
-        };
-        outcome
     }
 
     machine find_spec_machine(
@@ -4636,7 +4755,7 @@ machine bind_parameterized_provider_members<'prep>(
         outcome
     }
 
-    machine bind_one_member<'prep_m>(
+    machine bind_one_member(
         retained: @Retained,
         pages: |sources|::ProductView,
         package_buffers: @|packages|::ClosureBuffers,
@@ -4646,34 +4765,30 @@ machine bind_parameterized_provider_members<'prep>(
         row: ChildProvider,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        optional_prepared: OptionalPrepared<'prep_m>,
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
         program: @mutable |ir|::LoweredProgram,
         member: u32,
         receiver: u32,
         provider: u32
     ) -> u8 {
         let signature: u32 = |types|::boundary_signature(typed, member);
-        let machine_id: u32 = match optional_prepared {
-            OptionalPrepared::None -> find_unique_machine(resolved, @($program), member, provider, 0u64, 0u32),
-            OptionalPrepared::Present { prepared } ->
-                find_spec_machine(
-                    retained,
-                    pages,
-                    package_buffers,
-                    additional_bindings,
-                    product_pool,
-                    limit,
-                    row,
-                    resolved,
-                    typed,
-                    prepared,
-                    @($program),
-                    member,
-                    provider,
-                    0u64,
-                    0u32
-                )
-        };
+        let machine_id: u32 = find_spec_machine(
+            retained,
+            pages,
+            package_buffers,
+            additional_bindings,
+            product_pool,
+            limit,
+            row,
+            resolved,
+            typed,
+            prepared,
+            @($program),
+            member,
+            provider,
+            0u64,
+            0u32
+        );
         let count: u64 = program.boundary_provider_selection_count;
         let outcome: u8 = match {
             signature == |types|::TYPE_NONE -> |members|::MEMBER_BIND_ERR_SIGNATURE,
@@ -4701,7 +4816,7 @@ machine bind_parameterized_provider_members<'prep>(
         outcome
     }
 
-    machine bind_requirements<'prep_r>(
+    machine bind_requirements(
         retained: @Retained,
         pages: |sources|::ProductView,
         package_buffers: @|packages|::ClosureBuffers,
@@ -4711,7 +4826,7 @@ machine bind_parameterized_provider_members<'prep>(
         row: ChildProvider,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        optional_prepared: OptionalPrepared<'prep_r>,
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
         program: @mutable |ir|::LoweredProgram,
         subject: u32,
         current_trait: u32,
@@ -4747,7 +4862,7 @@ machine bind_parameterized_provider_members<'prep>(
                             row,
                             resolved,
                             typed,
-                            optional_prepared,
+                            prepared,
                             program,
                             member,
                             receiver,
@@ -4767,7 +4882,7 @@ machine bind_parameterized_provider_members<'prep>(
                                     row,
                                     resolved,
                                     typed,
-                                    optional_prepared,
+                                    prepared,
                                     program,
                                     subject,
                                     current_trait,
@@ -4791,7 +4906,7 @@ machine bind_parameterized_provider_members<'prep>(
                             row,
                             resolved,
                             typed,
-                            optional_prepared,
+                            prepared,
                             program,
                             subject,
                             current_trait,
@@ -4807,7 +4922,7 @@ machine bind_parameterized_provider_members<'prep>(
         outcome
     }
 
-    machine drain_hierarchy<'prep_d>(
+    machine drain_hierarchy(
         retained: @Retained,
         pages: |sources|::ProductView,
         package_buffers: @|packages|::ClosureBuffers,
@@ -4817,7 +4932,7 @@ machine bind_parameterized_provider_members<'prep>(
         row: ChildProvider,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
-        optional_prepared: OptionalPrepared<'prep_d>,
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
         program: @mutable |ir|::LoweredProgram,
         rows: @[|symbols|::BoundaryParent],
         edge_count: u64,
@@ -4848,7 +4963,7 @@ machine bind_parameterized_provider_members<'prep>(
                     row,
                     resolved,
                     typed,
-                    optional_prepared,
+                    prepared,
                     program,
                     subject,
                     current_trait,
@@ -4875,7 +4990,7 @@ machine bind_parameterized_provider_members<'prep>(
                                     row,
                                     resolved,
                                     typed,
-                                    optional_prepared,
+                                    prepared,
                                     program,
                                     rows,
                                     edge_count,
@@ -4896,17 +5011,249 @@ machine bind_parameterized_provider_members<'prep>(
     }
 }
 
-public machine bind_status(
+public data BoundProviderRow [copy] {
+    status: u8;
+    subject: u32;
+    receiver: u32;
+    provider: u32;
+}
+
+public machine bind_single_provider_row(
     retained: @Retained,
+    row_index: u64,
+    require_loaded: bool8,
     pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
+    package_buffers: @|packages|::ClosureBuffers,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
-) -> u8 {
-    bind_status_inner(retained, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, OptionalPrepared::None, program)
+) -> BoundProviderRow {
+    let provider_rows: @[ChildProvider] = |dynamic_buffer|::as_slice::<ChildProvider>(@retained.providers);
+    let outcome: BoundProviderRow = match {
+        row_index >= provider_rows.length -> BoundProviderRow { status: BIND_ERR_PRECONDITION, .. },
+        pages.workspace.retained == 0u64 || pages.workspace.retained > pages.files.length -> BoundProviderRow { status: BIND_ERR_PRECONDITION, .. },
+        !|ir|::is_ok(@($program)) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> BoundProviderRow { status: BIND_ERR_PRECONDITION, .. },
+        _ -> {
+            let limit: u64 = total_pages(pages);
+            let row: ChildProvider = provider_rows[row_index];
+            match row.mode != |catalog|::COMP_MODE_FUSED && row.mode != |catalog|::COMP_MODE_INDEPENDENT {
+                true -> BoundProviderRow { status: BIND_ERR_PRECONDITION, .. },
+                false -> {
+                    let subject_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.subject.file);
+                    let provider_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.provider.file);
+                    match subject_page >= limit || provider_page >= limit {
+                        true ->
+                            match require_loaded {
+                                true -> BoundProviderRow { status: BIND_ERR_PROVIDER_SUBJECT, .. },
+                                false -> BoundProviderRow { status: BIND_OK, .. }
+                            },
+                        false -> {
+                            let subject: u32 = lookup_root_symbol(
+                                pages,
+                                additional_bindings,
+                                limit,
+                                subject_page,
+                                resolved,
+                                span_bytes(retained, row.subject.member),
+                                |symbols|::KIND_TRAIT
+                            );
+                            let provider: u32 = lookup_root_symbol(
+                                pages,
+                                additional_bindings,
+                                limit,
+                                provider_page,
+                                resolved,
+                                span_bytes(retained, row.provider.member),
+                                |symbols|::KIND_CONFORMANCE
+                            );
+                            let provider_arity: u32 = owner_type_param_count(resolved, provider);
+                            let subject_arity: u32 = owner_type_param_count(resolved, subject);
+                            match {
+                                subject == 0u32 -> BoundProviderRow { status: BIND_ERR_PROVIDER_SUBJECT, .. },
+                                provider == 0u32 -> BoundProviderRow { status: BIND_ERR_PROVIDER_CONFORMANCE, .. },
+                                row.provider.arguments.length == 0 && provider_arity != 0u32 -> BoundProviderRow { status: BIND_ERR_PROVIDER_APPLICATION, .. },
+                                row.subject.arguments.length == 0 && subject_arity != 0u32 -> BoundProviderRow { status: BIND_ERR_PROVIDER_APPLICATION, .. },
+                                row.provider.arguments.length != 0 -> {
+                                    let provider_valid: bool8 = row.provider.arg_count != 0u32 && row.provider.arg_count == provider_arity && check_formal_roles(
+                                        retained,
+                                        resolved,
+                                        provider,
+                                        row.provider.first_arg as u64,
+                                        row.provider.arg_count as u64,
+                                        0u64
+                                    ) && validate_captured_arg_list(
+                                        retained,
+                                        pages,
+                                        package_buffers,
+                                        additional_bindings,
+                                        product_pool,
+                                        limit,
+                                        row.package_key,
+                                        resolved,
+                                        typed,
+                                        row.provider.first_arg as u64,
+                                        row.provider.arg_count as u64
+                                    );
+                                    let subject_valid: bool8 = match row.subject.arguments.length == 0 {
+                                        true -> subject_arity == 0u32,
+                                        false ->
+                                            row.subject.arg_count != 0u32 && row.subject.arg_count == subject_arity && check_formal_roles(
+                                                retained,
+                                                resolved,
+                                                subject,
+                                                row.subject.first_arg as u64,
+                                                row.subject.arg_count as u64,
+                                                0u64
+                                            ) && validate_captured_arg_list(
+                                                retained,
+                                                pages,
+                                                package_buffers,
+                                                additional_bindings,
+                                                product_pool,
+                                                limit,
+                                                row.package_key,
+                                                resolved,
+                                                typed,
+                                                row.subject.first_arg as u64,
+                                                row.subject.arg_count as u64
+                                            )
+                                    };
+                                    match !provider_valid || !subject_valid || !conformance_target_matches_subject(
+                                            retained,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            limit,
+                                            row,
+                                            resolved,
+                                            typed,
+                                            subject,
+                                            provider
+                                        ) {
+                                        true -> BoundProviderRow { status: BIND_ERR_PROVIDER_APPLICATION, .. },
+                                        false -> {
+                                            let receiver: u32 = match row.subject.arguments.length == 0 {
+                                                true -> 0u32,
+                                                false ->
+                                                    find_matching_receiver_in_pool(
+                                                        retained,
+                                                        pages,
+                                                        package_buffers,
+                                                        additional_bindings,
+                                                        product_pool,
+                                                        limit,
+                                                        row,
+                                                        resolved,
+                                                        typed,
+                                                        subject
+                                                    )
+                                            };
+                                            match row.subject.arguments.length != 0 && receiver == |types|::TYPE_NONE {
+                                                true -> BoundProviderRow { status: BIND_ERR_PROVIDER_APPLICATION, .. },
+                                                false -> {
+                                                    let member_res: u8 = bind_parameterized_provider_members(
+                                                        retained,
+                                                        pages,
+                                                        package_buffers,
+                                                        additional_bindings,
+                                                        product_pool,
+                                                        limit,
+                                                        row,
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        program,
+                                                        subject,
+                                                        receiver,
+                                                        provider
+                                                    );
+                                                    match member_res == |members|::MEMBER_BIND_OK {
+                                                        true -> BoundProviderRow {
+                                                                status: BIND_OK,
+                                                                subject: subject,
+                                                                receiver: receiver,
+                                                                provider: provider
+                                                            },
+                                                        false -> BoundProviderRow { status: 10u8 +| member_res, .. }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                row.subject.arguments.length != 0 -> {
+                                    let provider_slot: u64 = (provider as u64) -| 1u64;
+                                    match row.subject.arg_count == 0u32 || row.subject.arg_count != subject_arity || provider_slot >= typed.sym_types.length
+                                            || !check_formal_roles(
+                                            retained,
+                                            resolved,
+                                            subject,
+                                            row.subject.first_arg as u64,
+                                            row.subject.arg_count as u64,
+                                            0u64
+                                        ) {
+                                        true -> BoundProviderRow { status: BIND_ERR_PROVIDER_APPLICATION, .. },
+                                        false -> {
+                                            let receiver: u32 = |types|::sym_types_get(typed, provider_slot);
+                                            let matches: bool8 = |types|::type_kind(@typed.pool, receiver) == |types|::TY_KIND_GENERIC_INSTANCE
+                                                && |types|::type_data_a(@typed.pool, receiver) == subject && |types|::type_data_c(@typed.pool, receiver) == row.subject.arg_count
+                                                && matches_captured_args(
+                                                retained,
+                                                pages,
+                                                package_buffers,
+                                                additional_bindings,
+                                                product_pool,
+                                                limit,
+                                                row.package_key,
+                                                resolved,
+                                                typed,
+                                                row.subject.first_arg as u64,
+                                                |types|::type_data_b(@typed.pool, receiver) as u64,
+                                                row.subject.arg_count as u64,
+                                                128u64
+                                            );
+                                            match matches {
+                                                false -> BoundProviderRow { status: BIND_ERR_PROVIDER_APPLICATION, .. },
+                                                true -> {
+                                                    let member_res: u8 = |members|::bind_applied_status(resolved, typed, program, subject, receiver, provider);
+                                                    match member_res == |members|::MEMBER_BIND_OK {
+                                                        true -> BoundProviderRow {
+                                                                status: BIND_OK,
+                                                                subject: subject,
+                                                                receiver: receiver,
+                                                                provider: provider
+                                                            },
+                                                        false -> BoundProviderRow { status: 10u8 +| member_res, .. }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    let member_res: u8 = |members|::bind_status(resolved, typed, program, subject, provider);
+                                    match member_res == |members|::MEMBER_BIND_OK {
+                                        true -> BoundProviderRow {
+                                                status: BIND_OK,
+                                                subject: subject,
+                                                receiver: 0u32,
+                                                provider: provider
+                                            },
+                                        false -> BoundProviderRow { status: 10u8 +| member_res, .. }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 public machine bind_status_with_prepared(
@@ -4918,44 +5265,6 @@ public machine bind_status_with_prepared(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|prepared_table|::PreparedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram
-) -> u8 {
-    bind_status_inner(
-        retained,
-        pages,
-        packages_bufs,
-        additional_bindings,
-        product_pool,
-        resolved,
-        typed,
-        OptionalPrepared::Present { prepared: prepared },
-        program
-    )
-}
-
-public machine bind_with_prepared(
-    retained: @Retained,
-    pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
-    additional_bindings: @[|resolution|::ResolvedPage],
-    product_pool: @[u8],
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    prepared: @|prepared_table|::PreparedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram
-) -> bool8 {
-    bind_status_with_prepared(retained, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, prepared, program) == BIND_OK
-}
-
-machine bind_status_inner<'prep>(
-    retained: @Retained,
-    pages: |sources|::ProductView,
-    packages_bufs: @|packages|::ClosureBuffers,
-    additional_bindings: @[|resolution|::ResolvedPage],
-    product_pool: @[u8],
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    optional_prepared: OptionalPrepared<'prep>,
     program: @mutable |ir|::LoweredProgram
 ) -> u8 {
     let provider_rows: @[ChildProvider] = |dynamic_buffer|::as_slice::<ChildProvider>(@retained.providers);
@@ -4974,7 +5283,7 @@ machine bind_status_inner<'prep>(
                 product_pool,
                 resolved,
                 typed,
-                optional_prepared,
+                prepared,
                 program,
                 0u64
             );
@@ -4987,7 +5296,7 @@ machine bind_status_inner<'prep>(
     outcome
 }
 
-public machine bind(
+public machine bind_with_prepared(
     retained: @Retained,
     pages: |sources|::ProductView,
     packages_bufs: @|packages|::ClosureBuffers,
@@ -4995,12 +5304,13 @@ public machine bind(
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
-    bind_status(retained, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, program) == BIND_OK
+    bind_status_with_prepared(retained, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, prepared, program) == BIND_OK
 }
 
-machine bind_providers<'prep>(
+machine bind_providers(
     retained: @Retained,
     provider_rows: @[ChildProvider],
     pages: |sources|::ProductView,
@@ -5009,7 +5319,7 @@ machine bind_providers<'prep>(
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    optional_prepared: OptionalPrepared<'prep>,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
     row_index: u64
 ) -> u8
@@ -5019,11 +5329,21 @@ machine bind_providers<'prep>(
     let outcome: u8 = match {
         row_index == provider_rows.length -> BIND_OK,
         _ -> {
-            let limit: u64 = total_pages(pages);
-            let row: ChildProvider = provider_rows[row_index];
-            let subject_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.subject.file);
-            let provider_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.provider.file);
-            match subject_page >= limit || provider_page >= limit {
+            let bound: BoundProviderRow = bind_single_provider_row(
+                retained,
+                row_index,
+                false,
+                pages,
+                package_buffers,
+                additional_bindings,
+                product_pool,
+                resolved,
+                typed,
+                prepared,
+                program
+            );
+            match bound.status == BIND_OK {
+                false -> bound.status,
                 true ->
                     bind_providers(
                         retained,
@@ -5034,224 +5354,10 @@ machine bind_providers<'prep>(
                         product_pool,
                         resolved,
                         typed,
-                        optional_prepared,
+                        prepared,
                         program,
                         row_index + 1u64
-                    ),
-                false -> {
-                    let subject: u32 = lookup_root_symbol(
-                        pages,
-                        additional_bindings,
-                        limit,
-                        subject_page,
-                        resolved,
-                        span_bytes(retained, row.subject.member),
-                        |symbols|::KIND_TRAIT
-                    );
-                    let provider: u32 = lookup_root_symbol(
-                        pages,
-                        additional_bindings,
-                        limit,
-                        provider_page,
-                        resolved,
-                        span_bytes(retained, row.provider.member),
-                        |symbols|::KIND_CONFORMANCE
-                    );
-                    let provider_arity: u32 = owner_type_param_count(resolved, provider);
-                    let subject_arity: u32 = owner_type_param_count(resolved, subject);
-                    match {
-                        subject == 0u32 -> BIND_ERR_PROVIDER_SUBJECT,
-                        provider == 0u32 -> BIND_ERR_PROVIDER_CONFORMANCE,
-                        row.provider.arguments.length == 0 && provider_arity != 0u32 -> BIND_ERR_PROVIDER_APPLICATION,
-                        row.provider.arguments.length != 0 -> {
-                            let provider_valid: bool8 = row.provider.arg_count != 0u32 && row.provider.arg_count == provider_arity && check_formal_roles(
-                                retained,
-                                resolved,
-                                provider,
-                                row.provider.first_arg as u64,
-                                row.provider.arg_count as u64,
-                                0u64
-                            ) && validate_captured_arg_list(
-                                retained,
-                                pages,
-                                package_buffers,
-                                additional_bindings,
-                                product_pool,
-                                limit,
-                                row.package_key,
-                                resolved,
-                                typed,
-                                row.provider.first_arg as u64,
-                                row.provider.arg_count as u64
-                            );
-                            let subject_valid: bool8 = match row.subject.arguments.length == 0 {
-                                true -> subject_arity == 0u32,
-                                false ->
-                                    row.subject.arg_count != 0u32 && row.subject.arg_count == subject_arity && check_formal_roles(
-                                        retained,
-                                        resolved,
-                                        subject,
-                                        row.subject.first_arg as u64,
-                                        row.subject.arg_count as u64,
-                                        0u64
-                                    ) && validate_captured_arg_list(
-                                        retained,
-                                        pages,
-                                        package_buffers,
-                                        additional_bindings,
-                                        product_pool,
-                                        limit,
-                                        row.package_key,
-                                        resolved,
-                                        typed,
-                                        row.subject.first_arg as u64,
-                                        row.subject.arg_count as u64
-                                    )
-                            };
-                            match !provider_valid || !subject_valid || !conformance_target_matches_subject(
-                                    retained,
-                                    pages,
-                                    package_buffers,
-                                    additional_bindings,
-                                    product_pool,
-                                    limit,
-                                    row,
-                                    resolved,
-                                    typed,
-                                    subject,
-                                    provider
-                                ) {
-                                true -> BIND_ERR_PROVIDER_APPLICATION,
-                                false -> {
-                                    let receiver: u32 = match row.subject.arguments.length == 0 {
-                                        true -> 0u32,
-                                        false ->
-                                            find_matching_receiver_in_pool(
-                                                retained,
-                                                pages,
-                                                package_buffers,
-                                                additional_bindings,
-                                                product_pool,
-                                                limit,
-                                                row,
-                                                resolved,
-                                                typed,
-                                                subject
-                                            )
-                                    };
-                                    match row.subject.arguments.length != 0 && receiver == |types|::TYPE_NONE {
-                                        true -> BIND_ERR_PROVIDER_APPLICATION,
-                                        false -> {
-                                            let member_res: u8 = bind_parameterized_provider_members(
-                                                retained,
-                                                pages,
-                                                package_buffers,
-                                                additional_bindings,
-                                                product_pool,
-                                                limit,
-                                                row,
-                                                resolved,
-                                                typed,
-                                                optional_prepared,
-                                                program,
-                                                subject,
-                                                receiver,
-                                                provider
-                                            );
-                                            match member_res == |members|::MEMBER_BIND_OK {
-                                                true ->
-                                                    bind_providers(
-                                                        retained,
-                                                        provider_rows,
-                                                        pages,
-                                                        package_buffers,
-                                                        additional_bindings,
-                                                        product_pool,
-                                                        resolved,
-                                                        typed,
-                                                        optional_prepared,
-                                                        program,
-                                                        row_index + 1u64
-                                                    ),
-                                                false -> 10u8 +| member_res
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        row.subject.arguments.length != 0 -> {
-                            let provider_slot: u64 = (provider as u64) -| 1u64;
-                            match row.subject.arg_count == 0u32 || provider_slot >= typed.sym_types.length {
-                                true -> BIND_ERR_PROVIDER_APPLICATION,
-                                false -> {
-                                    let receiver: u32 = |types|::sym_types_get(typed, provider_slot);
-                                    let matches: bool8 = |types|::type_kind(@typed.pool, receiver) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(
-                                        @typed.pool,
-                                        receiver
-                                    ) == subject && |types|::type_data_c(@typed.pool, receiver) == row.subject.arg_count && matches_captured_args(
-                                        retained,
-                                        pages,
-                                        package_buffers,
-                                        additional_bindings,
-                                        product_pool,
-                                        limit,
-                                        row.package_key,
-                                        resolved,
-                                        typed,
-                                        row.subject.first_arg as u64,
-                                        |types|::type_data_b(@typed.pool, receiver) as u64,
-                                        row.subject.arg_count as u64,
-                                        128u64
-                                    );
-                                    match matches {
-                                        false -> BIND_ERR_PROVIDER_APPLICATION,
-                                        true -> {
-                                            let member_res: u8 = |members|::bind_applied_status(resolved, typed, program, subject, receiver, provider);
-                                            match member_res == |members|::MEMBER_BIND_OK {
-                                                true ->
-                                                    bind_providers(
-                                                        retained,
-                                                        provider_rows,
-                                                        pages,
-                                                        package_buffers,
-                                                        additional_bindings,
-                                                        product_pool,
-                                                        resolved,
-                                                        typed,
-                                                        optional_prepared,
-                                                        program,
-                                                        row_index + 1u64
-                                                    ),
-                                                false -> 10u8 +| member_res
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        _ -> {
-                            let member_res: u8 = |members|::bind_status(resolved, typed, program, subject, provider);
-                            match member_res == |members|::MEMBER_BIND_OK {
-                                true ->
-                                    bind_providers(
-                                        retained,
-                                        provider_rows,
-                                        pages,
-                                        package_buffers,
-                                        additional_bindings,
-                                        product_pool,
-                                        resolved,
-                                        typed,
-                                        optional_prepared,
-                                        program,
-                                        row_index + 1u64
-                                    ),
-                                false -> 10u8 +| member_res
-                            }
-                        }
-                    }
-                }
+                    )
             }
         }
     };
