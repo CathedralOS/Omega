@@ -181,6 +181,42 @@ pub(crate) type PassOneArrivalCertificate = terminal_codec::proof_ledger::Arriva
 pub(crate) struct PassOneJoinWitness {
     pub(crate) settled_predicates: std::sync::Arc<[(BlockId, Proposition)]>,
     pub(crate) arrival_certificates: std::sync::Arc<[PassOneArrivalCertificate]>,
+    goal_index: std::sync::OnceLock<Box<[(u64, usize)]>>,
+}
+
+impl PassOneJoinWitness {
+    pub(crate) fn new(
+        settled_predicates: std::sync::Arc<[(BlockId, Proposition)]>,
+        arrival_certificates: std::sync::Arc<[PassOneArrivalCertificate]>,
+    ) -> Self {
+        Self {
+            settled_predicates,
+            arrival_certificates,
+            goal_index: Default::default(),
+        }
+    }
+
+    fn by_goal(&self, goal: &Proposition) -> Option<&PassOneArrivalCertificate> {
+        use std::hash::BuildHasher;
+        let index = self.goal_index.get_or_init(|| {
+            let mut rows: Box<[_]> = self
+                .arrival_certificates
+                .iter()
+                .enumerate()
+                .map(|(slot, cert)| (arena::BuildIndexHasher.hash_one(&cert.goal), slot))
+                .collect();
+            // Break ties in obligation order, including for repeated goals.
+            rows.sort_unstable();
+            rows
+        });
+        let hash = arena::BuildIndexHasher.hash_one(goal);
+        let start = index.partition_point(|entry| entry.0 < hash);
+        index[start..]
+            .iter()
+            .take_while(|entry| entry.0 == hash)
+            .map(|&(_, slot)| &self.arrival_certificates[slot])
+            .find(|cert| &cert.goal == goal)
+    }
 }
 
 /// Compact per-machine join witness held across optimization until Pass 2
@@ -214,10 +250,10 @@ impl CompressedPassOneJoinWitness {
             Self::Compressed(blob) => {
                 let (settled_predicates, arrival_certificates) =
                     terminal_codec::proof_ledger::decode_join_witness_blob(&blob)?;
-                Some(PassOneJoinWitness {
+                Some(PassOneJoinWitness::new(
                     settled_predicates,
                     arrival_certificates,
-                })
+                ))
             }
             Self::Raw(witness) => Some(witness),
         }

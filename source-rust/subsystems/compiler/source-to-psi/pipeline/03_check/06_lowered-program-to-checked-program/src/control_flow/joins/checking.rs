@@ -683,8 +683,7 @@ pub(crate) fn check<'a>(
                             slot,
                             disposition,
                             diagnose: false,
-                            pass_one_arrivals: use_certificates
-                                .then_some(witness.arrival_certificates.as_ref()),
+                            pass_one_arrivals: use_certificates.then_some(witness),
                             capture_certificate: None,
                             capture_used_rows: Some(&mut slot_used_rows[slot]),
                             defer_verify: release_proofs,
@@ -1361,9 +1360,7 @@ pub(crate) fn check<'a>(
                                 pass_one_arrivals: if seeded {
                                     None
                                 } else {
-                                    machine
-                                        .pass_one_joins
-                                        .map(|witness| witness.arrival_certificates.as_ref())
+                                    machine.pass_one_joins
                                 },
                                 capture_certificate: capture_slot,
                                 capture_used_rows: (!item.is_identity)
@@ -1727,10 +1724,10 @@ pub(crate) fn check<'a>(
                 if settled_predicates.is_empty() && arrival_certificates.is_empty() {
                     None
                 } else {
-                    Some(crate::discharge::PassOneJoinWitness {
-                        settled_predicates: std::sync::Arc::from(settled_predicates),
-                        arrival_certificates: std::sync::Arc::from(arrival_certificates),
-                    })
+                    Some(crate::discharge::PassOneJoinWitness::new(
+                        settled_predicates.into(),
+                        arrival_certificates.into(),
+                    ))
                 }
             } else {
                 None

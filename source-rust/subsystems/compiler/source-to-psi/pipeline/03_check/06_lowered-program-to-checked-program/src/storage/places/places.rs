@@ -502,11 +502,19 @@ impl CarriedReferentsTable {
     }
 }
 
+type FieldKey = (
+    StructuralTypeId,
+    Option<semantic_vocabulary::StructuralCaseId>,
+    semantic_vocabulary::StructuralFieldId,
+);
+
 /// Per-module dense bitsets summarizing which structural types declare
 /// `requires` clauses directly or anywhere in their transitively reachable
 /// field/case/referent/element subgraph. Unknown or missing type IDs fail
 /// closed (`true`).
 pub(crate) struct ModuleTypeClauses {
+    // Only fields outside their natural slot need an entry. Case IDs are local to a type.
+    field_slots: Box<[(FieldKey, usize)]>,
     present: InlineBitset,
     direct: InlineBitset,
     subtree: InlineBitset,
@@ -515,6 +523,24 @@ pub(crate) struct ModuleTypeClauses {
 
 impl ModuleTypeClauses {
     pub(crate) fn new(structural_types: &[terminal_psi::StructuralTypeDeclaration]) -> Self {
+        let mut field_slots = Vec::new();
+        for declaration in structural_types {
+            let mut record_fields = |case, fields: &[StructuralFieldDeclaration]| {
+                for (slot, field) in fields.iter().enumerate() {
+                    if field.id.get() != slot as u64 + 1 {
+                        field_slots.push(((declaration.id, case, field.id), slot));
+                    }
+                }
+            };
+            if let Some(fields) = declaration.shape.direct_fields() {
+                record_fields(None, fields);
+            }
+            for case in declaration.shape.sum_cases().unwrap_or_default() {
+                record_fields(Some(case.id), &case.fields);
+            }
+        }
+        field_slots.sort_unstable();
+        let field_slots = field_slots.into_boxed_slice();
         let max_slot = structural_types
             .iter()
             .map(|decl| decl.id.get() as usize)
@@ -524,6 +550,7 @@ impl ModuleTypeClauses {
         let max_allowed = structural_types.len().saturating_mul(4).max(1024);
         if max_slot == 0 || max_slot > max_allowed {
             return Self {
+                field_slots,
                 present: InlineBitset::new(),
                 direct: InlineBitset::new(),
                 subtree: InlineBitset::new(),
@@ -631,6 +658,7 @@ impl ModuleTypeClauses {
         }
         propagate_up(&mut subtree, &rev_offsets, &rev_edges);
         Self {
+            field_slots,
             present,
             direct,
             subtree,
@@ -706,6 +734,7 @@ impl LastRootWrites {
 /// All indices depend on instructions, places, write frames and layout.
 /// Scalar entry requirements and result guarantees can change between phases.
 pub(crate) struct StoragePlan {
+    formal_slots: arena::FlatFnvMap<(u32, u64), usize>,
     field_overlaps: std::sync::Arc<terminal_psi::OverlappingFields>,
     pub(crate) type_clauses: std::sync::Arc<ModuleTypeClauses>,
     boundaries: std::sync::Arc<StorageBoundaries>,
@@ -1125,7 +1154,14 @@ impl<'a> Storage<'a> {
                 }
             }
         }
+        let mut formal_slots = arena::FlatFnvMap::new();
+        for (slot, parameter) in lowered.structural_parameters.iter().enumerate().rev() {
+            if parameter.position as usize != slot {
+                formal_slots.insert((parameter.position, parameter.place.get()), slot);
+            }
+        }
         let plan = StoragePlan {
+            formal_slots,
             field_overlaps,
             type_clauses,
             boundaries,

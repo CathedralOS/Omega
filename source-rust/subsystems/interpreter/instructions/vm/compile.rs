@@ -650,6 +650,8 @@ impl CompiledProgram {
         let machine = &module.machines[machine_index];
         let types = program.structural_types();
         let mut needs_package_sites = false;
+        let block_slots = BlockSlots::new(machine);
+        let find_block_index = |id| block_slots.lookup(id);
         let lookup_machine = |id: MachineId| -> Option<usize> { self.machine_index(id) };
 
         let mut pools = CompiledMachinePoolsBuilder::new();
@@ -732,13 +734,6 @@ impl CompiledProgram {
                 Terminator::Return { .. } | Terminator::ReturnUnit { .. } | Terminator::ReturnStructural { .. }))
         {
             let block_count = machine.blocks.len();
-            let find_block_index = |id: BlockId| -> Option<usize> {
-                let pos = usize::try_from(id.get().checked_sub(1)?).ok()?;
-                if machine.blocks.get(pos).is_some_and(|block| block.id == id) {
-                    return Some(pos);
-                }
-                machine.blocks.iter().position(|block| block.id == id)
-            };
             let mut pred_offsets = vec![0u32; block_count + 1];
             for block in &machine.blocks {
                 match &block.terminator {
@@ -979,14 +974,6 @@ impl CompiledProgram {
             }
         }
 
-        let find_block_index = |id: BlockId| -> Option<usize> {
-            let pos = usize::try_from(id.get().checked_sub(1)?).ok()?;
-            if machine.blocks.get(pos).is_some_and(|b| b.id == id) {
-                return Some(pos);
-            }
-            machine.blocks.iter().position(|b| b.id == id)
-        };
-
         let return_type_is_claim_free = match &machine.result {
             TerminalMachineResult::Structural(signature) => program_structural_type_is_claim_free(
                 self,
@@ -1086,6 +1073,7 @@ impl CompiledProgram {
 
         let entry_block_idx = find_block_index(machine.entry).unwrap_or(0);
         CompiledMachine {
+            block_slots,
             id: machine.id,
             entry_block_id: machine.entry,
             entry_block_idx,

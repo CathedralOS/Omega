@@ -199,18 +199,41 @@ fn fault(
     terminal_check_tables::Refusal::at(RefusalReason::ForeignIdentity, site.into(), detail)
 }
 
-/// Canonical service rows are ordered, declared and closed under parents.
-/// Static header admission uses this same operation as executable calls.
-pub(crate) fn well_formed_reach(
-    module: &TerminalModule,
-    site: impl Into<terminal_check_tables::RefusalSite>,
-    row: &[ServiceId],
-) -> Checked<()> {
-    service_row(module, site, row, true)
+/// One service catalog per checking pass. Static headers and runtime envelopes
+/// use the same declaration and parent checks.
+pub(crate) struct ServiceIndex<'module> {
+    pub(crate) module: &'module TerminalModule,
+    rows: std::cell::OnceCell<arena::FlatFnvMap<u64, &'module terminal_psi::ServiceDeclaration>>,
 }
 
-fn service_row(
-    module: &TerminalModule,
+impl<'module> ServiceIndex<'module> {
+    pub(crate) fn new(module: &'module TerminalModule) -> Self {
+        Self {
+            module,
+            rows: Default::default(),
+        }
+    }
+
+    pub(crate) fn get(
+        &self,
+        service: ServiceId,
+    ) -> Option<&'module terminal_psi::ServiceDeclaration> {
+        self.rows
+            .get_or_init(|| {
+                let declarations = &self.module.interfaces.services;
+                let mut rows = arena::FlatFnvMap::with_capacity(declarations.len());
+                for declaration in declarations.iter().rev() {
+                    rows.insert(declaration.id.get(), declaration);
+                }
+                rows
+            })
+            .get(service.get())
+            .copied()
+    }
+}
+
+pub(crate) fn service_row(
+    services: &ServiceIndex<'_>,
     site: impl Into<terminal_check_tables::RefusalSite>,
     row: &[ServiceId],
     parents: bool,
@@ -225,17 +248,9 @@ fn service_row(
             "published service row is not strictly increasing",
         ));
     }
-    let declared_services = &module.interfaces.services;
     for &service in row {
-        let declaration = usize::try_from(service.get() - 1)
-            .ok()
-            .and_then(|slot| declared_services.get(slot))
-            .filter(|declaration| declaration.id == service)
-            .or_else(|| {
-                declared_services
-                    .iter()
-                    .find(|declaration| declaration.id == service)
-            })
+        let declaration = services
+            .get(service)
             .ok_or_else(|| fault(site, "published row names an undeclared service"))?;
         if parents
             && declaration
@@ -1175,6 +1190,7 @@ fn judge_axes(
     axes: &[Axis],
 ) -> Checked<Vec<Excess>> {
     let module = &elaboration.module;
+    let service_declarations = ServiceIndex::new(module);
     let tables = &elaboration.tables;
     if elaboration
         .installation_bound_refinement
@@ -1322,11 +1338,11 @@ fn judge_axes(
             }
         }
         if let Some(reach) = envelope.reach() {
-            well_formed_reach(module, machine.id, reach)?;
+            service_row(&service_declarations, machine.id, reach, true)?;
         }
         if let Envelope::Runtime(envelope) = envelope {
             service_row(
-                module,
+                &service_declarations,
                 machine.id,
                 &machine.published_synchronous_entries,
                 false,
@@ -1340,7 +1356,7 @@ fn judge_axes(
                 ));
             }
             if let Some(reach) = &machine.declared_service_reach {
-                well_formed_reach(module, machine.id, reach)?;
+                service_row(&service_declarations, machine.id, reach, true)?;
                 if *reach != envelope.service_reach {
                     return Err(fault(
                         machine.id,
@@ -1351,7 +1367,7 @@ fn judge_axes(
         } else if let Some(entries) = envelope.borrowed_entries() {
             match entries {
                 EntriesRef::Services(services) => {
-                    service_row(module, machine.id, services, false)?;
+                    service_row(&service_declarations, machine.id, services, false)?;
                 }
                 EntriesRef::Invocations(entries) => {
                     let services: Vec<_> = entries
@@ -1361,7 +1377,7 @@ fn judge_axes(
                             Entry::Parameter(_) | Entry::ProjectedParameter { .. } => None,
                         })
                         .collect();
-                    service_row(module, machine.id, &services, false)?;
+                    service_row(&service_declarations, machine.id, &services, false)?;
                 }
             }
         }
@@ -1374,9 +1390,9 @@ fn judge_axes(
                     "internal compiler error: boundary is missing a complete effect signature",
                 )
             })?;
-        well_formed_reach(module, first, &envelope.service_reach)?;
+        service_row(&service_declarations, first, &envelope.service_reach, true)?;
         service_row(
-            module,
+            &service_declarations,
             first,
             &boundary.published_synchronous_entries,
             false,
@@ -1389,7 +1405,12 @@ fn judge_axes(
                 "boundary envelope differs from its published service projections",
             ));
         }
-        well_formed_reach(module, first, &boundary.fixed_service_reach)?;
+        service_row(
+            &service_declarations,
+            first,
+            &boundary.fixed_service_reach,
+            true,
+        )?;
         if boundary
             .fixed_service_reach
             .iter()
@@ -1402,10 +1423,20 @@ fn judge_axes(
         }
     }
     for contract in &module.execution.callables.contracts {
-        well_formed_reach(module, first, &contract.envelope.service_reach)?;
+        service_row(
+            &service_declarations,
+            first,
+            &contract.envelope.service_reach,
+            true,
+        )?;
     }
     for row in &module.execution.callables.declaration_envelopes {
-        well_formed_reach(module, first, &row.envelope.service_reach)?;
+        service_row(
+            &service_declarations,
+            first,
+            &row.envelope.service_reach,
+            true,
+        )?;
     }
     if let Some(TargetMachineCallable::Machine(entry)) = module.entry
         && let Envelope::Runtime(envelope) = machine_envelope(elaboration, entry)?
@@ -2433,6 +2464,48 @@ mod tests {
 
     fn lower_entry(source: &str) -> terminal_check_tables::program::Elaboration {
         crate::test_pipeline::lower_entry_with_core(source)
+    }
+
+    #[test]
+    fn sparse_service_rows_require_declared_ids_and_exact_parents() {
+        let mut module = TerminalModule::declarations();
+        let parent = ServiceId::new(7).unwrap();
+        let child = ServiceId::new(u64::MAX).unwrap();
+        for (id, parents) in [(parent, vec![]), (child, vec![parent])] {
+            module
+                .interfaces
+                .services
+                .push(terminal_psi::ServiceDeclaration {
+                    id,
+                    identity: terminal_psi::TerminalIdentityIndex(0),
+                    parents,
+                });
+        }
+        let services = ServiceIndex::new(&module);
+        let check = |row: &[ServiceId]| {
+            service_row(
+                &services,
+                terminal_check_tables::RefusalSite::Program,
+                row,
+                true,
+            )
+        };
+        check(&[parent, child]).unwrap();
+        assert_eq!(
+            check(&[child]).unwrap_err().detail.as_ref(),
+            "service reach row omits a boundary parent"
+        );
+        assert_eq!(
+            check(&[ServiceId::new(1).unwrap()])
+                .unwrap_err()
+                .detail
+                .as_ref(),
+            "published row names an undeclared service"
+        );
+        assert_eq!(
+            check(&[child, parent]).unwrap_err().detail.as_ref(),
+            "published service row is not strictly increasing"
+        );
     }
 
     #[test]
