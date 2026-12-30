@@ -28,17 +28,21 @@ pub(in crate::side_table_lowering) fn append(
     definitions.sort_unstable_by_key(|row| row.0);
     let mut layouts = Vec::new();
     let mut levels = Vec::new();
+    let mut carriers = Vec::new();
     for &(symbol, handle) in &context.resolved.mathematical_definitions {
         let definition = syntax.root_mathematical_definition(handle);
         let parameters = syntax.items.mathematical_parameters(definition.parameters);
-        // Quantification over strict propositions distinguishes these
-        // implications from ordinary scalar predicates.
-        if !parameters.iter().any(|&parameter| {
-            let domain = syntax.items.mathematical_parameter(parameter).ty;
-            matches!(syntax.items.mathematical_type(domain),
+        // Include helpers over generic carriers, even when their propositions
+        // occur only under arrows or they only compose functions.
+        let generics = syntax.items.type_parameters(definition.type_parameters);
+        if !parameters::has_carrier(context, generics)
+            && !parameters.iter().any(|&parameter| {
+                let domain = syntax.items.mathematical_parameter(parameter).ty;
+                matches!(syntax.items.mathematical_type(domain),
                     MathematicalTypeNode::Ordinary(reference)
                         if context.resolved.is_strict_type(context.dense_index, *reference))
-        }) {
+            })
+        {
             continue;
         }
         let (body, inner) = match definition.body {
@@ -56,20 +60,18 @@ pub(in crate::side_table_lowering) fn append(
         }
         let mut binders = Vec::with_capacity(parameters.len() + inner.len());
         levels.clear();
+        carriers.clear();
         let mut reader = Reader {
             context,
             definitions: &definitions,
             levels: &mut levels,
+            carriers: &mut carriers,
             layouts: &mut layouts,
             arena: &mut signature.arena,
         };
         let mut domains = Vec::new();
         let layout = reader
-            .parameters(
-                &mut binders,
-                &mut domains,
-                syntax.items.type_parameters(definition.type_parameters),
-            )
+            .parameters(&mut binders, &mut domains, generics)
             .ok_or_else(|| {
                 Unserved::Type("named implication static parameters").at_machine(entry)
             })?;
@@ -127,6 +129,7 @@ struct Reader<'scope, 'syntax> {
     definitions: &'scope [(SymbolId, Option<Definition>)],
     layouts: &'scope mut Vec<Parameter>,
     levels: &'scope mut Vec<SymbolId>,
+    carriers: &'scope mut Vec<(SymbolId, Level)>,
     context: &'scope SideTableContext<'syntax>,
     arena: &'scope mut mathematical_kernel::TermArena,
 }
@@ -279,10 +282,11 @@ impl Reader<'_, '_> {
             }
             ExpressionNode::Call(_) => {
                 let call = expressions.call(handle);
+                // The parser marks even a single unqualified name as static.
+                // Reject receivers, then resolve names through the binder table.
                 if !call.callee.is_valid()
                     || call.receiver.is_valid()
                     || call.is_runtime_invoke
-                    || call.target_is_static
                     || !call.lifetime_arguments.is_empty()
                     || !call.evidence_arguments.is_empty()
                     || call

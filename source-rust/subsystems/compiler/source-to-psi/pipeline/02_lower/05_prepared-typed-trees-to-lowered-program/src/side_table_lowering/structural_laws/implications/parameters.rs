@@ -7,12 +7,27 @@ use syntax_trees::item::{TypeParameter, TypeParameterKind};
 #[derive(Clone, Copy)]
 pub(super) enum Parameter {
     Level,
-    Carrier,
+    Carrier(Option<u32>),
 }
 
 pub(super) struct Definition {
     pub(super) index: u32,
     pub(super) layout: std::ops::Range<usize>,
+}
+
+pub(super) fn has_carrier(context: &SideTableContext<'_>, parameters: &[TypeParameter]) -> bool {
+    parameters.iter().any(|parameter| {
+        let TypeParameterKind::Value { type_reference } = parameter.kind else {
+            return false;
+        };
+        matches!(
+            context
+                .resolved
+                .type_symbol(context.dense_index, type_reference)
+                .and_then(|symbol| context.resolved.intrinsic(symbol.raw())),
+            Some(IntrinsicDeclaration::TypeWitness)
+        )
+    })
 }
 
 impl Reader<'_, '_> {
@@ -37,9 +52,14 @@ impl Reader<'_, '_> {
                 }
                 IntrinsicDeclaration::TypeWitness => {
                     let level = self.level(type_reference)?;
+                    let parameter = match &level {
+                        Level::Parameter(index) => Some(*index),
+                        _ => None,
+                    };
+                    self.carriers.push((symbol, level.clone()));
                     domains.push(self.arena.insert(Term::Sort(Sort::Type(level))));
                     binders.push(Some(symbol));
-                    self.layouts.push(Parameter::Carrier);
+                    self.layouts.push(Parameter::Carrier(parameter));
                 }
                 _ => return None,
             }
@@ -105,15 +125,22 @@ impl Reader<'_, '_> {
             .binary_search_by_key(&symbol, |row| row.0)
             .ok()?;
         let definition = self.definitions[position].1.as_ref()?;
-        if definition.layout.len() != arguments.len() {
+        let layout = &self.layouts[definition.layout.clone()];
+        // Only leading levels can be omitted. Recover them from declared
+        // carrier universes, without consulting the definition body.
+        let omitted = layout.len().checked_sub(arguments.len())?;
+        if !layout[..omitted]
+            .iter()
+            .all(|p| matches!(p, Parameter::Level))
+        {
             return None;
         }
-        let mut levels = Vec::new();
+        let mut levels = vec![None; omitted];
         let mut carriers = Vec::new();
-        for (slot, argument) in definition.layout.clone().zip(arguments) {
-            match self.layouts[slot] {
-                Parameter::Level => levels.push(self.static_level(argument)?),
-                Parameter::Carrier => {
+        for (&slot, argument) in layout[omitted..].iter().zip(arguments) {
+            match slot {
+                Parameter::Level => levels.push(Some(self.static_level(argument)?)),
+                Parameter::Carrier(parameter) => {
                     if argument.application.is_some()
                         || argument.evidence_projection.is_some()
                         || argument.const_literal.is_some()
@@ -124,15 +151,26 @@ impl Reader<'_, '_> {
                         .context
                         .resolved
                         .static_argument_symbol(self.context.dense_index, argument)?;
-                    carriers.push(self.variable(binders, carrier)?);
+                    let (_, level) = self.carriers.iter().find(|(id, _)| *id == carrier)?;
+                    if let Some(index) = parameter
+                        && let Some(inferred) = levels[..omitted].get_mut(index as usize)
+                    {
+                        if inferred.as_ref().is_some_and(|previous| previous != level) {
+                            return None;
+                        }
+                        *inferred = Some(level.clone());
+                    }
+                    carriers.push(carrier);
                 }
             }
         }
+        let levels = levels.into_iter().collect::<Option<Vec<_>>>()?;
         let mut function = self.arena.insert(Term::Constant {
             declaration: definition.index,
             levels,
         });
-        for argument in carriers {
+        for carrier in carriers {
+            let argument = self.variable(binders, carrier)?;
             function = self.arena.insert(Term::Apply { function, argument });
         }
         Some(function)

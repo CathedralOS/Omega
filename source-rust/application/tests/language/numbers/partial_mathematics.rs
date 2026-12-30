@@ -86,6 +86,8 @@ fn proof_definitions_check_unused_bodies_against_the_declared_result() {
                 "): Other = evidence_of_goal",
             ),
             ("at_point", "at_level::<v>", "at_level::<u>"),
+            ("evaluate", "function(value)", "value"),
+            ("via_inference", "evaluate::<A, B>", "evaluate::<B, A>"),
         ] {
             let (output, report) = invoke(&IMPLICATION.replace(valid, invalid), arguments);
             assert_eq!(output.status.code(), Some(1), "{report}");

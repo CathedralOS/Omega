@@ -21,3 +21,13 @@ public let at_level<v: |proof|::Level>(
 public let at_point<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
     holds: A -> |proof|::Strict<v>, F: |proof|::Strict<v>, x: A, h: holds(x)
 ): holds(x) = at_level::<v>(holds(x), F, h);
+
+let evaluate<u: |proof|::Level, v: |proof|::Level,
+    X: |proof|::Type<u>, Y: |proof|::Type<v>>(
+    function: X -> Y, value: X
+): Y = function(value);
+
+public let via_inference<v: |proof|::Level, u: |proof|::Level,
+    B: |proof|::Type<v>, A: |proof|::Type<u>>(
+    f: A -> B, x: A
+): B = evaluate::<A, B>(f, x);
