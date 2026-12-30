@@ -13,8 +13,9 @@ public data Read [copy] {
 }
 
 // Monotonic dictionary epoch state carried by callers reusing a single
-// `dictionary: [u32]` across pages or tables. Invariant: every word in
-// `dictionary[0..cleared_slots]` holds a value `<= base`.
+// `dictionary: [u32]` across pages or tables. Each four-way bucket in
+// `dictionary[0..cleared_slots]` starts with an entry `<= base` between
+// pages. Its other words can contain stale positions.
 public data DictEpoch [copy] {
     base: u32;
     cleared_slots: u64;
@@ -50,6 +51,9 @@ public machine dictionary_slots(
 public const INLINE_BYTES: u64 = 128u64;
 public const MODEL_SLOTS: u64 = |coder|::MODEL_CELLS;
 
+// Clear the dictionary range logically, one head per four-way bucket. Search stops
+// at the first expired entry; insert shifts that sentinel one slot deeper
+// until every older word in the bucket has been overwritten.
 machine clear_range(
     words: @mutable [u32],
     start: u64,
@@ -58,25 +62,29 @@ machine clear_range(
     requires start <= end
     terminates by end - start
 {
-    let outcome: bool8 = match {
-        end > words.length -> false,
-        start == end -> true,
-        end >= 4u64 && start <= end - 4u64 -> {
-            let slot1: u64 = start + 1u64;
-            let slot2: u64 = start + 2u64;
-            let slot3: u64 = start + 3u64;
+    let next: u64 = match {
+        end > words.length -> start,
+        end >= 16u64 && start <= end - 16u64 -> {
+            let second: u64 = start + 4u64;
+            let third: u64 = start + 8u64;
+            let fourth: u64 = start + 12u64;
             words[start] = 0u32;
-            words[slot1] = 0u32;
-            words[slot2] = 0u32;
-            words[slot3] = 0u32;
-            clear_range(words, start + 4u64, end)
+            words[second] = 0u32;
+            words[third] = 0u32;
+            words[fourth] = 0u32;
+            start + 16u64
         },
-        _ -> {
+        end >= 4u64 && start <= end - 4u64 -> {
             words[start] = 0u32;
-            clear_range(words, start + 1u64, end)
-        }
+            start + 4u64
+        },
+        _ -> start
     };
-    outcome
+    transition {
+        start == end -> end <= words.length,
+        next > start && next <= end -> clear_range(words, next, end),
+        _ -> false
+    }
 }
 
 machine clear(
@@ -109,7 +117,8 @@ machine prepare_dict_epoch(
                 false ->
                     match slots > epoch.cleared_slots {
                         true ->
-                            match clear_range(dictionary, epoch.cleared_slots, slots) {
+                            // Include the head of a partially cleared bucket.
+                            match clear_range(dictionary, epoch.cleared_slots & 0xFFFFFFFFFFFFFFFCu64, slots) {
                                 true -> {
                                     epoch.cleared_slots = slots;
                                     true
