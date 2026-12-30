@@ -901,6 +901,9 @@ pub struct ProvedValueRanges {
     fact_transport: Option<Arc<crate::fact_transport::NativeFactTransportTable>>,
 }
 
+/// Unsorted facts for a contiguous group of machines. The caller owns scheduling.
+pub struct MachineRangeChunk(Box<[MachineFacts]>);
+
 impl ProvedValueRanges {
     pub fn empty() -> Self {
         Self::default()
@@ -929,11 +932,27 @@ impl ProvedValueRanges {
     }
 
     pub fn from_machines<'a>(machines: impl IntoIterator<Item = &'a TerminalMachine>) -> Self {
-        Self::collect(machines.into_iter().map(|machine| {
-            let mut orders = Vec::new();
-            let ranges = extract_machine_facts(machine, &mut orders);
-            MachineFacts::new(machine.id, ranges, orders)
-        }))
+        Self::from_machine_chunks([Self::machine_chunk(machines)])
+    }
+
+    pub fn from_machine_chunks(chunks: impl IntoIterator<Item = MachineRangeChunk>) -> Self {
+        Self::collect(chunks.into_iter().flat_map(|chunk| chunk.0))
+    }
+
+    pub fn machine_chunk<'a>(
+        machines: impl IntoIterator<Item = &'a TerminalMachine>,
+    ) -> MachineRangeChunk {
+        MachineRangeChunk(
+            machines
+                .into_iter()
+                .map(|machine| {
+                    let mut orders = Vec::new();
+                    let ranges = extract_machine_facts(machine, &mut orders);
+                    MachineFacts::new(machine.id, ranges, orders)
+                })
+                .filter(|facts| !facts.ranges.is_empty())
+                .collect(),
+        )
     }
 
     fn facts(&self, id: MachineId) -> Option<&MachineFacts> {
@@ -1011,10 +1030,7 @@ impl ProvedValueRanges {
     pub fn is_empty(&self) -> bool {
         self.machines.is_empty()
             && self.index_orders.is_empty()
-            && self
-                .fact_transport
-                .as_deref()
-                .is_none_or(crate::fact_transport::NativeFactTransportTable::is_empty)
+            && !matches!(self.fact_transport.as_deref(), Some(table) if !table.is_empty())
     }
 
     pub fn fact_transport(&self) -> Option<&crate::fact_transport::NativeFactTransportTable> {

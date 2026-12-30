@@ -142,7 +142,7 @@ fn is_integer(value_type: &ScalarType, sign: Option<IntegerSign>, widths: &[u16]
         value_type,
         ScalarType::Integer(integer)
             if !integer.is_address()
-                && sign.is_none_or(|expected| integer.sign() == expected)
+                && !matches!(sign, Some(expected) if integer.sign() != expected)
                 && integer.bits().is_some_and(|width| widths.contains(&width))
     )
 }
@@ -797,7 +797,7 @@ fn sorted_map_set<K: Ord, V>(map: &mut Vec<(K, V)>, key: K, value: V) {
 }
 
 fn sorted_map_entry_vec<K: Ord, T>(map: &mut Vec<(K, Vec<T>)>, key: K) -> &mut Vec<T> {
-    if map.last().is_none_or(|(last, _)| *last < key) {
+    if !matches!(map.last(),Some((last,_)) if *last>=key) {
         map.push((key, Vec::new()));
         return &mut map.last_mut().expect("pushed").1;
     }
@@ -1408,7 +1408,7 @@ fn operation_scalar_uses(operation: &Operation) -> Vec<ValueId> {
     uses
 }
 
-fn direct_call_parts(kind: &OperationKind) -> Option<(MachineId, &[ValueId])> {
+pub(crate) fn direct_call_parts(kind: &OperationKind) -> Option<(MachineId, &[ValueId])> {
     match kind {
         OperationKind::Call {
             callee, arguments, ..
@@ -2323,14 +2323,6 @@ fn verify_machine_bounded_releases(
     true
 }
 
-fn selected_boundary_call(
-    operation: &abstract_operations::AbstractOperation,
-    required: BoundaryMachineId,
-) -> Option<InvocationSite> {
-    let (boundary, site, _) = crate::abstract_boundary_invocation(operation)?;
-    (boundary == required).then_some(site)
-}
-
 fn collect_selected_machines(module: &TerminalModule) -> Vec<MachineId> {
     let mut selected = Vec::new();
     for machine in &module.machines {
@@ -2351,7 +2343,7 @@ fn collect_selected_machines(module: &TerminalModule) -> Vec<MachineId> {
 
 fn verify_wrapper_callers(
     module: &TerminalModule,
-    plan: &abstract_operations::AbstractOperationPlan,
+    calls: &crate::bindings::boundary_calls::BoundaryCalls<'_>,
     wrapper_id: MachineId,
     param_idx: usize,
     target_mechs: &TargetMechanisms,
@@ -2360,6 +2352,7 @@ fn verify_wrapper_callers(
     evidence: &mut Vec<ProofEvidenceRecord>,
     depth: usize,
 ) -> bool {
+    let plan = calls.plan();
     if depth >= MAX_WRAPPER_DEPTH || wrapper_id == plan.entry {
         return false;
     }
@@ -2371,27 +2364,19 @@ fn verify_wrapper_callers(
         return false;
     }
     let mut found_caller = false;
-    for function in &plan.functions {
-        let Some(caller_machine) = module.machine(function.machine) else {
+    let edges = &calls.wrapper_calls;
+    let start = edges.partition_point(|edge| edge.callee < wrapper_id);
+    let end = edges.partition_point(|edge| edge.callee <= wrapper_id);
+    for group in edges[start..end].chunk_by(|left, right| left.caller == right.caller) {
+        let Some(caller_machine) = module.machine(plan.functions[group[0].caller].machine) else {
             return false;
         };
         let mut call_sites = Vec::new();
-        for block in &caller_machine.blocks {
-            for operation in &block.operations {
-                if let Some((callee, _)) = direct_call_parts(&operation.kind)
-                    && callee == wrapper_id
-                {
-                    insert_sorted_set(&mut call_sites, (block.id, operation.id));
-                }
-            }
-            if let Terminator::InvokeNoNormal { callee, .. } = block.terminator
-                && callee == wrapper_id
-            {
+        for edge in group {
+            let Some(site) = edge.site else {
                 return false;
-            }
-        }
-        if call_sites.is_empty() {
-            continue;
+            };
+            insert_sorted_set(&mut call_sites, site);
         }
         found_caller = true;
         if !verify_machine_bounded_releases(
@@ -2415,7 +2400,7 @@ fn verify_wrapper_callers(
 fn verify_release_boundary(
     kind: ReleaseKind,
     artifact: &terminal_codec::CanonicalTerminalArtifact,
-    plan: &abstract_operations::AbstractOperationPlan,
+    calls: &crate::bindings::boundary_calls::BoundaryCalls<'_>,
     boundary: BoundaryMachineId,
     settlement: &AdmittedBoundarySettlement<'_>,
     target_mechs: &TargetMechanisms,
@@ -2423,6 +2408,7 @@ fn verify_release_boundary(
 ) -> Option<TerminalMechanismIdentity> {
     let module = artifact.semantic_module();
     let declaration = module.boundary_machine(boundary)?;
+    let plan = calls.plan();
     if plan.psi != artifact.closed_module().identity()
         || plan.boundary_machine(boundary) != Some(declaration)
         || !kind.admits_declaration(declaration, settlement)
@@ -2434,35 +2420,17 @@ fn verify_release_boundary(
     let mut evidence = Vec::new();
     let mut found_any = false;
 
-    for function in &plan.functions {
-        let machine = module.machine(function.machine)?;
+    let mut selected = calls.checked_calls(boundary)?.peekable();
+    while let Some(first) = selected.next() {
+        let machine = module.machine(first.caller.machine)?;
         let mut machine_sites = Vec::new();
-        for block in &function.blocks {
-            let mut original = machine
-                .block(&block.block)
-                .into_iter()
-                .flat_map(|orig_block| orig_block.boundary_invocations())
-                .filter(|call| call.boundary == boundary);
-            let selected = block
-                .operations
-                .iter()
-                .filter_map(|operation| selected_boundary_call(operation, boundary));
-            for site in selected {
-                let call = original.next()?;
-                if site != call.site || !call.structural_arguments.is_empty() {
-                    return None;
-                }
-                let InvocationSite::Operation(op_id) = site else {
-                    return None;
-                };
-                insert_sorted_set(&mut machine_sites, (block.block, op_id));
-            }
-            if original.next().is_some() {
+        for row in std::iter::once(first).chain(std::iter::from_fn(|| {
+            selected.next_if(|row| std::ptr::eq(row.caller, first.caller))
+        })) {
+            let InvocationSite::Operation(operation) = row.site else {
                 return None;
-            }
-        }
-        if machine_sites.is_empty() {
-            continue;
+            };
+            insert_sorted_set(&mut machine_sites, (row.block, operation));
         }
         found_any = true;
         if verify_machine_bounded_releases(
@@ -2497,7 +2465,7 @@ fn verify_release_boundary(
         }
         if !verify_wrapper_callers(
             module,
-            plan,
+            calls,
             machine.id,
             parameter_index,
             target_mechs,
@@ -2535,7 +2503,7 @@ fn verify_release_boundary(
 
 pub(crate) fn classify_bounded_releases(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
-    plan: &abstract_operations::AbstractOperationPlan,
+    calls: &crate::bindings::boundary_calls::BoundaryCalls<'_>,
     settlements: &[AdmittedBoundarySettlement<'_>],
     mechanisms: &mut [AdmittedTerminalMechanism],
     supplied: &TerminalAuthorityPolicy,
@@ -2590,7 +2558,7 @@ pub(crate) fn classify_bounded_releases(
         if let Some(checked) = verify_release_boundary(
             kind,
             artifact,
-            plan,
+            calls,
             leaf.boundary,
             settlement,
             &target_mechanisms[target_pos].1,

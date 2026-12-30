@@ -297,27 +297,27 @@ impl<'a> ReviewContext<'a> {
         })
     }
 
-    pub(super) fn primitive_lifecycle(
+    /// Borrow only immutable indexes. Graph caches stay on the traversal thread.
+    pub(super) fn boundary_lookup(
         &self,
-        boundary: BoundaryMachineId,
-    ) -> Option<terminal_psi::TerminalAccessLifecycleOperation> {
-        if self.primitive_lifecycles.is_empty() {
-            return None;
+    ) -> impl Fn(
+        BoundaryMachineId,
+    ) -> Option<(
+        &'a terminal_psi::BoundaryMachineDeclaration,
+        Option<terminal_psi::TerminalAccessLifecycleOperation>,
+    )> + Sync
+    + '_ {
+        let declarations = &self.boundaries;
+        let lifecycles = &self.primitive_lifecycles;
+        move |boundary| {
+            let declaration = declarations.get(boundary, |decl| decl.id)?;
+            let start = lifecycles.partition_point(|(id, _)| *id < boundary);
+            let lifecycle = lifecycles
+                .get(start)
+                .filter(|(id, _)| *id == boundary)
+                .map(|(_, operation)| *operation);
+            Some((declaration, lifecycle))
         }
-        let start = self
-            .primitive_lifecycles
-            .partition_point(|(id, _)| *id < boundary);
-        self.primitive_lifecycles
-            .get(start)
-            .filter(|(id, _)| *id == boundary)
-            .map(|(_, operation)| *operation)
-    }
-
-    pub(super) fn boundary(
-        &self,
-        boundary: BoundaryMachineId,
-    ) -> Option<&'a terminal_psi::BoundaryMachineDeclaration> {
-        self.boundaries.get(boundary, |decl| decl.id)
     }
 
     pub(super) fn mechanism(

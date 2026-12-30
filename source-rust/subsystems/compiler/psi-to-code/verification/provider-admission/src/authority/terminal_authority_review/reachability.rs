@@ -252,11 +252,7 @@ impl<'a> AuthorityGraph<'a> {
         }
     }
 
-    fn scan_machine_authority(&self, machine: MachineId) -> Result<CachedMachineAuthority, String> {
-        self.machine_scanner().scan(machine)
-    }
-
-    pub(crate) fn reachable_authority_edges(
+    pub(crate) fn reachable_authority_edges<Workers: crate::AdmissionWorkers>(
         &self,
         entry: MachineId,
     ) -> Result<ReachableAuthorityEdges, String> {
@@ -266,7 +262,6 @@ impl<'a> AuthorityGraph<'a> {
         let mut seen_boundaries = IdSet::default();
         let mut boundaries = Vec::new();
         let mut checked_operations = Vec::new();
-        let workers = worker_budget::current_workers().max(1);
         let module = self.input.module();
         while let Some(root) = pending.pop() {
             // This graph and its bindings are fixed for the review. A repeated
@@ -323,8 +318,8 @@ impl<'a> AuthorityGraph<'a> {
             if new_machines.is_empty() {
                 continue;
             }
-            // Resolve any uncached machines in parallel when the newly reached
-            // wave is large, then apply results in exact traversal order so
+            // Resolve any uncached machines in parallel in each wave,
+            // then apply results in exact traversal order so
             // visitation and refusal order stay identical to serial execution.
             let mut uncached_machines = Vec::new();
             {
@@ -335,42 +330,9 @@ impl<'a> AuthorityGraph<'a> {
                     }
                 }
             }
-            let mut scanned_outcomes: Vec<(MachineId, Result<CachedMachineAuthority, String>)> =
-                if workers <= 1 || uncached_machines.len() < 32 {
-                    uncached_machines
-                        .iter()
-                        .map(|&machine| (machine, self.scan_machine_authority(machine)))
-                        .collect()
-                } else {
-                    use worker_budget::prelude::*;
-                    // `scan_machine_authority` only borrows immutable fields;
-                    // extract a read-only view so `RefCell` caches stay out of
-                    // the parallel closure.
-                    let view = MachineAuthorityScanner {
-                        input: self.input,
-                        functions: &self.functions,
-                        target_profile: self.target_profile,
-                        installed_scopes: &self.installed_scopes,
-                        has_install_boundary: self.has_install_boundary,
-                        callback_targets: &self.callback_targets,
-                    };
-                    let chunk_size = uncached_machines.len().div_ceil(workers).max(1);
-                    let chunks = uncached_machines
-                        .par_chunks(chunk_size)
-                        .map(|chunk| {
-                            chunk
-                                .iter()
-                                .map(|&machine| (machine, view.scan(machine)))
-                                .collect::<Vec<_>>()
-                        })
-                        .collect_vec();
-                    let mut all = Vec::with_capacity(uncached_machines.len());
-                    for chunk in chunks {
-                        all.extend(chunk);
-                    }
-                    all
-                };
-            let mut scanned_cursor = 0usize;
+            let view = self.machine_scanner();
+            let mut scanned =
+                scan_wave::<Workers>(&uncached_machines, |machine| view.scan(machine));
             for machine in new_machines {
                 let summary = if let Some(cached) = self
                     .machine_authority_cache
@@ -380,15 +342,10 @@ impl<'a> AuthorityGraph<'a> {
                 {
                     cached
                 } else {
-                    let (scanned_machine, outcome) = std::mem::replace(
-                        &mut scanned_outcomes[scanned_cursor],
-                        (
-                            machine,
-                            Err("authority scan cursor already consumed".to_owned()),
-                        ),
-                    );
-                    debug_assert_eq!(scanned_machine, machine);
-                    scanned_cursor += 1;
+                    let (scanned_machine, outcome) = scanned
+                        .next()
+                        .expect("each uncached machine has an ordered outcome");
+                    assert_eq!(scanned_machine, machine);
                     let summary = outcome?;
                     self.machine_authority_cache
                         .borrow_mut()
@@ -408,6 +365,20 @@ impl<'a> AuthorityGraph<'a> {
             checked_operations,
         })
     }
+}
+
+fn scan_wave<Workers: crate::AdmissionWorkers>(
+    machines: &[MachineId],
+    scan: impl Fn(MachineId) -> Result<CachedMachineAuthority, String> + Sync + Send,
+) -> impl Iterator<Item = (MachineId, Result<CachedMachineAuthority, String>)> {
+    crate::admission::ordered_ranges::<Workers, _>(machines.len(), |range| {
+        machines[range]
+            .iter()
+            .map(|&machine| (machine, scan(machine)))
+            .collect::<Vec<_>>()
+    })
+    .into_iter()
+    .flatten()
 }
 
 struct MachineAuthorityScanner<'a, 'b> {
@@ -870,6 +841,52 @@ mod tests {
                 port,
             )
             .into(),
+        }
+    }
+
+    struct SplitWave;
+    impl crate::AdmissionWorkers for SplitWave {
+        fn map_ranges<Row: Send>(
+            count: usize,
+            run: impl Fn(std::ops::Range<usize>) -> Row + Sync + Send,
+        ) -> Vec<Row> {
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| run(0..count / 2));
+                let second = run(count / 2..count);
+                vec![first.join().unwrap(), second]
+            })
+        }
+    }
+
+    #[test]
+    fn parallel_wave_preserves_authority_edges_and_first_refusal() {
+        fn collect<Workers: crate::AdmissionWorkers>(
+            reject: bool,
+        ) -> Result<Vec<ReachableCheckedOperation>, String> {
+            let machines = [4, 2, 1, 3].map(|id| MachineId::new(id).unwrap());
+            let mut edges = Vec::new();
+            for (_, outcome) in scan_wave::<Workers>(&machines, |machine| {
+                if reject && machine.get() <= 2 {
+                    return Err(format!("refused {machine}"));
+                }
+                Ok(CachedMachineAuthority {
+                    pending_machines: Default::default(),
+                    checked_operations: [physical_op(machine.get(), 1, 1, 0x3f8)].into(),
+                })
+            }) {
+                edges.extend_from_slice(&outcome?.checked_operations);
+            }
+            dedup_checked_operations(&mut edges)?;
+            Ok(edges)
+        }
+        for reject in [false, true] {
+            let serial = collect::<crate::admission::SerialAdmission>(reject);
+            assert_eq!(serial, collect::<SplitWave>(reject));
+            if reject {
+                assert_eq!(serial.unwrap_err(), "refused 2");
+            } else {
+                assert_eq!(serial.unwrap().len(), 4);
+            }
         }
     }
 

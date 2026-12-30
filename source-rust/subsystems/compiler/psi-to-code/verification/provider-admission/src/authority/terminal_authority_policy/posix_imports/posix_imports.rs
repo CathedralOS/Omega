@@ -25,9 +25,7 @@ use crate::{
     AdmittedBoundarySettlement, AdmittedTerminalMechanism, digest_encoder::DomainDigestEncoder,
 };
 pub(super) use contracts::Contract;
-use semantic_vocabulary::{
-    BoundaryMachineId, InvocationSite, TerminalAuthorityDisposition, ValueId,
-};
+use semantic_vocabulary::{BoundaryMachineId, TerminalAuthorityDisposition};
 use target_vocabulary::BoundarySettlementRealization;
 use terminal_authority_receipts::{
     CheckedSyscallArgumentContractIdentity, NormalizedForeignTerminalMechanismIdentity,
@@ -36,66 +34,39 @@ use terminal_authority_receipts::{
 use terminal_psi::BoundaryMachineDeclaration;
 use terminal_semantics::MachineScalarIndex;
 
-fn selected_call(
-    operation: &abstract_operations::AbstractOperation,
-    required: BoundaryMachineId,
-) -> Option<(InvocationSite, &[ValueId])> {
-    let (boundary, site, arguments) = crate::abstract_boundary_invocation(operation)?;
-    (boundary == required).then_some((site, arguments))
-}
-
 fn verify_calls(
     contract: Contract,
     module: &terminal_psi::TerminalModule,
-    plan: &abstract_operations::AbstractOperationPlan,
+    calls: &crate::bindings::boundary_calls::BoundaryCalls<'_>,
     declaration: &BoundaryMachineDeclaration,
     proof: &mut DomainDigestEncoder,
 ) -> Option<()> {
     let mut found = false;
     let mut coordinate = Vec::with_capacity(9);
-    // Walk the selected abstract operations and the original Psi block's
-    // boundary invocations in lockstep: if a call was dropped, reordered, or
-    // added during lowering, we fail closed rather than classifying a partial
-    // set of occurrences.
-    for function in &plan.functions {
-        let machine = module.machine(function.machine)?;
-        let mut scalars = None;
-        for block in &function.blocks {
-            let mut original = machine
-                .block(&block.block)
-                .into_iter()
-                .flat_map(|block| block.boundary_invocations())
-                .filter(|call| call.boundary == declaration.id);
-            let selected = block.operations.iter().filter_map(|operation| {
-                let (site, arguments) = selected_call(operation, declaration.id)?;
-                Some((site, arguments, operation.invocation_arguments()))
-            });
-            for (site, arguments, structures) in selected {
-                let call = original.next()?;
-                let scalars = scalars.get_or_insert_with(|| MachineScalarIndex::new(machine));
-                if site != call.site
-                    || !structures.is_empty()
-                    || !call.structural_arguments.is_empty()
-                    || !contract.admits_arguments(
-                        arguments,
-                        call.arguments,
-                        &declaration.scalar_parameters,
-                        |id| scalars.constant_value(id),
-                    )
-                {
-                    return None;
-                }
-                found = true;
-                proof.u64(function.machine.get());
-                proof.u64(block.block.get());
-                coordinate.clear();
-                site.encode_identity(&mut coordinate);
-                proof.bytes(&coordinate);
-            }
-            if original.next().is_some() {
-                return None;
-            }
+    let mut current = None;
+    let mut scalars = None;
+    for row in calls.checked_calls(declaration.id)? {
+        if current != Some(row.caller.machine) {
+            current = Some(row.caller.machine);
+            scalars = Some(MachineScalarIndex::new(module.machine(row.caller.machine)?));
         }
+        let index = scalars.as_ref()?;
+        if !row.operation.invocation_arguments().is_empty()
+            || !contract.admits_arguments(
+                row.arguments,
+                row.original_arguments?,
+                &declaration.scalar_parameters,
+                |id| index.constant_value(id),
+            )
+        {
+            return None;
+        }
+        found = true;
+        proof.u64(row.caller.machine.get());
+        proof.u64(row.block.get());
+        coordinate.clear();
+        row.site.encode_identity(&mut coordinate);
+        proof.bytes(&coordinate);
     }
     found.then_some(())
 }
@@ -103,7 +74,7 @@ fn verify_calls(
 fn checked_mechanism(
     contract: Contract,
     artifact: &terminal_codec::CanonicalTerminalArtifact,
-    plan: &abstract_operations::AbstractOperationPlan,
+    calls: &crate::bindings::boundary_calls::BoundaryCalls<'_>,
     boundary: BoundaryMachineId,
     raw: NormalizedForeignTerminalMechanismIdentity,
     settlement: &AdmittedBoundarySettlement<'_>,
@@ -115,6 +86,7 @@ fn checked_mechanism(
         return None;
     };
     let locator = binding.foreign_import_locator()?;
+    let plan = calls.plan();
     if plan.psi != artifact.closed_module().identity()
         || plan.boundary_machine(boundary) != Some(declaration)
         || locator.identity_digest() != raw.locator_identity()
@@ -131,7 +103,7 @@ fn checked_mechanism(
     proof.u64(plan.entry.get());
     proof.u64(boundary.get());
     proof.bytes(&terminal_authority_receipts::terminal_mechanism_identity_bytes(raw.into()));
-    verify_calls(contract, module, plan, declaration, &mut proof)?;
+    verify_calls(contract, module, calls, declaration, &mut proof)?;
     Some(
         raw.with_checked_argument_contract(CheckedSyscallArgumentContractIdentity::from_digest(
             proof.finish(),
@@ -142,7 +114,7 @@ fn checked_mechanism(
 
 pub(crate) fn classify_checked_calls(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
-    plan: &abstract_operations::AbstractOperationPlan,
+    calls: &crate::bindings::boundary_calls::BoundaryCalls<'_>,
     settlements: &[AdmittedBoundarySettlement<'_>],
     mechanisms: &mut [AdmittedTerminalMechanism],
     supplied: &TerminalAuthorityPolicy,
@@ -167,7 +139,7 @@ pub(crate) fn classify_checked_calls(
             .iter()
             .find(|settlement| settlement.boundary == leaf.boundary)
             .and_then(|settlement| {
-                checked_mechanism(contract, artifact, plan, leaf.boundary, raw, settlement)
+                checked_mechanism(contract, artifact, calls, leaf.boundary, raw, settlement)
             })
         {
             leaf.mechanism = checked;

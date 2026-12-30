@@ -196,8 +196,9 @@ pub use adapters::{
 };
 pub(crate) use admission::AdmittedTerminalMechanism;
 pub use admission::{
-    AdmittedNativeCallableAuthority, AdmittedNativeProviders, ProviderExecutionEvidence,
-    admit_native_providers, admit_native_providers_with_analyses, realization_error,
+    AdmissionWorkers, AdmittedNativeCallableAuthority, AdmittedNativeProviders,
+    ProviderExecutionEvidence, admit_native_providers, admit_native_providers_with_analyses,
+    admit_native_providers_with_workers, realization_error,
 };
 pub use admission_source::{AdmissionSource, ComponentCallFacts};
 pub use callback_entries::project_native_callback_arguments;

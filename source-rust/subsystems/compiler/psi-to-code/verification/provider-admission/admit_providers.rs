@@ -190,17 +190,63 @@ pub fn admit_native_providers_with_analyses<'request>(
     request: &ProviderAdmissionRequest<'_, 'request>,
     shared_analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
 ) -> Result<AdmittedNativeProviders<'request>, Vec<Diagnostic>> {
+    admit_native_providers_with_workers::<SerialAdmission>(
+        input,
+        artifact,
+        request,
+        shared_analyses,
+    )
+}
+
+/// The native driver supplies ordered ranges without coupling admission to the optimizer.
+pub trait AdmissionWorkers {
+    fn map_ranges<ResultRow: Send>(
+        count: usize,
+        run: impl Fn(std::ops::Range<usize>) -> ResultRow + Sync + Send,
+    ) -> Vec<ResultRow>;
+}
+/// Reject a scheduler that drops, duplicates or reorders any proof input.
+pub(crate) fn ordered_ranges<Workers: AdmissionWorkers, Row: Send>(
+    count: usize,
+    run: impl Fn(std::ops::Range<usize>) -> Row + Sync + Send,
+) -> Vec<Row> {
+    let chunks = Workers::map_ranges(count, |range| (range.clone(), run(range)));
+    let mut next = 0;
+    for (range, _) in &chunks {
+        assert_eq!(range.start, next, "noncontiguous admission ranges");
+        assert!(range.end >= range.start && range.end <= count);
+        next = range.end;
+    }
+    assert_eq!(next, count, "incomplete admission scan");
+    chunks.into_iter().map(|(_, rows)| rows).collect()
+}
+
+pub(crate) struct SerialAdmission;
+impl AdmissionWorkers for SerialAdmission {
+    fn map_ranges<ResultRow: Send>(
+        count: usize,
+        run: impl Fn(std::ops::Range<usize>) -> ResultRow + Sync + Send,
+    ) -> Vec<ResultRow> {
+        vec![run(0..count)]
+    }
+}
+pub fn admit_native_providers_with_workers<'request, Workers: AdmissionWorkers>(
+    input: &AdmissionSource,
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+    request: &ProviderAdmissionRequest<'_, 'request>,
+    shared_analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
+) -> Result<AdmittedNativeProviders<'request>, Vec<Diagnostic>> {
     if let Some(shared) =
         shared_analyses.filter(|shared| std::ptr::eq(shared.module(), input.module()))
     {
-        admit_native_providers_inner(input, artifact, request, Some(shared))
+        admit_native_providers_inner::<Workers>(input, artifact, request, Some(shared))
     } else {
         let owned = terminal_semantics::ModuleAnalyses::new(input.module()).ok();
-        admit_native_providers_inner(input, artifact, request, owned.as_ref())
+        admit_native_providers_inner::<Workers>(input, artifact, request, owned.as_ref())
     }
 }
 
-fn admit_native_providers_inner<'request>(
+fn admit_native_providers_inner<'request, Workers: AdmissionWorkers>(
     input: &AdmissionSource,
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     request: &ProviderAdmissionRequest<'_, 'request>,
@@ -223,9 +269,12 @@ fn admit_native_providers_inner<'request>(
     // it did before.
     let entry_custody = callback_entries::PreparedEntries::new(input, request)
         .map_err(|reason| realization_error("callback entry admission", reason))?;
-    let boundary_calls = crate::bindings::boundary_calls::BoundaryCalls::new(input.plan());
+    let (boundary_calls, sites) = crate::bindings::boundary_calls::BoundaryCalls::scan::<Workers>(
+        input.plan(),
+        artifact.semantic_module(),
+    );
+    let reached_operations = crate::admission_source::ReachedOperations { sites: &sites };
     let installation = admit_checked_provider_installation(&boundary_calls, artifact, request)?;
-    let reached_operations = input.reached_operations();
     let installed_interrupts = static_interrupts::admit(
         &reached_operations,
         input,
@@ -258,7 +307,7 @@ fn admit_native_providers_inner<'request>(
     let graph = AuthorityGraph::new(input, analyses_ref, request.profile, &installed_interrupts)
         .map_err(|error| realization_error("provider supply", error))?;
     let root_edges = graph
-        .reachable_authority_edges(input.plan().entry)
+        .reachable_authority_edges::<Workers>(input.plan().entry)
         .map_err(|error| realization_error("provider supply", error))?;
     require_reached_providers(
         input,
@@ -444,7 +493,7 @@ fn admit_native_providers_inner<'request>(
     }
     posix_imports::classify_checked_calls(
         artifact,
-        input.plan(),
+        &boundary_calls,
         &settlements,
         &mut mechanisms,
         request.terminal_authority_policy,
@@ -452,7 +501,7 @@ fn admit_native_providers_inner<'request>(
     );
     file_handle_release::classify_bounded_releases(
         artifact,
-        input.plan(),
+        &boundary_calls,
         &settlements,
         &mut mechanisms,
         request.terminal_authority_policy,
@@ -470,7 +519,7 @@ fn admit_native_providers_inner<'request>(
         .as_ref()
         .unwrap_or(request.terminal_authority_policy);
     let terminal_authority_closure_review =
-        terminal_authority_review::review_terminal_authority_closure(
+        terminal_authority_review::review_terminal_authority_closure::<Workers>(
             terminal_artifact_identity,
             request.profile,
             request.engine,
