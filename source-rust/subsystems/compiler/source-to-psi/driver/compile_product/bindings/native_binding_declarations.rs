@@ -774,17 +774,6 @@ pub(in super::super) fn collect_native_bindings_from_side_tables(
 
 /// Rejoins captured dependency native binding intents over frozen `SyntaxTrees`,
 /// `ResolvedSideTable`, and `SourceMap`.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(in super::super) fn collect_captured_from_side_tables(
-    services: &mut BoundaryServices<'_>,
-    declarations: &[CapturedNativeDeclaration],
-    intents: &[CapturedNativeIntent],
-) -> Result<Vec<SideTableNativeBindingSelection>, Vec<Diagnostic>> {
-    let receiving_index =
-        crate::compile_product::retained_application::ReceivingFileIndex::new(services.files);
-    collect_captured_from_side_tables_with_index(services, &receiving_index, declarations, intents)
-}
-
 pub(in super::super) fn collect_captured_from_side_tables_with_index(
     services: &mut BoundaryServices<'_>,
     receiving_index: &crate::compile_product::retained_application::ReceivingFileIndex<'_>,
@@ -1134,8 +1123,11 @@ mod side_table_commitment_tests {
             target: ProductTarget::LinuxX86_64,
             locator: semantic_vocabulary::NativeBindingLocator::Syscall { number: 1 },
         }];
-        let bindings = collect_captured_from_side_tables(
+        let receiving_index =
+            crate::compile_product::retained_application::ReceivingFileIndex::new(services.files);
+        let bindings = collect_captured_from_side_tables_with_index(
             &mut services,
+            &receiving_index,
             std::slice::from_ref(&declaration),
             &intents,
         )
@@ -1155,7 +1147,15 @@ mod side_table_commitment_tests {
         );
         let mut changed = declaration;
         changed.service_declaration[0] ^= 1;
-        assert!(collect_captured_from_side_tables(&mut services, &[changed], &intents).is_err());
+        assert!(
+            collect_captured_from_side_tables_with_index(
+                &mut services,
+                &receiving_index,
+                &[changed],
+                &intents
+            )
+            .is_err()
+        );
     }
 
     #[test]
