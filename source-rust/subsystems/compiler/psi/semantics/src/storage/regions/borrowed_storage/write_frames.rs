@@ -1513,7 +1513,7 @@ mod tests {
         let mut module = TerminalModule::declarations();
         let scalar = ValueDeclaration {
             id: ValueId::new(1).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
         };
         let operation = |kind| {
