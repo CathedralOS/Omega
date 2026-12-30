@@ -1,0 +1,8 @@
+use probe.omg;
+
+machine build(
+    plan: @mutable BuildPlan
+) {
+    plan.product = BuildProduct::Package { name: "captured_residence" };
+    _ = plan.tests.group::<|probe|::Tests::run>();
+}

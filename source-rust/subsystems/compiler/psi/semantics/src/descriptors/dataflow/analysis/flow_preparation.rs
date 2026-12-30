@@ -322,9 +322,32 @@ impl<'a> DescriptorAnalysis<'a> {
                 .ok_or("captured residence has no local storage type")?;
             let fixed =
                 machine.export_input_projection(projection, Some((self.dataflow.types, root_type)));
-            let path = fixed
-                .captured_storage_path()
-                .ok_or("captured residence has no fixed inline address")?;
+            let Some(path) = fixed.captured_storage_path() else {
+                // Export drops nonliteral selectors. Inside this machine their
+                // formation points are still available. Pin every possible
+                // inline field without treating any one as the chosen address.
+                let missing = "captured residence has no fixed inline address";
+                let captured = projection
+                    .validate_captured_storage_address(|at| machine.flow.contains_key(&at))?
+                    .ok_or(missing)?;
+                let alternatives = crate::descriptor_lifetimes::fixed_runtime_index_alternatives(
+                    self.dataflow.types,
+                    *source,
+                    root_type,
+                    &captured,
+                )
+                .ok_or(missing)?;
+                if alternatives
+                    .iter()
+                    .any(|location| location.path.contains(&DescriptorPathSegment::Referent))
+                {
+                    return Err(
+                        "captured residence requires the storage on the far side of a reference",
+                    );
+                }
+                residences.extend(alternatives);
+                continue;
+            };
             let location = self
                 .dataflow
                 .type_index
