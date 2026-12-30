@@ -1,17 +1,227 @@
 // Static knowledge rows with immutable body prefix sharing across inference
-// phases, ported 1:1 from
+// phases and flat `DynamicBuffer<u32>` premise storage (zero fixed premise cap),
+// ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/knowledge.rs`.
 
-public data KnowledgeRow [copy] {
-    kind: u8;
-    subject_id: u64;
-    proposition_id: u64;
-}
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use proofs/obligations.omg;
+use values/values.omg as val;
+
+const KNOWLEDGE_HANDLE_LIMIT: u64 = 4294967294u64;
 
 public data KnowledgeLookupResult [copy] {
     found: bool8;
-    row: KnowledgeRow;
+    row: |val|::KnowledgeRow;
 }
+
+public data KnowledgePremiseLookup [copy] {
+    found: bool8;
+    premise_id: u32;
+}
+
+public data KnowledgeTable [linear] {
+    rows: |dynamic_buffer|::DynamicBuffer<|val|::KnowledgeRow>;
+    premises: |dynamic_buffer|::DynamicBuffer<u32>;
+    body_len: u64;
+    body_shared: bool8;
+}
+
+public data KnowledgeTableCreateOutcome {
+    case Ok(table: KnowledgeTable);
+    case Failed;
+}
+
+public machine knowledge_table_create(
+) -> KnowledgeTableCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: KnowledgeTableCreateOutcome = match |dynamic_buffer|::allocate::<|val|::KnowledgeRow>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> KnowledgeTableCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|val|::KnowledgeRow>(move rows);
+                    KnowledgeTableCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as premises } ->
+                    KnowledgeTableCreateOutcome::Ok {
+                        table: KnowledgeTable {
+                            rows: move rows,
+                            premises: move premises,
+                            body_len: 0u64,
+                            body_shared: false
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine knowledge_table_release(
+    table: KnowledgeTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { rows, premises, body_len as _, body_shared as _ } = move table;
+    |dynamic_buffer|::release::<u32>(move premises);
+    |dynamic_buffer|::release::<|val|::KnowledgeRow>(move rows);
+}
+
+public machine knowledge_table_clear(
+    table: @mutable KnowledgeTable
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<|val|::KnowledgeRow>(@mutable table.rows);
+    |dynamic_buffer|::clear::<u32>(@mutable table.premises);
+    table.body_len = 0u64;
+    table.body_shared = false;
+}
+
+public machine knowledge_table_len(
+    table: @KnowledgeTable
+) -> u64
+    reaches none
+{
+    table.rows.length
+}
+
+public machine knowledge_table_share_body(
+    table: @mutable KnowledgeTable
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match table.body_shared {
+        true -> false,
+        false -> {
+            table.body_len = table.rows.length;
+            table.body_shared = true;
+            true
+        }
+    };
+    outcome
+}
+
+// Appends a canonical `KnowledgeRow` and its arbitrary-length `premise_ids`
+// slice into the flat premise pool. Returns the 1-based `KnowledgeId` or 0 on
+// invalid justification, invalid proposition (0), overflow, or allocation failure.
+public machine knowledge_table_push(
+    table: @mutable KnowledgeTable,
+    proposition: u32,
+    available_from: |obligations|::ProgramPoint,
+    justification: |val|::Justification,
+    premise_ids: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let row_count: u64 = table.rows.length;
+    let premise_start_u64: u64 = table.premises.length;
+    let premise_count: u64 = premise_ids.length;
+    let valid_inputs: bool8 = proposition != 0u32 && justification.kind < |val|::JUST_KIND_COUNT && available_from.kind <= |obligations|::PT_AFTER_CLEANUP
+        && row_count < KNOWLEDGE_HANDLE_LIMIT && premise_start_u64 <= KNOWLEDGE_HANDLE_LIMIT && premise_count <= KNOWLEDGE_HANDLE_LIMIT - premise_start_u64;
+    let outcome: u32 = match valid_inputs {
+        false -> 0u32,
+        true -> {
+            let premises_written: bool8 = match premise_count == 0u64 {
+                true -> true,
+                false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable table.premises, premise_ids)
+            };
+            match premises_written {
+                false -> {
+                    |dynamic_buffer|::truncate::<u32>(@mutable table.premises, premise_start_u64);
+                    0u32
+                },
+                true -> {
+                    let row: |val|::KnowledgeRow = |val|::knowledge_row_make(
+                        proposition,
+                        available_from,
+                        justification,
+                        premise_start_u64 as u32,
+                        premise_count as u32
+                    );
+                    match |dynamic_buffer|::push_in_place::<|val|::KnowledgeRow>(@mutable table.rows, row) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u32>(@mutable table.premises, premise_start_u64);
+                            0u32
+                        },
+                        true -> (row_count + 1u64) as u32
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine knowledge_table_get(
+    table: @KnowledgeTable,
+    knowledge_id: u32
+) -> KnowledgeLookupResult
+    reaches none
+{
+    let rows: @[|val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|val|::KnowledgeRow>(@table.rows);
+    let outcome: KnowledgeLookupResult = match knowledge_id == 0u32 {
+        true -> KnowledgeLookupResult { found: false, row: |val|::knowledge_row_empty() },
+        false -> {
+            let slot_index: u64 = (knowledge_id - 1u32) as u64;
+            match slot_index < rows.length {
+                true -> KnowledgeLookupResult { found: true, row: rows[slot_index] },
+                false -> KnowledgeLookupResult { found: false, row: |val|::knowledge_row_empty() }
+            }
+        }
+    };
+    outcome
+}
+
+public machine knowledge_table_set(
+    table: @mutable KnowledgeTable,
+    knowledge_id: u32,
+    row: |val|::KnowledgeRow
+) -> bool8
+    reaches none
+{
+    let rows: @mutable [|val|::KnowledgeRow] = |dynamic_buffer|::as_mut_slice::<|val|::KnowledgeRow>(@mutable table.rows);
+    let outcome: bool8 = match knowledge_id == 0u32 || row.proposition == 0u32 || row.justification.kind >= |val|::JUST_KIND_COUNT {
+        true -> false,
+        false -> {
+            let slot_index: u64 = (knowledge_id - 1u32) as u64;
+            match slot_index < rows.length {
+                true -> {
+                    rows[slot_index] = row;
+                    true
+                },
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine knowledge_table_premise_at(
+    table: @KnowledgeTable,
+    row: |val|::KnowledgeRow,
+    premise_offset: u32
+) -> KnowledgePremiseLookup
+    reaches none
+{
+    let premises: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.premises);
+    let outcome: KnowledgePremiseLookup = match premise_offset < row.premise_len {
+        false -> KnowledgePremiseLookup { found: false, premise_id: 0u32 },
+        true -> {
+            let flat_index: u64 = (row.premise_start as u64) + (premise_offset as u64);
+            match flat_index < premises.length {
+                true -> KnowledgePremiseLookup { found: true, premise_id: premises[flat_index] },
+                false -> KnowledgePremiseLookup { found: false, premise_id: 0u32 }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Caller-owned slice helpers over the same unified `KnowledgeRow`.
+// ---------------------------------------------------------------------------
 
 public data MachineKnowledgeSliceState [copy] {
     has_shared_body: bool8;
@@ -30,45 +240,48 @@ public data KnowledgeShareSliceResult [copy] {
 }
 
 public machine mk_slice_init(
-) -> MachineKnowledgeSliceState {
+) -> MachineKnowledgeSliceState
+    reaches none
+{
     MachineKnowledgeSliceState { has_shared_body: false, body_len: 0u64, phase_len: 0u64 }
 }
 
 public machine mk_slice_len(
     state: MachineKnowledgeSliceState
-) -> u64 {
+) -> u64
+    reaches none
+{
     transition state.phase_len <= 18446744073709551615u64 - state.body_len {
         true -> state.body_len + state.phase_len,
         false -> 18446744073709551615u64
     }
 }
 
-// Appends `row` to the caller-owned `phase` slice and returns its 1-based dense
-// `KnowledgeId`, or `0` on capacity overflow or invalid state.
 public machine mk_slice_push(
     state: MachineKnowledgeSliceState,
     body_cap: u64,
-    phase: @mutable [KnowledgeRow],
-    row: KnowledgeRow
+    phase: @mutable [|val|::KnowledgeRow],
+    row: |val|::KnowledgeRow
 ) -> KnowledgePushSliceResult
     ensures result.state.phase_len <= phase.length || result.id == 0u64
+    reaches none
 {
-    let right: u64 = state.body_len;
-    let position: u64 = state.phase_len;
-    let outcome: KnowledgePushSliceResult = match right <= body_cap && position < phase.length && position < 18446744073709551615u64 {
+    let body_count: u64 = state.body_len;
+    let phase_position: u64 = state.phase_len;
+    let outcome: KnowledgePushSliceResult = match body_count <= body_cap && phase_position < phase.length && phase_position < 18446744073709551615u64 {
         false -> KnowledgePushSliceResult { id: 0u64, state: state },
         true -> {
-            let next_p: u64 = position + 1u64;
-            match next_p <= 18446744073709551615u64 - right {
+            let next_phase: u64 = phase_position + 1u64;
+            match next_phase <= 18446744073709551615u64 - body_count {
                 false -> KnowledgePushSliceResult { id: 0u64, state: state },
                 true -> {
-                    phase[position] = row;
+                    phase[phase_position] = row;
                     KnowledgePushSliceResult {
-                        id: right + next_p,
+                        id: body_count + next_phase,
                         state: MachineKnowledgeSliceState {
                             has_shared_body: state.has_shared_body,
-                            body_len: right,
-                            phase_len: next_p
+                            body_len: body_count,
+                            phase_len: next_phase
                         }
                     }
                 }
@@ -79,65 +292,70 @@ public machine mk_slice_push(
 }
 
 machine copy_phase_to_body_slice(
-    body: @mutable [KnowledgeRow],
-    phase: @[KnowledgeRow],
-    index: u64,
+    body: @mutable [|val|::KnowledgeRow],
+    phase: @[|val|::KnowledgeRow],
+    entry_index: u64,
     count: u64
 )
-    requires index <= count && count <= body.length && count <= phase.length
-    terminates by count - index
+    requires entry_index <= count && count <= body.length && count <= phase.length
+    reaches none
+    terminates by count - entry_index
 {
-    match index < count {
+    match entry_index < count {
         true -> {
-            body[index] = phase[index];
-            copy_phase_to_body_slice(body, phase, index + 1u64, count)
+            body[entry_index] = phase[entry_index];
+            copy_phase_to_body_slice(body, phase, entry_index + 1u64, count)
         },
         false -> {}
     };
 }
 
-// Publishes the current `phase` slice prefix into `body` as the immutable shared body.
-// Fails closed if already shared or if `body` is undersized.
 public machine mk_slice_share_body(
     state: MachineKnowledgeSliceState,
-    body: @mutable [KnowledgeRow],
-    phase: @[KnowledgeRow]
+    body: @mutable [|val|::KnowledgeRow],
+    phase: @[|val|::KnowledgeRow]
 ) -> KnowledgeShareSliceResult
     ensures result.state.body_len <= body.length || !result.ok
+    reaches none
 {
-    let position: u64 = state.phase_len;
-    let outcome: KnowledgeShareSliceResult = match
-    state.has_shared_body || position > phase.length || position > body.length {
-        true -> KnowledgeShareSliceResult { ok: false, state: state }, false -> {
-            copy_phase_to_body_slice(body, phase, 0u64, position);
+    let phase_count: u64 = state.phase_len;
+    let outcome: KnowledgeShareSliceResult = match state.has_shared_body || phase_count > phase.length || phase_count > body.length {
+        true -> KnowledgeShareSliceResult { ok: false, state: state },
+        false -> {
+            copy_phase_to_body_slice(body, phase, 0u64, phase_count);
             KnowledgeShareSliceResult {
                 ok: true,
-                state: MachineKnowledgeSliceState { has_shared_body: true, body_len: position, phase_len: 0u64 }
+                state: MachineKnowledgeSliceState {
+                    has_shared_body: true,
+                    body_len: phase_count,
+                    phase_len: 0u64
+                }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
 public machine mk_slice_get(
     state: MachineKnowledgeSliceState,
-    body: @[KnowledgeRow],
-    phase: @[KnowledgeRow],
+    body: @[|val|::KnowledgeRow],
+    phase: @[|val|::KnowledgeRow],
     knowledge_id: u64
-) -> KnowledgeLookupResult {
-    let empty: KnowledgeRow = KnowledgeRow { kind: 0u8, subject_id: 0u64, proposition_id: 0u64 };
-    let right: u64 = state.body_len;
-    let position: u64 = state.phase_len;
-    let outcome: KnowledgeLookupResult = match knowledge_id == 0u64 || right > body.length || position > phase.length {
+) -> KnowledgeLookupResult
+    reaches none
+{
+    let empty: |val|::KnowledgeRow = |val|::knowledge_row_empty();
+    let body_count: u64 = state.body_len;
+    let phase_count: u64 = state.phase_len;
+    let outcome: KnowledgeLookupResult = match knowledge_id == 0u64 || body_count > body.length || phase_count > phase.length {
         true -> KnowledgeLookupResult { found: false, row: empty },
         false -> {
             let cursor_position: u64 = knowledge_id - 1u64;
-            match cursor_position < right {
+            match cursor_position < body_count {
                 true -> KnowledgeLookupResult { found: true, row: body[cursor_position] },
                 false -> {
-                    let phase_position: u64 = cursor_position - right;
-                    match phase_position < position {
+                    let phase_position: u64 = cursor_position - body_count;
+                    match phase_position < phase_count {
                         true -> KnowledgeLookupResult { found: true, row: phase[phase_position] },
                         false -> KnowledgeLookupResult { found: false, row: empty }
                     }
@@ -150,25 +368,27 @@ public machine mk_slice_get(
 
 public machine mk_slice_set(
     state: MachineKnowledgeSliceState,
-    body: @mutable [KnowledgeRow],
-    phase: @mutable [KnowledgeRow],
+    body: @mutable [|val|::KnowledgeRow],
+    phase: @mutable [|val|::KnowledgeRow],
     knowledge_id: u64,
-    row: KnowledgeRow
-) -> bool8 {
-    let right: u64 = state.body_len;
-    let position: u64 = state.phase_len;
-    let outcome: bool8 = match knowledge_id == 0u64 || right > body.length || position > phase.length {
+    row: |val|::KnowledgeRow
+) -> bool8
+    reaches none
+{
+    let body_count: u64 = state.body_len;
+    let phase_count: u64 = state.phase_len;
+    let outcome: bool8 = match knowledge_id == 0u64 || body_count > body.length || phase_count > phase.length {
         true -> false,
         false -> {
             let cursor_position: u64 = knowledge_id - 1u64;
-            match cursor_position < right {
+            match cursor_position < body_count {
                 true -> {
                     body[cursor_position] = row;
                     true
                 },
                 false -> {
-                    let phase_position: u64 = cursor_position - right;
-                    match phase_position < position {
+                    let phase_position: u64 = cursor_position - body_count;
+                    match phase_position < phase_count {
                         true -> {
                             phase[phase_position] = row;
                             true

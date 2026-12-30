@@ -187,7 +187,7 @@ public machine test_values_and_knowledge(
         clause_or_selected: 0u64,
         holds: true
     };
-    |val|::knowledge_row_init(@mutable bufs.knowledge, 99u64, program_point, entry_j);
+    |val|::knowledge_row_init(@mutable bufs.knowledge, 99u32, program_point, entry_j);
     require_true(|val|::knowledge_row_is_assumption(@bufs.knowledge));
     let derived_j: |val|::Justification = |val|::Justification {
         kind: |val|::JUST_DERIVED,
@@ -195,13 +195,10 @@ public machine test_values_and_knowledge(
         clause_or_selected: 0u64,
         holds: true
     };
-    |val|::knowledge_row_init(@mutable bufs.knowledge, 100u64, program_point, derived_j);
+    |val|::knowledge_row_init(@mutable bufs.knowledge, 100u32, program_point, derived_j);
     require_true(!|val|::knowledge_row_is_assumption(@bufs.knowledge));
-    require_true(|val|::knowledge_row_push_premise(@mutable bufs.knowledge, 1u64));
-    require_true(|val|::knowledge_row_push_premise(@mutable bufs.knowledge, 2u64));
-    require_true(bufs.knowledge.premise_len == 2u64);
-    require_true(bufs.knowledge.premises[0u64] == 1u64);
-    require_true(bufs.knowledge.premises[1u64] == 2u64);
+    require_true(bufs.knowledge.proposition == 100u32);
+    require_true(bufs.knowledge.premise_start == 0u32 && bufs.knowledge.premise_len == 0u32);
 }
 
 public machine test_formal_value_columns(
@@ -383,7 +380,7 @@ machine push_210_obligations_slice(
 machine push_50_knowledge_slice(
     state: |knowledge|::MachineKnowledgeSliceState,
     body_cap: u64,
-    phase: @mutable [|knowledge|::KnowledgeRow],
+    phase: @mutable [|val|::KnowledgeRow],
     index: u64,
     base_sub: u64
 ) -> |knowledge|::MachineKnowledgeSliceState
@@ -394,11 +391,22 @@ machine push_50_knowledge_slice(
     let selected_outcome: |knowledge|::MachineKnowledgeSliceState = match index == 50u64 {
         true -> state,
         false -> {
-            let row: |knowledge|::KnowledgeRow = |knowledge|::KnowledgeRow {
-                kind: 1u8,
-                subject_id: base_sub + index,
-                proposition_id: index + 10u64
-            };
+            let row: |val|::KnowledgeRow = |val|::knowledge_row_make(
+                (index + 10u64) as u32,
+                |obligations|::ProgramPoint {
+                    kind: |obligations|::PT_BLOCK_ENTRY,
+                    primary_id: 1u64,
+                    action_ordinal: 0u32
+                },
+                |val|::Justification {
+                    kind: |val|::JUST_ENTRY_REQUIREMENT,
+                    primary_id: base_sub + index,
+                    clause_or_selected: 0u64,
+                    holds: true
+                },
+                0u32,
+                0u32
+            );
             let outcome: |knowledge|::KnowledgePushSliceResult = |knowledge|::mk_slice_push(state, body_cap, phase, row);
             require_true(outcome.id > 0u64);
             push_50_knowledge_slice(outcome.state, body_cap, phase, index + 1u64, base_sub)
@@ -454,13 +462,13 @@ public machine test_unbounded_obligations_knowledge_and_crash_summary_slices(
     require_true(!|obligations|::obligation_slice_get(@obl_rows[..], obl_length, 211u64, @mutable bufs.out_row));
 
     // 2. MachineKnowledge slices: 50 body rows + 50 phase rows = 100 rows (> 32/64 legacy cap).
-    mutable kn_body: [|knowledge|::KnowledgeRow; 50];
-    mutable kn_phase: [|knowledge|::KnowledgeRow; 50];
+    mutable kn_body: [|val|::KnowledgeRow; 50];
+    mutable kn_phase: [|val|::KnowledgeRow; 50];
     let machine_knowledge_slice_state: |knowledge|::MachineKnowledgeSliceState = |knowledge|::mk_slice_init();
     let kn_pre: |knowledge|::MachineKnowledgeSliceState = push_50_knowledge_slice(machine_knowledge_slice_state, 50u64, @mutable kn_phase[..], 0u64, 1000u64);
     require_true(kn_pre.phase_len == 50u64 && kn_pre.body_len == 0u64);
     // Negative twin: undersized body slice fails closed on share_body without corrupting state.
-    mutable tiny_body: [|knowledge|::KnowledgeRow; 40];
+    mutable tiny_body: [|val|::KnowledgeRow; 40];
     let bad_share: |knowledge|::KnowledgeShareSliceResult = |knowledge|::mk_slice_share_body(kn_pre, @mutable tiny_body[..], @kn_phase[..]);
     require_true(!bad_share.ok && !bad_share.state.has_shared_body && bad_share.state.phase_len == 50u64);
     let shared: |knowledge|::KnowledgeShareSliceResult = |knowledge|::mk_slice_share_body(kn_pre, @mutable kn_body[..], @kn_phase[..]);
@@ -471,16 +479,27 @@ public machine test_unbounded_obligations_knowledge_and_crash_summary_slices(
     require_true(|knowledge|::mk_slice_len(kn_full) == 100u64);
     let got_body: |knowledge|::KnowledgeLookupResult = |knowledge|::mk_slice_get(kn_full, @kn_body[..], @kn_phase[..], 50u64);
     let got_phase: |knowledge|::KnowledgeLookupResult = |knowledge|::mk_slice_get(kn_full, @kn_body[..], @kn_phase[..], 100u64);
-    require_true(got_body.found && got_body.row.subject_id == 1049u64);
-    require_true(got_phase.found && got_phase.row.subject_id == 2049u64);
+    require_true(got_body.found && got_body.row.justification.primary_id == 1049u64);
+    require_true(got_phase.found && got_phase.row.justification.primary_id == 2049u64);
     require_true(|knowledge|::mk_slice_set(
         kn_full,
         @mutable kn_body[..],
         @mutable kn_phase[..],
         100u64,
-        |knowledge|::KnowledgeRow { kind: 2u8, subject_id: 9999u64, proposition_id: 1u64 }
+        |val|::knowledge_row_make(
+            1u32,
+            program_point,
+            |val|::Justification {
+                kind: |val|::JUST_CALLEE_GUARANTEE,
+                primary_id: 9999u64,
+                clause_or_selected: 0u64,
+                holds: true
+            },
+            0u32,
+            0u32
+        )
     ));
-    require_true(|knowledge|::mk_slice_get(kn_full, @kn_body[..], @kn_phase[..], 100u64).row.subject_id == 9999u64);
+    require_true(|knowledge|::mk_slice_get(kn_full, @kn_body[..], @kn_phase[..], 100u64).row.justification.primary_id == 9999u64);
     require_true(|knowledge|::mk_slice_push(kn_full, 50u64, @mutable kn_phase[..], got_phase.row).id == 0u64);
 
     // 3. CrashSummary slices: 120 machines (> 64 cap) in prime 151-slot dirty scratch + 100%-load 48-in-48 table.

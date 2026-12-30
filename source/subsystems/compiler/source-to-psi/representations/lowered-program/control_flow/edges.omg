@@ -1,6 +1,9 @@
 // Edges and invocations for lowered-program checking, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/edges.rs`.
 
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
 public const DEST_BLOCK: u8 = 0u8;
 public const DEST_RETURN: u8 = 1u8;
 public const DEST_NO_NORMAL: u8 = 2u8;
@@ -307,6 +310,500 @@ public machine invocation_push_requirement_slice(
             PushSliceOutcome { ok: true, next_len: requirement_len + 1u64 }
         },
         false -> PushSliceOutcome { ok: false, next_len: requirement_len }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Growable flat `DynamicBuffer` tables (`EdgeTable` and `InvocationTable`).
+// ---------------------------------------------------------------------------
+
+const EDGE_HANDLE_LIMIT: u64 = 4294967294u64;
+
+public data EdgeRow [copy] {
+    source_block: u32;
+    destination: Destination;
+    disposition_start: u32;
+    disposition_len: u32;
+    source_site: u32;
+}
+
+public data EdgeLookup [copy] {
+    found: bool8;
+    row: EdgeRow;
+}
+
+public data DispositionLookup [copy] {
+    found: bool8;
+    disposition: Disposition;
+}
+
+public data EdgeTable [linear] {
+    edges: |dynamic_buffer|::DynamicBuffer<EdgeRow>;
+    dispositions: |dynamic_buffer|::DynamicBuffer<Disposition>;
+}
+
+public data EdgeTableCreateOutcome {
+    case Ok(table: EdgeTable);
+    case Failed;
+}
+
+public data InvocationRow [copy] {
+    site_block: u32;
+    site_operation: u32;
+    callee: Callee;
+    actual_start: u32;
+    actual_len: u32;
+    requirement_start: u32;
+    requirement_len: u32;
+    normal_result_value: u32;
+    normal_result_place: u32;
+    has_normal_result_value: bool8;
+    has_normal_result_place: bool8;
+}
+
+public data InvocationLookup [copy] {
+    found: bool8;
+    row: InvocationRow;
+}
+
+public data ActualLookup [copy] {
+    found: bool8;
+    actual: Actual;
+}
+
+public data RequirementLookup [copy] {
+    found: bool8;
+    obligation_id: u32;
+}
+
+public data InvocationTable [linear] {
+    rows: |dynamic_buffer|::DynamicBuffer<InvocationRow>;
+    actuals: |dynamic_buffer|::DynamicBuffer<Actual>;
+    requirements: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public data InvocationTableCreateOutcome {
+    case Ok(table: InvocationTable);
+    case Failed;
+}
+
+public machine edge_row_empty(
+) -> EdgeRow
+    reaches none
+{
+    EdgeRow {
+        source_block: 0u32,
+        destination: Destination { kind: DEST_BLOCK, block_id: 0u64 },
+        disposition_start: 0u32,
+        disposition_len: 0u32,
+        source_site: 0u32
+    }
+}
+
+public machine disposition_empty(
+) -> Disposition
+    reaches none
+{
+    Disposition {
+        obligation: 0u64,
+        fate: Fate { kind: FATE_CONTINUES, home: 0u64 }
+    }
+}
+
+public machine edge_table_create(
+) -> EdgeTableCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: EdgeTableCreateOutcome = match |dynamic_buffer|::allocate::<EdgeRow>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> EdgeTableCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as edges } ->
+            match |dynamic_buffer|::allocate::<Disposition>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<EdgeRow>(move edges);
+                    EdgeTableCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as dispositions } ->
+                    EdgeTableCreateOutcome::Ok {
+                        table: EdgeTable { edges: move edges, dispositions: move dispositions }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine edge_table_release(
+    table: EdgeTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { edges, dispositions } = move table;
+    |dynamic_buffer|::release::<Disposition>(move dispositions);
+    |dynamic_buffer|::release::<EdgeRow>(move edges);
+}
+
+public machine edge_table_clear(
+    table: @mutable EdgeTable
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<EdgeRow>(@mutable table.edges);
+    |dynamic_buffer|::clear::<Disposition>(@mutable table.dispositions);
+}
+
+public machine edge_table_len(
+    table: @EdgeTable
+) -> u64
+    reaches none
+{
+    table.edges.length
+}
+
+machine dispositions_valid_loop(
+    dispositions: @[Disposition],
+    entry_index: u64
+) -> bool8
+    requires entry_index <= dispositions.length
+    reaches none
+    terminates by dispositions.length - entry_index
+{
+    let outcome: bool8 = match entry_index < dispositions.length {
+        false -> true,
+        true -> {
+            let entry: Disposition = dispositions[entry_index];
+            match entry.obligation != 0u64 && entry.fate.kind <= FATE_ABANDONED {
+                false -> false,
+                true -> dispositions_valid_loop(dispositions, entry_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine edge_table_push(
+    table: @mutable EdgeTable,
+    source_block: u32,
+    destination: Destination,
+    dispositions: @[Disposition],
+    source_site: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let edge_count: u64 = table.edges.length;
+    let disp_start_u64: u64 = table.dispositions.length;
+    let disp_count: u64 = dispositions.length;
+    let valid_edge: bool8 = destination.kind <= DEST_NO_NORMAL && edge_count < EDGE_HANDLE_LIMIT && disp_start_u64 <= EDGE_HANDLE_LIMIT && disp_count <= EDGE_HANDLE_LIMIT - disp_start_u64
+        && dispositions_valid_loop(dispositions, 0u64) && edge_dispositions_match_destination_slice(destination, dispositions, disp_count);
+    let outcome: u32 = match valid_edge {
+        false -> 0u32,
+        true -> {
+            let copied: bool8 = match disp_count == 0u64 {
+                true -> true,
+                false -> |dynamic_buffer|::extend_from_slice_in_place::<Disposition>(@mutable table.dispositions, dispositions)
+            };
+            match copied {
+                false -> {
+                    |dynamic_buffer|::truncate::<Disposition>(@mutable table.dispositions, disp_start_u64);
+                    0u32
+                },
+                true -> {
+                    let row: EdgeRow = EdgeRow {
+                        source_block: source_block,
+                        destination: destination,
+                        disposition_start: disp_start_u64 as u32,
+                        disposition_len: disp_count as u32,
+                        source_site: source_site
+                    };
+                    match |dynamic_buffer|::push_in_place::<EdgeRow>(@mutable table.edges, row) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<Disposition>(@mutable table.dispositions, disp_start_u64);
+                            0u32
+                        },
+                        true -> (edge_count + 1u64) as u32
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine edge_table_get(
+    table: @EdgeTable,
+    edge_id: u32
+) -> EdgeLookup
+    reaches none
+{
+    let rows: @[EdgeRow] = |dynamic_buffer|::as_slice::<EdgeRow>(@table.edges);
+    let outcome: EdgeLookup = match edge_id == 0u32 {
+        true -> EdgeLookup { found: false, row: edge_row_empty() },
+        false -> {
+            let slot_index: u64 = (edge_id - 1u32) as u64;
+            match slot_index < rows.length {
+                true -> EdgeLookup { found: true, row: rows[slot_index] },
+                false -> EdgeLookup { found: false, row: edge_row_empty() }
+            }
+        }
+    };
+    outcome
+}
+
+public machine edge_table_disposition_at(
+    table: @EdgeTable,
+    row: EdgeRow,
+    disposition_offset: u32
+) -> DispositionLookup
+    reaches none
+{
+    let dispositions: @[Disposition] = |dynamic_buffer|::as_slice::<Disposition>(@table.dispositions);
+    let outcome: DispositionLookup = match disposition_offset < row.disposition_len {
+        false -> DispositionLookup { found: false, disposition: disposition_empty() },
+        true -> {
+            let flat_index: u64 = (row.disposition_start as u64) + (disposition_offset as u64);
+            match flat_index < dispositions.length {
+                true -> DispositionLookup { found: true, disposition: dispositions[flat_index] },
+                false -> DispositionLookup { found: false, disposition: disposition_empty() }
+            }
+        }
+    };
+    outcome
+}
+
+public machine invocation_row_empty(
+) -> InvocationRow
+    reaches none
+{
+    InvocationRow {
+        site_block: 0u32,
+        site_operation: 0u32,
+        callee: Callee { kind: CALLEE_DECLARED, id: 0u64 },
+        actual_start: 0u32,
+        actual_len: 0u32,
+        requirement_start: 0u32,
+        requirement_len: 0u32,
+        normal_result_value: 0u32,
+        normal_result_place: 0u32,
+        has_normal_result_value: false,
+        has_normal_result_place: false
+    }
+}
+
+public machine invocation_table_create(
+) -> InvocationTableCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: InvocationTableCreateOutcome = match |dynamic_buffer|::allocate::<InvocationRow>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> InvocationTableCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } ->
+            match |dynamic_buffer|::allocate::<Actual>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<InvocationRow>(move rows);
+                    InvocationTableCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as actuals } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<Actual>(move actuals);
+                            |dynamic_buffer|::release::<InvocationRow>(move rows);
+                            InvocationTableCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as requirements } ->
+                            InvocationTableCreateOutcome::Ok {
+                                table: InvocationTable {
+                                    rows: move rows,
+                                    actuals: move actuals,
+                                    requirements: move requirements
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine invocation_table_release(
+    table: InvocationTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { rows, actuals, requirements } = move table;
+    |dynamic_buffer|::release::<u32>(move requirements);
+    |dynamic_buffer|::release::<Actual>(move actuals);
+    |dynamic_buffer|::release::<InvocationRow>(move rows);
+}
+
+public machine invocation_table_clear(
+    table: @mutable InvocationTable
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<InvocationRow>(@mutable table.rows);
+    |dynamic_buffer|::clear::<Actual>(@mutable table.actuals);
+    |dynamic_buffer|::clear::<u32>(@mutable table.requirements);
+}
+
+public machine invocation_table_len(
+    table: @InvocationTable
+) -> u64
+    reaches none
+{
+    table.rows.length
+}
+
+machine actuals_valid_loop(
+    actuals: @[Actual],
+    entry_index: u64
+) -> bool8
+    requires entry_index <= actuals.length
+    reaches none
+    terminates by actuals.length - entry_index
+{
+    let outcome: bool8 = match entry_index < actuals.length {
+        false -> true,
+        true ->
+            match actuals[entry_index].kind <= ACTUAL_PLACE {
+                false -> false,
+                true -> actuals_valid_loop(actuals, entry_index + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine invocation_table_push(
+    table: @mutable InvocationTable,
+    site_block: u32,
+    site_operation: u32,
+    callee: Callee,
+    actuals: @[Actual],
+    requirements: @[u32],
+    normal_result_value: u32,
+    normal_result_place: u32,
+    has_normal_result_value: bool8,
+    has_normal_result_place: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let row_count: u64 = table.rows.length;
+    let actual_start_u64: u64 = table.actuals.length;
+    let actual_count: u64 = actuals.length;
+    let req_start_u64: u64 = table.requirements.length;
+    let req_count: u64 = requirements.length;
+    let valid_invocation: bool8 = callee.kind <= CALLEE_SELECTED && row_count < EDGE_HANDLE_LIMIT && actual_start_u64 <= EDGE_HANDLE_LIMIT && actual_count <= EDGE_HANDLE_LIMIT - actual_start_u64
+        && req_start_u64 <= EDGE_HANDLE_LIMIT && req_count <= EDGE_HANDLE_LIMIT - req_start_u64 && actuals_valid_loop(actuals, 0u64);
+    let outcome: u32 = match valid_invocation {
+        false -> 0u32,
+        true -> {
+            let actuals_ok: bool8 = match actual_count == 0u64 {
+                true -> true,
+                false -> |dynamic_buffer|::extend_from_slice_in_place::<Actual>(@mutable table.actuals, actuals)
+            };
+            let reqs_ok: bool8 = match actuals_ok {
+                false -> false,
+                true ->
+                    match req_count == 0u64 {
+                        true -> true,
+                        false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable table.requirements, requirements)
+                    }
+            };
+            match reqs_ok {
+                false -> {
+                    |dynamic_buffer|::truncate::<Actual>(@mutable table.actuals, actual_start_u64);
+                    |dynamic_buffer|::truncate::<u32>(@mutable table.requirements, req_start_u64);
+                    0u32
+                },
+                true -> {
+                    let row: InvocationRow = InvocationRow {
+                        site_block: site_block,
+                        site_operation: site_operation,
+                        callee: callee,
+                        actual_start: actual_start_u64 as u32,
+                        actual_len: actual_count as u32,
+                        requirement_start: req_start_u64 as u32,
+                        requirement_len: req_count as u32,
+                        normal_result_value: normal_result_value,
+                        normal_result_place: normal_result_place,
+                        has_normal_result_value: has_normal_result_value,
+                        has_normal_result_place: has_normal_result_place
+                    };
+                    match |dynamic_buffer|::push_in_place::<InvocationRow>(@mutable table.rows, row) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<Actual>(@mutable table.actuals, actual_start_u64);
+                            |dynamic_buffer|::truncate::<u32>(@mutable table.requirements, req_start_u64);
+                            0u32
+                        },
+                        true -> (row_count + 1u64) as u32
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine invocation_table_get(
+    table: @InvocationTable,
+    invocation_id: u32
+) -> InvocationLookup
+    reaches none
+{
+    let rows: @[InvocationRow] = |dynamic_buffer|::as_slice::<InvocationRow>(@table.rows);
+    let outcome: InvocationLookup = match invocation_id == 0u32 {
+        true -> InvocationLookup { found: false, row: invocation_row_empty() },
+        false -> {
+            let slot_index: u64 = (invocation_id - 1u32) as u64;
+            match slot_index < rows.length {
+                true -> InvocationLookup { found: true, row: rows[slot_index] },
+                false -> InvocationLookup { found: false, row: invocation_row_empty() }
+            }
+        }
+    };
+    outcome
+}
+
+public machine invocation_table_actual_at(
+    table: @InvocationTable,
+    row: InvocationRow,
+    actual_offset: u32
+) -> ActualLookup
+    reaches none
+{
+    let actuals: @[Actual] = |dynamic_buffer|::as_slice::<Actual>(@table.actuals);
+    let outcome: ActualLookup = match actual_offset < row.actual_len {
+        false -> ActualLookup {
+                found: false,
+                actual: Actual { kind: ACTUAL_VALUE, id: 0u64 }
+            },
+        true -> {
+            let flat_index: u64 = (row.actual_start as u64) + (actual_offset as u64);
+            match flat_index < actuals.length {
+                true -> ActualLookup { found: true, actual: actuals[flat_index] },
+                false -> ActualLookup {
+                        found: false,
+                        actual: Actual { kind: ACTUAL_VALUE, id: 0u64 }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine invocation_table_requirement_at(
+    table: @InvocationTable,
+    row: InvocationRow,
+    requirement_offset: u32
+) -> RequirementLookup
+    reaches none
+{
+    let requirements: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.requirements);
+    let outcome: RequirementLookup = match requirement_offset < row.requirement_len {
+        false -> RequirementLookup { found: false, obligation_id: 0u32 },
+        true -> {
+            let flat_index: u64 = (row.requirement_start as u64) + (requirement_offset as u64);
+            match flat_index < requirements.length {
+                true -> RequirementLookup { found: true, obligation_id: requirements[flat_index] },
+                false -> RequirementLookup { found: false, obligation_id: 0u32 }
+            }
+        }
     };
     outcome
 }

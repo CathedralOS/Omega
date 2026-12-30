@@ -218,6 +218,61 @@ public machine pa_index_create(
     outcome
 }
 
+// Creates an empty index with zero OS page syscalls until its first append.
+public machine pa_index_create_empty(
+) -> ArenaIndexCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ArenaIndexCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ArenaIndexCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
+                    ArenaIndexCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as previous } ->
+                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move previous);
+                            |dynamic_buffer|::release::<u32>(move buckets);
+                            ArenaIndexCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as hashes } ->
+                            ArenaIndexCreateOutcome::Ok {
+                                index: ArenaIndex {
+                                    buckets: move buckets,
+                                    previous: move previous,
+                                    hashes: move hashes,
+                                    len: 0u64
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine pa_index_bucket_head(
+    index: @ArenaIndex,
+    hash: u64
+) -> u32
+    reaches none
+{
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@index.buckets);
+    let outcome: u32 = match index.len == 0u64 || buckets.length == 0u64 || !is_power_of_two(buckets.length) {
+        true -> PA_EMPTY_SLOT,
+        false -> {
+            let bucket: u64 = hash & (buckets.length - 1u64);
+            match bucket < buckets.length {
+                true -> buckets[bucket],
+                false -> PA_EMPTY_SLOT
+            }
+        }
+    };
+    outcome
+}
+
 public machine pa_index_release(
     index: ArenaIndex
 )
@@ -558,10 +613,14 @@ public machine pa_index_reset(
 )
     reaches none
 {
+    let had_entries: bool8 = index.len > 0u64;
     index.len = 0u64;
     |dynamic_buffer|::clear::<u32>(@mutable index.previous);
     |dynamic_buffer|::clear::<u64>(@mutable index.hashes);
-    fill_u32_slice(|dynamic_buffer|::as_mut_slice::<u32>(@mutable index.buckets), 0u64, PA_EMPTY_SLOT);
+    match had_entries {
+        true -> fill_u32_slice(|dynamic_buffer|::as_mut_slice::<u32>(@mutable index.buckets), 0u64, PA_EMPTY_SLOT),
+        false -> {}
+    };
 }
 
 public machine pa_hash_u64(
@@ -766,7 +825,7 @@ machine pa_row_block_find(
     outcome
 }
 
-machine pa_index_append(
+public machine pa_index_append(
     index: @mutable ArenaIndex,
     hash: u64
 ) -> u32
