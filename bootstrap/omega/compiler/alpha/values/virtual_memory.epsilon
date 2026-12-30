@@ -3,8 +3,9 @@
 // operations.
 //
 // Uses Alpha's 128 GiB zero-initialized flat linear address space with a
-// single bump cursor word at 0x10_0000_0000 (64 GiB) allocating 4 KiB-aligned
-// zeroed regions in [64 GiB + 4 KiB .. 128 GiB). No OS syscalls are emitted.
+// bump cursor at 64 GiB and a free-list head in the next word. Both start
+// at zero, below the static scratch area. Only whole 4 KiB-aligned mappings
+// in [64 GiB + 4 KiB .. 128 GiB) enter the list. No OS syscalls are emitted.
 
 machine OmegaScalarCompiler::unit_path_ends_with(
     @mutable self, source: @[u8], unit: i32, suffix: @[u8]
@@ -655,6 +656,17 @@ machine OmegaScalarCompiler::check_vm_stmt_call(
 // ---------------------------------------------------------------------------
 
 machine OmegaScalarCompiler::emit_vm_call_alloc(@mutable self) -> i32 {
+    return (self.tape.emit_imm(1, 0, 0) == 1) && (self.emit_vm_call_pages() == 1);
+}
+
+// r0 points at the base field. A nonzero r1 selects release and gives the
+// offset to the byte length. r2 adds any separately stored mapping slack.
+machine OmegaScalarCompiler::emit_vm_release(@mutable self, length_offset: i32) -> i32 {
+    return (self.tape.emit_imm(2, 0, 0) == 1) &&
+        (self.tape.emit_imm(1, length_offset, 0) == 1) && (self.emit_vm_call_pages() == 1);
+}
+
+machine OmegaScalarCompiler::emit_vm_call_pages(@mutable self) -> i32 {
     transition self.vm_alloc_label < 0 {
         true -> alloc_label()
         _ -> invoke()
@@ -712,16 +724,18 @@ machine OmegaScalarCompiler::emit_vm_helpers(@mutable self) -> i32 {
     }
 }
 
-// Alpha linear-memory 4 KiB bump allocator.
-// Input:  r0 = byte_count (u64)
+// r1 = 0 allocates r0 bytes. Otherwise release the descriptor at r0.
+// Preserve r10 and above, including the caller's count, stride and live bytes.
 // Output: r0 = 4 KiB-aligned base in [64 GiB + 4 KiB .. 128 GiB) (or 0 on fail),
 //         r2 = 4 KiB-rounded byte_length (or 0 on fail).
 // Cursor word lives at 0x10_0000_0000 (64 GiB; low=0, high=16).
 machine OmegaScalarCompiler::emit_rt_vm_alloc(@mutable self, entry: i32) -> i32 {
     let have_cursor: i32 = self.tape.new_label();
     let fail: i32 = self.tape.new_label();
-    return (have_cursor >= 0) && (fail >= 0) &&
+    let release: i32 = self.tape.new_label();
+    return (have_cursor >= 0) && (fail >= 0) && (release >= 0) &&
         (self.tape.define_label(entry) == 1) &&
+        (self.tape.emit_rx_label(14, 1, release) == 1) &&
         // Reject zero or >= 2^63 or > 64 GiB (0x10_0000_0000).
         (self.tape.emit_rx_label(13, 0, fail) == 1) &&
         (self.tape.emit_imm(6, 0, 0) == 1) &&
@@ -736,6 +750,7 @@ machine OmegaScalarCompiler::emit_rt_vm_alloc(@mutable self, entry: i32) -> i32 
         (self.tape.emit_rr(2, 7, 2) == 1) &&
         (self.tape.emit_rr(7, 7, 6) == 1) &&
         (self.tape.emit_rr(4, 2, 7) == 1) &&
+        (self.emit_rt_vm_reuse() == 1) &&
         // r8 = M64[0x10_0000_0000]; if 0, initialize to 0x10_0000_1000.
         (self.tape.emit_rr(10, 8, 3) == 1) &&
         (self.tape.emit_rx_label(14, 8, have_cursor) == 1) &&
@@ -750,10 +765,96 @@ machine OmegaScalarCompiler::emit_rt_vm_alloc(@mutable self, entry: i32) -> i32 
         (self.tape.emit_rr(11, 3, 9) == 1) &&
         (self.tape.emit_rr(2, 0, 8) == 1) &&
         (self.tape.emit_ret() == 1) &&
+        (self.emit_rt_vm_release(release, fail) == 1) &&
         (self.tape.define_label(fail) == 1) &&
         (self.tape.emit_imm(0, 0, 0) == 1) &&
         (self.tape.emit_imm(2, 0, 0) == 1) &&
         (self.tape.emit_ret() == 1);
+}
+
+// First fit in address order. r4 points to the incoming link, r0 to the
+// candidate [next, bytes]. Carve from the high end to keep the link intact.
+// A miss falls through to the bump path with r2 and r3 unchanged.
+machine OmegaScalarCompiler::emit_rt_vm_reuse(@mutable self) -> i32 {
+    let scan: i32 = self.tape.new_label();
+    let advance: i32 = self.tape.new_label();
+    let exact: i32 = self.tape.new_label();
+    let clear: i32 = self.tape.new_label();
+    let miss: i32 = self.tape.new_label();
+    return (scan >= 0) && (advance >= 0) && (exact >= 0) && (clear >= 0) && (miss >= 0) &&
+        (self.tape.emit_imm(4, 8, 16) == 1) &&
+        (self.tape.emit_imm(5, 8, 0) == 1) &&
+        (self.tape.define_label(scan) == 1) &&
+        (self.tape.emit_rr(10, 0, 4) == 1) &&
+        (self.tape.emit_rx_label(13, 0, miss) == 1) &&
+        (self.tape.emit_rr(2, 6, 0) == 1) &&
+        (self.tape.emit_rr(3, 6, 5) == 1) &&
+        (self.tape.emit_rr(10, 7, 6) == 1) &&
+        (self.tape.emit_rrx_label(15, 7, 2, advance) == 1) &&
+        (self.tape.emit_rr(4, 7, 2) == 1) &&
+        (self.tape.emit_rx_label(13, 7, exact) == 1) &&
+        (self.tape.emit_rr(11, 6, 7) == 1) &&
+        (self.tape.emit_rr(3, 0, 7) == 1) &&
+        (self.tape.emit_jump_label(12, clear) == 1) &&
+        (self.tape.define_label(exact) == 1) &&
+        (self.tape.emit_rr(10, 7, 0) == 1) &&
+        (self.tape.emit_rr(11, 4, 7) == 1) &&
+        (self.tape.define_label(clear) == 1) &&
+        (self.emit_vm_call_zero() == 1) &&
+        (self.tape.emit_ret() == 1) &&
+        (self.tape.define_label(advance) == 1) &&
+        (self.tape.emit_rr(2, 4, 0) == 1) &&
+        (self.tape.emit_jump_label(12, scan) == 1) &&
+        (self.tape.define_label(miss) == 1);
+}
+
+// Insert between r4 (predecessor or the head word) and r5 (successor).
+// Merge right first so a single left merge also joins a three-span run.
+machine OmegaScalarCompiler::emit_rt_vm_release(@mutable self, entry: i32, done: i32) -> i32 {
+    let scan: i32 = self.tape.new_label();
+    let right: i32 = self.tape.new_label();
+    let left: i32 = self.tape.new_label();
+    let insert: i32 = self.tape.new_label();
+    return (scan >= 0) && (right >= 0) && (left >= 0) && (insert >= 0) &&
+        (self.tape.define_label(entry) == 1) &&
+        (self.tape.emit_rr(3, 1, 0) == 1) &&
+        (self.tape.emit_rr(10, 1, 1) == 1) &&
+        (self.tape.emit_rr(3, 2, 1) == 1) &&
+        (self.tape.emit_rr(10, 0, 0) == 1) &&
+        (self.tape.emit_rx_label(13, 0, done) == 1) &&
+        (self.tape.emit_rx_label(13, 2, done) == 1) &&
+        (self.tape.emit_imm(3, 8, 16) == 1) &&
+        (self.tape.emit_rr(2, 4, 3) == 1) &&
+        (self.tape.emit_imm(6, 8, 0) == 1) &&
+        (self.tape.define_label(scan) == 1) &&
+        (self.tape.emit_rr(10, 5, 4) == 1) &&
+        (self.tape.emit_rx_label(13, 5, left) == 1) &&
+        (self.tape.emit_rrx_label(15, 0, 5, right) == 1) &&
+        (self.tape.emit_rr(2, 4, 5) == 1) &&
+        (self.tape.emit_jump_label(12, scan) == 1) &&
+        (self.tape.define_label(right) == 1) &&
+        (self.tape.emit_rr(2, 7, 0) == 1) &&
+        (self.tape.emit_rr(3, 7, 2) == 1) &&
+        (self.tape.emit_rrx_label(15, 7, 5, left) == 1) &&
+        (self.tape.emit_rr(3, 7, 6) == 1) &&
+        (self.tape.emit_rr(10, 7, 7) == 1) &&
+        (self.tape.emit_rr(3, 2, 7) == 1) &&
+        (self.tape.emit_rr(10, 5, 5) == 1) &&
+        (self.tape.define_label(left) == 1) &&
+        (self.tape.emit_rrx_label(16, 4, 3, insert) == 1) &&
+        (self.tape.emit_rr(2, 7, 4) == 1) &&
+        (self.tape.emit_rr(3, 7, 6) == 1) &&
+        (self.tape.emit_rr(10, 8, 7) == 1) &&
+        (self.tape.emit_rr(2, 9, 4) == 1) &&
+        (self.tape.emit_rr(3, 9, 8) == 1) &&
+        (self.tape.emit_rrx_label(15, 9, 0, insert) == 1) &&
+        (self.tape.emit_rr(3, 2, 8) == 1) &&
+        (self.tape.emit_rr(2, 0, 4) == 1) &&
+        (self.tape.define_label(insert) == 1) &&
+        (self.tape.emit_rr(11, 4, 0) == 1) &&
+        (self.tape.emit_rr(11, 0, 5) == 1) &&
+        (self.tape.emit_rr(3, 0, 6) == 1) &&
+        (self.tape.emit_rr(11, 0, 2) == 1);
 }
 
 // Zero r2 bytes starting at address r0.
@@ -801,7 +902,7 @@ machine OmegaScalarCompiler::emit_vm_intrinsic(@mutable self, expression: i32) -
         OmegaVmCallKind::PagesAsMutSlice -> emit_slice(call, cell)
         OmegaVmCallKind::DynamicBufferZeroSubrange -> emit_zero_subrange(call, cell, plan.element_stride)
         OmegaVmCallKind::CpuSupportsFalse -> emit_cpu_supports(call)
-        OmegaVmCallKind::PagesReleasePlain -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) && (self.tape.emit_imm(0, 0, 0) == 1)
+        OmegaVmCallKind::PagesReleasePlain -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) && (self.emit_vm_release(32) == 1)
         OmegaVmCallKind::Blake3CompressSliceInPlace -> self.emit_blake3_compress_args(call.first_argument)
         OmegaVmCallKind::UnreachableTrap -> self.emit_trap()
         OmegaVmCallKind::Blake3PushOneBlock -> self.emit_blake3_push_one_block(call)
@@ -955,9 +1056,9 @@ machine OmegaScalarCompiler::emit_vm_intrinsic(@mutable self, expression: i32) -
 machine OmegaScalarCompiler::emit_vm_statement_call(@mutable self, statement: i32) -> i32 {
     let call: OmegaCallStatementSyntax = self.parser.call_statements[self.parser.statements[statement].item_index];
     transition self.vm_stmt_plans[statement].kind {
-        OmegaVmCallKind::PagesReleasePlain -> self.emit_value(self.parser.call_arguments[call.first_argument])
+        OmegaVmCallKind::PagesReleasePlain -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) && (self.emit_vm_release(32) == 1)
         OmegaVmCallKind::Blake3CompressSliceInPlace -> self.emit_blake3_compress_args(call.first_argument)
         OmegaVmCallKind::UnreachableTrap -> self.emit_trap()
-        _ -> self.emit_slab_stmt_call(self.vm_stmt_plans[statement].kind, call)
+        _ -> self.emit_slab_release(self.vm_stmt_plans[statement].kind, call.first_argument)
     }
 }
