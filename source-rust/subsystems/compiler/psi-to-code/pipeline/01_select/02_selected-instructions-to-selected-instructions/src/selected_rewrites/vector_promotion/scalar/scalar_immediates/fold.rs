@@ -2180,87 +2180,9 @@ pub(super) fn fold_rows(
                             }
                         }
                     }
-                    SelectedInstructionKind::ExactAddI64 {
-                        obligation,
-                        accepted_fact,
-                    } if inst.operands.len() == 3 => {
-                        let left_register = inst.operands[0].virtual_register;
-                        let right_register = inst.operands[1].virtual_register;
-                        let destination = inst.operands[2].virtual_register;
-                        let immediate_pair = get_const(right_register, &consts)
-                            .map(|constant| (left_register, constant))
-                            .or_else(|| {
-                                get_const(left_register, &consts)
-                                    .map(|constant| (right_register, constant))
-                            });
-                        if let Some((base, constant)) = immediate_pair
-                            && environment.admits_scalar_unsigned_immediate(constant)
-                            && let Some(row) = add_imm_row
-                            && can_rewrite(row, 2, inst)
-                        {
-                            let base_lin = linear_offset.get(&base).copied();
-                            rewrite(
-                                inst,
-                                SelectedInstructionKind::ExactAddI64Immediate {
-                                    immediate: IntegerValue::Unsigned(u128::from(constant)),
-                                    obligation,
-                                    accepted_fact,
-                                },
-                                keys.add_i64_immediate,
-                                row,
-                                &[base, destination],
-                            );
-                            clear_dst_facts(
-                                destination,
-                                &mut consts,
-                                &mut clean_bits,
-                                &mut masked_mod64,
-                                &mut linear_offset,
-                            );
-                            if !multi_def_vregs.contains(&destination)
-                                && !multi_def_vregs.contains(&base)
-                            {
-                                let (root, base_off) = base_lin.unwrap_or((base, 0));
-                                if let Some(total) = base_off.checked_add(constant) {
-                                    linear_offset.insert(destination, (root, total));
-                                }
-                            }
-                            return;
-                        }
-                    }
-                    SelectedInstructionKind::ExactSubtractI64 {
-                        obligation,
-                        accepted_fact,
-                    } if inst.operands.len() == 3 => {
-                        let left_register = inst.operands[0].virtual_register;
-                        let right_register = inst.operands[1].virtual_register;
-                        let destination = inst.operands[2].virtual_register;
-                        if let Some(constant) = get_const(right_register, &consts)
-                            && environment.admits_scalar_unsigned_immediate(constant)
-                            && let Some(row) = sub_imm_row
-                            && can_rewrite(row, 2, inst)
-                        {
-                            rewrite(
-                                inst,
-                                SelectedInstructionKind::ExactSubtractI64Immediate {
-                                    immediate: IntegerValue::Unsigned(u128::from(constant)),
-                                    obligation,
-                                    accepted_fact,
-                                },
-                                keys.subtract_i64_immediate,
-                                row,
-                                &[left_register, destination],
-                            );
-                            clear_dst_facts(
-                                destination,
-                                &mut consts,
-                                &mut clean_bits,
-                                &mut masked_mod64,
-                                &mut linear_offset,
-                            );
-                            return;
-                        }
-                    }
+                    // Selection folds exact add/sub literals while it can prove the
+                    // original operand identity. A propagated register constant
+                    // here may instead name a copy, join or widening.
                     SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
                         let left_register = inst.operands[0].virtual_register;
                         let right_register = inst.operands[1].virtual_register;
