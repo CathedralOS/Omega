@@ -965,10 +965,12 @@ public const BOUNDARY_REQ_LENGTH_BOUND: u8 = 4u8;
 public const BOUNDARY_REQ_SCALAR_VS_PARAM_LEN: u8 = 5u8;
 public const BOUNDARY_REQ_SCALAR_CONST_SET: u8 = 6u8;
 public const BOUNDARY_REQ_ELEMENT_BOUND: u8 = 7u8;
+public const BOUNDARY_REQ_SCALAR_EXCLUSION: u8 = 8u8;
 
 public data BoundaryRequirementPrecondition [copy] {
     member: u32;
     kind: u8;
+    carrier: u32;
     param_index: u32;
     other_param_index: u32;
     index_const: u64;
@@ -1230,6 +1232,9 @@ public data MachineContractRow [copy] {
     result_embedding: u32;
     guarantee: ScalarGuarantee;
     result_range: EntryRange;
+    // A slice of the scalar predicate arena, typed by this machine's return type.
+    first_result_exclusion: u64;
+    result_exclusion_count: u64;
     callback_symbol: u32;
     impossible_return: bool8;
     residual_ensures: bool8;
@@ -4977,6 +4982,45 @@ public machine domain_test_count(
     symbol: u64
 ) -> u64 {
     domain_bounds_get(@program.domain_bounds, symbol).test_count
+}
+
+public machine append_result_exclusion(
+    program: @mutable LoweredProgram,
+    owner: u64,
+    carrier: u32,
+    value: i128
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = program.domain_bounds.tests.length;
+    let stored: bool8 = match owner < program.machine_meta.length && owner < program.machines.length && owner < (program.machine_count as u64)
+            && carrier != 0u32 && machines_at(program, owner).return_type == carrier {
+        false -> false,
+        true -> {
+            let prior: MachineContractRow = machine_meta_at(program, owner);
+            match {
+                prior.result_exclusion_count > 0u64 && prior.first_result_exclusion +| prior.result_exclusion_count != slot -> false,
+                !column_set_growing::<DomainTest>(@mutable program.domain_bounds.tests, slot, DomainTest { choice_group: 0u64, value: value }) -> false,
+                _ -> {
+                    let rows: @mutable [MachineContractRow] = machine_meta_mut_slice(program);
+                    match owner < rows.length {
+                        false -> false,
+                        true -> {
+                            match prior.result_exclusion_count == 0u64 {
+                                true -> {
+                                    rows[owner].first_result_exclusion = slot;
+                                },
+                                false -> {}
+                            };
+                            rows[owner].result_exclusion_count = prior.result_exclusion_count +| 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    stored
 }
 
 public machine append_domain_test(

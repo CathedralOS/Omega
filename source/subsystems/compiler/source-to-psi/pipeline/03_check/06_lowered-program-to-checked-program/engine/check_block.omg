@@ -1,3 +1,4 @@
+use bounds/domain_checks.omg;
 use engine/dominance.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
@@ -259,6 +260,29 @@ machine check_block(
                     match workspace.normal_path && return_type != |lowered_types|::TYPE_NONE && return_type != |lowered_types|::TYPE_UNIT {
                         true -> {
                             |ssa|::check_ssa_use_at_terminator(block.term_val_a, block_local_slot, machine_idx, block_id, workspace, verdict);
+                            match |cverdict|::is_ok(verdict) && machine_idx > 0u32 && machine_idx <= program.machines.length {
+                                true -> {
+                                    let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, (machine_idx - 1u32) as u64);
+                                    let required: u32 = |domain_checks|::scalar_domain(facts, owner.sym_id, return_type);
+                                    let returned: u64 = block.term_val_a as u64;
+                                    match required != 0u32 && (returned == 0u64 || returned > program.insts.length || |lowered_program|::insts_at(
+                                            program,
+                                            returned - 1u64
+                                        ).type_id != return_type || |cverdict|::literal_domain_at(verdict, returned - 1u64) != required) {
+                                        true ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+                                                machine_idx,
+                                                block_id,
+                                                block.term_val_a,
+                                                required
+                                            ),
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
                             match |cverdict|::is_ok(verdict) && block.term_val_a > 0u32 && ((block.term_val_a - 1u32) as u64) < (program.inst_count as u64) {
                                 true -> {
                                     let ret_slot: u64 = (block.term_val_a - 1u32) as u64;

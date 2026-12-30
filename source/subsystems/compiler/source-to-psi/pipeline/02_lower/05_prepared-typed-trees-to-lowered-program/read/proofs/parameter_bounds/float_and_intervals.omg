@@ -988,7 +988,12 @@ public machine narrow(
                         ParameterBound::Membership { minimum, maximum } -> intersect_membership(typed, type_id, prior, minimum, maximum)
                     };
                     match range {
-                        |lowered_program|::EntryRange::Unrestricted -> false,
+                        |lowered_program|::EntryRange::Unrestricted ->
+                            match bound {
+                                ParameterBound::Exclusion { value } if is_result && !length && raw_type == type_id ->
+                                    |lowered_program|::append_result_exclusion(program, owner, type_id, value),
+                                _ -> false
+                            },
                         |lowered_program|::EntryRange::Bounded { minimum, maximum } ->
                             match {
                                 is_result -> {
@@ -1247,6 +1252,7 @@ public machine intersect(
 }
 
 public data BoundaryFieldPath [copy] {
+    carrier: u32;
     valid: bool8;
     is_length: bool8;
     require_nonneg: bool8;

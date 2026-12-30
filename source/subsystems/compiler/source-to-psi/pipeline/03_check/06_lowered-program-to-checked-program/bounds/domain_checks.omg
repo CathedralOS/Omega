@@ -1,3 +1,4 @@
+use invocations/entry_guards.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use proofs/bounds/structural/projection_bounds.omg;
 use proofs/bounds/arithmetic/integer_bounds.omg;
@@ -335,11 +336,12 @@ machine narrow_by_positive_disjunctions(
     outcome
 }
 
-// The interval is checked separately. Each exclusion must be outside the
-// proved range and each disjunction needs a matching singleton value.
+// Choices always need a matching singleton. Casts also prove each
+// exclusion against the input value in its own control-flow context.
 machine satisfies_domain_tests(
     program: @|lowered_program|::LoweredProgram,
     domain: u64,
+    check_interval_exclusions: bool8,
     actual: |cverdict|::Interval
 ) -> bool8 {
     let first: u64 = |lowered_program|::domain_test_start(program, domain);
@@ -348,7 +350,7 @@ machine satisfies_domain_tests(
     let outcome: bool8 = match {
         count == 0u64 -> true,
         !actual.known || actual.minimum > actual.maximum || first > rows.length || count > rows.length - first -> false,
-        _ -> check_rows(rows, actual, first, count, 0u64, false)
+        _ -> check_rows(rows, actual, first, count, 0u64, false, check_interval_exclusions)
     };
     outcome
 
@@ -358,7 +360,8 @@ machine satisfies_domain_tests(
         index: u64,
         remaining: u64,
         group: u64,
-        matched: bool8
+        matched: bool8,
+        check_interval_exclusions: bool8
     ) -> bool8
         terminates by remaining
     {
@@ -371,9 +374,116 @@ machine satisfies_domain_tests(
                 let equal: bool8 = actual.minimum == test.value && actual.maximum == test.value;
                 match {
                     !same_group && group != 0u64 && !matched -> false,
-                    test.choice_group == 0u64 && actual.minimum <= test.value && test.value <= actual.maximum -> false,
+                    check_interval_exclusions && test.choice_group == 0u64 && actual.minimum <= test.value && test.value <= actual.maximum -> false,
                     !same_group && test.choice_group != 0u64 && test.choice_group != index + 1u64 -> false,
-                    _ -> check_rows(rows, actual, index + 1u64, remaining - 1u64, test.choice_group, equal || (same_group && matched))
+                    _ ->
+                        check_rows(rows, actual, index + 1u64, remaining - 1u64, test.choice_group, equal || (same_group && matched), check_interval_exclusions)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Stage 05 freezes machine and parameter declarations in the same table.
+machine scalar_domain(
+    facts: @|lowered_types|::LoweredTypes,
+    symbol: u32,
+    carrier: u32
+) -> u32 {
+    let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
+    transition symbol != 0u32 && (kind == |lowered_types|::TY_KIND_INT || kind == |lowered_types|::TY_KIND_BOOL || kind == |lowered_types|::TY_KIND_FLOAT) {
+        true -> |lowered_types|::binding_domain_at(facts, (symbol - 1u32) as u64),
+        false -> 0u32
+    }
+}
+
+// Record membership at the checked definition. A local annotation cannot
+// supply evidence for its own initializer.
+machine inherited_domain(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_id: u32,
+    block: u64,
+    id: u32,
+    row: |lowered_program|::LoweredInst
+) -> u32 {
+    let local: u64 = row.arg_a as u64;
+    let owner: u64 = machine_id as u64;
+    let outcome: u32 = match {
+        row.op == |lowered_program|::OP_CAST && row.imm_u64 == 0u64 -> row.arg_b,
+        row.op == |lowered_program|::OP_BLOCK_PARAM && owner > 0u64 && owner <= program.machines.length && block +| 1u64 < workspace.pred_offsets.length ->
+            incoming(
+                program,
+                workspace,
+                verdict,
+                |lowered_program|::machines_at(program, owner - 1u64),
+                block,
+                id,
+                row.type_id,
+                |check_workspace|::pred_offsets_at(workspace, block),
+                |check_workspace|::pred_offsets_at(workspace, block +| 1u64),
+                0u32
+            ),
+        (row.op == |lowered_program|::OP_PARAM || row.op == |lowered_program|::OP_LOAD_LOCAL) && local > 0u64 && local <= program.locals.length && local <= (program.local_count as u64) -> {
+            let binding: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local - 1u64);
+            match {
+                binding.is_mutable || binding.type_id != row.type_id -> 0u32,
+                binding.is_param -> scalar_domain(facts, binding.sym_id, row.type_id),
+                _ -> {
+                    let source: u32 = |branch_bounds|::unique_immutable_init(program, id);
+                    match source > 0u32 && source < id && source <= program.insts.length && |lowered_program|::insts_at(program, (source - 1u32) as u64).type_id == row.type_id {
+                        true -> |cverdict|::literal_domain_at(verdict, (source - 1u32) as u64),
+                        false -> 0u32
+                    }
+                }
+            }
+        },
+        _ -> 0u32
+    };
+    outcome
+
+    machine incoming(
+        program: @|lowered_program|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        owner: |lowered_program|::LoweredMachine,
+        block: u64,
+        id: u32,
+        carrier: u32,
+        edge: u64,
+        end: u64,
+        common: u32
+    ) -> u32
+        terminates by end -| edge
+    {
+        let outcome: u32 = match {
+            edge > end || end > workspace.pred_sources.length -> 0u32,
+            edge == end -> common,
+            _ -> {
+                let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
+                let absolute: u64 = (owner.block_start as u64) +| source;
+                match {
+                    source >= (owner.block_count as u64) || absolute >= program.blocks.length || !|check_workspace|::block_checked_at(workspace, source) -> 0u32,
+                    !|check_workspace|::normal_exit_at(workspace, source) ->
+                        incoming(program, workspace, verdict, owner, block, id, carrier, edge + 1u64, end, common),
+                    _ -> {
+                        let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, absolute);
+                        let value: u64 = jump.term_val_a as u64;
+                        match jump.terminator_kind == |lowered_program|::TERM_JUMP && (jump.term_target_true as u64) == (owner.block_start as u64) +| block +| 1u64
+                                && value > 0u64 && value < (id as u64) && value <= program.insts.length && |lowered_program|::insts_at(program, value - 1u64).type_id == carrier {
+                            false -> 0u32,
+                            true -> {
+                                let domain: u32 = |cverdict|::literal_domain_at(verdict, value - 1u64);
+                                match domain != 0u32 && (common == 0u32 || domain == common) {
+                                    false -> 0u32,
+                                    true -> incoming(program, workspace, verdict, owner, block, id, carrier, edge + 1u64, end, domain)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         };
@@ -396,21 +506,12 @@ machine value_satisfies_domain_tests(
         !predicate.complete || predicate.carrier == 0u32 || id == 0u64 || id > program.insts.length || id >(program.inst_count as u64) -> false,
         _ -> {
             let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, id - 1u64);
-            let local_id: u64 = row.arg_a as u64;
-            match {
-                row.type_id != predicate.carrier -> false,
-                satisfies_domain_tests(program, domain, |cverdict|::value_range_at(verdict, id - 1u64)) -> true,
-                row.op == |lowered_program|::OP_CAST -> (row.arg_b as u64) == domain && row.imm_u64 == 0u64,
-                row.op == |lowered_program|::OP_FIELD_READ -> (|cverdict|::literal_domain_at(verdict, id - 1u64) as u64) == domain,
-                (row.op == |lowered_program|::OP_LOAD_LOCAL || row.op == |lowered_program|::OP_PARAM) && local_id > 0u64 && local_id <= program.locals.length && local_id <= (program.local_count as u64) -> {
-                    let binding: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_id - 1u64);
-                    binding.is_param && !binding.is_mutable && binding.type_id == predicate.carrier && binding.sym_id > 0u32 && (|lowered_types|::binding_domain_at(
-                        facts,
-                        (binding.sym_id - 1u32) as u64
-                    ) as u64) == domain
-                },
-                _ -> false
-            }
+            row.type_id == predicate.carrier && ((|cverdict|::literal_domain_at(verdict, id - 1u64) as u64) == domain || satisfies_domain_tests(
+                program,
+                domain,
+                true,
+                |cverdict|::value_range_at(verdict, id - 1u64)
+            ))
         }
     };
     outcome
@@ -495,6 +596,7 @@ machine establishes_domain(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_id: u32,
     block_idx: u32,
     block_local_slot: u64,
     inst_id: u32,
@@ -561,7 +663,20 @@ machine establishes_domain(
                         |lowered_program|::EntryRange::Bounded { minimum, maximum } ->
                             actual.known && minimum <= actual.minimum && actual.minimum <= actual.maximum && actual.maximum <= maximum
                     };
-                    interval_ok && satisfies_domain_tests(program, domain, actual) && |element_bounds|::establishes_domain_element_bounds(
+                    interval_ok && satisfies_domain_tests(program, domain, false, actual) && |entry_guards|::prove_exclusions(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        machine_id,
+                        block_local_slot,
+                        inst.arg_a,
+                        inst.type_id,
+                        |lowered_program|::domain_test_start(program, domain),
+                        |lowered_program|::domain_test_count(program, domain),
+                        actual,
+                        true
+                    ) && |element_bounds|::establishes_domain_element_bounds(
                         program,
                         facts,
                         workspace,

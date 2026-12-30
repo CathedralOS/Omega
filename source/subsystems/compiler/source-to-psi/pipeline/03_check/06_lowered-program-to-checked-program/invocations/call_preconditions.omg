@@ -20,7 +20,6 @@ use engine/check_workspace.omg;
 use engine/layout_queries.omg;
 use bounds/index_bounds.omg;
 use bounds/field_bounds.omg;
-use bounds/domain_checks.omg;
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use engine/instruction_shapes.omg;
 use invocations/call_preconditions_shared.omg as cp_shared;
@@ -645,7 +644,10 @@ machine check_preconditions(
                 };
                 match domain != 0u64 && |lowered_program|::domain_test_count(program, domain) > 0u64 {
                     true ->
-                        match |domain_checks|::value_satisfies_domain_tests(program, facts, verdict, domain, actual) {
+                        match slot < program.insts.length && |lowered_program|::insts_at(program, slot).type_id == formal && (|cverdict|::literal_domain_at(
+                                verdict,
+                                slot
+                            ) as u64) == domain {
                             true -> |check_workspace|::record_discharged_obligation(verdict),
                             false -> refuse(verdict, machine_idx, block_idx, inst_id, callee, actual, 0)
                         },

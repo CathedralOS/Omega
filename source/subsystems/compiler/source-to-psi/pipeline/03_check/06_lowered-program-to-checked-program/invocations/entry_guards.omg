@@ -1340,6 +1340,514 @@ machine embedded_sum_holds(
     outcome
 }
 
+machine prove_exclusions(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller: u32,
+    block: u64,
+    passed: u32,
+    carrier: u32,
+    first: u64,
+    count: u64,
+    refined: |checks|::Interval,
+    domain: bool8
+) -> bool8
+    terminates by count
+{
+    let rows: @[|lowered_program|::DomainTest] = |lowered_program|::domain_test_rows(program);
+    let outcome: bool8 = match {
+        count == 0u64 -> true,
+        first >= rows.length || count > rows.length - first -> false,
+        _ -> {
+            let test: |lowered_program|::DomainTest = rows[first];
+            let holds: bool8 = match test.choice_group != 0u64 {
+                true -> domain,
+                false ->
+                    (refined.known && refined.minimum <= refined.maximum && (test.value < refined.minimum || test.value > refined.maximum)) || value_excludes(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        caller,
+                        block,
+                        passed,
+                        carrier,
+                        test.value
+                    )
+            };
+            match holds {
+                false -> false,
+                true -> prove_exclusions(program, facts, workspace, verdict, caller, block, passed, carrier, first + 1u64, count - 1u64, refined, domain)
+            }
+        }
+    };
+    outcome
+}
+
+// Keep the contract on the exact call definition. The normal call path
+// records the proof dependency and the module verifies every callee exit.
+machine normal_contract(
+    program: @|lowered_program|::LoweredProgram,
+    slot: u64,
+    carrier: u32
+) -> bool8 {
+    slot < program.machine_meta.length && slot < (program.machine_count as u64) && slot < program.machines.length && !|lowered_program|::residual_ensures_at(
+        program,
+        slot
+    ) && |lowered_program|::machines_at(program, slot).return_type == carrier
+}
+
+machine call_excludes(
+    program: @|lowered_program|::LoweredProgram,
+    row: |lowered_program|::LoweredInst,
+    forbidden: i128
+) -> bool8 {
+    let callee: u32 = |lowered_program|::find_machine_by_spec(program, row.arg_a);
+    let slot: u64 = (callee as u64) -| 1u64;
+    let outcome: bool8 = match callee != 0u32 && normal_contract(program, slot, row.type_id) {
+        false -> false,
+        true -> {
+            let contract: |lowered_program|::MachineContractRow = |lowered_program|::machine_meta_at(program, slot);
+            contains (|lowered_program|::domain_test_rows(program), contract.first_result_exclusion, contract.result_exclusion_count, forbidden)
+        }
+    };
+    outcome
+
+    machine contains(
+        rows: @[|lowered_program|::DomainTest],
+        first: u64,
+        count: u64,
+        forbidden: i128
+    ) -> bool8
+        terminates by count
+    {
+        let outcome: bool8 = match {
+            count == 0u64 || first >= rows.length || count > rows.length - first -> false,
+            rows[first].choice_group != 0u64 -> false,
+            rows[first].value == forbidden -> true,
+            _ -> contains (rows, first + 1u64, count - 1u64, forbidden)
+        };
+        outcome
+    }
+}
+
+machine immutable_source(
+    program: @|lowered_program|::LoweredProgram,
+    id: u32,
+    carrier: u32
+) -> u32
+    terminates by id
+{
+    let initial: u32 = |bounds|::unique_immutable_init(program, id);
+    let outcome: u32 = match initial != 0u32 && initial < id && instruction(program, initial).type_id == carrier {
+        true -> immutable_source(program, initial, carrier),
+        false -> id
+    };
+    outcome
+}
+
+// The queue and visited flags have one row per block. A shared nested
+// join is expanded once, even when several arms return its value.
+data ExclusionWork [copy] {
+    value: u32;
+    seen: bool8;
+}
+
+machine value_excludes(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller: u32,
+    block: u64,
+    passed: u32,
+    carrier: u32,
+    forbidden: i128
+) -> bool8 {
+    let owner_id: u64 = caller as u64;
+    let outcome: bool8 = match {
+        owner_id == 0u64 || owner_id > program.machines.length || passed == 0u32 || carrier == 0u32 -> false,
+        direct(program, facts, workspace, verdict, caller, block, passed, carrier, forbidden) -> true,
+        _ -> {
+            let root: u32 = immutable_source(program, passed, carrier);
+            let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner_id - 1u64);
+            let limit: u64 = owner.block_count as u64;
+            match instruction(program, passed).type_id == carrier && instruction(program, root).op == |lowered_program|::OP_BLOCK_PARAM && limit > 0u64
+                    && limit <= program.blocks.length {
+                false -> false,
+                true ->
+                    match |dynamic_buffer|::allocate_zeroed::<ExclusionWork>(limit) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                            mutable pending: |dynamic_buffer|::DynamicBuffer<ExclusionWork> = move buffer;
+                            let work: @mutable [ExclusionWork] = |dynamic_buffer|::as_mut_slice::<ExclusionWork>(@mutable pending);
+                            let proved: bool8 = match work.length > 0u64 {
+                                false -> false,
+                                true -> {
+                                    work[0].value = root;
+                                    drain(program, facts, workspace, verdict, caller, owner, carrier, forbidden, work, 0u64, 1u64, limit)
+                                }
+                            };
+                            |dynamic_buffer|::release::<ExclusionWork>(move pending);
+                            proved
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine direct(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller: u32,
+        block: u64,
+        passed: u32,
+        carrier: u32,
+        forbidden: i128
+    ) -> bool8 {
+        let row: |lowered_program|::LoweredInst = instruction(program, passed);
+        let outcome: bool8 = match {
+            passed == 0u32 || passed > program.inst_count || passed > |checks|::CHECKED_VALUE_HANDLE_LIMIT || block >= workspace.dominators.length || |bounds|::unwrap_integer_carrier(facts, row.type_id) != |bounds|::unwrap_integer_carrier(facts, carrier) ->
+                false,
+            _ -> {
+                let interval: |checks|::Interval = |checks|::value_range_at(verdict, (passed - 1u32) as u64);
+                let init: u32 = immutable_source(program, passed, row.type_id);
+                let source: |lowered_program|::LoweredInst = instruction(program, init);
+                let positive: |bounds|::BlockSet = |flow|::dominator_positive_at(workspace, block);
+                let negative: |bounds|::BlockSet = |flow|::dominator_negative_at(workspace, block);
+                let branches: @[|bounds|::Branch] = |flow|::branches_slice(workspace);
+                (interval.known && interval.minimum <= interval.maximum && (interval.maximum < forbidden || interval.minimum > forbidden)) || (source.op == |lowered_program|::OP_CALL
+                    && source.type_id == carrier && call_excludes(program, source, forbidden)) || |entry_guards_ext|::eg_caller_not_equal_holds(
+                    program,
+                    facts,
+                    caller,
+                    passed,
+                    forbidden
+                ) || not_equal_by_branch(program, facts, verdict, passed, carrier, forbidden, branches, @positive, positive.limit, true) || not_equal_by_branch(
+                    program,
+                    facts,
+                    verdict,
+                    passed,
+                    carrier,
+                    forbidden,
+                    branches,
+                    @negative,
+                    negative.limit,
+                    false
+                ) || |entry_guards_ext|::eg_eq_disj_proves_not_equal(program, facts, workspace, verdict, @positive, @negative, passed, forbidden)
+            }
+        };
+        outcome
+    }
+
+    machine drain(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller: u32,
+        owner: |lowered_program|::LoweredMachine,
+        carrier: u32,
+        forbidden: i128,
+        work: @mutable [ExclusionWork],
+        head: u64,
+        tail: u64,
+        fuel: u64
+    ) -> bool8
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            head == tail -> true,
+            fuel == 0u64 || head >= work.length || tail > work.length -> false,
+            _ -> {
+                let id: u32 = work[head].value;
+                let def: u64 = join_block(program, workspace, id);
+                match def == 0u64 || def > work.length || def >= workspace.pred_offsets.length {
+                    true -> false,
+                    false -> {
+                        work[def - 1u64].seen = true;
+                        let next: u64 = incoming(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            caller,
+                            owner,
+                            carrier,
+                            forbidden,
+                            work,
+                            tail,
+                            id,
+                            def,
+                            |flow|::pred_offsets_at(workspace, def - 1u64),
+                            |flow|::pred_offsets_at(workspace, def),
+                            false
+                        );
+                        match next == 0u64 {
+                            true -> false,
+                            false -> drain(program, facts, workspace, verdict, caller, owner, carrier, forbidden, work, head + 1u64, next, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine join_block(
+        program: @|lowered_program|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        id: u32
+    ) -> u64 {
+        let value: u64 = id as u64;
+        let outcome: u64 = match value > 0u64 && value <= program.insts.length && |flow|::inst_slot_in_window(workspace, value - 1u64) && instruction(
+                program,
+                id
+            ).op == |lowered_program|::OP_BLOCK_PARAM {
+            true -> |flow|::val_def_block_at(workspace, value - 1u64) as u64,
+            false -> 0u64
+        };
+        outcome
+    }
+
+    machine incoming(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller: u32,
+        owner: |lowered_program|::LoweredMachine,
+        carrier: u32,
+        forbidden: i128,
+        work: @mutable [ExclusionWork],
+        tail: u64,
+        id: u32,
+        def: u64,
+        edge: u64,
+        end: u64,
+        live: bool8
+    ) -> u64
+        terminates by end -| edge
+    {
+        let outcome: u64 = match {
+            edge > end || end > workspace.pred_sources.length -> 0u64,
+            edge == end ->
+                match live {
+                    true -> tail,
+                    false -> 0u64
+                },
+            _ -> {
+                let source: u64 = |flow|::pred_sources_at(workspace, edge);
+                let absolute: u64 = (owner.block_start as u64) +| source;
+                match source >= work.length || absolute >= program.blocks.length || !|flow|::block_checked_at(workspace, source) {
+                    true -> 0u64,
+                    false -> {
+                        let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, absolute);
+                        let value: u32 = jump.term_val_a;
+                        let normal: bool8 = |flow|::normal_exit_at(workspace, source);
+                        let next: u64 = match {
+                            jump.terminator_kind != |lowered_program|::TERM_JUMP || (jump.term_target_true as u64) != (owner.block_start as u64) +| def -> 0u64,
+                            !normal -> tail,
+                            value == 0u32 || value >= id -> 0u64,
+                            direct(program, facts, workspace, verdict, caller, source, value, carrier, forbidden) -> tail,
+                            _ -> {
+                                let init: u32 = immutable_source(program, value, carrier);
+                                let child: u64 = join_block(program, workspace, init);
+                                match {
+                                    child == 0u64 || child > work.length || instruction(program, value).type_id != carrier -> 0u64,
+                                    work[child - 1u64].seen -> tail,
+                                    tail >= work.length -> 0u64,
+                                    _ -> {
+                                        work[child - 1u64].seen = true;
+                                        work[tail].value = init;
+                                        tail + 1u64
+                                    }
+                                }
+                            }
+                        };
+                        match next == 0u64 {
+                            true -> 0u64,
+                            false ->
+                                incoming(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    caller,
+                                    owner,
+                                    carrier,
+                                    forbidden,
+                                    work,
+                                    next,
+                                    id,
+                                    def,
+                                    edge + 1u64,
+                                    end,
+                                    live || normal
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine peel_domain_cast_ne(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value: u32,
+    carrier: u32
+) -> u32 {
+    let row: |lowered_program|::LoweredInst = instruction(program, value);
+    let dst_c: u32 = |bounds|::unwrap_integer_carrier(facts, row.type_id as u32);
+    let src_c: u32 = |bounds|::unwrap_integer_carrier(facts, instruction(program, row.arg_a).type_id as u32);
+    let want_c: u32 = |bounds|::unwrap_integer_carrier(facts, carrier);
+    transition row.op == |lowered_program|::OP_CAST && row.imm_u64 == 0u64 && row.arg_b == 0u32 && row.arg_a != 0u32 && dst_c == want_c && src_c == want_c {
+        true -> row.arg_a,
+        false -> value
+    }
+}
+
+machine const_equals_i128(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    value: u32,
+    carrier: u32,
+    expected: i128
+) -> bool8 {
+    let peeled: u32 = peel_domain_cast_ne(program, facts, value, carrier);
+    let peeled_id: u64 = peeled as u64;
+    let row: |lowered_program|::LoweredInst = instruction(program, peeled);
+    let want_c: u32 = |bounds|::unwrap_integer_carrier(facts, carrier);
+    peeled_id > 0 && peeled_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && (row.op == |lowered_program|::OP_CONST_INT || row.op == |lowered_program|::OP_CONST_UINT)
+        && |bounds|::unwrap_integer_carrier(facts, row.type_id as u32) == want_c && |checks|::range_known_at(verdict, peeled_id - 1) && |checks|::value_range_at(
+        verdict,
+        peeled_id - 1
+    ).minimum == expected && |checks|::value_range_at(verdict, peeled_id - 1).maximum == expected
+}
+
+machine edge_atom_not_equal(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+
+    verdict: @|checks|::CheckedProgramVerdict,
+    passed: u32,
+    carrier: u32,
+
+    expected: i128,
+    operation: u8,
+    left: u32,
+    right: u32,
+    is_positive: bool8
+) -> bool8 {
+    let p_left: u32 = peel_domain_cast_ne(program, facts, left, carrier);
+    let p_right: u32 = peel_domain_cast_ne(program, facts, right, carrier);
+    ((is_positive && operation == |lowered_program|::OP_NE) || (!is_positive && operation == |lowered_program|::OP_EQ)) && ((same_operand(
+        program,
+        passed,
+        p_left
+    ) && const_equals_i128(program, facts, verdict, right, carrier, expected)) || (same_operand(program, passed, p_right) && const_equals_i128(
+        program,
+        facts,
+        verdict,
+        left,
+        carrier,
+        expected
+    )))
+}
+
+machine same_operand(
+    program: @|lowered_program|::LoweredProgram,
+    passed: u32,
+    value: u32
+) -> bool8 {
+    let local: u32 = |bounds|::stable_local(program, passed);
+    passed != 0u32 && (passed == value || (local != 0u32 && local == |bounds|::stable_local(program, value)))
+}
+
+machine edge_proves_not_equal(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+
+    verdict: @|checks|::CheckedProgramVerdict,
+    passed: u32,
+    carrier: u32,
+
+    expected: i128,
+    operation: u8,
+    left: u32,
+    right: u32,
+    is_positive: bool8,
+    depth: u64
+) -> bool8
+    terminates by depth
+{
+    let outcome: bool8 = match {
+        !is_positive || operation != |lowered_program|::OP_LOG_AND ->
+            edge_atom_not_equal(program, facts, verdict, passed, carrier, expected, operation, left, right, is_positive),
+        depth == 0 -> false,
+        _ -> {
+            let first: |lowered_program|::LoweredInst = instruction(program, left);
+            let second: |lowered_program|::LoweredInst = instruction(program, right);
+            match {
+                !|types|::is_boolean_type(@facts.pool, first.type_id as u32) || !|types|::is_boolean_type(@facts.pool, second.type_id as u32) -> false,
+                edge_atom_not_equal(program, facts, verdict, passed, carrier, expected, second.op, second.arg_a, second.arg_b, true) -> true,
+                _ -> edge_proves_not_equal(program, facts, verdict, passed, carrier, expected, first.op, first.arg_a, first.arg_b, true, depth - 1)
+            }
+        }
+    };
+    outcome
+}
+
+machine not_equal_by_branch(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+
+    verdict: @|checks|::CheckedProgramVerdict,
+    passed: u32,
+    carrier: u32,
+
+    expected: i128,
+    branches: @[|bounds|::Branch],
+    branch_facts: @|bounds|::BlockSet,
+    remaining: u64,
+    is_positive: bool8
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0 && remaining <= branches.length {
+        false -> false,
+        true -> {
+            let edge: |bounds|::Branch = branches[remaining - 1];
+            match |bounds|::has_block(branch_facts, remaining - 1) && edge_proves_not_equal(
+                    program,
+                    facts,
+                    verdict,
+                    passed,
+                    carrier,
+                    expected,
+                    edge.op,
+                    edge.left_value,
+                    edge.right_value,
+                    is_positive,
+                    program.inst_count as u64
+                ) {
+                true -> true,
+                false -> not_equal_by_branch(program, facts, verdict, passed, carrier, expected, branches, branch_facts, remaining - 1, is_positive)
+            }
+        }
+    };
+    outcome
+}
+
 public machine admits(
     block: u32,
     caller_machine_idx: u32,
@@ -2007,217 +2515,20 @@ public machine admits(
                     upper.is_length,
                     delta
                 )),
-            |lowered_program|::ScalarGuard::NotEqual { subject, value } -> {
-                let passed: u32 = actual(program, call, subject);
-                let passed_id: u64 = passed as u64;
-                let range_disjoint: bool8 = passed_id > 0 && passed_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
-                    verdict,
-                    passed_id - 1
-                ) && (|checks|::value_range_at(verdict, passed_id - 1).maximum < value || |checks|::value_range_at(verdict, passed_id - 1).minimum > value);
-                subject.field == 0 && passed != 0 && |bounds|::unwrap_integer_carrier(facts, instruction(program, passed).type_id as u32) == |bounds|::unwrap_integer_carrier(
-                    facts,
-                    guard.carrier
-                ) && (range_disjoint || not_equal_by_branch(
-                    program,
-                    facts,
-                    history,
-                    verdict,
-                    call,
-                    guard.carrier,
-                    subject,
-                    value,
-                    branches,
-                    positive,
-                    positive.limit,
-                    true
-                ) || not_equal_by_branch(program, facts, history, verdict, call, guard.carrier, subject, value, branches, negative, negative.limit, false)
-                    || |entry_guards_ext|::eg_caller_not_equal_holds(program, facts, caller_machine_idx, passed, value) || |entry_guards_ext|::eg_eq_disj_proves_not_equal(
+            |lowered_program|::ScalarGuard::NotEqual { subject, value } ->
+                subject.field == 0u32 && !subject.is_length && value_excludes(
                     program,
                     facts,
                     workspace,
                     verdict,
-                    positive,
-                    negative,
-                    passed,
+                    caller_machine_idx,
+                    block_local,
+                    actual(program, call, subject),
+                    guard.carrier,
                     value
-                ) || |entry_guards_ext|::eg_phi_proves_not_equal(program, workspace, verdict, caller_machine_idx, passed, value))
-            },
+                ),
             _ -> dominates(program, facts, history, verdict, call, guard, branches, positive, positive.limit)
         }
-    }
-
-    machine peel_domain_cast_ne(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        value: u32,
-        carrier: u32
-    ) -> u32 {
-        let row: |lowered_program|::LoweredInst = instruction(program, value);
-        let dst_c: u32 = |bounds|::unwrap_integer_carrier(facts, row.type_id as u32);
-        let src_c: u32 = |bounds|::unwrap_integer_carrier(facts, instruction(program, row.arg_a).type_id as u32);
-        let want_c: u32 = |bounds|::unwrap_integer_carrier(facts, carrier);
-        transition row.op == |lowered_program|::OP_CAST && row.imm_u64 == 0u64 && row.arg_b == 0u32 && row.arg_a != 0u32 && dst_c == want_c && src_c == want_c {
-            true -> row.arg_a,
-            false -> value
-        }
-    }
-
-    machine const_equals_i128(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        verdict: @|checks|::CheckedProgramVerdict,
-        value: u32,
-        carrier: u32,
-        expected: i128
-    ) -> bool8 {
-        let peeled: u32 = peel_domain_cast_ne(program, facts, value, carrier);
-        let peeled_id: u64 = peeled as u64;
-        let row: |lowered_program|::LoweredInst = instruction(program, peeled);
-        let want_c: u32 = |bounds|::unwrap_integer_carrier(facts, carrier);
-        peeled_id > 0 && peeled_id <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && (row.op == |lowered_program|::OP_CONST_INT || row.op == |lowered_program|::OP_CONST_UINT)
-            && |bounds|::unwrap_integer_carrier(facts, row.type_id as u32) == want_c && |checks|::range_known_at(verdict, peeled_id - 1) && |checks|::value_range_at(
-            verdict,
-            peeled_id - 1
-        ).minimum == expected && |checks|::value_range_at(verdict, peeled_id - 1).maximum == expected
-    }
-
-    machine edge_atom_not_equal(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        history: @|projections|::History,
-        verdict: @|checks|::CheckedProgramVerdict,
-        call: |lowered_program|::LoweredInst,
-        carrier: u32,
-        subject: |lowered_program|::GuardSubject,
-        expected: i128,
-        operation: u8,
-        left: u32,
-        right: u32,
-        is_positive: bool8
-    ) -> bool8 {
-        let p_left: u32 = peel_domain_cast_ne(program, facts, left, carrier);
-        let p_right: u32 = peel_domain_cast_ne(program, facts, right, carrier);
-        ((is_positive && operation == |lowered_program|::OP_NE) || (!is_positive && operation == |lowered_program|::OP_EQ)) && (((matches_subject(
-            program,
-            history,
-            call,
-            subject,
-            left
-        ) || matches_subject(program, history, call, subject, p_left)) && const_equals_i128(program, facts, verdict, right, carrier, expected))
-            || ((matches_subject(program, history, call, subject, right) || matches_subject(program, history, call, subject, p_right)) && const_equals_i128(
-            program,
-            facts,
-            verdict,
-            left,
-            carrier,
-            expected
-        )))
-    }
-
-    machine edge_proves_not_equal(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        history: @|projections|::History,
-        verdict: @|checks|::CheckedProgramVerdict,
-        call: |lowered_program|::LoweredInst,
-        carrier: u32,
-        subject: |lowered_program|::GuardSubject,
-        expected: i128,
-        operation: u8,
-        left: u32,
-        right: u32,
-        is_positive: bool8,
-        depth: u64
-    ) -> bool8
-        terminates by depth
-    {
-        let outcome: bool8 = match {
-            !is_positive || operation != |lowered_program|::OP_LOG_AND ->
-                edge_atom_not_equal(program, facts, history, verdict, call, carrier, subject, expected, operation, left, right, is_positive),
-            depth == 0 -> false,
-            _ -> {
-                let first: |lowered_program|::LoweredInst = instruction(program, left);
-                let second: |lowered_program|::LoweredInst = instruction(program, right);
-                match {
-                    !|types|::is_boolean_type(@facts.pool, first.type_id as u32) || !|types|::is_boolean_type(@facts.pool, second.type_id as u32) -> false,
-                    edge_atom_not_equal(program, facts, history, verdict, call, carrier, subject, expected, second.op, second.arg_a, second.arg_b, true) -> true,
-                    _ ->
-                        edge_proves_not_equal(
-                            program,
-                            facts,
-                            history,
-                            verdict,
-                            call,
-                            carrier,
-                            subject,
-                            expected,
-                            first.op,
-                            first.arg_a,
-                            first.arg_b,
-                            true,
-                            depth - 1
-                        )
-                }
-            }
-        };
-        outcome
-    }
-
-    machine not_equal_by_branch(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        history: @|projections|::History,
-        verdict: @|checks|::CheckedProgramVerdict,
-        call: |lowered_program|::LoweredInst,
-        carrier: u32,
-        subject: |lowered_program|::GuardSubject,
-        expected: i128,
-        branches: @[|bounds|::Branch],
-        branch_facts: @|bounds|::BlockSet,
-        remaining: u64,
-        is_positive: bool8
-    ) -> bool8
-        terminates by remaining
-    {
-        let outcome: bool8 = match remaining > 0 && remaining <= branches.length {
-            false -> false,
-            true -> {
-                let edge: |bounds|::Branch = branches[remaining - 1];
-                match |bounds|::has_block(branch_facts, remaining - 1) && edge_proves_not_equal(
-                        program,
-                        facts,
-                        history,
-                        verdict,
-                        call,
-                        carrier,
-                        subject,
-                        expected,
-                        edge.op,
-                        edge.left_value,
-                        edge.right_value,
-                        is_positive,
-                        12
-                    ) {
-                    true -> true,
-                    false ->
-                        not_equal_by_branch(
-                            program,
-                            facts,
-                            history,
-                            verdict,
-                            call,
-                            carrier,
-                            subject,
-                            expected,
-                            branches,
-                            branch_facts,
-                            remaining - 1,
-                            is_positive
-                        )
-                }
-            }
-        };
-        outcome
     }
 
     machine scan_indexed(
