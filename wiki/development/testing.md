@@ -283,6 +283,34 @@ Omega program, keep it in `tests/fixtures/<feature>/<tier>/<name>/` (see
 `source-rust/subsystems/compiler/tests/README.md`)—keep only the few programs a
 test reads, never a matrix.
 
+## xtask host tests
+
+Use the default plan for the isolated tests. Run `omega run --tests --exclude-tag host tools/xtask/build.omg`.
+
+The `host_tests` profile builds a separate native program with xtask's host
+providers. Run it only in a trusted checkout. It needs Git on the search path,
+a writable temporary directory and ordinary process access. Clear any Git
+environment overrides that redirect the working tree, index or Git directory.
+The tests create disposable repositories with local Git remotes and synthetic
+session files. They do not need a GitHub token or access to the shared claims
+registry.
+
+```sh
+omega build --offline --profile host_tests --build-dir target/xtask-host tools/xtask/build.omg
+./target/xtask-host/xtask_host_tests
+```
+
+On Windows run `.\target\xtask-host\xtask_host_tests.exe`. The program prints
+each test name before calling it. A failed assertion traps in that test.
+A successful run exits zero after `xtask host tests passed`. Keep the calls in
+`run_host_tests` alongside the cases in [tests_integration.omg](../../tools/xtask/tests_integration.omg).
+
+To check isolation separately, run
+`omega build --offline --build-dir target/xtask-isolated --compare-tests --tag host tools/xtask/build.omg`.
+Expect a nonzero exit and `not scheduled` for the host cases. The tag selects
+tests and grants no process access. This refusal happens before any assertion
+runs. See [test runner authority](../spec/build/testing.md#test-runner-filesystem-slot).
+
 ## Sample check gate
 
 `./target/release/xtask sample-gate` builds and runs samples against native and Psi oracles

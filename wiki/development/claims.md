@@ -159,4 +159,7 @@ access control.
 `omega run --tests --exclude-tag host tools/xtask/build.omg` runs frozen-clock unit tests without accessing the
 remote registry. They check the two-hour lease and its renewal, the cap on
 recorded expiries, calendar and offset boundaries, exact expiry filtering,
-keeping claims with unreadable expiry, and pruning on write. Local temporary Git remotes also exercise absent, unreadable and malformed registries, concurrent reference updates, and fast-forward writes without contacting the shared registry.
+keeping claims with unreadable expiry, and pruning on write.
+
+Run the [xtask host tests](testing.md#xtask-host-tests) to exercise claim,
+note and release against a local bare origin. Local temporary Git remotes also exercise absent, unreadable and malformed registries, concurrent reference updates, and fast-forward writes without contacting the shared registry.
