@@ -314,6 +314,38 @@ impl<'source> Known<'source> {
             return;
         };
         let premise = *premise;
+        let Some((order, equalities)) =
+            Self::scalar_denotation(context, facts, facts[premise].proposition(), equalities)
+        else {
+            return;
+        };
+        if order != *expanded
+            && matches!(
+                order,
+                Proposition::LessThan(..) | Proposition::LessOrEqual(..)
+            )
+        {
+            facts.push(Fact {
+                proof_cell: ProofCell::new(),
+                proposition: FactProp::Shared(Arc::new(order)),
+                origin: Origin::Transport {
+                    premise,
+                    equalities,
+                },
+                axiom: None,
+            });
+        }
+    }
+
+    /// Expose arithmetic in a premise or a goal without substituting opaque
+    /// storage reads for its integer operands. The returned indices are the
+    /// exact proof inputs for this denotation.
+    pub(crate) fn scalar_denotation(
+        context: &PropositionContext,
+        facts: &[Fact<'_>],
+        source: &Proposition,
+        equalities: &[usize],
+    ) -> Option<(Proposition, Vec<usize>)> {
         let is_read = |&index: &usize| {
             matches!(
                 facts[index].proposition(),
@@ -327,38 +359,23 @@ impl<'source> Known<'source> {
             )
         };
         if !equalities.iter().any(is_read) {
-            return;
+            return None;
         }
-        let retained = equalities.iter().copied().filter(|index| !is_read(index));
-        let source = facts[premise].proposition();
-        let Ok(order) = check_value_equality_denotation(
+        let retained: Vec<_> = equalities
+            .iter()
+            .copied()
+            .filter(|index| !is_read(index))
+            .collect();
+        if retained.is_empty() {
+            return None;
+        }
+        let denoted = check_value_equality_denotation(
             context,
             source,
-            retained.clone().map(|index| facts[index].proposition()),
-        ) else {
-            return;
-        };
-        if order == *source
-            || order == *expanded
-            || !matches!(
-                order,
-                Proposition::LessThan(..) | Proposition::LessOrEqual(..)
-            )
-        {
-            return;
-        }
-        let equalities: Vec<_> = retained.collect();
-        if !equalities.is_empty() {
-            facts.push(Fact {
-                proof_cell: ProofCell::new(),
-                proposition: FactProp::Shared(Arc::new(order)),
-                origin: Origin::Transport {
-                    premise,
-                    equalities,
-                },
-                axiom: None,
-            });
-        }
+            retained.iter().map(|&index| facts[index].proposition()),
+        )
+        .ok()?;
+        (denoted != *source).then_some((denoted, retained))
     }
 
     pub(super) fn normalize(

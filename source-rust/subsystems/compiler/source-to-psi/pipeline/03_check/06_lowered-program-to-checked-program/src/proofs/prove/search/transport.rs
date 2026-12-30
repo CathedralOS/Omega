@@ -542,42 +542,24 @@ impl<'a> Prover<'a> {
             .iter()
             .map(|&index| equations[index])
             .collect();
-        let premise = Arc::new(
-            self.equivalent_integer_equality(&target)
-                .or_else(|| {
-                    (!self.floor_only())
-                        .then(|| {
-                            self.translated_fact_order(&target)
-                                .or_else(|| self.unfolded_arithmetic_order(&target))
-                        })
-                        .flatten()
-                })
-                .or_else(|| {
-                    (!self.floor_only())
-                        .then(|| self.multiple_remainder(&target))
-                        .flatten()
-                })
-                // An exact copied value may expose an open relation. Reuse
-                // ordinary proof rules only when its denotation has changed
-                // and is not still a compound connective whose parts already
-                // tried transport individually in `prove_structural`.
-                .or_else(|| {
-                    if target == *goal
-                        || target == Proposition::Falsehood
-                        || matches!(
-                            target,
-                            Proposition::Conjunction(_) | Proposition::Disjunction(_)
-                        )
-                    {
-                        return None;
-                    }
-                    let saved = self.in_transport_at;
-                    self.in_transport_at = Some((self.active_goals.len() + 1, 7u8));
-                    let subgoal_proof = self.prove_direct_subgoal(&target).ok();
-                    self.in_transport_at = saved;
-                    subgoal_proof
-                })?,
-        );
+        let (premise, selected) = if let Some(premise) =
+            self.prove_transported_relation(goal, target)
+        {
+            (premise, selected)
+        } else {
+            // Subslice extents such as (start + count) - start require the
+            // same scalar form as the guard establishing the exact sum.
+            if !matches!(
+                goal,
+                Proposition::Equal(..) | Proposition::LessThan(..) | Proposition::LessOrEqual(..)
+            ) {
+                return None;
+            }
+            let (scalar, retained) =
+                crate::known::Known::scalar_denotation(self.context, &self.facts, goal, &selected)?;
+            (self.prove_transported_relation(goal, scalar)?, retained)
+        };
+        let premise = Arc::new(premise);
         let equalities: Vec<Arc<ProofNode>> = selected
             .into_iter()
             .map(|index| self.facts[index].proof_arc(&self.facts))
@@ -589,6 +571,47 @@ impl<'a> Prover<'a> {
                 equalities,
             },
         ))
+    }
+
+    fn prove_transported_relation(
+        &mut self,
+        goal: &Proposition,
+        target: Proposition,
+    ) -> Option<ProofNode> {
+        self.equivalent_integer_equality(&target)
+            .or_else(|| {
+                (!self.floor_only())
+                    .then(|| {
+                        self.translated_fact_order(&target)
+                            .or_else(|| self.unfolded_arithmetic_order(&target))
+                    })
+                    .flatten()
+            })
+            .or_else(|| {
+                (!self.floor_only())
+                    .then(|| self.multiple_remainder(&target))
+                    .flatten()
+            })
+            // An exact copied value may expose an open relation. Reuse
+            // ordinary proof rules only when its denotation has changed
+            // and is not still a compound connective whose parts already
+            // tried transport individually in `prove_structural`.
+            .or_else(|| {
+                if target == *goal
+                    || target == Proposition::Falsehood
+                    || matches!(
+                        target,
+                        Proposition::Conjunction(_) | Proposition::Disjunction(_)
+                    )
+                {
+                    return None;
+                }
+                let saved = self.in_transport_at;
+                self.in_transport_at = Some((self.active_goals.len() + 1, 7u8));
+                let subgoal_proof = self.prove_direct_subgoal(&target).ok();
+                self.in_transport_at = saved;
+                subgoal_proof
+            })
     }
 
     /// Use the closure selected for this goal before another search can

@@ -2456,6 +2456,23 @@ fn transition_result_rejects_a_unit_arm_in_a_value_machine() {
 }
 
 #[test]
+fn indexed_record_slice_extent_satisfies_the_callee_contract() {
+    let source =
+        include_str!("../../tests/fixtures/boolean_match/run/indexed_slice_extent/main.omg");
+    assert_pipeline_accepts(source);
+    let nonzero_cursor = source.replace("@mutable out[..count], 0)", "@mutable out[..count], 1)");
+    assert_pipeline_refuses(
+        &nonzero_cursor,
+        "requires contract for call inspect from probe",
+    );
+    let unmatched_length = source.replace("@mutable out[..count]", "@mutable out[..]");
+    assert_pipeline_refuses(
+        &unmatched_length,
+        "requires contract for call inspect from probe",
+    );
+}
+
+#[test]
 fn indexed_record_guard_identifies_the_same_nested_field() {
     let source = include_str!("../../tests/fixtures/boolean_match/run/nested_index/main.omg");
     assert_pipeline_accepts(source);
