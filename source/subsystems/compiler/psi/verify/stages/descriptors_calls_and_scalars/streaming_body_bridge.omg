@@ -1,0 +1,1130 @@
+// Direct Phase 3B verifier over decoded streaming machine body tables and
+// module catalog rows produced by `psi/artifact/wire` + `psi/artifact/codec`.
+// Pure `reaches none`, zero fixed internal stack caps, 100% caller-owned scratch.
+
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural_cat;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural_ops;
+use {psi_declaration_encoding}/declarations/places.omg as decl_places;
+use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as proof_bearing;
+use {psi_semantics_byte_operations}/operation_bounds.omg as op_bounds;
+use {psi_semantics_scalar_target_ranges}/analysis/scalar_target_ranges.omg as target_ranges;
+use {psi_semantics_scalar_producers}/unchanged_scalar.omg as scalar_producers;
+use {psi_wire_storage_foundations}/storage_foundations.omg as storage_found;
+use refusals.omg;
+
+public const STREAM_ERR_MACHINE_ORDER: u32 = 10u32;
+public const STREAM_ERR_GRAPH_ALIGNMENT: u32 = 11u32;
+public const STREAM_ERR_DESCRIPTOR_CONTRACT: u32 = 12u32;
+public const STREAM_ERR_DESCRIPTOR_MACHINE: u32 = 13u32;
+public const STREAM_ERR_ENVELOPE_OWNER: u32 = 14u32;
+public const STREAM_ERR_CALLING_ABI_SIGNATURE: u32 = 15u32;
+public const STREAM_ERR_CALLING_POLICY_REQUEST: u32 = 16u32;
+public const STREAM_ERR_SPAN_OUT_OF_BOUNDS: u32 = 17u32;
+public const STREAM_ERR_PROOF_BEARING_OBLIGATION: u32 = 18u32;
+public const STREAM_ERR_PROOF_BEARING_COHORT: u32 = 19u32;
+public const STREAM_ERR_DIRECT_CALL_TARGET: u32 = 20u32;
+public const STREAM_ERR_DIRECT_CALL_ARITY: u32 = 21u32;
+public const STREAM_ERR_CALL_MACHINE_CONTRACT: u32 = 22u32;
+public const STREAM_ERR_BOUNDARY_TARGET: u32 = 23u32;
+public const STREAM_ERR_BYTE_ACCESS_WIDTH: u32 = 24u32;
+public const STREAM_ERR_BYTE_SAFETY_GOAL: u32 = 25u32;
+public const STREAM_ERR_RUNTIME_INDEX_SLOT: u32 = 26u32;
+public const STREAM_ERR_HARDWARE_DESCRIPTOR_OP: u32 = 27u32;
+public const STREAM_ERR_REGISTER_ACCESS_OP: u32 = 28u32;
+public const STREAM_ERR_SCALAR_ORIGIN_DUPLICATE: u32 = 29u32;
+public const STREAM_ERR_TARGET_RANGE_REQUIREMENT: u32 = 30u32;
+
+// Pure decoded per-machine span descriptor mirroring `MachineSummary` without
+// importing `psi/artifact/codec` (which requires `OsPageMemory`).
+public data StreamingMachineSpan [copy] {
+    machine_id: u64;
+    first_parameter: u64;
+    parameter_count: u64;
+    first_operation: u64;
+    operation_count: u64;
+    first_block: u64;
+    block_count: u64;
+    entry_block: u64;
+    callable_parameter: u64;
+    recursive_group: u64;
+}
+
+public data StreamingBodyScratchSizes [copy] {
+    origin_rows: u64;
+    dfs_frames: u64;
+    visit_marks: u64;
+    done_identities: u64;
+    probe_slots: u64;
+}
+
+public machine required_streaming_body_scratch(
+    max_machine_values: u64
+) -> StreamingBodyScratchSizes
+    reaches none
+{
+    let probe_slots: u64 = match max_machine_values <= 1u64 {
+        true -> 2u64,
+        false -> |refusals|::next_power_of_two_double(max_machine_values)
+    };
+    StreamingBodyScratchSizes {
+        origin_rows: max_machine_values,
+        dfs_frames: max_machine_values,
+        visit_marks: max_machine_values,
+        done_identities: max_machine_values,
+        probe_slots: probe_slots
+    }
+}
+
+// Compute the maximum `(parameter_count + operation_count)` across all
+// streaming machines so `V3` can reserve exact origin-tracking scratch once.
+public machine max_machine_value_count(
+    machines: @[StreamingMachineSpan]
+) -> u64
+    reaches none
+{
+    scan_max(machines, 0u64, 0u64)
+
+    machine scan_max(
+        spans: @[StreamingMachineSpan],
+        machine_index: u64,
+        best_count: u64
+    ) -> u64
+        requires machine_index <= spans.length
+        terminates by spans.length - machine_index
+        reaches none
+    {
+        let outcome: u64 = match machine_index == spans.length {
+            true -> best_count,
+            false -> {
+                let row: StreamingMachineSpan = spans[machine_index];
+                let total_values: u64 = row.parameter_count +| row.operation_count;
+                let next_best: u64 = match total_values > best_count {
+                    true -> total_values,
+                    false -> best_count
+                };
+                scan_max(spans, machine_index + 1u64, next_best)
+            }
+        };
+        outcome
+    }
+}
+
+// Verify decoded streaming machine body tables and their catalog contracts.
+public machine verify_streaming_bodies_with_scratch(
+    machines: @[StreamingMachineSpan],
+    graph_rows: @[|scope|::GraphMachine],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    structural_types: @[|structural_cat|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
+    scalar_parameters: @[|scalar_body|::ScalarValue],
+    scalar_operations: @[|scalar_body|::ScalarOperation],
+    scalar_arguments: @[u64],
+    block_rows: @[|scalar_body|::ScalarBlock],
+    runtime_indices: @[|scalar_body|::RuntimeIndex],
+    native_admission: bool8,
+    origin_rows_scratch: @mutable [|scalar_producers|::ScalarOriginRow],
+    dfs_frames_scratch: @mutable [|scalar_producers|::DfsFrame],
+    visit_marks_scratch: @mutable [u8],
+    done_identities_scratch: @mutable [u64],
+    probe_slots_scratch: @mutable [u32]
+) -> |refusals|::StageVerifyOutcome
+    reaches none
+{
+    let needed: StreamingBodyScratchSizes = required_streaming_body_scratch(max_machine_value_count(machines));
+    let outcome: |refusals|::StageVerifyOutcome = match {
+        needed.origin_rows > 0u64 && needed.probe_slots == 0u64 ->
+            |refusals|::refused_scratch(|refusals|::SUBSYSTEM_STREAMING_BODY, |refusals|::SUBCODE_SCRATCH_UNDERSIZED, needed.origin_rows),
+        origin_rows_scratch.length < needed.origin_rows || dfs_frames_scratch.length < needed.dfs_frames || visit_marks_scratch.length < needed.visit_marks || done_identities_scratch.length < needed.done_identities || probe_slots_scratch.length < needed.probe_slots ->
+            |refusals|::refused_scratch(|refusals|::SUBSYSTEM_STREAMING_BODY, |refusals|::SUBCODE_SCRATCH_UNDERSIZED, needed.probe_slots),
+        needed.origin_rows > 1u64 && (probe_slots_scratch.length == 0u64 || (probe_slots_scratch.length & (probe_slots_scratch.length - 1u64)) != 0u64) ->
+            |refusals|::refused_scratch(|refusals|::SUBSYSTEM_STREAMING_BODY, |refusals|::SUBCODE_SCRATCH_NON_POWER_OF_TWO, probe_slots_scratch.length),
+        _ -> {
+            let catalog_check: |refusals|::StageVerifyOutcome = check_catalog_tables(
+                catalog_machines,
+                structural_types,
+                boundary_machines,
+                calling_abi_signatures,
+                calling_policy_requests,
+                callable_contracts,
+                callable_descriptors,
+                machine_envelopes,
+                boundary_envelopes
+            );
+            match catalog_check {
+                |refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                |refusals|::StageVerifyOutcome::Admitted -> {
+                    let order_check: |refusals|::StageVerifyOutcome = check_machine_order_and_graph(machines, graph_rows, 0u64);
+                    match order_check {
+                        |refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                        |refusals|::StageVerifyOutcome::Admitted ->
+                            check_all_machines(
+                                machines,
+                                graph_rows,
+                                catalog_machines,
+                                boundary_machines,
+                                callable_contracts,
+                                scalar_parameters,
+                                scalar_operations,
+                                scalar_arguments,
+                                block_rows,
+                                runtime_indices,
+                                native_admission,
+                                origin_rows_scratch,
+                                dfs_frames_scratch,
+                                visit_marks_scratch,
+                                done_identities_scratch,
+                                probe_slots_scratch,
+                                0u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_catalog_tables(
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    structural_types: @[|structural_cat|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    boundary_envelopes: @[|callables|::OptionalEnvelopeRow]
+) -> |refusals|::StageVerifyOutcome
+    reaches none
+{
+    let abi_check: |refusals|::StageVerifyOutcome = check_calling_abi_signatures(calling_abi_signatures, 0u64);
+    let outcome: |refusals|::StageVerifyOutcome = match abi_check {
+        |refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+        |refusals|::StageVerifyOutcome::Admitted -> {
+            let policy_check: |refusals|::StageVerifyOutcome = check_calling_policy_requests(calling_policy_requests, 0u64);
+            match policy_check {
+                |refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                |refusals|::StageVerifyOutcome::Admitted -> {
+                    let desc_check: |refusals|::StageVerifyOutcome = check_callable_descriptors(
+                        callable_descriptors,
+                        callable_contracts,
+                        catalog_machines,
+                        0u64
+                    );
+                    match desc_check {
+                        |refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                        |refusals|::StageVerifyOutcome::Admitted -> {
+                            let machine_env_check: |refusals|::StageVerifyOutcome = check_optional_envelopes(
+                                machine_envelopes,
+                                catalog_machines,
+                                boundary_machines,
+                                false,
+                                0u64
+                            );
+                            match machine_env_check {
+                                |refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                                |refusals|::StageVerifyOutcome::Admitted -> {
+                                    let boundary_env_check: |refusals|::StageVerifyOutcome = check_optional_envelopes(
+                                        boundary_envelopes,
+                                        catalog_machines,
+                                        boundary_machines,
+                                        true,
+                                        0u64
+                                    );
+                                    match boundary_env_check {
+                                        |refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                                        |refusals|::StageVerifyOutcome::Admitted -> check_structural_type_order(structural_types, 0u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_structural_type_order(
+    structural_types: @[|structural_cat|::StructuralRow],
+    type_index: u64
+) -> |refusals|::StageVerifyOutcome
+    requires type_index <= structural_types.length
+    terminates by structural_types.length - type_index
+    reaches none
+{
+    transition {
+        type_index == structural_types.length -> |refusals|::admitted(),
+        structural_types[type_index].header.type_id == 0u64 ->
+            |refusals|::refused(|refusals|::REFUSAL_SIGNATURE_PARAMETER, |refusals|::SUBSYSTEM_STREAMING_BODY, STREAM_ERR_SPAN_OUT_OF_BOUNDS, 0u64, type_index),
+        type_index > 0u64 && structural_types[type_index - 1u64].header.type_id >= structural_types[type_index].header.type_id ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SIGNATURE_PARAMETER,
+                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                STREAM_ERR_MACHINE_ORDER,
+                0u64,
+                structural_types[type_index].header.type_id
+            ),
+        _ -> check_structural_type_order(structural_types, type_index + 1u64)
+    }
+}
+
+machine check_calling_abi_signatures(
+    rows: @[|access_calling|::CallingAbiSignatureRow],
+    row_index: u64
+) -> |refusals|::StageVerifyOutcome
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+    reaches none
+{
+    transition {
+        row_index == rows.length -> |refusals|::admitted(),
+        rows[row_index].signature_id == 0u64 || !rows[row_index].physical_owner_ok || !rows[row_index].storage_ok ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SIGNATURE_PARAMETER,
+                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                STREAM_ERR_CALLING_ABI_SIGNATURE,
+                0u64,
+                rows[row_index].signature_id
+            ),
+        row_index > 0u64 && rows[row_index - 1u64].signature_id >= rows[row_index].signature_id ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SIGNATURE_PARAMETER,
+                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                STREAM_ERR_CALLING_ABI_SIGNATURE,
+                0u64,
+                rows[row_index].signature_id
+            ),
+        _ -> check_calling_abi_signatures(rows, row_index + 1u64)
+    }
+}
+
+machine check_calling_policy_requests(
+    rows: @[|access_calling|::CallingPolicyRequestRow],
+    row_index: u64
+) -> |refusals|::StageVerifyOutcome
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+    reaches none
+{
+    transition {
+        row_index == rows.length -> |refusals|::admitted(),
+        !rows[row_index].declaration_ok || !rows[row_index].instances_ok ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SIGNATURE_PARAMETER,
+                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                STREAM_ERR_CALLING_POLICY_REQUEST,
+                0u64,
+                row_index
+            ),
+        _ -> check_calling_policy_requests(rows, row_index + 1u64)
+    }
+}
+
+machine has_contract_id(
+    contracts: @[|callables|::CallableContractRow],
+    target_id: u64,
+    row_index: u64
+) -> bool8
+    requires row_index <= contracts.length
+    terminates by contracts.length - row_index
+    reaches none
+{
+    transition {
+        row_index == contracts.length -> false,
+        contracts[row_index].contract_id == target_id -> true,
+        _ -> has_contract_id(contracts, target_id, row_index + 1u64)
+    }
+}
+
+machine has_catalog_machine_id(
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    target_id: u64,
+    row_index: u64
+) -> bool8
+    requires row_index <= catalog_machines.length
+    terminates by catalog_machines.length - row_index
+    reaches none
+{
+    transition {
+        row_index == catalog_machines.length -> false,
+        catalog_machines[row_index].body.machine_id == target_id -> true,
+        _ -> has_catalog_machine_id(catalog_machines, target_id, row_index + 1u64)
+    }
+}
+
+machine has_boundary_id(
+    boundaries: @[|access_calling|::BoundaryMachineRow],
+    target_id: u64,
+    row_index: u64
+) -> bool8
+    requires row_index <= boundaries.length
+    terminates by boundaries.length - row_index
+    reaches none
+{
+    transition {
+        row_index == boundaries.length -> false,
+        boundaries[row_index].boundary_id == target_id -> true,
+        _ -> has_boundary_id(boundaries, target_id, row_index + 1u64)
+    }
+}
+
+machine check_callable_descriptors(
+    descriptors: @[|callables|::MachineDescriptorRow],
+    contracts: @[|callables|::CallableContractRow],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    row_index: u64
+) -> |refusals|::StageVerifyOutcome
+    requires row_index <= descriptors.length
+    terminates by descriptors.length - row_index
+    reaches none
+{
+    let outcome: |refusals|::StageVerifyOutcome = match {
+        row_index == descriptors.length -> |refusals|::admitted(),
+        descriptors[row_index].descriptor_id == 0u64 || !has_contract_id(contracts, descriptors[row_index].contract_id, 0u64) ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_CALLABLE_REACH,
+                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                STREAM_ERR_DESCRIPTOR_CONTRACT,
+                descriptors[row_index].machine_id,
+                descriptors[row_index].contract_id
+            ),
+        !has_catalog_machine_id(catalog_machines, descriptors[row_index].machine_id, 0u64) ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_DIRECT_CALL_TARGET,
+                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                STREAM_ERR_DESCRIPTOR_MACHINE,
+                descriptors[row_index].machine_id,
+                descriptors[row_index].descriptor_id
+            ),
+        _ -> check_callable_descriptors(descriptors, contracts, catalog_machines, row_index + 1u64)
+    };
+    outcome
+}
+
+machine check_optional_envelopes(
+    envelopes: @[|callables|::OptionalEnvelopeRow],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    is_boundary: bool8,
+    row_index: u64
+) -> |refusals|::StageVerifyOutcome
+    requires row_index <= envelopes.length
+    terminates by envelopes.length - row_index
+    reaches none
+{
+    let outcome: |refusals|::StageVerifyOutcome = match row_index == envelopes.length {
+        true -> |refusals|::admitted(),
+        false -> {
+            let envelope_row: |callables|::OptionalEnvelopeRow = envelopes[row_index];
+            let owner_known: bool8 = match !envelope_row.present {
+                true -> true,
+                false ->
+                    match is_boundary {
+                        true -> has_boundary_id(boundary_machines, envelope_row.owner_id, 0u64),
+                        false -> has_catalog_machine_id(catalog_machines, envelope_row.owner_id, 0u64)
+                    }
+            };
+            match !owner_known {
+                true ->
+                    |refusals|::refused(
+                        |refusals|::REFUSAL_CALLABLE_REACH,
+                        |refusals|::SUBSYSTEM_STREAMING_BODY,
+                        STREAM_ERR_ENVELOPE_OWNER,
+                        envelope_row.owner_id,
+                        row_index
+                    ),
+                false -> check_optional_envelopes(envelopes, catalog_machines, boundary_machines, is_boundary, row_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine check_machine_order_and_graph(
+    machines: @[StreamingMachineSpan],
+    graph_rows: @[|scope|::GraphMachine],
+    machine_index: u64
+) -> |refusals|::StageVerifyOutcome
+    requires machine_index <= machines.length
+    terminates by machines.length - machine_index
+    reaches none
+{
+    transition {
+        machine_index == machines.length -> |refusals|::admitted(),
+        machines[machine_index].machine_id == 0u64 ->
+            |refusals|::refused(|refusals|::REFUSAL_DIRECT_CALL_TARGET, |refusals|::SUBSYSTEM_STREAMING_BODY, STREAM_ERR_MACHINE_ORDER, 0u64, machine_index),
+        machine_index > 0u64 && machines[machine_index - 1u64].machine_id >= machines[machine_index].machine_id ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_DIRECT_CALL_TARGET,
+                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                STREAM_ERR_MACHINE_ORDER,
+                machines[machine_index].machine_id,
+                machine_index
+            ),
+        machine_index >= graph_rows.length || graph_rows[machine_index].decl.machine != machines[machine_index].machine_id ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_DIRECT_CALL_TARGET,
+                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                STREAM_ERR_GRAPH_ALIGNMENT,
+                machines[machine_index].machine_id,
+                machine_index
+            ),
+        _ -> check_machine_order_and_graph(machines, graph_rows, machine_index + 1u64)
+    }
+}
+
+machine find_graph_machine_index(
+    graph_rows: @[|scope|::GraphMachine],
+    target_id: u64,
+    row_index: u64
+) -> u64
+    requires row_index <= graph_rows.length
+    ensures result <= graph_rows.length
+    terminates by graph_rows.length - row_index
+    reaches none
+{
+    transition {
+        row_index == graph_rows.length -> graph_rows.length,
+        graph_rows[row_index].decl.machine == target_id -> row_index,
+        _ -> find_graph_machine_index(graph_rows, target_id, row_index + 1u64)
+    }
+}
+
+machine check_all_machines(
+    machines: @[StreamingMachineSpan],
+    graph_rows: @[|scope|::GraphMachine],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    scalar_parameters: @[|scalar_body|::ScalarValue],
+    scalar_operations: @[|scalar_body|::ScalarOperation],
+    scalar_arguments: @[u64],
+    block_rows: @[|scalar_body|::ScalarBlock],
+    runtime_indices: @[|scalar_body|::RuntimeIndex],
+    native_admission: bool8,
+    origin_rows_scratch: @mutable [|scalar_producers|::ScalarOriginRow],
+    dfs_frames_scratch: @mutable [|scalar_producers|::DfsFrame],
+    visit_marks_scratch: @mutable [u8],
+    done_identities_scratch: @mutable [u64],
+    probe_slots_scratch: @mutable [u32],
+    machine_index: u64
+) -> |refusals|::StageVerifyOutcome
+    requires machine_index <= machines.length
+    terminates by machines.length - machine_index
+    reaches none
+{
+    let outcome: |refusals|::StageVerifyOutcome = match machine_index == machines.length {
+        true -> |refusals|::admitted(),
+        false -> {
+            let span: StreamingMachineSpan = machines[machine_index];
+            let spans_valid: bool8 = span.first_parameter <= scalar_parameters.length && span.parameter_count <= scalar_parameters.length - span.first_parameter
+                && span.first_operation <= scalar_operations.length && span.operation_count <= scalar_operations.length - span.first_operation
+                && span.first_block <= block_rows.length && span.block_count <= block_rows.length - span.first_block;
+            match !spans_valid {
+                true ->
+                    |refusals|::refused(
+                        |refusals|::REFUSAL_MACHINE_OPERATION,
+                        |refusals|::SUBSYSTEM_STREAMING_BODY,
+                        STREAM_ERR_SPAN_OUT_OF_BOUNDS,
+                        span.machine_id,
+                        machine_index
+                    ),
+                false -> {
+                    let blocks_check: |refusals|::StageVerifyOutcome = check_machine_blocks(span, block_rows, scalar_operations.length, boundary_machines, 0u64);
+                    match blocks_check {
+                        |refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                        |refusals|::StageVerifyOutcome::Admitted -> {
+                            let ops_check: |refusals|::StageVerifyOutcome = check_machine_operations(
+                                span,
+                                graph_rows,
+                                catalog_machines,
+                                boundary_machines,
+                                callable_contracts,
+                                scalar_operations,
+                                scalar_arguments,
+                                runtime_indices,
+                                native_admission,
+                                0u64
+                            );
+                            match ops_check {
+                                |refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                                |refusals|::StageVerifyOutcome::Admitted -> {
+                                    let origins_check: |refusals|::StageVerifyOutcome = check_machine_scalar_origins(
+                                        span,
+                                        scalar_parameters,
+                                        scalar_operations,
+                                        origin_rows_scratch,
+                                        dfs_frames_scratch,
+                                        visit_marks_scratch,
+                                        done_identities_scratch,
+                                        probe_slots_scratch
+                                    );
+                                    match origins_check {
+                                        |refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                                        |refusals|::StageVerifyOutcome::Admitted ->
+                                            check_all_machines(
+                                                machines,
+                                                graph_rows,
+                                                catalog_machines,
+                                                boundary_machines,
+                                                callable_contracts,
+                                                scalar_parameters,
+                                                scalar_operations,
+                                                scalar_arguments,
+                                                block_rows,
+                                                runtime_indices,
+                                                native_admission,
+                                                origin_rows_scratch,
+                                                dfs_frames_scratch,
+                                                visit_marks_scratch,
+                                                done_identities_scratch,
+                                                probe_slots_scratch,
+                                                machine_index + 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_machine_blocks(
+    span: StreamingMachineSpan,
+    block_rows: @[|scalar_body|::ScalarBlock],
+    total_operations: u64,
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    block_offset: u64
+) -> |refusals|::StageVerifyOutcome
+    requires span.first_block <= block_rows.length
+    requires span.block_count <= block_rows.length - span.first_block
+    requires block_offset <= span.block_count
+    terminates by span.block_count - block_offset
+    reaches none
+{
+    let outcome: |refusals|::StageVerifyOutcome = match block_offset == span.block_count {
+        true -> |refusals|::admitted(),
+        false -> {
+            let block: |scalar_body|::ScalarBlock = block_rows[span.first_block + block_offset];
+            let op_range_ok: bool8 = block.first_op <= total_operations && block.op_count <= total_operations - block.first_op;
+            let exit_ok: bool8 = match block.exit {
+                |scalar_body|::ScalarExit::ExternalCompletion { boundary,.. } -> has_boundary_id(boundary_machines, boundary, 0u64),
+                |scalar_body|::ScalarExit::Return { .. } -> true,
+                |scalar_body|::ScalarExit::ReturnUnit { .. } -> true,
+                |scalar_body|::ScalarExit::ReturnStructural { .. } -> true,
+                |scalar_body|::ScalarExit::Jump { .. } -> true,
+                |scalar_body|::ScalarExit::Conditional { .. } -> true,
+                |scalar_body|::ScalarExit::StructuralCase { .. } -> true,
+                |scalar_body|::ScalarExit::Crash { .. } -> true
+            };
+            match {
+                !op_range_ok ->
+                    |refusals|::refused(
+                        |refusals|::REFUSAL_MACHINE_OPERATION,
+                        |refusals|::SUBSYSTEM_STREAMING_BODY,
+                        STREAM_ERR_SPAN_OUT_OF_BOUNDS,
+                        span.machine_id,
+                        block.id
+                    ),
+                !exit_ok ->
+                    |refusals|::refused(
+                        |refusals|::REFUSAL_DIRECT_CALL_TARGET,
+                        |refusals|::SUBSYSTEM_STREAMING_BODY,
+                        STREAM_ERR_BOUNDARY_TARGET,
+                        span.machine_id,
+                        block.id
+                    ),
+                _ -> check_machine_blocks(span, block_rows, total_operations, boundary_machines, block_offset + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine byte_operation_kind_tag(
+    wire_kind: u8
+) -> u8
+    reaches none
+{
+    transition wire_kind {
+        |structural_ops|::OP_BYTE_SEQUENCE_READ -> |op_bounds|::OP_BYTE_READ,
+        |structural_ops|::OP_BYTE_SEQUENCE_WRITE -> |op_bounds|::OP_BYTE_WRITE,
+        |structural_ops|::OP_BYTE_SEQUENCE_SUBSLICE -> |op_bounds|::OP_BYTE_SUBSLICE,
+        |structural_ops|::OP_ELEMENT_VIEW_SUBSLICE -> |op_bounds|::OP_ELEM_VIEW_SUBSLICE,
+        _ -> |op_bounds|::OP_OTHER
+    }
+}
+
+machine check_single_operation(
+    machine_id: u64,
+    operation: @|scalar_body|::ScalarOperation,
+    graph_rows: @[|scope|::GraphMachine],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    scalar_arguments: @[u64],
+    runtime_indices: @[|scalar_body|::RuntimeIndex],
+    native_admission: bool8
+) -> |refusals|::StageVerifyOutcome
+    reaches none
+{
+    let args_ok: bool8 = operation.argument_start <= scalar_arguments.length && operation.argument_count <= scalar_arguments.length - operation.argument_start;
+    let outcome: |refusals|::StageVerifyOutcome = match !args_ok {
+        true ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_MACHINE_OPERATION,
+                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                STREAM_ERR_SPAN_OUT_OF_BOUNDS,
+                machine_id,
+                operation.id
+            ),
+        false -> {
+            let kind: u8 = operation.kind;
+            // 1. Proof-bearing integer operations (wire tags 21..=32) & trapping integers.
+            let is_proof_bearing_tag: bool8 = kind >= |proof_bearing|::TAG_INTEGER_EXACT_CAST && kind <= |proof_bearing|::TAG_SAT_REM;
+            let proof_bearing_check: |refusals|::StageVerifyOutcome = match is_proof_bearing_tag {
+                false -> |refusals|::admitted(),
+                true -> {
+                    let row: |proof_bearing|::ProofBearingRow = |proof_bearing|::row_for_tag(kind);
+                    let cohort_valid: bool8 = |proof_bearing|::validate_cohort_tag(kind);
+                    let operand_meta: |proof_bearing|::IntegerOperand = |proof_bearing|::IntegerOperand {
+                        width: operation.result.scalar_type.width,
+                        signed: operation.result.scalar_type.signed,
+                        is_address: operation.result.scalar_type.is_address
+                    };
+                    let address_ok: bool8 = !operation.result.scalar_type.is_address || |proof_bearing|::admits_address_operands(
+                        kind,
+                        operand_meta,
+                        operand_meta,
+                        operand_meta
+                    );
+                    let goal_kind: u8 = match kind {
+                        |proof_bearing|::TAG_INTEGER_EXACT_CAST -> |target_ranges|::GOAL_EXACT_CAST,
+                        |proof_bearing|::TAG_EXACT_SHR -> |target_ranges|::GOAL_SHIFT_COUNT,
+                        |proof_bearing|::TAG_EXACT_SHL -> |target_ranges|::GOAL_SHIFT_COUNT,
+                        |proof_bearing|::TAG_EXACT_DIV -> |target_ranges|::GOAL_UNSIGNED_DIVISOR,
+                        |proof_bearing|::TAG_EXACT_REM -> |target_ranges|::GOAL_UNSIGNED_DIVISOR,
+                        |proof_bearing|::TAG_WRAP_DIV -> |target_ranges|::GOAL_UNSIGNED_DIVISOR,
+                        |proof_bearing|::TAG_WRAP_REM -> |target_ranges|::GOAL_UNSIGNED_DIVISOR,
+                        |proof_bearing|::TAG_SAT_DIV -> |target_ranges|::GOAL_UNSIGNED_DIVISOR,
+                        |proof_bearing|::TAG_SAT_REM -> |target_ranges|::GOAL_UNSIGNED_DIVISOR,
+                        _ -> |target_ranges|::GOAL_EXACT_ARITH
+                    };
+                    let range_req: |target_ranges|::RangeRequirement = |target_ranges|::classify_unsigned_goal_requirement(
+                        goal_kind,
+                        operation.result.scalar_type.is_address,
+                        operation.result.scalar_type.width as u64,
+                        0u64
+                    );
+                    match {
+                        !row.valid || !cohort_valid || !address_ok ->
+                            |refusals|::refused(
+                                |refusals|::REFUSAL_MACHINE_OPERATION,
+                                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                                STREAM_ERR_PROOF_BEARING_COHORT,
+                                machine_id,
+                                kind as u64
+                            ),
+                        operation.obligation == 0u64 ->
+                            |refusals|::refused(
+                                |refusals|::REFUSAL_MACHINE_OPERATION,
+                                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                                STREAM_ERR_PROOF_BEARING_OBLIGATION,
+                                machine_id,
+                                operation.id
+                            ),
+                        !operation.result.scalar_type.signed && operation.result.scalar_type.width > 0u16 && !range_req.applicable && goal_kind == |target_ranges|::GOAL_SHIFT_COUNT && operation.result.scalar_type.width > 64u16 ->
+                            |refusals|::refused(
+                                |refusals|::REFUSAL_SCALAR_CLOSURE,
+                                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                                STREAM_ERR_TARGET_RANGE_REQUIREMENT,
+                                machine_id,
+                                operation.id
+                            ),
+                        _ -> |refusals|::admitted()
+                    }
+                }
+            };
+            match proof_bearing_check {
+                |refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                |refusals|::StageVerifyOutcome::Admitted ->
+                    check_operation_calls_and_storage(
+                        machine_id,
+                        operation,
+                        graph_rows,
+                        catalog_machines,
+                        boundary_machines,
+                        callable_contracts,
+                        runtime_indices,
+                        native_admission
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine check_operation_calls_and_storage(
+    machine_id: u64,
+    operation: @|scalar_body|::ScalarOperation,
+    graph_rows: @[|scope|::GraphMachine],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    runtime_indices: @[|scalar_body|::RuntimeIndex],
+    native_admission: bool8
+) -> |refusals|::StageVerifyOutcome
+    reaches none
+{
+    let kind: u8 = operation.kind;
+    let outcome: |refusals|::StageVerifyOutcome = match {
+        // Direct call target + arity check.
+        kind == |scalar_body|::DIRECT_CALL -> {
+            let target_graph_index: u64 = find_graph_machine_index(graph_rows, operation.callee, 0u64);
+            match target_graph_index == graph_rows.length {
+                true ->
+                    match has_catalog_machine_id(catalog_machines, operation.callee, 0u64) {
+                        true -> |refusals|::admitted(),
+                        false ->
+                            |refusals|::refused(
+                                |refusals|::REFUSAL_DIRECT_CALL_TARGET,
+                                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                                STREAM_ERR_DIRECT_CALL_TARGET,
+                                machine_id,
+                                operation.callee
+                            )
+                    },
+                false ->
+                    match operation.call_kind == |scalar_body|::CALL_SCALAR && operation.argument_count != graph_rows[target_graph_index].decl.parameter_count {
+                        true ->
+                            |refusals|::refused(
+                                |refusals|::REFUSAL_SIGNATURE_PARAMETER,
+                                |refusals|::SUBSYSTEM_STREAMING_BODY,
+                                STREAM_ERR_DIRECT_CALL_ARITY,
+                                machine_id,
+                                operation.callee
+                            ),
+                        false -> |refusals|::admitted()
+                    }
+            }
+        },
+        // Indirect callable invocation: contract must exist in callable_contracts.
+        kind == |scalar_body|::CALL_MACHINE ->
+            match has_contract_id(callable_contracts, operation.callee, 0u64) {
+                true -> |refusals|::admitted(),
+                false ->
+                    |refusals|::refused(
+                        |refusals|::REFUSAL_CALLABLE_REACH,
+                        |refusals|::SUBSYSTEM_STREAMING_BODY,
+                        STREAM_ERR_CALL_MACHINE_CONTRACT,
+                        machine_id,
+                        operation.callee
+                    )
+            },
+        // Boundary call must reference a declared boundary machine.
+        kind == |structural_ops|::OP_BOUNDARY_CALL ->
+            match has_boundary_id(boundary_machines, operation.callee, 0u64) {
+                true -> |refusals|::admitted(),
+                false ->
+                    |refusals|::refused(
+                        |refusals|::REFUSAL_DIRECT_CALL_TARGET,
+                        |refusals|::SUBSYSTEM_STREAMING_BODY,
+                        STREAM_ERR_BOUNDARY_TARGET,
+                        machine_id,
+                        operation.callee
+                    )
+            },
+        // Byte-sequence and element-view operations: validate access width, safety goal & runtime index slot.
+        byte_operation_kind_tag(kind) != |op_bounds|::OP_OTHER -> {
+            let op_tag: u8 = byte_operation_kind_tag(kind);
+            let slot_ok: bool8 = operation.runtime_index_slot == 0u16 || (operation.runtime_index_slot as u64) <= runtime_indices.length;
+            let width_ok: bool8 = match op_tag == |op_bounds|::OP_BYTE_READ {
+                false -> true,
+                true -> {
+                    let computed_width: u64 = |op_bounds|::byte_sequence_access_width(
+                        op_tag,
+                        operation.result.scalar_type.qualifications != 0u64,
+                        operation.result.scalar_type.tag == |decl_places|::SCALAR_INTEGER,
+                        !operation.result.scalar_type.signed,
+                        operation.result.scalar_type.is_address,
+                        operation.result.scalar_type.width
+                    );
+                    let goal: |op_bounds|::SafetyGoalResult = |op_bounds|::classify_operation_safety_goal(op_tag, computed_width, true);
+                    computed_width > 0u64 && goal.kind != |op_bounds|::GOAL_NONE
+                }
+            };
+            match {
+                !slot_ok ->
+                    |refusals|::refused(
+                        |refusals|::REFUSAL_MACHINE_OPERATION,
+                        |refusals|::SUBSYSTEM_STREAMING_BODY,
+                        STREAM_ERR_RUNTIME_INDEX_SLOT,
+                        machine_id,
+                        operation.runtime_index_slot as u64
+                    ),
+                !width_ok ->
+                    |refusals|::refused(
+                        |refusals|::REFUSAL_MACHINE_OPERATION,
+                        |refusals|::SUBSYSTEM_STREAMING_BODY,
+                        STREAM_ERR_BYTE_ACCESS_WIDTH,
+                        machine_id,
+                        operation.id
+                    ),
+                _ -> |refusals|::admitted()
+            }
+        },
+        // Hardware descriptor ops require service admission (and unsigned result on reads).
+        |scalar_body|::is_hardware_descriptor_operation(kind) -> {
+            let unsigned_read_ok: bool8 = match kind == |scalar_body|::OP_READ_TASK_REGISTER || kind == |scalar_body|::OP_READ_SEGMENT_SELECTOR {
+                false -> true,
+                true ->
+                    |storage_found|::validate_unsigned_result(
+                        operation.result.id != 0u64,
+                        operation.result.scalar_type.tag == |decl_places|::SCALAR_INTEGER && !operation.result.scalar_type.signed,
+                        operation.result.scalar_type.width,
+                        16u16
+                    ) == |storage_found|::ERR_OK
+            };
+            match !operation.has_service || !unsigned_read_ok {
+                true ->
+                    |refusals|::refused(
+                        |refusals|::REFUSAL_MACHINE_OPERATION,
+                        |refusals|::SUBSYSTEM_STREAMING_BODY,
+                        STREAM_ERR_HARDWARE_DESCRIPTOR_OP,
+                        machine_id,
+                        kind as u64
+                    ),
+                false -> |refusals|::admitted()
+            }
+        },
+        // Register access: unprivileged pause/nop requires native admission; other register ops require service.
+        kind == |scalar_body|::OP_REGISTER_ACCESS_SERVICE -> {
+            let allowed: bool8 = match |scalar_body|::cpu_pause(operation) || |scalar_body|::cpu_nop(operation) {
+                true -> native_admission,
+                false -> operation.has_service
+            };
+            match !allowed {
+                true ->
+                    |refusals|::refused(
+                        |refusals|::REFUSAL_MACHINE_OPERATION,
+                        |refusals|::SUBSYSTEM_STREAMING_BODY,
+                        STREAM_ERR_REGISTER_ACCESS_OP,
+                        machine_id,
+                        operation.id
+                    ),
+                false -> |refusals|::admitted()
+            }
+        },
+        _ -> |refusals|::admitted()
+    };
+    outcome
+}
+
+machine check_machine_operations(
+    span: StreamingMachineSpan,
+    graph_rows: @[|scope|::GraphMachine],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    scalar_operations: @[|scalar_body|::ScalarOperation],
+    scalar_arguments: @[u64],
+    runtime_indices: @[|scalar_body|::RuntimeIndex],
+    native_admission: bool8,
+    operation_offset: u64
+) -> |refusals|::StageVerifyOutcome
+    requires span.first_operation <= scalar_operations.length
+    requires span.operation_count <= scalar_operations.length - span.first_operation
+    requires operation_offset <= span.operation_count
+    terminates by span.operation_count - operation_offset
+    reaches none
+{
+    let outcome: |refusals|::StageVerifyOutcome = match operation_offset == span.operation_count {
+        true -> |refusals|::admitted(),
+        false -> {
+            let operation: |scalar_body|::ScalarOperation = scalar_operations[span.first_operation + operation_offset];
+            let op_check: |refusals|::StageVerifyOutcome = check_single_operation(
+                span.machine_id,
+                @operation,
+                graph_rows,
+                catalog_machines,
+                boundary_machines,
+                callable_contracts,
+                scalar_arguments,
+                runtime_indices,
+                native_admission
+            );
+            match op_check {
+                |refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                |refusals|::StageVerifyOutcome::Admitted ->
+                    check_machine_operations(
+                        span,
+                        graph_rows,
+                        catalog_machines,
+                        boundary_machines,
+                        callable_contracts,
+                        scalar_operations,
+                        scalar_arguments,
+                        runtime_indices,
+                        native_admission,
+                        operation_offset + 1u64
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+// Build `ScalarOriginRow` entries for every defined SSA scalar value in this
+// machine (parameters + scalar-producing operations) and validate uniqueness
+// and unchanged-identity probing through V1-B's `unchanged_scalar_identity_with_probe_scratch`.
+machine check_machine_scalar_origins(
+    span: StreamingMachineSpan,
+    scalar_parameters: @[|scalar_body|::ScalarValue],
+    scalar_operations: @[|scalar_body|::ScalarOperation],
+    origin_rows_scratch: @mutable [|scalar_producers|::ScalarOriginRow],
+    dfs_frames_scratch: @mutable [|scalar_producers|::DfsFrame],
+    visit_marks_scratch: @mutable [u8],
+    done_identities_scratch: @mutable [u64],
+    probe_slots_scratch: @mutable [u32]
+) -> |refusals|::StageVerifyOutcome
+    requires span.first_parameter <= scalar_parameters.length
+    requires span.parameter_count <= scalar_parameters.length - span.first_parameter
+    requires span.first_operation <= scalar_operations.length
+    requires span.operation_count <= scalar_operations.length - span.first_operation
+    reaches none
+{
+    let total_upper_bound: u64 = span.parameter_count +| span.operation_count;
+    let outcome: |refusals|::StageVerifyOutcome = match total_upper_bound == 0u64 {
+        true -> |refusals|::admitted(),
+        false ->
+            match total_upper_bound > origin_rows_scratch.length || total_upper_bound > dfs_frames_scratch.length || total_upper_bound > visit_marks_scratch.length
+                    || total_upper_bound > done_identities_scratch.length {
+                true -> |refusals|::refused_scratch(|refusals|::SUBSYSTEM_STREAMING_BODY, |refusals|::SUBCODE_SCRATCH_UNDERSIZED, total_upper_bound),
+                false -> {
+                    let written_after_params: u64 = fill_param_origins(span, scalar_parameters, origin_rows_scratch, 0u64, 0u64);
+                    let written_total: u64 = fill_op_origins(span, scalar_operations, origin_rows_scratch, 0u64, written_after_params);
+                    match written_total == 0u64 || written_total > origin_rows_scratch.length {
+                        true -> |refusals|::admitted(),
+                        false -> {
+                            let root_value_id: u32 = origin_rows_scratch[0u64].value_id;
+                            let empty_incoming: [u32; 0] = [];
+                            let probe_result: |scalar_producers|::UnchangedIdentityResult = |scalar_producers|::unchanged_scalar_identity_with_probe_scratch(
+                                root_value_id,
+                                @origin_rows_scratch[..written_total],
+                                written_total,
+                                @empty_incoming[..],
+                                dfs_frames_scratch,
+                                visit_marks_scratch,
+                                done_identities_scratch,
+                                probe_slots_scratch
+                            );
+                            match !probe_result.found || probe_result.identity != (root_value_id as u64) {
+                                true ->
+                                    |refusals|::refused(
+                                        |refusals|::REFUSAL_SCALAR_CLOSURE,
+                                        |refusals|::SUBSYSTEM_STREAMING_BODY,
+                                        STREAM_ERR_SCALAR_ORIGIN_DUPLICATE,
+                                        span.machine_id,
+                                        root_value_id as u64
+                                    ),
+                                false -> |refusals|::admitted()
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine fill_param_origins(
+        machine_span: StreamingMachineSpan,
+        parameters: @[|scalar_body|::ScalarValue],
+        out_rows: @mutable [|scalar_producers|::ScalarOriginRow],
+        param_offset: u64,
+        written: u64
+    ) -> u64
+        requires machine_span.first_parameter <= parameters.length
+        requires machine_span.parameter_count <= parameters.length - machine_span.first_parameter
+        requires param_offset <= machine_span.parameter_count
+        requires written <= out_rows.length
+        ensures result <= out_rows.length
+        terminates by machine_span.parameter_count - param_offset
+        reaches none
+    {
+        let outcome: u64 = match param_offset == machine_span.parameter_count {
+            true -> written,
+            false -> {
+                let param_row: |scalar_body|::ScalarValue = parameters[machine_span.first_parameter + param_offset];
+                match param_row.id != 0u64 && param_row.id <= 4294967295u64 && written < out_rows.length {
+                    true -> {
+                        out_rows[written] = |scalar_producers|::ScalarOriginRow {
+                            value_id: param_row.id as u32,
+                            kind: |scalar_producers|::ORIGIN_KNOWN,
+                            identity: param_row.id,
+                            incoming_start: 0u64,
+                            incoming_len: 0u64
+                        };
+                        fill_param_origins(machine_span, parameters, out_rows, param_offset + 1u64, written + 1u64)
+                    },
+                    false -> fill_param_origins(machine_span, parameters, out_rows, param_offset + 1u64, written)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine fill_op_origins(
+        machine_span: StreamingMachineSpan,
+        operations: @[|scalar_body|::ScalarOperation],
+        out_rows: @mutable [|scalar_producers|::ScalarOriginRow],
+        op_offset: u64,
+        written: u64
+    ) -> u64
+        requires machine_span.first_operation <= operations.length
+        requires machine_span.operation_count <= operations.length - machine_span.first_operation
+        requires op_offset <= machine_span.operation_count
+        requires written <= out_rows.length
+        ensures result <= out_rows.length
+        terminates by machine_span.operation_count - op_offset
+        reaches none
+    {
+        let outcome: u64 = match op_offset == machine_span.operation_count {
+            true -> written,
+            false -> {
+                let op_row: |scalar_body|::ScalarOperation = operations[machine_span.first_operation + op_offset];
+                let result_id: u64 = op_row.result.id;
+                match result_id != 0u64 && result_id <= 4294967295u64 && written < out_rows.length {
+                    true -> {
+                        out_rows[written] = |scalar_producers|::ScalarOriginRow {
+                            value_id: result_id as u32,
+                            kind: |scalar_producers|::ORIGIN_KNOWN,
+                            identity: result_id,
+                            incoming_start: 0u64,
+                            incoming_len: 0u64
+                        };
+                        fill_op_origins(machine_span, operations, out_rows, op_offset + 1u64, written + 1u64)
+                    },
+                    false -> fill_op_origins(machine_span, operations, out_rows, op_offset + 1u64, written)
+                }
+            }
+        };
+        outcome
+    }
+}

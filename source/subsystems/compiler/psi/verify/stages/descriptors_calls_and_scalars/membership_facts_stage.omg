@@ -1,0 +1,420 @@
+// Phase 3B Pillar 2 (`psi/semantics/proofs/membership_facts/**`):
+// Pure `reaches none` caller-owned-scratch adapter wiring all six membership
+// facts packages — explicitly invoking V1-B's `domain_supplies_with_scratch`
+// alongside analysis, contracts, inputs, promises, and validation.
+
+use {membership_state}/membership_state.omg as m_state;
+use {membership_analysis}/membership_analysis.omg as m_analysis;
+use {membership_contracts}/membership_contracts.omg as m_contracts;
+use {membership_inputs}/membership_inputs.omg as m_inputs;
+use {membership_promises}/membership_promises.omg as m_promises;
+use {membership_validation}/membership_validation.omg as m_validation;
+use refusals.omg;
+
+public const MEMB_ERR_ROSTER_NON_CANONICAL: u32 = 200u32;
+public const MEMB_ERR_DOMAIN_SUPPLY_SCRATCH: u32 = 201u32;
+public const MEMB_ERR_DOMAIN_UNSUPPLIED: u32 = 202u32;
+public const MEMB_ERR_JOIN_BLOCK_IDENTIFY: u32 = 203u32;
+public const MEMB_ERR_DATAFLOW_REFUSED: u32 = 204u32;
+public const MEMB_ERR_RESULT_BINDING: u32 = 205u32;
+public const MEMB_ERR_INPUT_ENTAILMENT: u32 = 206u32;
+public const MEMB_ERR_PROMISE_COLLECT: u32 = 207u32;
+public const MEMB_ERR_NORMAL_REFINEMENT: u32 = 208u32;
+public const MEMB_ERR_STRUCTURAL_DOMAIN_MISSING: u32 = 209u32;
+
+public data DomainSupplyQuery [copy] {
+    actual_kind: u8;
+    actual_id: u32;
+    required_kind: u8;
+    required_id: u32;
+}
+
+public data MembershipStageConfig [copy] {
+    machine_id: u64;
+    entry_block: u64;
+    dataflow_entry_node: u64;
+    dataflow_entry_facts: u64;
+    dataflow_return_promise_mask: u64;
+    dataflow_terminates: bool8;
+    has_result_binding_check: bool8;
+    formal_result_binding: |m_contracts|::SubjectBinding;
+    actual_result_binding: |m_contracts|::SubjectBinding;
+    has_promise_collect_check: bool8;
+    result_spec: |m_promises|::MachineResultSpec;
+    has_domain_lookup_check: bool8;
+    lookup_structural_domain_id: u64;
+}
+
+public data MembershipScratchSizes [copy] {
+    visited_u32: u64;
+    visited_u64: u64;
+    join_blocks: u64;
+    flow_nodes: u64;
+    promises_out: u64;
+    scalar_facts_out: u64;
+}
+
+public machine required_membership_scratch(
+    state_domain_edge_count: u64,
+    input_domain_edge_count: u64,
+    promise_domain_edge_count: u64,
+    join_block_count: u64,
+    flow_node_count: u64,
+    candidate_promise_count: u64,
+    scalar_fact_count: u64
+) -> MembershipScratchSizes
+    reaches none
+{
+    let visited_u32: u64 = state_domain_edge_count +| 1u64;
+    let max_u64_edges: u64 = match input_domain_edge_count > promise_domain_edge_count {
+        true -> input_domain_edge_count,
+        false -> promise_domain_edge_count
+    };
+    let visited_u64: u64 = max_u64_edges +| 1u64;
+    MembershipScratchSizes {
+        visited_u32: visited_u32,
+        visited_u64: visited_u64,
+        join_blocks: join_block_count,
+        flow_nodes: flow_node_count,
+        promises_out: candidate_promise_count,
+        scalar_facts_out: scalar_fact_count
+    }
+}
+
+public machine verify_membership_facts_stage_with_scratch(
+    config: @MembershipStageConfig,
+    roster_rows: @[|m_validation|::RosterRow],
+    structural_domains: @[|m_validation|::DomainDeclRow],
+    scalar_facts: @[|m_validation|::ScalarFactRow],
+    scalar_bindings: @[|m_validation|::ScalarBindingRow],
+    state_domain_edges: @[|m_state|::DomainEdge],
+    domain_queries: @[DomainSupplyQuery],
+    join_edge_targets: @[u64],
+    join_block_count: u64,
+    flow_nodes: @[|m_analysis|::FlowNode],
+    flow_edges: @[|m_analysis|::FlowEdge],
+    req_input_values: @[u64],
+    req_input_places: @[u64],
+    sel_input_values: @[u64],
+    sel_input_places: @[u64],
+    sel_input_rows: @[|m_inputs|::MembershipRow],
+    provided_facts: @[|m_inputs|::ProvidedFact],
+    input_domain_edges: @[|m_inputs|::DomainEdge],
+    declared_scalars: @[|m_inputs|::DeclaredScalarDomain],
+    promise_domains: @[|m_promises|::DomainDecl],
+    promise_parameters: @[|m_promises|::StructuralParamSpec],
+    promise_laws: @[|m_promises|::ConservationLaw],
+    promise_terms: @[|m_promises|::ConservationSideTerm],
+    candidate_promises: @[|m_promises|::CandidatePromiseRow],
+    required_refinements: @[|m_promises|::RefinementFact],
+    selected_explicit_refinements: @[|m_promises|::RefinementFact],
+    selected_declared_refinements: @[|m_promises|::RefinementFact],
+    promise_domain_edges: @[|m_promises|::DomainEdge],
+    visited_u32_scratch: @mutable [u32],
+    visited_u64_scratch: @mutable [u64],
+    is_join_scratch: @mutable [bool8],
+    join_counts_scratch: @mutable [u64],
+    final_before_scratch: @mutable [u64],
+    positions_scratch: @mutable [|m_analysis|::MembershipPosition],
+    promises_out_scratch: @mutable [|m_promises|::ReturnPromise],
+    scalar_facts_out_scratch: @mutable [|m_validation|::ScalarFactRow]
+) -> |refusals|::StageVerifyOutcome
+    reaches none
+{
+    let needed: MembershipScratchSizes = required_membership_scratch(
+        state_domain_edges.length,
+        input_domain_edges.length,
+        promise_domain_edges.length,
+        join_block_count,
+        flow_nodes.length,
+        candidate_promises.length,
+        scalar_facts.length
+    );
+    let need_u32_visited: bool8 = domain_queries.length > 0u64;
+    let need_u64_visited: bool8 = sel_input_rows.length > 0u64 || required_refinements.length > 0u64;
+    let scratch_ok: bool8 = (!need_u32_visited || visited_u32_scratch.length >= needed.visited_u32) && (!need_u64_visited || visited_u64_scratch.length >= needed.visited_u64)
+        && is_join_scratch.length >= needed.join_blocks && join_counts_scratch.length >= needed.join_blocks && final_before_scratch.length >= needed.flow_nodes
+        && positions_scratch.length >= needed.flow_nodes && (!config.has_promise_collect_check || promises_out_scratch.length >= needed.promises_out)
+        && scalar_facts_out_scratch.length >= needed.scalar_facts_out;
+    let outcome: |refusals|::StageVerifyOutcome = match {
+        !scratch_ok || join_block_count > is_join_scratch.length || join_block_count > join_counts_scratch.length ->
+            |refusals|::refused_scratch(|refusals|::SUBSYSTEM_MEMBERSHIP_FACTS, |refusals|::SUBCODE_SCRATCH_UNDERSIZED, needed.visited_u32),
+        _ ->
+            verify_membership_checked(
+                config,
+                roster_rows,
+                structural_domains,
+                scalar_facts,
+                scalar_bindings,
+                state_domain_edges,
+                domain_queries,
+                join_edge_targets,
+                join_block_count,
+                flow_nodes,
+                flow_edges,
+                req_input_values,
+                req_input_places,
+                sel_input_values,
+                sel_input_places,
+                sel_input_rows,
+                provided_facts,
+                input_domain_edges,
+                declared_scalars,
+                promise_domains,
+                promise_parameters,
+                promise_laws,
+                promise_terms,
+                candidate_promises,
+                required_refinements,
+                selected_explicit_refinements,
+                selected_declared_refinements,
+                promise_domain_edges,
+                visited_u32_scratch,
+                visited_u64_scratch,
+                is_join_scratch,
+                join_counts_scratch,
+                final_before_scratch,
+                positions_scratch,
+                promises_out_scratch,
+                scalar_facts_out_scratch
+            )
+    };
+    outcome
+}
+
+machine verify_membership_checked(
+    config: @MembershipStageConfig,
+    roster_rows: @[|m_validation|::RosterRow],
+    structural_domains: @[|m_validation|::DomainDeclRow],
+    scalar_facts: @[|m_validation|::ScalarFactRow],
+    scalar_bindings: @[|m_validation|::ScalarBindingRow],
+    state_domain_edges: @[|m_state|::DomainEdge],
+    domain_queries: @[DomainSupplyQuery],
+    join_edge_targets: @[u64],
+    join_block_count: u64,
+    flow_nodes: @[|m_analysis|::FlowNode],
+    flow_edges: @[|m_analysis|::FlowEdge],
+    req_input_values: @[u64],
+    req_input_places: @[u64],
+    sel_input_values: @[u64],
+    sel_input_places: @[u64],
+    sel_input_rows: @[|m_inputs|::MembershipRow],
+    provided_facts: @[|m_inputs|::ProvidedFact],
+    input_domain_edges: @[|m_inputs|::DomainEdge],
+    declared_scalars: @[|m_inputs|::DeclaredScalarDomain],
+    promise_domains: @[|m_promises|::DomainDecl],
+    promise_parameters: @[|m_promises|::StructuralParamSpec],
+    promise_laws: @[|m_promises|::ConservationLaw],
+    promise_terms: @[|m_promises|::ConservationSideTerm],
+    candidate_promises: @[|m_promises|::CandidatePromiseRow],
+    required_refinements: @[|m_promises|::RefinementFact],
+    selected_explicit_refinements: @[|m_promises|::RefinementFact],
+    selected_declared_refinements: @[|m_promises|::RefinementFact],
+    promise_domain_edges: @[|m_promises|::DomainEdge],
+    visited_u32_scratch: @mutable [u32],
+    visited_u64_scratch: @mutable [u64],
+    is_join_scratch: @mutable [bool8],
+    join_counts_scratch: @mutable [u64],
+    final_before_scratch: @mutable [u64],
+    positions_scratch: @mutable [|m_analysis|::MembershipPosition],
+    promises_out_scratch: @mutable [|m_promises|::ReturnPromise],
+    scalar_facts_out_scratch: @mutable [|m_validation|::ScalarFactRow]
+) -> |refusals|::StageVerifyOutcome
+    requires join_block_count <= is_join_scratch.length
+    requires join_block_count <= join_counts_scratch.length
+    reaches none
+{
+    let machine_id: u64 = config.machine_id;
+    let dense_domains: bool8 = |m_validation|::structural_domains_are_dense(structural_domains);
+    let outcome: |refusals|::StageVerifyOutcome = match {
+        // 1. Canonical membership roster & structural domain table lookup.
+        roster_rows.length > 0u64 && !|m_validation|::validate_roster_canonical(roster_rows) ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                |refusals|::SUBSYSTEM_MEMBERSHIP_FACTS,
+                MEMB_ERR_ROSTER_NON_CANONICAL,
+                machine_id,
+                roster_rows.length
+            ),
+        config.has_domain_lookup_check && !|m_validation|::unique_structural_domain(structural_domains, dense_domains, config.lookup_structural_domain_id).found ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_QUALIFICATION,
+                |refusals|::SUBSYSTEM_MEMBERSHIP_FACTS,
+                MEMB_ERR_STRUCTURAL_DOMAIN_MISSING,
+                machine_id,
+                config.lookup_structural_domain_id
+            ),
+        // 2. Contract result binding check.
+        config.has_result_binding_check && !|m_contracts|::bind_result(config.formal_result_binding, config.actual_result_binding).ok ->
+            |refusals|::refused(|refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT, |refusals|::SUBSYSTEM_MEMBERSHIP_FACTS, MEMB_ERR_RESULT_BINDING, machine_id, 0u64),
+        _ -> {
+            _ = |m_validation|::transport_scalar_bindings(scalar_facts, scalar_bindings, scalar_facts_out_scratch);
+            // 3. Domain supply queries via V1-B's `domain_supplies_with_scratch`.
+            let supply_check: |refusals|::StageVerifyOutcome = check_domain_queries(machine_id, state_domain_edges, domain_queries, visited_u32_scratch, 0u64);
+            match supply_check {
+                |refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                |refusals|::StageVerifyOutcome::Admitted -> {
+                    // 4. Join block identification & membership dataflow.
+                    let joins_ok: bool8 = match join_block_count == 0u64 {
+                        true -> true,
+                        false ->
+                            |m_analysis|::identify_join_blocks_into(
+                                config.entry_block,
+                                join_edge_targets,
+                                @mutable is_join_scratch[..join_block_count],
+                                @mutable join_counts_scratch[..join_block_count]
+                            ).ok
+                    };
+                    let flow_res: |m_analysis|::DataflowResult = match flow_nodes.length == 0u64 {
+                        true -> |m_analysis|::DataflowResult {
+                                status: |m_analysis|::STATUS_OK,
+                                blamed_site: 0u64,
+                                iterations: 0u64,
+                                straight_line_steps: 0u64
+                            },
+                        false ->
+                            |m_analysis|::run_membership_dataflow_into(
+                                flow_nodes,
+                                flow_edges,
+                                config.dataflow_entry_node,
+                                config.dataflow_entry_facts,
+                                config.dataflow_return_promise_mask,
+                                config.dataflow_terminates,
+                                final_before_scratch,
+                                positions_scratch
+                            )
+                    };
+                    // 5. Formal input entailment, promise collection, and normal membership refinement.
+                    let input_ok: bool8 = match sel_input_rows.length == 0u64 {
+                        true -> true,
+                        false -> {
+                            let entail_res: |m_inputs|::InputEntailmentResult = |m_inputs|::check_input_entailment_into(
+                                req_input_values,
+                                req_input_places,
+                                sel_input_values,
+                                sel_input_places,
+                                sel_input_rows,
+                                provided_facts,
+                                input_domain_edges,
+                                declared_scalars,
+                                visited_u64_scratch
+                            );
+                            entail_res.ok && entail_res.entails
+                        }
+                    };
+                    let promise_ok: bool8 = match !config.has_promise_collect_check {
+                        true -> true,
+                        false ->
+                            |m_promises|::collect_and_dedup_promises_into(
+                                promise_domains,
+                                config.result_spec,
+                                promise_parameters,
+                                promise_laws,
+                                promise_terms,
+                                candidate_promises,
+                                promises_out_scratch
+                            ).ok
+                    };
+                    let refine_ok: bool8 = match required_refinements.length == 0u64 {
+                        true -> true,
+                        false -> {
+                            let refine_res: |m_promises|::RefinementCheckResult = |m_promises|::check_normal_membership_refinement_into(
+                                required_refinements,
+                                selected_explicit_refinements,
+                                selected_declared_refinements,
+                                promise_domain_edges,
+                                visited_u64_scratch
+                            );
+                            refine_res.ok && refine_res.holds
+                        }
+                    };
+                    match {
+                        !joins_ok ->
+                            |refusals|::refused(
+                                |refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                |refusals|::SUBSYSTEM_MEMBERSHIP_FACTS,
+                                MEMB_ERR_JOIN_BLOCK_IDENTIFY,
+                                machine_id,
+                                join_block_count
+                            ),
+                        flow_res.status != |m_analysis|::STATUS_OK ->
+                            |refusals|::refused(
+                                |refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                |refusals|::SUBSYSTEM_MEMBERSHIP_FACTS,
+                                MEMB_ERR_DATAFLOW_REFUSED,
+                                machine_id,
+                                flow_res.blamed_site
+                            ),
+                        !input_ok ->
+                            |refusals|::refused(
+                                |refusals|::REFUSAL_QUALIFICATION,
+                                |refusals|::SUBSYSTEM_MEMBERSHIP_FACTS,
+                                MEMB_ERR_INPUT_ENTAILMENT,
+                                machine_id,
+                                sel_input_rows.length
+                            ),
+                        !promise_ok ->
+                            |refusals|::refused(
+                                |refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT,
+                                |refusals|::SUBSYSTEM_MEMBERSHIP_FACTS,
+                                MEMB_ERR_PROMISE_COLLECT,
+                                machine_id,
+                                candidate_promises.length
+                            ),
+                        !refine_ok ->
+                            |refusals|::refused(
+                                |refusals|::REFUSAL_QUALIFICATION,
+                                |refusals|::SUBSYSTEM_MEMBERSHIP_FACTS,
+                                MEMB_ERR_NORMAL_REFINEMENT,
+                                machine_id,
+                                required_refinements.length
+                            ),
+                        _ -> |refusals|::admitted()
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_domain_queries(
+    machine_id: u64,
+    edges: @[|m_state|::DomainEdge],
+    queries: @[DomainSupplyQuery],
+    visited: @mutable [u32],
+    query_index: u64
+) -> |refusals|::StageVerifyOutcome
+    requires query_index <= queries.length
+    terminates by queries.length - query_index
+    reaches none
+{
+    let outcome: |refusals|::StageVerifyOutcome = match query_index == queries.length {
+        true -> |refusals|::admitted(),
+        false -> {
+            let query: DomainSupplyQuery = queries[query_index];
+            let supply_result: |m_state|::DomainSupplyResult = |m_state|::domain_supplies_with_scratch(
+                edges,
+                query.actual_kind,
+                query.actual_id,
+                query.required_kind,
+                query.required_id,
+                visited
+            );
+            match {
+                !supply_result.ok ->
+                    |refusals|::refused_scratch(|refusals|::SUBSYSTEM_MEMBERSHIP_FACTS, MEMB_ERR_DOMAIN_SUPPLY_SCRATCH, query.required_id as u64),
+                !supply_result.supplies ->
+                    |refusals|::refused(
+                        |refusals|::REFUSAL_QUALIFICATION,
+                        |refusals|::SUBSYSTEM_MEMBERSHIP_FACTS,
+                        MEMB_ERR_DOMAIN_UNSUPPLIED,
+                        machine_id,
+                        query.required_id as u64
+                    ),
+                _ -> check_domain_queries(machine_id, edges, queries, visited, query_index + 1u64)
+            }
+        }
+    };
+    outcome
+}

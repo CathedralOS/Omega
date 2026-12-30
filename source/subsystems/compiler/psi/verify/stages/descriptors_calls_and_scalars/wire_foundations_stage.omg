@@ -1,0 +1,899 @@
+// Phase 3B Pillar 5 (`psi/artifact/wire/foundation_validation/{machines, calls, scalars, storage, structural, values}`):
+// Pure `reaches none` caller-owned-scratch adapter wiring all 18 wire
+// foundation validation sub-packages under `{machines, calls, scalars, storage,
+// structural, values}` with fail-closed refusal mapping.
+
+use {psi_wire_machine_foundations}/machine_foundations.omg as wf_machine;
+use {psi_wire_operation_validation}/operation_validation.omg as wf_op;
+use {psi_wire_scalar_boundary_contracts}/scalar_boundary_contracts.omg as wf_boundary_scalar;
+use {psi_wire_call_foundations}/call_foundations.omg as wf_call;
+use {psi_wire_callable_contracts}/callable_contracts.omg as wf_callable_contract;
+use {psi_wire_calling_signatures}/calling_signatures.omg as wf_calling_sig;
+use {psi_wire_scalar_applications}/scalar_applications.omg as wf_scalar_app;
+use {psi_wire_scalar_fields}/scalar_fields.omg as wf_scalar_field;
+use {psi_wire_scalar_observations}/scalar_observations.omg as wf_scalar_obs;
+use {psi_wire_element_views}/element_views.omg as wf_elem_view;
+use {psi_wire_storage_foundations}/storage_foundations.omg as wf_storage;
+use {psi_wire_structural_fields}/structural_fields.omg as wf_struct_field;
+use {psi_wire_structural_transfers}/structural_transfers.omg as wf_struct_transfer;
+use {psi_wire_structural_type_foundations}/structural_type_foundations.omg as wf_struct_type;
+use {psi_wire_byte_sequences}/byte_sequences.omg as wf_byte_seq;
+use {psi_wire_case_path_foundations}/case_path_foundations.omg as wf_case_path;
+use {psi_wire_opaque_representations}/opaque_representations.omg as wf_opaque;
+use {psi_wire_value_foundations}/value_foundations.omg as wf_value;
+use refusals.omg;
+
+public const WF_ERR_MACHINE_PARAM_SLOTS: u32 = 500u32;
+public const WF_ERR_MACHINE_RESULT_SLOTS: u32 = 501u32;
+public const WF_ERR_OP_STRUCTURAL_PARAMS: u32 = 502u32;
+public const WF_ERR_OP_ATOMIC_ACCESS: u32 = 503u32;
+public const WF_ERR_CALL_BOUNDARY_SCALARS: u32 = 504u32;
+public const WF_ERR_CALL_MODULE_INVOCATION: u32 = 505u32;
+public const WF_ERR_CALLABLE_CATALOG: u32 = 506u32;
+public const WF_ERR_CALLABLE_DISJOINTNESS: u32 = 507u32;
+public const WF_ERR_CALLING_TELESCOPE: u32 = 508u32;
+public const WF_ERR_CALLING_POLICY_INSTANCE: u32 = 509u32;
+public const WF_ERR_SCALAR_APP_CATALOG: u32 = 510u32;
+public const WF_ERR_SCALAR_PENDING_SEALS: u32 = 511u32;
+public const WF_ERR_SCALAR_STORAGE_INTERP: u32 = 512u32;
+public const WF_ERR_SCALAR_OBSERVATION_TERMS: u32 = 513u32;
+public const WF_ERR_ELEMENT_VIEW_SUBSLICE: u32 = 514u32;
+public const WF_ERR_STORAGE_DESCRIPTOR_OP: u32 = 515u32;
+public const WF_ERR_STRUCTURAL_FIELD_STORE: u32 = 516u32;
+public const WF_ERR_STRUCTURAL_MOVE: u32 = 517u32;
+public const WF_ERR_STRUCTURAL_TYPE_SHAPE: u32 = 518u32;
+public const WF_ERR_BYTE_SEQUENCE_STORE: u32 = 519u32;
+public const WF_ERR_CASE_PATH_FOUNDATIONS: u32 = 520u32;
+public const WF_ERR_OPAQUE_RELATIONS: u32 = 521u32;
+public const WF_ERR_VALUE_PACKED_OP: u32 = 522u32;
+public const WF_ERR_VALUE_MACHINE_ADDRESS: u32 = 523u32;
+
+public data WireFoundationsStageConfig [copy] {
+    machine_id: u64;
+    has_atomic_access_check: bool8;
+    atomic_spec: |wf_op|::AtomicAccessSpec;
+    has_module_invocation_check: bool8;
+    module_invocation_spec: |wf_call|::ModuleInvocationSpec;
+    has_policy_instance_check: bool8;
+    policy_instance_spec: |wf_calling_sig|::PolicyInstanceSpec;
+    has_storage_interp_check: bool8;
+    interp_has_ref_type: bool8;
+    interp_referent_type_id: u64;
+    interp_source_type_id: u64;
+    interp_access: u32;
+    interp_shared_mutation: bool8;
+    has_elem_view_check: bool8;
+    elem_view_outcome: |wf_elem_view|::ViewResultSpec;
+    elem_view_is_mutable: bool8;
+    elem_view_source_empty: bool8;
+    has_storage_gdt_check: bool8;
+    gdt_is_unit_result: bool8;
+    gdt_has_service: bool8;
+    gdt_writes: bool8;
+    gdt_source_access: u32;
+    gdt_loan: |wf_storage|::HardwareArrayLoanSpec;
+    has_struct_field_store_check: bool8;
+    struct_field_store_spec: |wf_struct_field|::StoreStructuralFieldSpec;
+    has_struct_move_check: bool8;
+    struct_move_spec: |wf_struct_transfer|::MoveStructuralSpec;
+    has_type_shape_check: bool8;
+    type_decl_spec: |wf_struct_type|::TypeDeclSpec;
+    has_byte_seq_store_check: bool8;
+    byte_seq_store_spec: |wf_byte_seq|::ByteSeqStoreSpec;
+    case_path_descriptor_complete: bool8;
+    has_packed_op_check: bool8;
+    packed_op_result: |wf_value|::PackedOpResultSpec;
+    has_machine_address_check: bool8;
+    machine_address_has_scalar: bool8;
+    machine_address_known: bool8;
+    machine_address_is_addr_int: bool8;
+    machine_address_quals_empty: bool8;
+}
+
+public data WireFoundationsScratchSizes [copy] {
+    boundary_decls: u64;
+    sorted_body_contracts: u64;
+    telescope_positions: u64;
+    pending_conditions: u64;
+    sealed_coords: u64;
+    field_graph_nodes: u64;
+    obs_terms: u64;
+    bit_ranges: u64;
+}
+
+public machine required_wire_foundations_scratch(
+    boundary_decl_count: u64,
+    body_contract_count: u64,
+    telescope_runtime_count: u64,
+    telescope_direct_cb_count: u64,
+    pending_raw_count: u64,
+    sealed_coord_count: u64,
+    field_type_node_count: u64,
+    obs_term_node_count: u64,
+    direct_field_count: u64,
+    case_field_count: u64
+) -> WireFoundationsScratchSizes
+    reaches none
+{
+    WireFoundationsScratchSizes {
+        boundary_decls: boundary_decl_count,
+        sorted_body_contracts: body_contract_count,
+        telescope_positions: telescope_runtime_count +| telescope_direct_cb_count,
+        pending_conditions: pending_raw_count,
+        sealed_coords: sealed_coord_count,
+        field_graph_nodes: field_type_node_count,
+        obs_terms: obs_term_node_count,
+        bit_ranges: direct_field_count +| case_field_count
+    }
+}
+
+public machine verify_wire_foundations_stage_with_scratch(
+    config: @WireFoundationsStageConfig,
+    // machines/
+    sig_params: @[|wf_machine|::StructuralParamSpec],
+    struct_slots: @[|wf_machine|::StructuralSlotSpec],
+    sorted_op_producers: @[|wf_machine|::OpProducerSpec],
+    op_type_nodes: @[|wf_op|::TypeNode],
+    op_domain_carriers: @[|wf_op|::DomainCarrier],
+    op_param_decls: @[|wf_op|::ParamDeclItem],
+    op_whole_quals: @[u64],
+    op_proj_quals: @[|wf_op|::ProjectedQualEntry],
+    atomic_operand_types: @[u64],
+    // calls/
+    boundary_scalar_specs: @[|wf_boundary_scalar|::BoundaryScalarSpec],
+    boundary_param_types: @[u64],
+    boundary_scalar_reqs: @[|wf_boundary_scalar|::ScalarReqRow],
+    boundary_scalar_domains: @[|wf_boundary_scalar|::ScalarDomainRow],
+    boundary_qual_sets: @[|wf_boundary_scalar|::QualSetRow],
+    boundary_set_dom_pool: @[u64],
+    inv_actual_scalar_types: @[u64],
+    inv_formal_scalar_types: @[u64],
+    inv_actual_erased_types: @[u64],
+    inv_formal_erased_types: @[u64],
+    inv_obligations: @[u64],
+    inv_transfers: @[|wf_call|::ClaimTransferEntry],
+    catalog_contracts: @[|wf_callable_contract|::CatalogContractSpec],
+    machine_envelopes: @[|wf_callable_contract|::MachineEnvelopeSpec],
+    boundary_decls: @[|wf_callable_contract|::BoundaryDeclSpec],
+    boundary_envelopes: @[|wf_callable_contract|::BoundaryEnvelopeSpec],
+    contract_sync_pool: @[u64],
+    contract_inv_pool: @[|wf_callable_contract|::InvocationEntry],
+    body_contract_ids: @[u64],
+    body_has_selected_app: @[bool8],
+    decl_contract_ids: @[u64],
+    telescope_params: @[|wf_calling_sig|::RuntimeFormalSpec],
+    telescope_binders: @[|wf_calling_sig|::CallbackBinderSpec],
+    telescope_direct_cbs: @[|wf_calling_sig|::DirectCallbackSpec],
+    // scalars/
+    scalar_apps: @[|wf_scalar_app|::ScalarAppSpec],
+    pending_raw: @[u64],
+    predicate_hashes: @[u64],
+    range_hashes: @[u64],
+    layout_calls: @[|wf_scalar_app|::ExpectedPredicateSpec],
+    array_extents: @[|wf_scalar_app|::ExpectedPredicateSpec],
+    target_ranges: @[|wf_scalar_app|::ExpectedRangeSpec],
+    sealed_coords: @[|wf_scalar_app|::SealedOperationCoord],
+    field_graph_nodes: @[|wf_scalar_field|::TypeGraphNode],
+    field_graph_edges: @[|wf_scalar_field|::TypeFieldEdge],
+    sorted_field_rows: @[|wf_scalar_field|::FieldQualRow],
+    obs_nodes: @[|wf_scalar_obs|::ObsTermNode],
+    obs_child_indices: @[u64],
+    obs_root_indices: @[u64],
+    obs_struct_params: @[|wf_scalar_obs|::StructuralParamSpec],
+    obs_scalar_params: @[|wf_scalar_obs|::ScalarParamSpec],
+    obs_field_paths: @[|wf_scalar_obs|::PathSegSpec],
+    obs_returned_writes: @[|wf_scalar_obs|::PublishedWriteSpec],
+    obs_written_field_pool: @[u64],
+    // storage/ + structural/ + values/
+    elem_view_required_domains: @[u64],
+    elem_view_contract_domains: @[u64],
+    sorted_type_ids: @[u64],
+    sorted_referent_ids: @[u64],
+    sorted_attachment_storage: @[u64],
+    type_direct_fields: @[|wf_struct_type|::FieldDeclSpec],
+    type_cases: @[|wf_struct_type|::CaseDeclSpec],
+    type_case_fields: @[|wf_struct_type|::FieldDeclSpec],
+    case_path_machines: @[|wf_case_path|::MachineRecord],
+    case_path_slots: @[|wf_case_path|::SlotBinding],
+    case_path_blocks: @[|wf_case_path|::BlockRecord],
+    case_path_ops: @[|wf_case_path|::OpRecord],
+    case_path_steps: @[|wf_case_path|::StepEntry],
+    case_path_facts: @[|wf_case_path|::EstablishedCaseFact],
+    opaque_relations: @[|wf_opaque|::OpaqueRelationSpec],
+    packed_operands: @[|wf_value|::PackedOperandSpec],
+    // Caller-owned scratch slices.
+    scratch_bounds: @mutable [|wf_callable_contract|::BoundaryDeclSpec],
+    scratch_sorted_body: @mutable [u64],
+    scratch_positions: @mutable [|wf_calling_sig|::NativePosEntry],
+    scratch_pending: @mutable [u64],
+    scratch_sealed: @mutable [|wf_scalar_app|::SealedOperationCoord],
+    field_pending_scratch: @mutable [u64],
+    field_visited_scratch: @mutable [bool8],
+    obs_stack_scratch: @mutable [|wf_scalar_obs|::WorkItem],
+    obs_visited_scratch: @mutable [u64],
+    scratch_bits: @mutable [|wf_struct_type|::BitRangeSpec]
+) -> |refusals|::StageVerifyOutcome
+    reaches none
+{
+    let needed: WireFoundationsScratchSizes = required_wire_foundations_scratch(
+        boundary_decls.length,
+        body_contract_ids.length,
+        telescope_params.length,
+        telescope_direct_cbs.length,
+        pending_raw.length,
+        sealed_coords.length,
+        field_graph_nodes.length,
+        obs_nodes.length,
+        type_direct_fields.length,
+        type_case_fields.length
+    );
+    let scratch_ok: bool8 = scratch_bounds.length >= needed.boundary_decls && scratch_sorted_body.length >= needed.sorted_body_contracts && scratch_positions.length >= needed.telescope_positions
+        && scratch_pending.length >= needed.pending_conditions && scratch_sealed.length >= needed.sealed_coords && (!config.has_storage_interp_check
+        || (field_pending_scratch.length >= needed.field_graph_nodes && field_visited_scratch.length >= needed.field_graph_nodes)) && (obs_root_indices.length == 0u64
+        || (obs_stack_scratch.length >= needed.obs_terms && obs_visited_scratch.length >= needed.obs_terms)) && (!config.has_type_shape_check
+        || scratch_bits.length >= needed.bit_ranges);
+    let outcome: |refusals|::StageVerifyOutcome = match !scratch_ok {
+        true -> |refusals|::refused_scratch(|refusals|::SUBSYSTEM_WIRE_FOUNDATIONS, |refusals|::SUBCODE_SCRATCH_UNDERSIZED, needed.obs_terms),
+        false ->
+            verify_wire_part_one(
+                config,
+                sig_params,
+                struct_slots,
+                sorted_op_producers,
+                op_type_nodes,
+                op_domain_carriers,
+                op_param_decls,
+                op_whole_quals,
+                op_proj_quals,
+                atomic_operand_types,
+                boundary_scalar_specs,
+                boundary_param_types,
+                boundary_scalar_reqs,
+                boundary_scalar_domains,
+                boundary_qual_sets,
+                boundary_set_dom_pool,
+                inv_actual_scalar_types,
+                inv_formal_scalar_types,
+                inv_actual_erased_types,
+                inv_formal_erased_types,
+                inv_obligations,
+                inv_transfers,
+                catalog_contracts,
+                machine_envelopes,
+                boundary_decls,
+                boundary_envelopes,
+                contract_sync_pool,
+                contract_inv_pool,
+                body_contract_ids,
+                body_has_selected_app,
+                decl_contract_ids,
+                telescope_params,
+                telescope_binders,
+                telescope_direct_cbs,
+                scalar_apps,
+                pending_raw,
+                predicate_hashes,
+                range_hashes,
+                layout_calls,
+                array_extents,
+                target_ranges,
+                sealed_coords,
+                field_graph_nodes,
+                field_graph_edges,
+                sorted_field_rows,
+                obs_nodes,
+                obs_child_indices,
+                obs_root_indices,
+                obs_struct_params,
+                obs_scalar_params,
+                obs_field_paths,
+                obs_returned_writes,
+                obs_written_field_pool,
+                elem_view_required_domains,
+                elem_view_contract_domains,
+                sorted_type_ids,
+                sorted_referent_ids,
+                sorted_attachment_storage,
+                type_direct_fields,
+                type_cases,
+                type_case_fields,
+                case_path_machines,
+                case_path_slots,
+                case_path_blocks,
+                case_path_ops,
+                case_path_steps,
+                case_path_facts,
+                opaque_relations,
+                packed_operands,
+                scratch_bounds,
+                scratch_sorted_body,
+                scratch_positions,
+                scratch_pending,
+                scratch_sealed,
+                field_pending_scratch,
+                field_visited_scratch,
+                obs_stack_scratch,
+                obs_visited_scratch,
+                scratch_bits
+            )
+    };
+    outcome
+}
+
+machine verify_wire_part_one(
+    config: @WireFoundationsStageConfig,
+    sig_params: @[|wf_machine|::StructuralParamSpec],
+    struct_slots: @[|wf_machine|::StructuralSlotSpec],
+    sorted_op_producers: @[|wf_machine|::OpProducerSpec],
+    op_type_nodes: @[|wf_op|::TypeNode],
+    op_domain_carriers: @[|wf_op|::DomainCarrier],
+    op_param_decls: @[|wf_op|::ParamDeclItem],
+    op_whole_quals: @[u64],
+    op_proj_quals: @[|wf_op|::ProjectedQualEntry],
+    atomic_operand_types: @[u64],
+    boundary_scalar_specs: @[|wf_boundary_scalar|::BoundaryScalarSpec],
+    boundary_param_types: @[u64],
+    boundary_scalar_reqs: @[|wf_boundary_scalar|::ScalarReqRow],
+    boundary_scalar_domains: @[|wf_boundary_scalar|::ScalarDomainRow],
+    boundary_qual_sets: @[|wf_boundary_scalar|::QualSetRow],
+    boundary_set_dom_pool: @[u64],
+    inv_actual_scalar_types: @[u64],
+    inv_formal_scalar_types: @[u64],
+    inv_actual_erased_types: @[u64],
+    inv_formal_erased_types: @[u64],
+    inv_obligations: @[u64],
+    inv_transfers: @[|wf_call|::ClaimTransferEntry],
+    catalog_contracts: @[|wf_callable_contract|::CatalogContractSpec],
+    machine_envelopes: @[|wf_callable_contract|::MachineEnvelopeSpec],
+    boundary_decls: @[|wf_callable_contract|::BoundaryDeclSpec],
+    boundary_envelopes: @[|wf_callable_contract|::BoundaryEnvelopeSpec],
+    contract_sync_pool: @[u64],
+    contract_inv_pool: @[|wf_callable_contract|::InvocationEntry],
+    body_contract_ids: @[u64],
+    body_has_selected_app: @[bool8],
+    decl_contract_ids: @[u64],
+    telescope_params: @[|wf_calling_sig|::RuntimeFormalSpec],
+    telescope_binders: @[|wf_calling_sig|::CallbackBinderSpec],
+    telescope_direct_cbs: @[|wf_calling_sig|::DirectCallbackSpec],
+    scalar_apps: @[|wf_scalar_app|::ScalarAppSpec],
+    pending_raw: @[u64],
+    predicate_hashes: @[u64],
+    range_hashes: @[u64],
+    layout_calls: @[|wf_scalar_app|::ExpectedPredicateSpec],
+    array_extents: @[|wf_scalar_app|::ExpectedPredicateSpec],
+    target_ranges: @[|wf_scalar_app|::ExpectedRangeSpec],
+    sealed_coords: @[|wf_scalar_app|::SealedOperationCoord],
+    field_graph_nodes: @[|wf_scalar_field|::TypeGraphNode],
+    field_graph_edges: @[|wf_scalar_field|::TypeFieldEdge],
+    sorted_field_rows: @[|wf_scalar_field|::FieldQualRow],
+    obs_nodes: @[|wf_scalar_obs|::ObsTermNode],
+    obs_child_indices: @[u64],
+    obs_root_indices: @[u64],
+    obs_struct_params: @[|wf_scalar_obs|::StructuralParamSpec],
+    obs_scalar_params: @[|wf_scalar_obs|::ScalarParamSpec],
+    obs_field_paths: @[|wf_scalar_obs|::PathSegSpec],
+    obs_returned_writes: @[|wf_scalar_obs|::PublishedWriteSpec],
+    obs_written_field_pool: @[u64],
+    elem_view_required_domains: @[u64],
+    elem_view_contract_domains: @[u64],
+    sorted_type_ids: @[u64],
+    sorted_referent_ids: @[u64],
+    sorted_attachment_storage: @[u64],
+    type_direct_fields: @[|wf_struct_type|::FieldDeclSpec],
+    type_cases: @[|wf_struct_type|::CaseDeclSpec],
+    type_case_fields: @[|wf_struct_type|::FieldDeclSpec],
+    case_path_machines: @[|wf_case_path|::MachineRecord],
+    case_path_slots: @[|wf_case_path|::SlotBinding],
+    case_path_blocks: @[|wf_case_path|::BlockRecord],
+    case_path_ops: @[|wf_case_path|::OpRecord],
+    case_path_steps: @[|wf_case_path|::StepEntry],
+    case_path_facts: @[|wf_case_path|::EstablishedCaseFact],
+    opaque_relations: @[|wf_opaque|::OpaqueRelationSpec],
+    packed_operands: @[|wf_value|::PackedOperandSpec],
+    scratch_bounds: @mutable [|wf_callable_contract|::BoundaryDeclSpec],
+    scratch_sorted_body: @mutable [u64],
+    scratch_positions: @mutable [|wf_calling_sig|::NativePosEntry],
+    scratch_pending: @mutable [u64],
+    scratch_sealed: @mutable [|wf_scalar_app|::SealedOperationCoord],
+    field_pending_scratch: @mutable [u64],
+    field_visited_scratch: @mutable [bool8],
+    obs_stack_scratch: @mutable [|wf_scalar_obs|::WorkItem],
+    obs_visited_scratch: @mutable [u64],
+    scratch_bits: @mutable [|wf_struct_type|::BitRangeSpec]
+) -> |refusals|::StageVerifyOutcome
+    reaches none
+{
+    let machine_id: u64 = config.machine_id;
+    let param_slots_code: u32 = match sig_params.length == 0u64 {
+        true -> |wf_machine|::ERR_OK,
+        false -> |wf_machine|::validate_parameter_slots(sig_params, struct_slots)
+    };
+    let op_slots_code: u32 = match sorted_op_producers.length == 0u64 {
+        true -> |wf_machine|::ERR_OK,
+        false -> |wf_machine|::validate_operation_result_slots(struct_slots, sorted_op_producers)
+    };
+    let op_params_code: u32 = match op_param_decls.length == 0u64 {
+        true -> |wf_op|::OK,
+        false -> |wf_op|::validate_structural_parameters(op_type_nodes, op_domain_carriers, op_param_decls, op_whole_quals, op_proj_quals)
+    };
+    let atomic_code: u32 = match !config.has_atomic_access_check {
+        true -> |wf_op|::OK,
+        false -> |wf_op|::validate_atomic_access(config.atomic_spec, atomic_operand_types)
+    };
+    let boundary_scalar_code: u32 = match boundary_scalar_specs.length == 0u64 {
+        true -> |wf_boundary_scalar|::ERR_OK,
+        false ->
+            |wf_boundary_scalar|::validate_declarations(
+                boundary_scalar_specs,
+                boundary_param_types,
+                boundary_scalar_reqs,
+                boundary_scalar_domains,
+                boundary_qual_sets,
+                boundary_set_dom_pool
+            )
+    };
+    let call_inv_code: u32 = match !config.has_module_invocation_check {
+        true -> |wf_call|::OK,
+        false ->
+            |wf_call|::validate_module_invocation_entry(
+                config.module_invocation_spec,
+                inv_actual_scalar_types,
+                inv_formal_scalar_types,
+                inv_actual_erased_types,
+                inv_formal_erased_types,
+                inv_obligations,
+                inv_transfers
+            )
+    };
+    let callable_cat_code: u32 = match catalog_contracts.length == 0u64 && machine_envelopes.length == 0u64 && boundary_envelopes.length == 0u64 {
+        true -> |wf_callable_contract|::ERR_OK,
+        false ->
+            |wf_callable_contract|::validate_callable_catalog_and_envelopes(
+                catalog_contracts,
+                machine_envelopes,
+                boundary_decls,
+                boundary_envelopes,
+                contract_sync_pool,
+                contract_inv_pool,
+                scratch_bounds
+            )
+    };
+    let disjoint_code: u32 = match body_contract_ids.length == 0u64 && decl_contract_ids.length == 0u64 {
+        true -> |wf_callable_contract|::ERR_OK,
+        false ->
+            |wf_callable_contract|::validate_body_decl_contract_disjointness(body_contract_ids, body_has_selected_app, decl_contract_ids, scratch_sorted_body)
+    };
+    let telescope_code: u32 = match telescope_params.length == 0u64 && telescope_binders.length == 0u64 && telescope_direct_cbs.length == 0u64 {
+        true -> |wf_calling_sig|::ERR_OK,
+        false -> |wf_calling_sig|::validate_telescope(telescope_params, telescope_binders, telescope_direct_cbs, scratch_positions)
+    };
+    let policy_inst_code: u32 = match !config.has_policy_instance_check {
+        true -> |wf_calling_sig|::ERR_OK,
+        false -> |wf_calling_sig|::validate_calling_policy_instance(config.policy_instance_spec)
+    };
+    let outcome: |refusals|::StageVerifyOutcome = match {
+        param_slots_code != |wf_machine|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SIGNATURE_PARAMETER,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_MACHINE_PARAM_SLOTS,
+                machine_id,
+                param_slots_code as u64
+            ),
+        op_slots_code != |wf_machine|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_MACHINE_OPERATION,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_MACHINE_RESULT_SLOTS,
+                machine_id,
+                op_slots_code as u64
+            ),
+        op_params_code != |wf_op|::OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SIGNATURE_PARAMETER,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_OP_STRUCTURAL_PARAMS,
+                machine_id,
+                op_params_code as u64
+            ),
+        atomic_code != |wf_op|::OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ATOMIC_ORDERING,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_OP_ATOMIC_ACCESS,
+                machine_id,
+                atomic_code as u64
+            ),
+        boundary_scalar_code != |wf_boundary_scalar|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_QUALIFICATION,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_CALL_BOUNDARY_SCALARS,
+                machine_id,
+                boundary_scalar_code as u64
+            ),
+        call_inv_code != |wf_call|::OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_DIRECT_CALL_TARGET,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_CALL_MODULE_INVOCATION,
+                machine_id,
+                call_inv_code as u64
+            ),
+        callable_cat_code != |wf_callable_contract|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_CALLABLE_REACH,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_CALLABLE_CATALOG,
+                machine_id,
+                callable_cat_code as u64
+            ),
+        disjoint_code != |wf_callable_contract|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_CALLABLE_REACH,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_CALLABLE_DISJOINTNESS,
+                machine_id,
+                disjoint_code as u64
+            ),
+        telescope_code != |wf_calling_sig|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SIGNATURE_PARAMETER,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_CALLING_TELESCOPE,
+                machine_id,
+                telescope_code as u64
+            ),
+        policy_inst_code != |wf_calling_sig|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SIGNATURE_PARAMETER,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_CALLING_POLICY_INSTANCE,
+                machine_id,
+                policy_inst_code as u64
+            ),
+        _ ->
+            verify_wire_part_two(
+                config,
+                scalar_apps,
+                pending_raw,
+                predicate_hashes,
+                range_hashes,
+                layout_calls,
+                array_extents,
+                target_ranges,
+                sealed_coords,
+                field_graph_nodes,
+                field_graph_edges,
+                sorted_field_rows,
+                obs_nodes,
+                obs_child_indices,
+                obs_root_indices,
+                obs_struct_params,
+                obs_scalar_params,
+                obs_field_paths,
+                obs_returned_writes,
+                obs_written_field_pool,
+                elem_view_required_domains,
+                elem_view_contract_domains,
+                sorted_type_ids,
+                sorted_referent_ids,
+                sorted_attachment_storage,
+                type_direct_fields,
+                type_cases,
+                type_case_fields,
+                case_path_machines,
+                case_path_slots,
+                case_path_blocks,
+                case_path_ops,
+                case_path_steps,
+                case_path_facts,
+                opaque_relations,
+                packed_operands,
+                scratch_pending,
+                scratch_sealed,
+                field_pending_scratch,
+                field_visited_scratch,
+                obs_stack_scratch,
+                obs_visited_scratch,
+                scratch_bits
+            )
+    };
+    outcome
+}
+
+machine verify_wire_part_two(
+    config: @WireFoundationsStageConfig,
+    scalar_apps: @[|wf_scalar_app|::ScalarAppSpec],
+    pending_raw: @[u64],
+    predicate_hashes: @[u64],
+    range_hashes: @[u64],
+    layout_calls: @[|wf_scalar_app|::ExpectedPredicateSpec],
+    array_extents: @[|wf_scalar_app|::ExpectedPredicateSpec],
+    target_ranges: @[|wf_scalar_app|::ExpectedRangeSpec],
+    sealed_coords: @[|wf_scalar_app|::SealedOperationCoord],
+    field_graph_nodes: @[|wf_scalar_field|::TypeGraphNode],
+    field_graph_edges: @[|wf_scalar_field|::TypeFieldEdge],
+    sorted_field_rows: @[|wf_scalar_field|::FieldQualRow],
+    obs_nodes: @[|wf_scalar_obs|::ObsTermNode],
+    obs_child_indices: @[u64],
+    obs_root_indices: @[u64],
+    obs_struct_params: @[|wf_scalar_obs|::StructuralParamSpec],
+    obs_scalar_params: @[|wf_scalar_obs|::ScalarParamSpec],
+    obs_field_paths: @[|wf_scalar_obs|::PathSegSpec],
+    obs_returned_writes: @[|wf_scalar_obs|::PublishedWriteSpec],
+    obs_written_field_pool: @[u64],
+    elem_view_required_domains: @[u64],
+    elem_view_contract_domains: @[u64],
+    sorted_type_ids: @[u64],
+    sorted_referent_ids: @[u64],
+    sorted_attachment_storage: @[u64],
+    type_direct_fields: @[|wf_struct_type|::FieldDeclSpec],
+    type_cases: @[|wf_struct_type|::CaseDeclSpec],
+    type_case_fields: @[|wf_struct_type|::FieldDeclSpec],
+    case_path_machines: @[|wf_case_path|::MachineRecord],
+    case_path_slots: @[|wf_case_path|::SlotBinding],
+    case_path_blocks: @[|wf_case_path|::BlockRecord],
+    case_path_ops: @[|wf_case_path|::OpRecord],
+    case_path_steps: @[|wf_case_path|::StepEntry],
+    case_path_facts: @[|wf_case_path|::EstablishedCaseFact],
+    opaque_relations: @[|wf_opaque|::OpaqueRelationSpec],
+    packed_operands: @[|wf_value|::PackedOperandSpec],
+    scratch_pending: @mutable [u64],
+    scratch_sealed: @mutable [|wf_scalar_app|::SealedOperationCoord],
+    field_pending_scratch: @mutable [u64],
+    field_visited_scratch: @mutable [bool8],
+    obs_stack_scratch: @mutable [|wf_scalar_obs|::WorkItem],
+    obs_visited_scratch: @mutable [u64],
+    scratch_bits: @mutable [|wf_struct_type|::BitRangeSpec]
+) -> |refusals|::StageVerifyOutcome
+    reaches none
+{
+    let machine_id: u64 = config.machine_id;
+    let scalar_app_code: u32 = match scalar_apps.length == 0u64 {
+        true -> |wf_scalar_app|::ERR_OK,
+        false -> |wf_scalar_app|::validate_scalar_application_catalog(scalar_apps)
+    };
+    let pending_seals_code: u32 = match pending_raw.length == 0u64 && layout_calls.length == 0u64 && array_extents.length == 0u64 && target_ranges.length == 0u64 {
+        true -> |wf_scalar_app|::ERR_OK,
+        false ->
+            |wf_scalar_app|::validate_pending_conditions_and_ranges_with_seals(
+                pending_raw,
+                scratch_pending,
+                predicate_hashes,
+                range_hashes,
+                layout_calls,
+                array_extents,
+                target_ranges,
+                sealed_coords,
+                scratch_sealed
+            )
+    };
+    let storage_interp_code: u32 = match !config.has_storage_interp_check {
+        true -> |wf_scalar_field|::ERR_OK,
+        false ->
+            |wf_scalar_field|::validate_storage_interpretation_into(
+                config.interp_has_ref_type,
+                config.interp_referent_type_id,
+                config.interp_source_type_id,
+                config.interp_access,
+                config.interp_shared_mutation,
+                field_graph_nodes,
+                field_graph_edges,
+                sorted_field_rows,
+                field_pending_scratch,
+                field_visited_scratch
+            )
+    };
+    let obs_terms_code: u32 = match obs_root_indices.length == 0u64 {
+        true -> |wf_scalar_obs|::ERR_OK,
+        false ->
+            |wf_scalar_obs|::validate_observation_terms(
+                obs_nodes,
+                obs_child_indices,
+                obs_root_indices,
+                obs_struct_params,
+                obs_scalar_params,
+                obs_field_paths,
+                obs_returned_writes,
+                obs_written_field_pool,
+                obs_stack_scratch,
+                obs_visited_scratch
+            )
+    };
+    let elem_view_code: u32 = match !config.has_elem_view_check {
+        true -> |wf_elem_view|::ERR_OK,
+        false ->
+            |wf_elem_view|::validate_establish_element_view(
+                config.elem_view_outcome,
+                config.elem_view_is_mutable,
+                elem_view_required_domains,
+                elem_view_contract_domains,
+                config.elem_view_source_empty
+            )
+    };
+    let gdt_code: u32 = match !config.has_storage_gdt_check {
+        true -> |wf_storage|::ERR_OK,
+        false ->
+            |wf_storage|::validate_global_descriptor_table(
+                config.gdt_is_unit_result,
+                config.gdt_has_service,
+                config.gdt_writes,
+                config.gdt_source_access,
+                config.gdt_loan
+            )
+    };
+    let field_store_code: u32 = match !config.has_struct_field_store_check {
+        true -> |wf_struct_field|::ERR_OK,
+        false -> |wf_struct_field|::validate_store_structural_field(config.struct_field_store_spec)
+    };
+    let move_code: u32 = match !config.has_struct_move_check {
+        true -> |wf_struct_transfer|::ERR_OK,
+        false -> |wf_struct_transfer|::validate_move_structural_value(config.struct_move_spec)
+    };
+    let type_shape_code: u32 = match !config.has_type_shape_check {
+        true -> |wf_struct_type|::ERR_OK,
+        false ->
+            |wf_struct_type|::validate_catalog_type_shape(
+                config.type_decl_spec,
+                sorted_type_ids,
+                sorted_referent_ids,
+                sorted_attachment_storage,
+                type_direct_fields,
+                type_cases,
+                type_case_fields,
+                scratch_bits
+            )
+    };
+    let byte_seq_code: u32 = match !config.has_byte_seq_store_check {
+        true -> |wf_byte_seq|::ERR_OK,
+        false -> |wf_byte_seq|::validate_structural_byte_sequence_field_store(config.byte_seq_store_spec)
+    };
+    let case_path_res: |wf_case_path|::ValidationOutcome = match case_path_machines.length == 0u64 {
+        true -> |wf_case_path|::outcome_ok(false),
+        false ->
+            |wf_case_path|::validate_case_path_foundations(
+                case_path_machines,
+                case_path_slots,
+                case_path_blocks,
+                case_path_ops,
+                case_path_steps,
+                case_path_facts,
+                config.case_path_descriptor_complete
+            )
+    };
+    let opaque_code: u32 = match opaque_relations.length == 0u64 {
+        true -> |wf_opaque|::ERR_OK,
+        false -> |wf_opaque|::validate_opaque_relations(opaque_relations)
+    };
+    let packed_code: u32 = match !config.has_packed_op_check {
+        true -> |wf_value|::OK,
+        false -> |wf_value|::validate_packed_op(config.packed_op_result, packed_operands)
+    };
+    let addr_code: u32 = match !config.has_machine_address_check {
+        true -> |wf_value|::OK,
+        false ->
+            |wf_value|::validate_machine_address(
+                config.machine_address_has_scalar,
+                config.machine_address_known,
+                config.machine_address_is_addr_int,
+                config.machine_address_quals_empty
+            )
+    };
+    let outcome: |refusals|::StageVerifyOutcome = match {
+        scalar_app_code != |wf_scalar_app|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SCALAR_CLOSURE,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_SCALAR_APP_CATALOG,
+                machine_id,
+                scalar_app_code as u64
+            ),
+        pending_seals_code != |wf_scalar_app|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SCALAR_CLOSURE,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_SCALAR_PENDING_SEALS,
+                machine_id,
+                pending_seals_code as u64
+            ),
+        storage_interp_code != |wf_scalar_field|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_QUALIFICATION,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_SCALAR_STORAGE_INTERP,
+                machine_id,
+                storage_interp_code as u64
+            ),
+        obs_terms_code != |wf_scalar_obs|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SCALAR_CLOSURE,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_SCALAR_OBSERVATION_TERMS,
+                machine_id,
+                obs_terms_code as u64
+            ),
+        elem_view_code != |wf_elem_view|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_ACCESS_REFERENT,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_ELEMENT_VIEW_SUBSLICE,
+                machine_id,
+                elem_view_code as u64
+            ),
+        gdt_code != |wf_storage|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_MACHINE_OPERATION,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_STORAGE_DESCRIPTOR_OP,
+                machine_id,
+                gdt_code as u64
+            ),
+        field_store_code != |wf_struct_field|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_MACHINE_OPERATION,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_STRUCTURAL_FIELD_STORE,
+                machine_id,
+                field_store_code as u64
+            ),
+        move_code != |wf_struct_transfer|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_MACHINE_OPERATION,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_STRUCTURAL_MOVE,
+                machine_id,
+                move_code as u64
+            ),
+        type_shape_code != |wf_struct_type|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SIGNATURE_PARAMETER,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_STRUCTURAL_TYPE_SHAPE,
+                machine_id,
+                type_shape_code as u64
+            ),
+        byte_seq_code != |wf_byte_seq|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_MACHINE_OPERATION,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_BYTE_SEQUENCE_STORE,
+                machine_id,
+                byte_seq_code as u64
+            ),
+        !case_path_res.ok ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_MACHINE_OPERATION,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_CASE_PATH_FOUNDATIONS,
+                machine_id,
+                case_path_res.code as u64
+            ),
+        opaque_code != |wf_opaque|::ERR_OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_SIGNATURE_PARAMETER,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_OPAQUE_RELATIONS,
+                machine_id,
+                opaque_code as u64
+            ),
+        packed_code != |wf_value|::OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_MACHINE_OPERATION,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_VALUE_PACKED_OP,
+                machine_id,
+                packed_code as u64
+            ),
+        addr_code != |wf_value|::OK ->
+            |refusals|::refused(
+                |refusals|::REFUSAL_MACHINE_OPERATION,
+                |refusals|::SUBSYSTEM_WIRE_FOUNDATIONS,
+                WF_ERR_VALUE_MACHINE_ADDRESS,
+                machine_id,
+                addr_code as u64
+            ),
+        _ -> |refusals|::admitted()
+    };
+    outcome
+}
