@@ -14,16 +14,25 @@ pub fn promote_selected_slab(
     non_escaping: impl Fn(LocalStorageSlotId) -> bool,
     scratch: &mut ScalarImmScratch,
 ) -> bool {
-    let changed = fold::fold_rows(
+    slab.clear_retain_capacity();
+    promote_rows(function, environment, is_multi_def, non_escaping, scratch)
+}
+
+pub(crate) fn promote_rows(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    non_escaping: impl Fn(LocalStorageSlotId) -> bool,
+    scratch: &mut ScalarImmScratch,
+) -> bool {
+    fold::fold_rows(
         SlabRows { function },
         environment,
         environment.selected_keys_ref(),
         is_multi_def,
         non_escaping,
         scratch,
-    );
-    slab.clear_retain_capacity();
-    changed
+    )
 }
 
 /// The scalar walk borrows evidence, and only issues a constraint change

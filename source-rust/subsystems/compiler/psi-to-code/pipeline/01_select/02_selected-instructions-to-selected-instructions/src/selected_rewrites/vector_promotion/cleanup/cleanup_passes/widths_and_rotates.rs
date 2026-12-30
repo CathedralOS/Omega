@@ -29,6 +29,26 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
     proved_value_ranges: Option<crate::aegraph::EntryRanges<'_>>,
     fold_rotates: bool,
 ) -> bool {
+    fold_width_blocks(
+        function,
+        environment,
+        keys,
+        is_multi_def,
+        proved_value_ranges,
+        fold_rotates,
+        None,
+    )
+}
+
+pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    proved_value_ranges: Option<crate::aegraph::EntryRanges<'_>>,
+    fold_rotates: bool,
+    positions: Option<&[usize]>,
+) -> bool {
     let Some(copy_row) = environment.constraint(keys.copy_i64) else {
         return false;
     };
@@ -46,24 +66,23 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
 
     // Fast pre-scan: skip all tables and fixpoint rounds when no instruction
     // is a candidate for redundant extension, mask, or rotate folding.
-    let has_fold_candidate = function.blocks.iter().any(|block| {
-        block.instructions.iter().any(|inst| {
-            #[allow(clippy::wildcard_enum_match_arm)]
-            match inst.kind {
-                SelectedInstructionKind::SignExtendI8
-                | SelectedInstructionKind::SignExtendI16
-                | SelectedInstructionKind::SignExtendI32
-                | SelectedInstructionKind::ZeroExtendU8
-                | SelectedInstructionKind::ZeroExtendU16
-                | SelectedInstructionKind::ZeroExtendU32
-                | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
-                | SelectedInstructionKind::BitwiseAndI64Mask { .. }
-                | SelectedInstructionKind::ExtractBitsU64 { shift: 0, .. } => true,
-                SelectedInstructionKind::BitwiseOrI64 => fold_rotates,
-                _ => false,
-            }
-        })
-    });
+    let has_fold_candidate = positions.is_some()
+        || function.blocks.iter().any(|block| {
+            block.instructions.iter().any(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::SignExtendI8
+                        | SelectedInstructionKind::SignExtendI16
+                        | SelectedInstructionKind::SignExtendI32
+                        | SelectedInstructionKind::ZeroExtendU8
+                        | SelectedInstructionKind::ZeroExtendU16
+                        | SelectedInstructionKind::ZeroExtendU32
+                        | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
+                        | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+                        | SelectedInstructionKind::ExtractBitsU64 { shift: 0, .. }
+                ) || (fold_rotates && inst.kind == SelectedInstructionKind::BitwiseOrI64)
+            })
+        });
     if !has_fold_candidate {
         return false;
     }
@@ -447,7 +466,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
         if register_index >= table.len() {
             table.resize(register_index + 1, None);
         }
-        if table[register_index].is_none_or(|old| bits < old) {
+        if bits < table[register_index].unwrap_or(u8::MAX) {
             table[register_index] = Some(bits);
             true
         } else {
@@ -641,7 +660,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
     let mut changed = false;
     let mut local_cb: StampMap<u8> = StampMap::new();
     let mut local_sb: StampMap<u8> = StampMap::new();
-    for block in &mut function.blocks {
+    for index in super::super::block_positions(positions, function.blocks.len()) {
+        let block = &mut function.blocks[index];
         local_cb.clear();
         local_sb.clear();
         // Narrow only the incoming value in this block. The local maps are
@@ -658,12 +678,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
                         base.intersect(refinement).unwrap_or(base)
                     });
                 if let Some(bits) = range.unsigned_bit_width()
-                    && global_cb[index].is_none_or(|known| bits < known)
+                    && bits < global_cb[index].unwrap_or(u8::MAX)
                 {
                     local_cb.insert(register.0, bits);
                 }
                 if let Some(bits) = range.signed_bit_width()
-                    && global_sb[index].is_none_or(|known| bits < known)
+                    && bits < global_sb[index].unwrap_or(u8::MAX)
                 {
                     local_sb.insert(register.0, bits);
                 }
