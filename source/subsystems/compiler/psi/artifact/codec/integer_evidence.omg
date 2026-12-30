@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/terms/integer_term_leaves.omg as field_leaves;
 // Fixed-integer Oracle-PCC v3 evidence (`PSIOEVD\0` format 3).
 // Encodes compact direct propositions (`CompactTermArena`) and constant-RAM
 // oracle proof bitstreams (`OracleProofArena`) matching `source-rust/` bit-for-bit.
@@ -3717,9 +3718,13 @@ machine write_place_field_term_raw(
         true -> |bytes|::write_byte(out, w0.next_pos, term_tag),
         false -> w0
     };
-    let w2: |bytes|::WriteResult = match w1.ok {
-        true -> |bytes|::write_u64(out, w1.next_pos, place_id),
+    let version: |bytes|::WriteResult = match w1.ok && term_tag == |field_leaves|::CURRENT_FIELD {
+        true -> |bytes|::write_byte(out, w1.next_pos, |field_leaves|::VERSION_CURRENT),
         false -> w1
+    };
+    let w2: |bytes|::WriteResult = match version.ok {
+        true -> |bytes|::write_u64(out, version.next_pos, place_id),
+        false -> version
     };
     let w3: |bytes|::WriteResult = match w2.ok && field_ids.length <= 4294967295u64 {
         true -> |bytes|::write_u32(out, w2.next_pos, field_ids.length as u32),

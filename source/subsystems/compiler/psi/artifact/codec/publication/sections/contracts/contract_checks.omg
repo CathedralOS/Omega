@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/terms/integer_term_leaves.omg as field_leaves;
 use integer_evidence.omg as evidence;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/wire.omg as decl_wire;
@@ -1782,8 +1783,10 @@ machine read_raw_field_term_after_tag(
     bytes: @[u8]
 ) -> RawFieldTerm {
     let invalid: RawFieldTerm = RawFieldTerm { .. };
+    let version: |decl_wire|::ReadU8Result = |decl_wire|::read_u8(reader, bytes);
     let place_read: |decl_wire|::ReadU64Result = |decl_wire|::read_id(reader, bytes);
-    let path_len: |decl_wire|::ReadU32Result = match place_read.status == |decl_err|::CODEC_OK && place_read.value != 0u64 {
+    let path_len: |decl_wire|::ReadU32Result = match version.status == |decl_err|::CODEC_OK && version.value == |field_leaves|::VERSION_CURRENT
+            && place_read.status == |decl_err|::CODEC_OK && place_read.value != 0u64 {
         true -> |decl_wire|::read_u32(reader, bytes),
         false -> |decl_wire|::ReadU32Result { status: |decl_err|::CODEC_ERR_INVALID_TAG, value: 0u32 }
     };

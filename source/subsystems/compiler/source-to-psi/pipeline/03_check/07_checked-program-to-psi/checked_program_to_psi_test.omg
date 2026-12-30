@@ -4351,7 +4351,7 @@ machine verify_linear_arena_scaling_and_scratch_grow_twins()
                         evidence_bytes: 64u64,
                         pub_bytes: 64u64,
                         encode_arena: 64u64,
-                        scalar_req: 64u64,
+                        contract_requirements: 1u64,
                         contract_env: 8u64
                     };
                     require_ok(|pub_arena|::ensure_scratch_arena(@mutable scratch_arena, @compact_sz));

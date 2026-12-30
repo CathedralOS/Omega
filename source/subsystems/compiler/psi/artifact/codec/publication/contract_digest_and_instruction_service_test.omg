@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/terms/integer_term_leaves.omg as field_leaves;
 // Positive + fail-closed negative twins for:
 // - H5(a): merged wire-byte-sorted `contract_requires` + `raw_requires` commitment order
 // - H5(b): `omega.psi.portable-proposition.v1\0` portable digests for `raw_requires`
@@ -636,9 +637,13 @@ machine encode_field_disjunction_raw(
         true -> |decl_wire|::write_u8(@mutable wr, buf, term_tag),
         false -> s2
     };
-    let s4: u8 = match s3 == |decl_err|::CODEC_OK {
-        true -> |decl_wire|::write_id(@mutable wr, buf, 1u64),
+    let version_status: u8 = match s3 == |decl_err|::CODEC_OK && !use_view_extent {
+        true -> |decl_wire|::write_u8(@mutable wr, buf, |field_leaves|::VERSION_CURRENT),
         false -> s3
+    };
+    let s4: u8 = match version_status == |decl_err|::CODEC_OK {
+        true -> |decl_wire|::write_id(@mutable wr, buf, 1u64),
+        false -> version_status
     };
     let s5: u8 = match s4 == |decl_err|::CODEC_OK {
         true -> |decl_wire|::write_u32(@mutable wr, buf, 1u32),
