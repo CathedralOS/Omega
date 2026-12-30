@@ -639,6 +639,7 @@ impl<'a> Batch<'a> {
                     prior_post_opt: None,
                     stdlib_prior,
                     stdlib_seals: OnceLock::new(),
+                    opt_hints: OnceLock::new(),
                     output: Mutex::default(),
                     sealed_output: Mutex::default(),
                     searched: AtomicBool::new(!clean && !has_stdlib),
@@ -705,6 +706,7 @@ impl<'a> Batch<'a> {
                     prior_post_opt: prior_artifact.filter(|_| clean).cloned(),
                     stdlib_prior,
                     stdlib_seals: OnceLock::new(),
+                    opt_hints: OnceLock::new(),
                     output: Mutex::default(),
                     sealed_output: Mutex::default(),
                     searched: AtomicBool::new(false),
@@ -754,6 +756,7 @@ impl<'a> Batch<'a> {
                     prior_post_opt: None,
                     stdlib_prior,
                     stdlib_seals: OnceLock::new(),
+                    opt_hints: OnceLock::new(),
                     output: Mutex::default(),
                     sealed_output: Mutex::default(),
                     searched: AtomicBool::new(!has_stdlib),
@@ -869,6 +872,7 @@ pub(super) struct MachineProofs {
     prior_post_opt: Option<Arc<ProofLedger>>,
     stdlib_prior: Option<ExternalCandidates>,
     stdlib_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded from verified external `.psi` ledger on first lookup.
+    opt_hints: OnceLock<Arc<super::verification::PassOneOptHints>>, // Untrusted Pass 2 GVN/CopyProp/ProofCheckElision hints for kernel-verified grafting.
     output: Mutex<Vec<ObligationEvidenceSeal>>,
     sealed_output: Mutex<Option<(u32, Vec<u8>)>>, // Compact compressed `PSIOEVD\0` blob sealed immediately when machine finishes Pass 1.
     searched: AtomicBool,
@@ -886,7 +890,12 @@ impl MachineProofs {
         position: usize,
         seals: super::PassOneMachineSeals,
         stdlib_prior: Option<ExternalCandidates>,
+        opt_hints: Option<Arc<super::verification::PassOneOptHints>>,
     ) -> Self {
+        let hints_cell = OnceLock::new();
+        if let Some(hints) = opt_hints {
+            let _ = hints_cell.set(hints);
+        }
         Self {
             position,
             prior: None,
@@ -896,6 +905,7 @@ impl MachineProofs {
             prior_post_opt: None,
             stdlib_prior,
             stdlib_seals: OnceLock::new(),
+            opt_hints: hints_cell,
             output: Mutex::default(),
             sealed_output: Mutex::default(),
             searched: AtomicBool::new(false),
@@ -903,6 +913,45 @@ impl MachineProofs {
             hits: AtomicUsize::new(0),
             record_output: false,
         }
+    }
+
+    /// Constructs a Pass 2 handle carrying only untrusted optimization hints
+    /// when this machine had no Pass 1 operation seals (so `VerifiedGoalTable`
+    /// and `PassOneJoinWitness` grafting still see the hints).
+    pub(super) fn from_opt_hints_only(
+        position: usize,
+        opt_hints: Arc<super::verification::PassOneOptHints>,
+        stdlib_prior: Option<ExternalCandidates>,
+    ) -> Self {
+        let hints_cell = OnceLock::new();
+        let _ = hints_cell.set(opt_hints);
+        Self {
+            position,
+            prior: None,
+            prior_in_process_seals: None,
+            prior_from_pass_one: false,
+            prior_seals: OnceLock::new(),
+            prior_post_opt: None,
+            stdlib_prior,
+            stdlib_seals: OnceLock::new(),
+            opt_hints: hints_cell,
+            output: Mutex::default(),
+            sealed_output: Mutex::default(),
+            searched: AtomicBool::new(true),
+            pass_reused: AtomicBool::new(false),
+            hits: AtomicUsize::new(0),
+            record_output: false,
+        }
+    }
+
+    #[inline]
+    pub(super) fn set_opt_hints(&self, hints: Arc<super::verification::PassOneOptHints>) {
+        let _ = self.opt_hints.set(hints);
+    }
+
+    #[inline]
+    pub(super) fn opt_hints(&self) -> Option<&super::verification::PassOneOptHints> {
+        self.opt_hints.get().map(Arc::as_ref)
     }
 
     #[inline]
@@ -1028,14 +1077,12 @@ impl MachineProofs {
         }
     }
 
-    pub fn candidate(
-        &self,
-        machine: MachineId,
-        obligation: ObligationId,
-        goal: &Proposition,
-    ) -> Option<&ObligationEvidenceSeal> {
-        let same_program = if self.prior.is_some() || self.prior_in_process_seals.is_some() {
-            let records = self.prior_seals.get_or_init(|| {
+    fn decoded_prior_seals(&self) -> &[ObligationEvidenceSeal] {
+        if self.prior.is_none() && self.prior_in_process_seals.is_none() {
+            return &[];
+        }
+        self.prior_seals
+            .get_or_init(|| {
                 if let Some(prior) = &self.prior {
                     prior
                         .decode_machine_seals(self.position)
@@ -1052,7 +1099,18 @@ impl MachineProofs {
                 } else {
                     Vec::new()
                 }
-            });
+            })
+            .as_slice()
+    }
+
+    pub fn candidate(
+        &self,
+        machine: MachineId,
+        obligation: ObligationId,
+        goal: &Proposition,
+    ) -> Option<&ObligationEvidenceSeal> {
+        let same_program = {
+            let records = self.decoded_prior_seals();
             records
                 .binary_search_by_key(&obligation, |seal| seal.obligation)
                 .ok()
@@ -1060,13 +1118,35 @@ impl MachineProofs {
                 .filter(|seal| {
                     seal.machine == machine && seal.goal_matches(goal).ok() == Some(true)
                 })
-        } else {
-            None
         };
         same_program.or_else(|| {
             self.stdlib_candidates(obligation)
                 .find(|seal| seal.goal_matches(goal).ok() == Some(true))
         })
+    }
+
+    /// Pass 2 fallback lookup by exact `(machine, obligation)` ignoring goal
+    /// equality so GVN/CopyProp operand substitutions on an obligation-bearing
+    /// op can remap and independently kernel-verify Pass 1's seal.
+    pub fn candidate_for_grafting(
+        &self,
+        machine: MachineId,
+        obligation: ObligationId,
+    ) -> Option<&ObligationEvidenceSeal> {
+        if self.record_output
+            || !self.prior_from_pass_one
+            || !self
+                .opt_hints()
+                .is_some_and(|hints| !hints.value_substitutions.is_empty())
+        {
+            return None;
+        }
+        let records = self.decoded_prior_seals();
+        records
+            .binary_search_by_key(&obligation, |seal| seal.obligation)
+            .ok()
+            .and_then(|found_index| records.get(found_index))
+            .filter(|seal| seal.machine == machine)
     }
 
     /// Prefer the same obligation ordinal. Specialization can shift that
@@ -1367,8 +1447,10 @@ impl MachineProofs {
     }
 
     /// Pass 2 fallback: when an optimization simplified a premise (such as
-    /// branch polarity inversion), graft live Pass 2 conclusions into Pass 1's
-    /// proof tree and verify the rewritten proof through the same proof kernel.
+    /// branch polarity inversion, `ProofCheckElision` `!(a < b) -> b <= a`, or
+    /// GVN/CopyProp operand substitution `v12 -> v5`), graft live Pass 2
+    /// conclusions into Pass 1's proof tree and verify the rewritten proof
+    /// through the same proof kernel.
     #[allow(clippy::too_many_arguments)]
     pub fn verify_grafted_candidate(
         &self,
@@ -1379,18 +1461,25 @@ impl MachineProofs {
         seal: &ObligationEvidenceSeal,
         live: &Hypotheses<&Proposition, &Proposition>,
         shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
+        machine_values: Option<&terminal_check_tables::MachineValues>,
         seal_mode: super::goals::EvidenceMode,
         verified: Option<&super::VerifiedGoalTable>,
     ) -> Option<super::Discharged> {
         if self.record_output {
             return None;
         }
-        let seal = self.bind_candidate(seal, machine, obligation, goal)?;
-        let parts = seal.decode_parts().ok()?;
-        if parts.proof_evidence.identity.get() != obligation.get() {
+        let parts = if seal.goal_matches(goal).ok() == Some(true) {
+            let bound = self.bind_candidate(seal, machine, obligation, goal)?;
+            bound.decode_parts().ok()?
+        } else if self.is_pass_one_verified_seal(seal)
+            && seal.machine == machine
+            && seal.obligation == obligation
+        {
+            seal.decode_parts().ok()?
+        } else {
             return None;
-        }
-        if self.record_output || parts.proof_evidence.identity.get() != obligation.get() {
+        };
+        if parts.proof_evidence.identity.get() != obligation.get() {
             return None;
         }
         let needs_rows = matches!(
@@ -1398,13 +1487,16 @@ impl MachineProofs {
             super::goals::EvidenceMode::CollectionRequirement
                 | super::goals::EvidenceMode::Retained
         );
-        let grafted = super::verification::graft_live_subproofs(
+        let grafted = super::verification::graft_live_subproofs_with_hints(
             &parts.assumptions,
             &parts.axioms,
             &parts.proof_evidence,
+            goal,
             live,
             shared_knowledge,
             needs_rows,
+            self.opt_hints(),
+            machine_values,
         )?;
         let observed_axioms =
             super::knowledge_index::formed_observation_axioms(goal, &grafted.axioms);
@@ -1841,7 +1933,7 @@ impl MachineProofs {
             super::goals::EvidenceMode::CollectionRequirement
                 | super::goals::EvidenceMode::Retained
         );
-        let Some(grafted) = super::verification::graft_live_subproofs_directly(
+        let Some(grafted) = super::verification::graft_live_subproofs_directly_with_hints(
             shared_knowledge,
             graph,
             tables,
@@ -1849,7 +1941,9 @@ impl MachineProofs {
             &parts.assumptions,
             &parts.axioms,
             &parts.proof_evidence,
+            goal,
             needs_rows,
+            self.opt_hints(),
         )?
         else {
             return Ok(None);
@@ -1880,20 +1974,27 @@ impl MachineProofs {
         parts: &terminal_codec::ObligationEvidenceParts,
         live: &Hypotheses<&Proposition, &Proposition>,
         shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
+        machine_values: Option<&terminal_check_tables::MachineValues>,
         seal_mode: super::goals::EvidenceMode,
     ) -> Option<super::PendingBatchProof> {
+        if self.record_output || parts.proof_evidence.identity.get() != obligation.get() {
+            return None;
+        }
         let needs_rows = matches!(
             seal_mode,
             super::goals::EvidenceMode::CollectionRequirement
                 | super::goals::EvidenceMode::Retained
         );
-        let grafted = super::verification::graft_live_subproofs(
+        let grafted = super::verification::graft_live_subproofs_with_hints(
             &parts.assumptions,
             &parts.axioms,
             &parts.proof_evidence,
+            goal,
             live,
             shared_knowledge,
             needs_rows,
+            self.opt_hints(),
+            machine_values,
         )?;
         Some(super::verification::prepare_pending_certificate_proof(
             obligation,
@@ -2679,6 +2780,267 @@ mod tests {
                 false,
             )
             .is_none()
+        );
+    }
+
+    #[test]
+    fn graft_live_subproofs_handles_gvn_value_substitution_and_proof_elision_and_fails_closed_on_tampered_hints()
+     {
+        use arena::NumericId;
+        use semantic_vocabulary::{
+            EvidenceIdentity, IntegerSign, IntegerType, ScalarTerm, ScalarType, ValueId,
+        };
+        use terminal_check_tables::{
+            KnowledgeId, MachineValues,
+            values::{ValueOrigin, ValueRow},
+        };
+        use terminal_psi::{ProofEvidenceEnvelope, ProofSystemMarker};
+
+        let u64_int = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let u64_type = ScalarType::Integer(u64_int);
+        let u8_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let bool_type = ScalarType::Boolean;
+
+        let base_left = ValueId::new(1).unwrap();
+        let base_right = ValueId::new(2).unwrap();
+        let dominant_val = ValueId::new(3).unwrap();
+        let replaced_val = ValueId::new(4).unwrap();
+        let wrong_val = ValueId::new(5).unwrap();
+        let wrong_type_val = ValueId::new(6).unwrap();
+        let cmp_id = ValueId::new(7).unwrap();
+        let not_id = ValueId::new(8).unwrap();
+
+        let context = PropositionContext::from_value_types([
+            (base_left, u64_type),
+            (base_right, u64_type),
+            (dominant_val, u64_type),
+            (replaced_val, u64_type),
+            (wrong_val, u64_type),
+            (wrong_type_val, u8_type),
+            (cmp_id, bool_type),
+            (not_id, bool_type),
+        ])
+        .unwrap();
+        let mut machine_values = MachineValues::default();
+        for scalar_type in [
+            u64_type, u64_type, u64_type, u64_type, u64_type, u8_type, bool_type, bool_type,
+        ] {
+            machine_values.push(ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position: 0 },
+                rigid: None,
+            });
+        }
+        let value_types = [
+            u64_type, u64_type, u64_type, u64_type, u64_type, u8_type, bool_type, bool_type,
+        ];
+
+        // 1. GVN substitution `replaced_val -> dominant_val` + ProofCheckElision `!(a < b) -> b <= a`.
+        let left_term = ScalarTerm::value(base_left, u64_type);
+        let right_term = ScalarTerm::value(base_right, u64_type);
+        let dominant_term = ScalarTerm::value(dominant_val, u64_type);
+        let replaced_term = ScalarTerm::value(replaced_val, u64_type);
+        let wrong_term = ScalarTerm::value(wrong_val, u64_type);
+        let cmp_term = ScalarTerm::value(cmp_id, bool_type);
+        let not_term = ScalarTerm::value(not_id, bool_type);
+
+        // Pass 1 proves `replaced_val <= base_left` from:
+        //   assumption: `not_id == true`
+        //   axioms: `not_id == !cmp_id`, `cmp_id == (base_left < replaced_val)`
+        let pass_one_goal = Proposition::LessOrEqual(replaced_term.clone(), left_term.clone());
+        let pass_one_branch = Proposition::Equal(not_term.clone(), ScalarTerm::Boolean(true));
+        let pass_one_not_def = Proposition::Equal(
+            not_term.clone(),
+            ScalarTerm::BooleanNot {
+                operand: Box::new(cmp_term.clone()),
+            },
+        );
+        let pass_one_cmp_def = Proposition::Equal(
+            cmp_term.clone(),
+            ScalarTerm::IntegerLessThan {
+                scalar_type: u64_int,
+                left: Box::new(left_term.clone()),
+                right: Box::new(replaced_term.clone()),
+            },
+        );
+        let pass_one_assumptions = vec![pass_one_branch.clone()];
+        let pass_one_axioms = vec![pass_one_not_def, pass_one_cmp_def];
+        let mut activity = crate::ProofSearchActivity::default();
+        let mut prover = crate::proofs::prove::Prover::from_slice(
+            &context,
+            crate::proofs::prove::PropositionSlice::Contiguous(&pass_one_assumptions),
+            crate::proofs::prove::PropositionSlice::Contiguous(&pass_one_axioms),
+            value_types.as_slice(),
+            &mut activity,
+        );
+        let pass_one_tree = prover
+            .prove(&pass_one_goal)
+            .expect("Pass 1 prover should derive replaced_val <= base_left");
+        let pass_one_proof = ProofEvidenceEnvelope {
+            identity: EvidenceIdentity::new(1).unwrap(),
+            proof_system_marker: ProofSystemMarker::CURRENT,
+            proof: pass_one_tree,
+        };
+        assert!(
+            proof_admission::verify_proof_evidence_borrowed(
+                &context,
+                &pass_one_goal,
+                &pass_one_assumptions,
+                &pass_one_axioms,
+                pass_one_proof.as_ref(),
+            )
+            .is_ok()
+        );
+
+        // Pass 2 after GVN (`replaced_val -> dominant_val`) + ProofCheckElision (`not_id = dominant_val <= base_left`):
+        let pass_two_goal = Proposition::LessOrEqual(dominant_term.clone(), left_term.clone());
+        let pass_two_elided_def = Proposition::Equal(
+            not_term.clone(),
+            ScalarTerm::IntegerLessOrEqual {
+                scalar_type: u64_int,
+                left: Box::new(dominant_term.clone()),
+                right: Box::new(left_term.clone()),
+            },
+        );
+        let live_pass_two = Hypotheses {
+            assumption_rows: vec![KnowledgeId::new(1).unwrap()],
+            axiom_rows: vec![KnowledgeId::new(2).unwrap()],
+            assumptions: vec![&pass_one_branch],
+            axioms: vec![&pass_two_elided_def],
+        };
+        let valid_hints = super::super::PassOneOptHints {
+            value_substitutions: Box::from([(replaced_val, dominant_val)]),
+            elided_booleans: Box::from([super::super::ElidedBooleanHint {
+                result: not_id,
+                kind: super::super::ElidedBooleanKind::NegatedLessThan {
+                    negated_comparison: cmp_id,
+                    left: base_left,
+                    right: dominant_val,
+                },
+            }]),
+        };
+        let grafted = super::super::verification::graft_live_subproofs_with_hints(
+            &pass_one_assumptions,
+            &pass_one_axioms,
+            &pass_one_proof,
+            &pass_two_goal,
+            &live_pass_two,
+            None,
+            true,
+            Some(&valid_hints),
+            Some(&machine_values),
+        )
+        .expect("GVN + ProofCheckElision hint should graft cleanly");
+        assert!(
+            proof_admission::verify_proof_evidence_borrowed(
+                &context,
+                &pass_two_goal,
+                &grafted.assumptions,
+                &grafted.axioms,
+                grafted.proof_evidence.as_ref(),
+            )
+            .is_ok(),
+            "grafted GVN + ProofCheckElision certificate must pass proof_admission kernel"
+        );
+
+        // Positive 2: Value-equality bridge when `replaced_val` stays live with the same RHS as `dominant_val`.
+        let shared_rhs = ScalarTerm::WrappingIntegerAdd {
+            scalar_type: u64_int,
+            left: Box::new(left_term.clone()),
+            right: Box::new(right_term),
+        };
+        let replaced_def = Proposition::Equal(replaced_term.clone(), shared_rhs.clone());
+        let dominant_def = Proposition::Equal(dominant_term, shared_rhs);
+        let pass_one_direct_assumption = Proposition::LessOrEqual(replaced_term, left_term.clone());
+        let pass_one_direct_proof = ProofEvidenceEnvelope {
+            identity: EvidenceIdentity::new(2).unwrap(),
+            proof_system_marker: ProofSystemMarker::CURRENT,
+            proof: terminal_psi::ProofNode {
+                conclusion: pass_one_goal.clone(),
+                rule: terminal_psi::ProofRule::Assumption { index: 0 },
+            },
+        };
+        let live_shared_rhs = Hypotheses {
+            assumption_rows: vec![KnowledgeId::new(1).unwrap()],
+            axiom_rows: vec![KnowledgeId::new(2).unwrap(), KnowledgeId::new(3).unwrap()],
+            assumptions: vec![&pass_one_direct_assumption],
+            axioms: vec![&replaced_def, &dominant_def],
+        };
+        let bridged = super::super::verification::graft_live_subproofs_with_hints(
+            std::slice::from_ref(&pass_one_direct_assumption),
+            &[],
+            &pass_one_direct_proof,
+            &pass_two_goal,
+            &live_shared_rhs,
+            None,
+            true,
+            Some(&valid_hints),
+            Some(&machine_values),
+        )
+        .expect("shared-RHS value equality transport should bridge old goal to new goal");
+        assert!(
+            proof_admission::verify_proof_evidence_borrowed(
+                &context,
+                &pass_two_goal,
+                &bridged.assumptions,
+                &bridged.axioms,
+                bridged.proof_evidence.as_ref(),
+            )
+            .is_ok(),
+            "value-equality bridged proof must pass proof_admission kernel"
+        );
+
+        // Negative twin 1: tampered hint mapping `replaced_val -> wrong_val` (no live premise on `wrong_val`).
+        let bogus_goal = Proposition::LessOrEqual(wrong_term, left_term.clone());
+        let bogus_hints = super::super::PassOneOptHints {
+            value_substitutions: Box::from([(replaced_val, wrong_val)]),
+            elided_booleans: valid_hints.elided_booleans.clone(),
+        };
+        if let Some(candidate) = super::super::verification::graft_live_subproofs_with_hints(
+            &pass_one_assumptions,
+            &pass_one_axioms,
+            &pass_one_proof,
+            &bogus_goal,
+            &live_pass_two,
+            None,
+            false,
+            Some(&bogus_hints),
+            Some(&machine_values),
+        ) {
+            assert!(
+                proof_admission::verify_proof_evidence_borrowed(
+                    &context,
+                    &bogus_goal,
+                    &candidate.assumptions,
+                    &candidate.axioms,
+                    candidate.proof_evidence.as_ref(),
+                )
+                .is_err(),
+                "tampered value substitution must NEVER pass proof_admission"
+            );
+        }
+
+        // Negative twin 2: tampered hint mapping `u64` value to `u8` value is filtered out fail-closed.
+        let wrong_type_hints = super::super::PassOneOptHints {
+            value_substitutions: Box::from([(replaced_val, wrong_type_val)]),
+            elided_booleans: Box::default(),
+        };
+        let wrong_type_goal =
+            Proposition::LessOrEqual(ScalarTerm::value(wrong_type_val, u8_type), left_term);
+        assert!(
+            super::super::verification::graft_live_subproofs_with_hints(
+                &pass_one_assumptions,
+                &pass_one_axioms,
+                &pass_one_proof,
+                &wrong_type_goal,
+                &live_pass_two,
+                None,
+                false,
+                Some(&wrong_type_hints),
+                Some(&machine_values),
+            )
+            .is_none(),
+            "mismatched ScalarType substitution hint must fail closed"
         );
     }
 }

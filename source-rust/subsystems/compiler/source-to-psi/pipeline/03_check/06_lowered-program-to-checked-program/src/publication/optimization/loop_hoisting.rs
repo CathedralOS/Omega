@@ -544,10 +544,11 @@ pub(super) fn loop_invariant_block_parameters(
 
 /// Hoists pure, non-trapping, check-free loop-invariant scalar ops to the
 /// loop's unique preheader; bare constants stay unless used by a hoisted op.
-pub(super) fn hoist_loop_invariant_scalars(
+pub(super) fn hoist_loop_invariant_scalars_lazy(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
-    scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
+    protected_cache: &mut LazyProtectedValues<'_>,
+    snapshot: &mut LazyMachineSnapshot,
 ) {
     if machine.blocks.len() < 2 {
         return;
@@ -562,7 +563,7 @@ pub(super) fn hoist_loop_invariant_scalars(
     let Ok(rpo) = graph.reverse_postorder() else {
         return;
     };
-    let protected_vals = protected_values(machine, tables, scalar_qualifications);
+    let protected_vals = protected_cache.get(machine, tables);
     let protections = hoist_protections(tables);
 
     let mut value_defs: IdTable<ValueId, Option<ScalarDefSite>> =
@@ -776,6 +777,7 @@ pub(super) fn hoist_loop_invariant_scalars(
             continue;
         }
         hoist_order.reverse();
+        snapshot.ensure_machine(machine);
 
         let mut extracted: Vec<Option<terminal_psi::Operation>> =
             vec![None; graph.operation_count()];

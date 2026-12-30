@@ -1060,6 +1060,414 @@ fn compact_for_verification<Assumption, Axiom>(
     }
 }
 
+/// Untrusted per-machine optimization hints recorded by `optimization::apply_closure`
+/// for Pass 2 certificate grafting. Every remapped proof MUST still pass
+/// independent `proof_admission` kernel verification against Pass 2's live
+/// dominating rows (or type-checked live-premise resolution for Pass 1
+/// `VerifiedGoalTable` entries).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PassOneOptHints {
+    /// Sorted, deduplicated functional `(old_value, new_value)` scalar
+    /// substitutions applied by CopyProp / GVN (for example `v12 -> v5`).
+    pub(crate) value_substitutions: Box<[(ValueId, ValueId)]>,
+    /// Sorted, deduplicated pure `ProofCheckElision` boolean rewrites
+    /// (for example `!(a < b) -> b <= a`, `x == false -> !x`, `x <= x -> true`).
+    pub(crate) elided_booleans: Box<[ElidedBooleanHint]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ElidedBooleanHint {
+    pub(crate) result: ValueId,
+    pub(crate) kind: ElidedBooleanKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ElidedBooleanKind {
+    NegatedLessThan {
+        negated_comparison: ValueId,
+        left: ValueId,
+        right: ValueId,
+    },
+    NegatedLessOrEqual {
+        negated_comparison: ValueId,
+        left: ValueId,
+        right: ValueId,
+    },
+    EqualFalseToNot {
+        operand: ValueId,
+    },
+    Constant(bool),
+}
+
+#[inline]
+pub(super) fn lookup_value_substitution(
+    substitutions: &[(ValueId, ValueId)],
+    value_id: ValueId,
+) -> Option<ValueId> {
+    if substitutions.is_empty() {
+        return None;
+    }
+    if substitutions.len() <= 8 {
+        substitutions
+            .iter()
+            .find_map(|&(old_value, new_value)| (old_value == value_id).then_some(new_value))
+    } else {
+        substitutions
+            .binary_search_by_key(&value_id, |&(old_value, _)| old_value)
+            .ok()
+            .map(|position| substitutions[position].1)
+    }
+}
+
+#[inline]
+fn is_elided_boolean_hint(elided_booleans: &[ElidedBooleanHint], value_id: ValueId) -> bool {
+    if elided_booleans.is_empty() {
+        return false;
+    }
+    if elided_booleans.len() <= 8 {
+        elided_booleans.iter().any(|hint| hint.result == value_id)
+    } else {
+        elided_booleans
+            .binary_search_by_key(&value_id, |hint| hint.result)
+            .is_ok()
+    }
+}
+
+/// Filters candidate `(old_value, new_value)` substitutions against `values`,
+/// keeping only distinct, non-rigid scalar values with identical `ScalarType`.
+pub(super) fn filter_type_checked_substitutions(
+    raw_substitutions: &[(ValueId, ValueId)],
+    values: &terminal_check_tables::MachineValues,
+) -> Vec<(ValueId, ValueId)> {
+    let mut filtered = Vec::with_capacity(raw_substitutions.len());
+    for &(old_value, new_value) in raw_substitutions {
+        if old_value == new_value {
+            continue;
+        }
+        let (Some(old_row), Some(new_row)) = (values.get(old_value), values.get(new_value)) else {
+            continue;
+        };
+        if old_row.rigid.is_none()
+            && new_row.rigid.is_none()
+            && old_row.scalar_type == new_row.scalar_type
+        {
+            filtered.push((old_value, new_value));
+        }
+    }
+    if filtered.len() > 1 && !filtered.is_sorted_by_key(|&(old_value, _)| old_value) {
+        filtered.sort_unstable_by_key(|&(old_value, _)| old_value);
+    }
+    filtered
+}
+
+/// Returns `true` when `proposition` consists solely of scalar / logical forms
+/// whose free `ValueId`s can be uniformly alpha-renamed across matching
+/// `ScalarType`s without consulting declaration or binder metadata.
+pub(super) fn proposition_supports_scalar_alpha_substitution(proposition: &Proposition) -> bool {
+    let mut stack = vec![proposition];
+    while let Some(current) = stack.pop() {
+        match current {
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => {}
+            Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                stack.extend(parts.iter());
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => {
+                stack.push(premise.as_ref());
+                stack.push(conclusion.as_ref());
+            }
+            Proposition::Atom(_)
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. } => return false,
+        }
+    }
+    true
+}
+
+fn collect_substituted_scalar_types_in_term(
+    term: &semantic_vocabulary::ScalarTerm,
+    substitutions: &[(ValueId, ValueId)],
+    required_checks: &mut Vec<(ValueId, ValueId, semantic_vocabulary::ScalarType)>,
+) {
+    use semantic_vocabulary::ScalarTerm;
+    let mut stack = vec![term];
+    while let Some(current) = stack.pop() {
+        match current {
+            ScalarTerm::Value { id, scalar_type } => {
+                if let Some(new_value) = lookup_value_substitution(substitutions, *id) {
+                    let check = (*id, new_value, *scalar_type);
+                    if !required_checks.contains(&check) {
+                        required_checks.push(check);
+                    }
+                }
+            }
+            semantic_vocabulary::scalar_term_unary_operand!(operand) => {
+                stack.push(operand.as_ref());
+            }
+            semantic_vocabulary::scalar_term_binary_operands!(left, right) => {
+                stack.push(left.as_ref());
+                stack.push(right.as_ref());
+            }
+            ScalarTerm::DeclarationApplication { arguments, .. } => {
+                stack.extend(arguments.iter());
+            }
+            ScalarTerm::StructuralRead { path, .. } => {
+                for segment in path {
+                    if let semantic_vocabulary::ScalarReadProjection::Index(index) = segment {
+                        stack.push(index.as_ref());
+                    }
+                }
+            }
+            semantic_vocabulary::scalar_term_non_value_leaf_pattern!() => {}
+        }
+    }
+}
+
+fn collect_substituted_scalar_types_in_math(
+    term: &semantic_vocabulary::IntegerMathTerm,
+    substitutions: &[(ValueId, ValueId)],
+    required_checks: &mut Vec<(ValueId, ValueId, semantic_vocabulary::ScalarType)>,
+) {
+    use semantic_vocabulary::IntegerMathTerm;
+    let mut stack = vec![term];
+    while let Some(current) = stack.pop() {
+        match current {
+            IntegerMathTerm::IntegerLiteral(_) => {}
+            IntegerMathTerm::MathValue { source_type, value } => {
+                if let Some(new_value) = lookup_value_substitution(substitutions, *value) {
+                    let check = (
+                        *value,
+                        new_value,
+                        semantic_vocabulary::ScalarType::Integer(*source_type),
+                    );
+                    if !required_checks.contains(&check) {
+                        required_checks.push(check);
+                    }
+                }
+            }
+            IntegerMathTerm::Embed(scalar) => {
+                collect_substituted_scalar_types_in_term(scalar, substitutions, required_checks);
+            }
+            IntegerMathTerm::Add(left, right)
+            | IntegerMathTerm::Subtract(left, right)
+            | IntegerMathTerm::Multiply(left, right)
+            | IntegerMathTerm::Quotient(left, right)
+            | IntegerMathTerm::Remainder(left, right)
+            | IntegerMathTerm::ShiftLeft {
+                value: left,
+                count: right,
+            } => {
+                stack.push(left.as_ref());
+                stack.push(right.as_ref());
+            }
+        }
+    }
+}
+
+/// Remaps `proposition` using `substitutions` only when every node supports
+/// pure scalar alpha-substitution, appending every exercised
+/// `(old_value, new_value, expected_scalar_type)` check to `required_checks`.
+pub(super) fn remap_scalar_proposition_collecting_types(
+    proposition: &Proposition,
+    substitutions: &[(ValueId, ValueId)],
+    required_checks: &mut Vec<(ValueId, ValueId, semantic_vocabulary::ScalarType)>,
+) -> Option<Proposition> {
+    if !proposition_supports_scalar_alpha_substitution(proposition) {
+        return None;
+    }
+    if !proposition.any_value_id(|id| lookup_value_substitution(substitutions, id).is_some()) {
+        return Some(proposition.clone());
+    }
+    let mut stack = vec![proposition];
+    while let Some(current) = stack.pop() {
+        match current {
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::CpuSupports(_)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. } => {}
+            Proposition::Equal(left, right)
+            | Proposition::LessThan(left, right)
+            | Proposition::LessOrEqual(left, right)
+            | Proposition::ScalarIeeeFloatComparison { left, right, .. }
+            | Proposition::PortWritten {
+                port: left,
+                byte: right,
+            }
+            | Proposition::ModelSpecificWritten {
+                index: left,
+                value: right,
+            } => {
+                collect_substituted_scalar_types_in_term(left, substitutions, required_checks);
+                collect_substituted_scalar_types_in_term(right, substitutions, required_checks);
+            }
+            Proposition::IeeeFloatIntegerExact { source, .. }
+            | Proposition::IntegerIeeeFloatExact { source, .. } => {
+                collect_substituted_scalar_types_in_term(source, substitutions, required_checks);
+            }
+            Proposition::IntegerMathEqual(left, right)
+            | Proposition::IntegerMathLessThan(left, right)
+            | Proposition::IntegerMathLessOrEqual(left, right) => {
+                collect_substituted_scalar_types_in_math(left, substitutions, required_checks);
+                collect_substituted_scalar_types_in_math(right, substitutions, required_checks);
+            }
+            Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                stack.extend(parts.iter());
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => {
+                stack.push(premise.as_ref());
+                stack.push(conclusion.as_ref());
+            }
+            Proposition::Atom(_)
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. } => return None,
+        }
+    }
+    proposition
+        .clone()
+        .remapped_value_ids(|id| lookup_value_substitution(substitutions, id).unwrap_or(id))
+        .ok()
+}
+
+pub(super) fn remap_proposition_with_subst<'a>(
+    proposition: &'a Proposition,
+    substitutions: &[(ValueId, ValueId)],
+) -> Option<std::borrow::Cow<'a, Proposition>> {
+    if substitutions.is_empty()
+        || !proposition.any_value_id(|id| lookup_value_substitution(substitutions, id).is_some())
+    {
+        return Some(std::borrow::Cow::Borrowed(proposition));
+    }
+    proposition
+        .clone()
+        .remapped_value_ids(|id| lookup_value_substitution(substitutions, id).unwrap_or(id))
+        .ok()
+        .map(std::borrow::Cow::Owned)
+}
+
+fn remap_math_term_with_subst(
+    term: &std::sync::Arc<semantic_vocabulary::IntegerMathTerm>,
+    substitutions: &[(ValueId, ValueId)],
+) -> std::sync::Arc<semantic_vocabulary::IntegerMathTerm> {
+    use semantic_vocabulary::IntegerMathTerm;
+    if substitutions.is_empty() {
+        return std::sync::Arc::clone(term);
+    }
+    fn remap_owned(term: &mut IntegerMathTerm, substitutions: &[(ValueId, ValueId)]) {
+        let mut stack = vec![term];
+        while let Some(current) = stack.pop() {
+            match current {
+                IntegerMathTerm::IntegerLiteral(_) => {}
+                IntegerMathTerm::MathValue { value, .. } => {
+                    if let Some(new_value) = lookup_value_substitution(substitutions, *value) {
+                        *value = new_value;
+                    }
+                }
+                IntegerMathTerm::Embed(scalar) => {
+                    scalar.remap_value_ids(|id| {
+                        lookup_value_substitution(substitutions, id).unwrap_or(id)
+                    });
+                }
+                IntegerMathTerm::Add(left, right)
+                | IntegerMathTerm::Subtract(left, right)
+                | IntegerMathTerm::Multiply(left, right)
+                | IntegerMathTerm::Quotient(left, right)
+                | IntegerMathTerm::Remainder(left, right)
+                | IntegerMathTerm::ShiftLeft {
+                    value: left,
+                    count: right,
+                } => {
+                    stack.push(right.as_mut());
+                    stack.push(left.as_mut());
+                }
+            }
+        }
+    }
+    let mut cloned = (**term).clone();
+    remap_owned(&mut cloned, substitutions);
+    std::sync::Arc::new(cloned)
+}
+
+/// Returns `(subject_id, rhs_term, subject_on_left)` when `proposition` is a
+/// scalar value definition `Value(id) == rhs` (or symmetric `rhs == Value(id)`).
+fn extract_value_definition(
+    proposition: &Proposition,
+    target_value: ValueId,
+) -> Option<(&semantic_vocabulary::ScalarTerm, bool)> {
+    use semantic_vocabulary::ScalarTerm;
+    let Proposition::Equal(left, right) = proposition else {
+        return None;
+    };
+    if matches!(left, ScalarTerm::Value { id, .. } if *id == target_value) {
+        Some((right, true))
+    } else if matches!(right, ScalarTerm::Value { id, .. } if *id == target_value) {
+        Some((left, false))
+    } else {
+        None
+    }
+}
+
+/// Returns the first `ValueId` defined on either side of `Equal(Value(id), _)`.
+fn extract_defined_value_id(proposition: &Proposition) -> Option<ValueId> {
+    use semantic_vocabulary::ScalarTerm;
+    let Proposition::Equal(left, right) = proposition else {
+        return None;
+    };
+    if let ScalarTerm::Value { id, .. } = left {
+        Some(*id)
+    } else if let ScalarTerm::Value { id, .. } = right {
+        Some(*id)
+    } else {
+        None
+    }
+}
+
+fn orient_value_definition_node(
+    node: std::sync::Arc<terminal_psi::ProofNode>,
+    subject_on_left: bool,
+) -> std::sync::Arc<terminal_psi::ProofNode> {
+    if subject_on_left {
+        return node;
+    }
+    let Proposition::Equal(left, right) = &node.conclusion else {
+        return node;
+    };
+    std::sync::Arc::new(terminal_psi::ProofNode {
+        conclusion: Proposition::Equal(right.clone(), left.clone()),
+        rule: terminal_psi::ProofRule::EqualitySymmetry { equality: node },
+    })
+}
+
 pub(super) struct GraftedProof {
     pub(super) assumptions: Vec<Proposition>,
     pub(super) assumption_rows: Vec<KnowledgeId>,
@@ -1074,6 +1482,8 @@ struct GraftContext<'a> {
     old_assumptions: &'a [Proposition],
     old_axioms: &'a [Proposition],
     live_axioms: &'a [&'a Proposition],
+    substitutions: &'a [(ValueId, ValueId)],
+    elided_booleans: &'a [ElidedBooleanHint],
     assumption_bucket: super::goals::HypothesisRows<'a, &'a Proposition>,
     axiom_bucket: super::goals::HypothesisRows<'a, &'a Proposition>,
     used_assumptions: Vec<usize>,
@@ -1323,11 +1733,160 @@ impl<'a> GraftContext<'a> {
         None
     }
 
+    fn find_live_definition_axiom_node(
+        &mut self,
+        value_id: ValueId,
+    ) -> Option<std::sync::Arc<terminal_psi::ProofNode>> {
+        use semantic_vocabulary::ScalarTerm;
+        use terminal_psi::{ProofNode, ProofRule};
+        for (axiom_position, &axiom) in self.live_axioms.iter().enumerate() {
+            let Some((rhs, subject_on_left)) = extract_value_definition(axiom, value_id) else {
+                continue;
+            };
+            if matches!(
+                rhs,
+                ScalarTerm::IntegerLessThan { .. }
+                    | ScalarTerm::IntegerLessOrEqual { .. }
+                    | ScalarTerm::IntegerEqual { .. }
+                    | ScalarTerm::BooleanNot { .. }
+                    | ScalarTerm::BooleanEqual { .. }
+                    | ScalarTerm::Boolean(_)
+            ) {
+                let axiom_index = self.intern_axiom(axiom_position);
+                let node = std::sync::Arc::new(ProofNode {
+                    conclusion: axiom.clone(),
+                    rule: ProofRule::SemanticAxiom { index: axiom_index },
+                });
+                return Some(orient_value_definition_node(node, subject_on_left));
+            }
+        }
+        None
+    }
+
+    /// Collects live Pass 2 `ValueEqualityTransport` equalities justifying
+    /// `old_value == new_value` (either a direct live equality or two live
+    /// definitions with the exact same RHS).
+    fn collect_live_value_equality_bridge(
+        &mut self,
+        old_value: ValueId,
+        new_value: ValueId,
+    ) -> Option<Vec<std::sync::Arc<terminal_psi::ProofNode>>> {
+        use semantic_vocabulary::ScalarTerm;
+        use terminal_psi::{ProofNode, ProofRule};
+        let mut old_defs: Vec<(usize, &ScalarTerm, bool)> = Vec::new();
+        let mut new_defs: Vec<(usize, &ScalarTerm, bool)> = Vec::new();
+        for (axiom_position, &axiom) in self.live_axioms.iter().enumerate() {
+            if let Some((rhs, subject_on_left)) = extract_value_definition(axiom, old_value) {
+                if matches!(rhs, ScalarTerm::Value { id, .. } if *id == new_value) {
+                    let index = self.intern_axiom(axiom_position);
+                    let node = std::sync::Arc::new(ProofNode {
+                        conclusion: axiom.clone(),
+                        rule: ProofRule::SemanticAxiom { index },
+                    });
+                    return Some(vec![orient_value_definition_node(node, subject_on_left)]);
+                }
+                old_defs.push((axiom_position, rhs, subject_on_left));
+            }
+            if let Some((rhs, subject_on_left)) = extract_value_definition(axiom, new_value) {
+                if matches!(rhs, ScalarTerm::Value { id, .. } if *id == old_value) {
+                    let index = self.intern_axiom(axiom_position);
+                    let node = std::sync::Arc::new(ProofNode {
+                        conclusion: axiom.clone(),
+                        rule: ProofRule::SemanticAxiom { index },
+                    });
+                    return Some(vec![orient_value_definition_node(node, subject_on_left)]);
+                }
+                new_defs.push((axiom_position, rhs, subject_on_left));
+            }
+        }
+        for &(old_pos, old_rhs, old_left) in &old_defs {
+            for &(new_pos, new_rhs, new_left) in &new_defs {
+                if old_rhs == new_rhs {
+                    let old_idx = self.intern_axiom(old_pos);
+                    let new_idx = self.intern_axiom(new_pos);
+                    let old_node = orient_value_definition_node(
+                        std::sync::Arc::new(ProofNode {
+                            conclusion: (*self.live_axioms[old_pos]).clone(),
+                            rule: ProofRule::SemanticAxiom { index: old_idx },
+                        }),
+                        old_left,
+                    );
+                    let new_node = orient_value_definition_node(
+                        std::sync::Arc::new(ProofNode {
+                            conclusion: (*self.live_axioms[new_pos]).clone(),
+                            rule: ProofRule::SemanticAxiom { index: new_idx },
+                        }),
+                        new_left,
+                    );
+                    return Some(vec![old_node, new_node]);
+                }
+            }
+        }
+        None
+    }
+
+    /// When a Pass 1 assumption or axiom still exists verbatim in Pass 2 (for
+    /// example on `v12` while the goal moved to `v5`), bridge `old_prop` to
+    /// `target_prop` via live `v12 == v5` / shared-RHS `ValueEqualityTransport`.
+    fn synthesize_value_equality_leaf(
+        &mut self,
+        old_proposition: &Proposition,
+        target_proposition: &Proposition,
+        is_axiom: bool,
+    ) -> Option<terminal_psi::ProofNode> {
+        use terminal_psi::{ProofNode, ProofRule};
+        if self.substitutions.is_empty() || old_proposition == target_proposition {
+            return None;
+        }
+        let base_node = if is_axiom {
+            let live_pos = self.find_live_axiom(old_proposition)?;
+            let index = self.intern_axiom(live_pos);
+            std::sync::Arc::new(ProofNode {
+                conclusion: old_proposition.clone(),
+                rule: ProofRule::SemanticAxiom { index },
+            })
+        } else {
+            let live_pos = self.find_live_assumption(old_proposition)?;
+            let index = self.intern_assumption(live_pos);
+            std::sync::Arc::new(ProofNode {
+                conclusion: old_proposition.clone(),
+                rule: ProofRule::Assumption { index },
+            })
+        };
+        let mut equalities = Vec::new();
+        let mut covered_pairs = Vec::new();
+        let mut all_bridged = true;
+        old_proposition.visit_value_ids(|value_id| {
+            if !all_bridged {
+                return;
+            }
+            if let Some(new_value) = lookup_value_substitution(self.substitutions, value_id)
+                && !covered_pairs.contains(&(value_id, new_value))
+            {
+                covered_pairs.push((value_id, new_value));
+                match self.collect_live_value_equality_bridge(value_id, new_value) {
+                    Some(nodes) => equalities.extend(nodes),
+                    None => all_bridged = false,
+                }
+            }
+        });
+        if !all_bridged || equalities.is_empty() {
+            return None;
+        }
+        Some(ProofNode {
+            conclusion: target_proposition.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: base_node,
+                equalities,
+            },
+        })
+    }
+
     /// When a Pass 1 `ValueEqualityTransport` started from a negated branch
     /// assumption `v_neg == b` that optimization unwrapped to `v_inner == b'`,
-    /// unwrap `v_neg` through the transport's dead Boolean negation/equality
-    /// definitions to locate the live Pass 2 assumption `v_inner == b'` and
-    /// retain only the still-live transport equalities.
+    /// or when `ProofCheckElision` rewrote `v_neg` from `!(a < b)` to `b <= a`
+    /// (or `x == false` to `!x` / tautology to constant), locate the live
+    /// Pass 2 premise and live defining axioms and rebuild the transport.
     fn graft_polarity_transport(
         &mut self,
         conclusion: &Proposition,
@@ -1336,72 +1895,132 @@ impl<'a> GraftContext<'a> {
     ) -> Option<terminal_psi::ProofNode> {
         use semantic_vocabulary::ScalarTerm;
         use terminal_psi::{ProofNode, ProofRule};
-        let (start_term, mut polarity) = Self::extract_boolean_equality(&premise.conclusion)?;
-        let mut current = start_term.clone();
-        let find_eq_const = |value_id: ValueId| -> Option<(bool, ())> {
-            equalities
-                .iter()
-                .map(|eq_node| &eq_node.conclusion)
-                .chain(self.old_axioms.iter())
-                .chain(self.live_axioms.iter().copied())
-                .find_map(|proposition| {
-                    let (term, boolean_value) = Self::extract_boolean_equality(proposition)?;
-                    matches!(term, ScalarTerm::Value { id, .. } if *id == value_id)
-                        .then_some((boolean_value, ()))
-                })
-        };
-        let mut matched_live: Option<(Proposition, usize)> = None;
-        for _ in 0..16 {
-            let mut stepped = false;
-            for eq_node in equalities {
-                let Proposition::Equal(left, right) = &eq_node.conclusion else {
-                    continue;
+        let remapped_premise_conclusion =
+            remap_proposition_with_subst(&premise.conclusion, self.substitutions)?;
+        let maybe_direct_premise = self.graft_arc(premise);
+        let start_boolean = Self::extract_boolean_equality(&remapped_premise_conclusion);
+        let mut live_premise = maybe_direct_premise;
+        let mut unwrapped_subject_value: Option<ValueId> = start_boolean.and_then(|(term, _)| {
+            if let ScalarTerm::Value { id, .. } = term {
+                Some(*id)
+            } else {
+                None
+            }
+        });
+
+        if live_premise.is_none()
+            && let Some((start_term, mut polarity)) = start_boolean
+        {
+            let mut current = start_term.clone();
+            let find_eq_const =
+                |value_id: ValueId| -> Option<(bool, ())> {
+                    equalities
+                        .iter()
+                        .filter_map(|eq_node| {
+                            remap_proposition_with_subst(&eq_node.conclusion, self.substitutions)
+                        })
+                        .chain(self.old_axioms.iter().filter_map(|prop| {
+                            remap_proposition_with_subst(prop, self.substitutions)
+                        }))
+                        .chain(
+                            self.live_axioms
+                                .iter()
+                                .copied()
+                                .map(std::borrow::Cow::Borrowed),
+                        )
+                        .find_map(|proposition| {
+                            let (term, boolean_value) =
+                                Self::extract_boolean_equality(proposition.as_ref())?;
+                            matches!(term, ScalarTerm::Value { id, .. } if *id == value_id)
+                                .then_some((boolean_value, ()))
+                        })
                 };
-                let rhs = if *left == current {
-                    right
-                } else if *right == current {
-                    left
-                } else {
-                    continue;
-                };
-                if let Some((inner_term, next_polarity, _)) =
-                    Self::unwrap_boolean_rhs(rhs, polarity, find_eq_const)
+            let mut matched_live: Option<(Proposition, usize)> = None;
+            for _ in 0..16 {
+                let mut stepped = false;
+                for eq_node in equalities {
+                    let Some(remapped_eq) =
+                        remap_proposition_with_subst(&eq_node.conclusion, self.substitutions)
+                    else {
+                        continue;
+                    };
+                    let Proposition::Equal(left, right) = remapped_eq.as_ref() else {
+                        continue;
+                    };
+                    let rhs = if *left == current {
+                        right
+                    } else if *right == current {
+                        left
+                    } else {
+                        continue;
+                    };
+                    if let Some((inner_term, next_polarity, _)) =
+                        Self::unwrap_boolean_rhs(rhs, polarity, find_eq_const)
+                    {
+                        current = inner_term.clone();
+                        polarity = next_polarity;
+                        stepped = true;
+                        break;
+                    }
+                }
+                if !stepped {
+                    break;
+                }
+                if let Some((live_prop, live_position)) =
+                    self.find_live_boolean_assumption(&current, polarity)
                 {
-                    current = inner_term.clone();
-                    polarity = next_polarity;
-                    stepped = true;
+                    if let ScalarTerm::Value { id, .. } = current {
+                        unwrapped_subject_value = Some(id);
+                    }
+                    matched_live = Some((live_prop, live_position));
                     break;
                 }
             }
-            if !stepped {
-                break;
-            }
-            if let Some((live_prop, live_position)) =
-                self.find_live_boolean_assumption(&current, polarity)
-            {
-                matched_live = Some((live_prop, live_position));
-                break;
+            if let Some((live_prop, live_position)) = matched_live {
+                let premise_index = self.intern_assumption(live_position);
+                live_premise = Some(std::sync::Arc::new(ProofNode {
+                    conclusion: live_prop,
+                    rule: ProofRule::Assumption {
+                        index: premise_index,
+                    },
+                }));
             }
         }
-        let (live_prop, live_position) = matched_live?;
-        let premise_index = self.intern_assumption(live_position);
-        let new_premise = std::sync::Arc::new(ProofNode {
-            conclusion: live_prop,
-            rule: ProofRule::Assumption {
-                index: premise_index,
-            },
-        });
+        let new_premise = live_premise?;
         // Keep every equality in the original transport that still grafts
-        // cleanly onto live Pass 2 premises; dead BooleanNot/BooleanEqual
-        // definitions that were folded away drop naturally. Never truncate
-        // `used_assumptions` / `used_axioms` here because `self.memo` may
-        // reference indices interned by earlier sub-calls; unused entries are
-        // compacted once at the end of `graft_live_subproofs`.
+        // cleanly onto live Pass 2 premises; for dead definitions whose
+        // subject is the active branch value or an elided Boolean value
+        // (`ProofCheckElision`: `!(a < b) -> b <= a`, `x == false -> !x`,
+        // tautology constants), substitute Pass 2's live defining axiom.
         let mut live_equalities = Vec::with_capacity(equalities.len());
+        let mut substituted_any_elision = false;
+        let mut covered_subjects: Vec<ValueId> = Vec::new();
         for eq_node in equalities {
             if let Some(grafted_eq) = self.graft_arc(eq_node) {
+                if let Some(subject) = extract_defined_value_id(&grafted_eq.conclusion) {
+                    covered_subjects.push(subject);
+                }
                 live_equalities.push(grafted_eq);
+            } else if let Some(remapped_eq) =
+                remap_proposition_with_subst(&eq_node.conclusion, self.substitutions)
+                && let Some(subject) = extract_defined_value_id(remapped_eq.as_ref())
+                && !covered_subjects.contains(&subject)
+                && (unwrapped_subject_value == Some(subject)
+                    || is_elided_boolean_hint(self.elided_booleans, subject))
+                && let Some(live_def_node) = self.find_live_definition_axiom_node(subject)
+            {
+                covered_subjects.push(subject);
+                live_equalities.push(live_def_node);
+                substituted_any_elision = true;
             }
+        }
+        if let Some(active_subject) = unwrapped_subject_value
+            && !covered_subjects.contains(&active_subject)
+            && is_elided_boolean_hint(self.elided_booleans, active_subject)
+            && let Some(live_def_node) = self.find_live_definition_axiom_node(active_subject)
+        {
+            live_equalities.push(live_def_node);
+            substituted_any_elision = true;
         }
         if live_equalities.is_empty() {
             if new_premise.conclusion == *conclusion {
@@ -1414,6 +2033,14 @@ impl<'a> GraftContext<'a> {
                 },
             });
         }
+        // Avoid infinite/no-op transport when neither premise nor any equality
+        // changed from the failed direct attempt.
+        if !substituted_any_elision
+            && new_premise.conclusion == *remapped_premise_conclusion
+            && live_equalities.len() == equalities.len()
+        {
+            return None;
+        }
         Some(ProofNode {
             conclusion: conclusion.clone(),
             rule: ProofRule::ValueEqualityTransport {
@@ -1425,7 +2052,9 @@ impl<'a> GraftContext<'a> {
 
     fn remap_old_assumption(&mut self, old_index: usize) -> Option<usize> {
         if old_index < self.old_assumptions.len() {
-            let live_position = self.find_live_assumption(&self.old_assumptions[old_index])?;
+            let remapped =
+                remap_proposition_with_subst(&self.old_assumptions[old_index], self.substitutions)?;
+            let live_position = self.find_live_assumption(remapped.as_ref())?;
             Some(self.intern_assumption(live_position))
         } else {
             let offset = old_index - self.old_assumptions.len();
@@ -1439,7 +2068,9 @@ impl<'a> GraftContext<'a> {
 
     fn remap_old_axiom(&mut self, old_index: usize) -> Option<usize> {
         if old_index < self.old_axioms.len() {
-            let live_position = self.find_live_axiom(&self.old_axioms[old_index])?;
+            let remapped =
+                remap_proposition_with_subst(&self.old_axioms[old_index], self.substitutions)?;
+            let live_position = self.find_live_axiom(remapped.as_ref())?;
             Some(self.intern_axiom(live_position))
         } else {
             let offset = old_index - self.old_axioms.len();
@@ -1466,21 +2097,22 @@ impl<'a> GraftContext<'a> {
 
     fn graft_node(&mut self, node: &terminal_psi::ProofNode) -> Option<terminal_psi::ProofNode> {
         use terminal_psi::{ProofNode, ProofRule};
+        let target_conclusion = remap_proposition_with_subst(&node.conclusion, self.substitutions)?;
         // If this intermediate conclusion is already directly live at the
         // current Pass 2 program point (for example after branch polarity
         // inversion or constant/copy propagation), graft the live premise and
         // drop the obsolete Pass 1 sub-derivation.
-        if let Some(live_position) = self.find_live_assumption(&node.conclusion) {
+        if let Some(live_position) = self.find_live_assumption(target_conclusion.as_ref()) {
             let index = self.intern_assumption(live_position);
             return Some(ProofNode {
-                conclusion: node.conclusion.clone(),
+                conclusion: target_conclusion.into_owned(),
                 rule: ProofRule::Assumption { index },
             });
         }
-        if let Some(live_position) = self.find_live_axiom(&node.conclusion) {
+        if let Some(live_position) = self.find_live_axiom(target_conclusion.as_ref()) {
             let index = self.intern_axiom(live_position);
             return Some(ProofNode {
-                conclusion: node.conclusion.clone(),
+                conclusion: target_conclusion.into_owned(),
                 rule: ProofRule::SemanticAxiom { index },
             });
         }
@@ -1490,10 +2122,27 @@ impl<'a> GraftContext<'a> {
             ProofRule::Primitive(judgment) => ProofRule::Primitive(*judgment),
             ProofRule::Assumption { index } => match self.remap_old_assumption(*index) {
                 Some(new_index) => ProofRule::Assumption { index: new_index },
-                None => return self.synthesize_boolean_polarity_leaf(&node.conclusion),
+                None => {
+                    return self
+                        .synthesize_boolean_polarity_leaf(target_conclusion.as_ref())
+                        .or_else(|| {
+                            self.synthesize_value_equality_leaf(
+                                &node.conclusion,
+                                target_conclusion.as_ref(),
+                                false,
+                            )
+                        });
+                }
             },
-            ProofRule::SemanticAxiom { index } => ProofRule::SemanticAxiom {
-                index: self.remap_old_axiom(*index)?,
+            ProofRule::SemanticAxiom { index } => match self.remap_old_axiom(*index) {
+                Some(new_index) => ProofRule::SemanticAxiom { index: new_index },
+                None => {
+                    return self.synthesize_value_equality_leaf(
+                        &node.conclusion,
+                        target_conclusion.as_ref(),
+                        true,
+                    );
+                }
             },
             ProofRule::FloatIntegerConversion { premise, computed } => {
                 ProofRule::FloatIntegerConversion {
@@ -1521,7 +2170,7 @@ impl<'a> GraftContext<'a> {
                     Some(rule) => rule,
                     None => {
                         return self.graft_polarity_transport(
-                            &node.conclusion,
+                            target_conclusion.as_ref(),
                             premise,
                             equalities,
                         );
@@ -1591,7 +2240,7 @@ impl<'a> GraftContext<'a> {
             ProofRule::IntegerMathOrderTranslation { relation, addend } => {
                 ProofRule::IntegerMathOrderTranslation {
                     relation: self.graft_arc(relation)?,
-                    addend: std::sync::Arc::clone(addend),
+                    addend: remap_math_term_with_subst(addend, self.substitutions),
                 }
             }
             ProofRule::IntegerMultiplyOrder {
@@ -1655,6 +2304,14 @@ impl<'a> GraftContext<'a> {
                 witness,
             } => {
                 let mut updated_witness = (**witness).clone();
+                if !self.substitutions.is_empty() {
+                    updated_witness.root.remap_value_ids(|id| {
+                        lookup_value_substitution(self.substitutions, id).unwrap_or(id)
+                    });
+                    updated_witness.target.remap_value_ids(|id| {
+                        lookup_value_substitution(self.substitutions, id).unwrap_or(id)
+                    });
+                }
                 for axiom_index in &mut updated_witness.definition_axioms {
                     *axiom_index = self.remap_old_axiom(*axiom_index)?;
                 }
@@ -1689,6 +2346,14 @@ impl<'a> GraftContext<'a> {
                 witness,
             } => {
                 let mut updated_witness = (**witness).clone();
+                if !self.substitutions.is_empty() {
+                    updated_witness.root.remap_value_ids(|id| {
+                        lookup_value_substitution(self.substitutions, id).unwrap_or(id)
+                    });
+                    updated_witness.target.remap_value_ids(|id| {
+                        lookup_value_substitution(self.substitutions, id).unwrap_or(id)
+                    });
+                }
                 for axiom_index in &mut updated_witness.definition_axioms {
                     *axiom_index = self.remap_old_axiom(*axiom_index)?;
                 }
@@ -1721,7 +2386,7 @@ impl<'a> GraftContext<'a> {
             ProofRule::IntegerCorrelatedForbiddenRoots { .. } => return None,
         };
         Some(ProofNode {
-            conclusion: node.conclusion.clone(),
+            conclusion: target_conclusion.into_owned(),
             rule,
         })
     }
@@ -1921,6 +2586,7 @@ fn resolve_graft_sentinels(
 /// by grafting any subproof whose conclusion is already directly live, then
 /// remapping all remaining assumption/axiom leaves. The caller must still
 /// verify the resulting envelope through the proof kernel.
+#[cfg(test)]
 pub(super) fn graft_live_subproofs(
     old_assumptions: &[Proposition],
     old_axioms: &[Proposition],
@@ -1929,82 +2595,174 @@ pub(super) fn graft_live_subproofs(
     shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
     needs_rows: bool,
 ) -> Option<GraftedProof> {
-    let assumption_bucket = super::goals::HypothesisRows::new(
-        shared_knowledge,
-        &live.assumptions,
-        &live.assumption_rows,
-        true,
-    )?;
-    let axiom_bucket =
-        super::goals::HypothesisRows::new(shared_knowledge, &live.axioms, &live.axiom_rows, true)?;
-    let mut graft_context = GraftContext {
+    graft_live_subproofs_with_hints(
         old_assumptions,
         old_axioms,
-        live_axioms: &live.axioms,
-        assumption_bucket,
-        axiom_bucket,
-        used_assumptions: Vec::new(),
-        used_axioms: Vec::new(),
-        has_bound_assumptions: false,
-        has_observation_axioms: false,
-        memo: PtrMap::default(),
+        proof_evidence,
+        &proof_evidence.proof.conclusion,
+        live,
+        shared_knowledge,
+        needs_rows,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn graft_live_subproofs_with_hints(
+    old_assumptions: &[Proposition],
+    old_axioms: &[Proposition],
+    proof_evidence: &ProofEvidenceEnvelope,
+    target_goal: &Proposition,
+    live: &Hypotheses<&Proposition, &Proposition>,
+    shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
+    needs_rows: bool,
+    opt_hints: Option<&PassOneOptHints>,
+    machine_values: Option<&terminal_check_tables::MachineValues>,
+) -> Option<GraftedProof> {
+    let raw_substitutions = opt_hints.map_or(&[][..], |hints| &hints.value_substitutions);
+    let elided_booleans = opt_hints.map_or(&[][..], |hints| &hints.elided_booleans);
+    let owned_filtered: Vec<(ValueId, ValueId)>;
+    let substitutions: &[(ValueId, ValueId)] = match machine_values {
+        Some(values) if !raw_substitutions.is_empty() => {
+            owned_filtered = filter_type_checked_substitutions(raw_substitutions, values);
+            &owned_filtered
+        }
+        Some(_) | None => raw_substitutions,
     };
-    let mut rewritten_root = graft_context.graft_node(&proof_evidence.proof)?;
-    if graft_context.has_bound_assumptions || graft_context.has_observation_axioms {
-        let mut remapped = RemappedProofNodes::default();
-        resolve_graft_sentinels(
-            &mut rewritten_root,
-            graft_context.used_assumptions.len(),
-            graft_context.used_axioms.len(),
-            &mut remapped,
-        );
+    let goal_changed = *target_goal != proof_evidence.proof.conclusion;
+    if goal_changed {
+        let remapped_goal =
+            remap_proposition_with_subst(&proof_evidence.proof.conclusion, substitutions)?;
+        if remapped_goal.as_ref() != target_goal {
+            return None;
+        }
     }
-    let mut assumptions: Vec<Proposition> = graft_context
-        .used_assumptions
-        .iter()
-        .map(|&position| (*live.assumptions[position]).clone())
-        .collect();
-    let mut assumption_rows: Vec<KnowledgeId> = if needs_rows {
-        graft_context
+    let run_pass = |active_substitutions: &[(ValueId, ValueId)],
+                    bridge_goal_to_target: bool|
+     -> Option<GraftedProof> {
+        let assumption_bucket = super::goals::HypothesisRows::new(
+            shared_knowledge,
+            &live.assumptions,
+            &live.assumption_rows,
+            true,
+        )?;
+        let axiom_bucket = super::goals::HypothesisRows::new(
+            shared_knowledge,
+            &live.axioms,
+            &live.axiom_rows,
+            true,
+        )?;
+        let mut graft_context = GraftContext {
+            old_assumptions,
+            old_axioms,
+            live_axioms: &live.axioms,
+            substitutions: active_substitutions,
+            elided_booleans,
+            assumption_bucket,
+            axiom_bucket,
+            used_assumptions: Vec::new(),
+            used_axioms: Vec::new(),
+            has_bound_assumptions: false,
+            has_observation_axioms: false,
+            memo: PtrMap::default(),
+        };
+        let mut rewritten_root = graft_context.graft_node(&proof_evidence.proof)?;
+        if bridge_goal_to_target && rewritten_root.conclusion != *target_goal {
+            let mut equalities = Vec::new();
+            let mut covered_pairs = Vec::new();
+            let mut all_bridged = true;
+            rewritten_root.conclusion.visit_value_ids(|value_id| {
+                if !all_bridged {
+                    return;
+                }
+                if let Some(new_value) = lookup_value_substitution(substitutions, value_id)
+                    && !covered_pairs.contains(&(value_id, new_value))
+                {
+                    covered_pairs.push((value_id, new_value));
+                    match graft_context.collect_live_value_equality_bridge(value_id, new_value) {
+                        Some(nodes) => equalities.extend(nodes),
+                        None => all_bridged = false,
+                    }
+                }
+            });
+            if !all_bridged || equalities.is_empty() {
+                return None;
+            }
+            rewritten_root = terminal_psi::ProofNode {
+                conclusion: target_goal.clone(),
+                rule: terminal_psi::ProofRule::ValueEqualityTransport {
+                    premise: std::sync::Arc::new(rewritten_root),
+                    equalities,
+                },
+            };
+        }
+        if rewritten_root.conclusion != *target_goal {
+            return None;
+        }
+        if graft_context.has_bound_assumptions || graft_context.has_observation_axioms {
+            let mut remapped = RemappedProofNodes::default();
+            resolve_graft_sentinels(
+                &mut rewritten_root,
+                graft_context.used_assumptions.len(),
+                graft_context.used_axioms.len(),
+                &mut remapped,
+            );
+        }
+        let mut assumptions: Vec<Proposition> = graft_context
             .used_assumptions
             .iter()
-            .map(|&position| live.assumption_rows[position])
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let mut axioms: Vec<Proposition> = graft_context
-        .used_axioms
-        .iter()
-        .map(|&position| (*live.axioms[position]).clone())
-        .collect();
-    let mut axiom_rows: Vec<KnowledgeId> = if needs_rows {
-        graft_context
+            .map(|&position| (*live.assumptions[position]).clone())
+            .collect();
+        let mut assumption_rows: Vec<KnowledgeId> = if needs_rows {
+            graft_context
+                .used_assumptions
+                .iter()
+                .map(|&position| live.assumption_rows[position])
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut axioms: Vec<Proposition> = graft_context
             .used_axioms
             .iter()
-            .map(|&position| live.axiom_rows[position])
-            .collect()
-    } else {
-        Vec::new()
+            .map(|&position| (*live.axioms[position]).clone())
+            .collect();
+        let mut axiom_rows: Vec<KnowledgeId> = if needs_rows {
+            graft_context
+                .used_axioms
+                .iter()
+                .map(|&position| live.axiom_rows[position])
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut grafted_envelope = ProofEvidenceEnvelope {
+            identity: proof_evidence.identity,
+            proof_system_marker: proof_evidence.proof_system_marker,
+            proof: rewritten_root,
+        };
+        if let Some((kept_assumptions, kept_axioms)) =
+            compact_premises(&mut grafted_envelope, &mut assumptions, &mut axioms)
+            && needs_rows
+        {
+            retain_sorted_indices(&mut assumption_rows, &kept_assumptions);
+            retain_sorted_indices(&mut axiom_rows, &kept_axioms);
+        }
+        Some(GraftedProof {
+            assumptions,
+            assumption_rows,
+            axioms,
+            axiom_rows,
+            proof_evidence: grafted_envelope,
+        })
     };
-    let mut grafted_envelope = ProofEvidenceEnvelope {
-        identity: proof_evidence.identity,
-        proof_system_marker: proof_evidence.proof_system_marker,
-        proof: rewritten_root,
-    };
-    if let Some((kept_assumptions, kept_axioms)) =
-        compact_premises(&mut grafted_envelope, &mut assumptions, &mut axioms)
-        && needs_rows
-    {
-        retain_sorted_indices(&mut assumption_rows, &kept_assumptions);
-        retain_sorted_indices(&mut axiom_rows, &kept_axioms);
-    }
-    Some(GraftedProof {
-        assumptions,
-        assumption_rows,
-        axioms,
-        axiom_rows,
-        proof_evidence: grafted_envelope,
+    run_pass(substitutions, false).or_else(|| {
+        if !substitutions.is_empty() {
+            run_pass(&[], goal_changed)
+        } else {
+            None
+        }
     })
 }
 
@@ -2018,6 +2776,8 @@ struct DirectGraftContext<'a> {
     used_dom: &'a terminal_semantics::control_graph::DominanceInterval,
     old_assumptions: &'a [Proposition],
     old_axioms: &'a [Proposition],
+    substitutions: &'a [(ValueId, ValueId)],
+    elided_booleans: &'a [ElidedBooleanHint],
     used_assumptions: Vec<u32>,
     used_axioms: Vec<u32>,
     has_bound_assumptions: bool,
@@ -2246,6 +3006,204 @@ impl<'a> DirectGraftContext<'a> {
         Ok(None)
     }
 
+    fn find_live_definition_axiom_node(
+        &mut self,
+        value_id: ValueId,
+    ) -> Checked<Option<std::sync::Arc<terminal_psi::ProofNode>>> {
+        use semantic_vocabulary::ScalarTerm;
+        use terminal_psi::{ProofNode, ProofRule};
+        let mut matched: Option<(u32, bool)> = None;
+        self.shared.for_each_dominating_axiom_mentioning(
+            self.graph,
+            self.tables,
+            self.point,
+            self.used_block,
+            self.used_pos,
+            self.used_dom,
+            value_id,
+            |row_idx, axiom| {
+                let Some((rhs, subject_on_left)) = extract_value_definition(axiom, value_id) else {
+                    return false;
+                };
+                if matches!(
+                    rhs,
+                    ScalarTerm::IntegerLessThan { .. }
+                        | ScalarTerm::IntegerLessOrEqual { .. }
+                        | ScalarTerm::IntegerEqual { .. }
+                        | ScalarTerm::BooleanNot { .. }
+                        | ScalarTerm::BooleanEqual { .. }
+                        | ScalarTerm::Boolean(_)
+                ) {
+                    matched = Some((row_idx, subject_on_left));
+                    return true;
+                }
+                false
+            },
+        )?;
+        let Some((row_idx, subject_on_left)) = matched else {
+            return Ok(None);
+        };
+        let axiom_index = self.intern_axiom(row_idx);
+        let node = std::sync::Arc::new(ProofNode {
+            conclusion: self.shared.row_proposition(self.tables, row_idx).clone(),
+            rule: ProofRule::SemanticAxiom { index: axiom_index },
+        });
+        Ok(Some(orient_value_definition_node(node, subject_on_left)))
+    }
+
+    fn collect_live_value_equality_bridge(
+        &mut self,
+        old_value: ValueId,
+        new_value: ValueId,
+    ) -> Checked<Option<Vec<std::sync::Arc<terminal_psi::ProofNode>>>> {
+        use semantic_vocabulary::ScalarTerm;
+        use terminal_psi::{ProofNode, ProofRule};
+        let mut direct: Option<(u32, bool)> = None;
+        let mut old_defs: Vec<(u32, ScalarTerm, bool)> = Vec::new();
+        self.shared.for_each_dominating_axiom_mentioning(
+            self.graph,
+            self.tables,
+            self.point,
+            self.used_block,
+            self.used_pos,
+            self.used_dom,
+            old_value,
+            |row_idx, axiom| {
+                if let Some((rhs, subject_on_left)) = extract_value_definition(axiom, old_value) {
+                    if matches!(rhs, ScalarTerm::Value { id, .. } if *id == new_value) {
+                        direct = Some((row_idx, subject_on_left));
+                        return true;
+                    }
+                    old_defs.push((row_idx, rhs.clone(), subject_on_left));
+                }
+                false
+            },
+        )?;
+        if let Some((row_idx, subject_on_left)) = direct {
+            let index = self.intern_axiom(row_idx);
+            let node = std::sync::Arc::new(ProofNode {
+                conclusion: self.shared.row_proposition(self.tables, row_idx).clone(),
+                rule: ProofRule::SemanticAxiom { index },
+            });
+            return Ok(Some(vec![orient_value_definition_node(
+                node,
+                subject_on_left,
+            )]));
+        }
+        let mut matched_pair: Option<((u32, bool), (u32, bool))> = None;
+        self.shared.for_each_dominating_axiom_mentioning(
+            self.graph,
+            self.tables,
+            self.point,
+            self.used_block,
+            self.used_pos,
+            self.used_dom,
+            new_value,
+            |row_idx, axiom| {
+                if let Some((rhs, subject_on_left)) = extract_value_definition(axiom, new_value) {
+                    if matches!(rhs, ScalarTerm::Value { id, .. } if *id == old_value) {
+                        direct = Some((row_idx, subject_on_left));
+                        return true;
+                    }
+                    if let Some(&(old_row, _, old_left)) =
+                        old_defs.iter().find(|(_, old_rhs, _)| old_rhs == rhs)
+                    {
+                        matched_pair = Some(((old_row, old_left), (row_idx, subject_on_left)));
+                        return true;
+                    }
+                }
+                false
+            },
+        )?;
+        if let Some((row_idx, subject_on_left)) = direct {
+            let index = self.intern_axiom(row_idx);
+            let node = std::sync::Arc::new(ProofNode {
+                conclusion: self.shared.row_proposition(self.tables, row_idx).clone(),
+                rule: ProofRule::SemanticAxiom { index },
+            });
+            return Ok(Some(vec![orient_value_definition_node(
+                node,
+                subject_on_left,
+            )]));
+        }
+        if let Some(((old_row, old_left), (new_row, new_left))) = matched_pair {
+            let old_index = self.intern_axiom(old_row);
+            let new_index = self.intern_axiom(new_row);
+            let old_node = orient_value_definition_node(
+                std::sync::Arc::new(ProofNode {
+                    conclusion: self.shared.row_proposition(self.tables, old_row).clone(),
+                    rule: ProofRule::SemanticAxiom { index: old_index },
+                }),
+                old_left,
+            );
+            let new_node = orient_value_definition_node(
+                std::sync::Arc::new(ProofNode {
+                    conclusion: self.shared.row_proposition(self.tables, new_row).clone(),
+                    rule: ProofRule::SemanticAxiom { index: new_index },
+                }),
+                new_left,
+            );
+            return Ok(Some(vec![old_node, new_node]));
+        }
+        Ok(None)
+    }
+
+    fn synthesize_value_equality_leaf(
+        &mut self,
+        old_proposition: &Proposition,
+        target_proposition: &Proposition,
+        is_axiom: bool,
+    ) -> Checked<Option<terminal_psi::ProofNode>> {
+        use terminal_psi::{ProofNode, ProofRule};
+        if self.substitutions.is_empty() || old_proposition == target_proposition {
+            return Ok(None);
+        }
+        let base_node = if is_axiom {
+            let Some(live_row) = self.find_live_axiom(old_proposition)? else {
+                return Ok(None);
+            };
+            let index = self.intern_axiom(live_row);
+            std::sync::Arc::new(ProofNode {
+                conclusion: old_proposition.clone(),
+                rule: ProofRule::SemanticAxiom { index },
+            })
+        } else {
+            let Some(live_row) = self.find_live_assumption(old_proposition)? else {
+                return Ok(None);
+            };
+            let index = self.intern_assumption(live_row);
+            std::sync::Arc::new(ProofNode {
+                conclusion: old_proposition.clone(),
+                rule: ProofRule::Assumption { index },
+            })
+        };
+        let mut pairs = Vec::new();
+        old_proposition.visit_value_ids(|value_id| {
+            if let Some(new_value) = lookup_value_substitution(self.substitutions, value_id)
+                && !pairs.contains(&(value_id, new_value))
+            {
+                pairs.push((value_id, new_value));
+            }
+        });
+        if pairs.is_empty() {
+            return Ok(None);
+        }
+        let mut equalities = Vec::new();
+        for (old_value, new_value) in pairs {
+            let Some(nodes) = self.collect_live_value_equality_bridge(old_value, new_value)? else {
+                return Ok(None);
+            };
+            equalities.extend(nodes);
+        }
+        Ok(Some(ProofNode {
+            conclusion: target_proposition.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: base_node,
+                equalities,
+            },
+        }))
+    }
+
     fn graft_polarity_transport(
         &mut self,
         conclusion: &Proposition,
@@ -2254,85 +3212,138 @@ impl<'a> DirectGraftContext<'a> {
     ) -> Checked<Option<terminal_psi::ProofNode>> {
         use semantic_vocabulary::ScalarTerm;
         use terminal_psi::{ProofNode, ProofRule};
-        let Some((start_term, mut polarity)) =
-            GraftContext::extract_boolean_equality(&premise.conclusion)
+        let Some(remapped_premise_conclusion) =
+            remap_proposition_with_subst(&premise.conclusion, self.substitutions)
         else {
             return Ok(None);
         };
-        let mut current = start_term.clone();
-        let mut matched_live: Option<(Proposition, u32)> = None;
-        for _ in 0..16 {
-            let mut stepped = false;
-            for eq_node in equalities {
-                let Proposition::Equal(left, right) = &eq_node.conclusion else {
-                    continue;
-                };
-                let rhs = if *left == current {
-                    right
-                } else if *right == current {
-                    left
-                } else {
-                    continue;
-                };
-                let mut graph_err: Option<Refusal> = None;
-                let unwrapped = GraftContext::unwrap_boolean_rhs(rhs, polarity, |value_id| {
-                    let local = equalities
-                        .iter()
-                        .map(|node| &node.conclusion)
-                        .chain(self.old_axioms.iter())
-                        .find_map(|proposition| {
-                            let (term, boolean_value) =
-                                GraftContext::extract_boolean_equality(proposition)?;
-                            matches!(term, ScalarTerm::Value { id, .. } if *id == value_id)
-                                .then_some((boolean_value, ()))
-                        });
-                    if local.is_some() {
-                        return local;
-                    }
-                    match self.find_live_const_axiom(value_id) {
-                        Ok(Some((boolean_value, _))) => Some((boolean_value, ())),
-                        Ok(None) => None,
-                        Err(err) => {
-                            graph_err = Some(err);
-                            None
+        let mut live_premise = self.graft_arc(premise)?;
+        let start_boolean =
+            GraftContext::extract_boolean_equality(remapped_premise_conclusion.as_ref());
+        let mut unwrapped_subject_value: Option<ValueId> = start_boolean.and_then(|(term, _)| {
+            if let ScalarTerm::Value { id, .. } = term {
+                Some(*id)
+            } else {
+                None
+            }
+        });
+
+        if live_premise.is_none()
+            && let Some((start_term, mut polarity)) = start_boolean
+        {
+            let mut current = start_term.clone();
+            let mut matched_live: Option<(Proposition, u32)> = None;
+            for _ in 0..16 {
+                let mut stepped = false;
+                for eq_node in equalities {
+                    let Some(remapped_eq) =
+                        remap_proposition_with_subst(&eq_node.conclusion, self.substitutions)
+                    else {
+                        continue;
+                    };
+                    let Proposition::Equal(left, right) = remapped_eq.as_ref() else {
+                        continue;
+                    };
+                    let rhs = if *left == current {
+                        right
+                    } else if *right == current {
+                        left
+                    } else {
+                        continue;
+                    };
+                    let mut graph_err: Option<Refusal> = None;
+                    let unwrapped = GraftContext::unwrap_boolean_rhs(rhs, polarity, |value_id| {
+                        let local = equalities
+                            .iter()
+                            .filter_map(|node| {
+                                remap_proposition_with_subst(&node.conclusion, self.substitutions)
+                            })
+                            .chain(self.old_axioms.iter().filter_map(|prop| {
+                                remap_proposition_with_subst(prop, self.substitutions)
+                            }))
+                            .find_map(|proposition| {
+                                let (term, boolean_value) =
+                                    GraftContext::extract_boolean_equality(proposition.as_ref())?;
+                                matches!(term, ScalarTerm::Value { id, .. } if *id == value_id)
+                                    .then_some((boolean_value, ()))
+                            });
+                        if local.is_some() {
+                            return local;
                         }
+                        match self.find_live_const_axiom(value_id) {
+                            Ok(Some((boolean_value, _))) => Some((boolean_value, ())),
+                            Ok(None) => None,
+                            Err(err) => {
+                                graph_err = Some(err);
+                                None
+                            }
+                        }
+                    });
+                    if let Some(err) = graph_err {
+                        return Err(err);
                     }
-                });
-                if let Some(err) = graph_err {
-                    return Err(err);
+                    if let Some((inner_term, next_polarity, _)) = unwrapped {
+                        current = inner_term.clone();
+                        polarity = next_polarity;
+                        stepped = true;
+                        break;
+                    }
                 }
-                if let Some((inner_term, next_polarity, _)) = unwrapped {
-                    current = inner_term.clone();
-                    polarity = next_polarity;
-                    stepped = true;
+                if !stepped {
+                    break;
+                }
+                if let Some((live_prop, live_row)) =
+                    self.find_live_boolean_assumption(&current, polarity)?
+                {
+                    if let ScalarTerm::Value { id, .. } = current {
+                        unwrapped_subject_value = Some(id);
+                    }
+                    matched_live = Some((live_prop, live_row));
                     break;
                 }
             }
-            if !stepped {
-                break;
-            }
-            if let Some((live_prop, live_row)) =
-                self.find_live_boolean_assumption(&current, polarity)?
-            {
-                matched_live = Some((live_prop, live_row));
-                break;
+            if let Some((live_prop, live_row)) = matched_live {
+                let premise_index = self.intern_assumption(live_row);
+                live_premise = Some(std::sync::Arc::new(ProofNode {
+                    conclusion: live_prop,
+                    rule: ProofRule::Assumption {
+                        index: premise_index,
+                    },
+                }));
             }
         }
-        let Some((live_prop, live_row)) = matched_live else {
+        let Some(new_premise) = live_premise else {
             return Ok(None);
         };
-        let premise_index = self.intern_assumption(live_row);
-        let new_premise = std::sync::Arc::new(ProofNode {
-            conclusion: live_prop,
-            rule: ProofRule::Assumption {
-                index: premise_index,
-            },
-        });
         let mut live_equalities = Vec::with_capacity(equalities.len());
+        let mut substituted_any_elision = false;
+        let mut covered_subjects: Vec<ValueId> = Vec::new();
         for eq_node in equalities {
             if let Some(grafted_eq) = self.graft_arc(eq_node)? {
+                if let Some(subject) = extract_defined_value_id(&grafted_eq.conclusion) {
+                    covered_subjects.push(subject);
+                }
                 live_equalities.push(grafted_eq);
+            } else if let Some(remapped_eq) =
+                remap_proposition_with_subst(&eq_node.conclusion, self.substitutions)
+                && let Some(subject) = extract_defined_value_id(remapped_eq.as_ref())
+                && !covered_subjects.contains(&subject)
+                && (unwrapped_subject_value == Some(subject)
+                    || is_elided_boolean_hint(self.elided_booleans, subject))
+                && let Some(live_def_node) = self.find_live_definition_axiom_node(subject)?
+            {
+                covered_subjects.push(subject);
+                live_equalities.push(live_def_node);
+                substituted_any_elision = true;
             }
+        }
+        if let Some(active_subject) = unwrapped_subject_value
+            && !covered_subjects.contains(&active_subject)
+            && is_elided_boolean_hint(self.elided_booleans, active_subject)
+            && let Some(live_def_node) = self.find_live_definition_axiom_node(active_subject)?
+        {
+            live_equalities.push(live_def_node);
+            substituted_any_elision = true;
         }
         if live_equalities.is_empty() {
             if new_premise.conclusion == *conclusion {
@@ -2345,6 +3356,12 @@ impl<'a> DirectGraftContext<'a> {
                 },
             }));
         }
+        if !substituted_any_elision
+            && new_premise.conclusion == *remapped_premise_conclusion
+            && live_equalities.len() == equalities.len()
+        {
+            return Ok(None);
+        }
         Ok(Some(ProofNode {
             conclusion: conclusion.clone(),
             rule: ProofRule::ValueEqualityTransport {
@@ -2356,8 +3373,12 @@ impl<'a> DirectGraftContext<'a> {
 
     fn remap_old_assumption(&mut self, old_index: usize) -> Checked<Option<usize>> {
         if old_index < self.old_assumptions.len() {
-            let Some(live_row) = self.find_live_assumption(&self.old_assumptions[old_index])?
+            let Some(remapped) =
+                remap_proposition_with_subst(&self.old_assumptions[old_index], self.substitutions)
             else {
+                return Ok(None);
+            };
+            let Some(live_row) = self.find_live_assumption(remapped.as_ref())? else {
                 return Ok(None);
             };
             Ok(Some(self.intern_assumption(live_row)))
@@ -2373,7 +3394,12 @@ impl<'a> DirectGraftContext<'a> {
 
     fn remap_old_axiom(&mut self, old_index: usize) -> Checked<Option<usize>> {
         if old_index < self.old_axioms.len() {
-            let Some(live_row) = self.find_live_axiom(&self.old_axioms[old_index])? else {
+            let Some(remapped) =
+                remap_proposition_with_subst(&self.old_axioms[old_index], self.substitutions)
+            else {
+                return Ok(None);
+            };
+            let Some(live_row) = self.find_live_axiom(remapped.as_ref())? else {
                 return Ok(None);
             };
             Ok(Some(self.intern_axiom(live_row)))
@@ -2422,17 +3448,22 @@ impl<'a> DirectGraftContext<'a> {
         node: &terminal_psi::ProofNode,
     ) -> Checked<Option<terminal_psi::ProofNode>> {
         use terminal_psi::{ProofNode, ProofRule};
-        if let Some(live_row) = self.find_live_assumption(&node.conclusion)? {
+        let Some(target_conclusion) =
+            remap_proposition_with_subst(&node.conclusion, self.substitutions)
+        else {
+            return Ok(None);
+        };
+        if let Some(live_row) = self.find_live_assumption(target_conclusion.as_ref())? {
             let index = self.intern_assumption(live_row);
             return Ok(Some(ProofNode {
-                conclusion: node.conclusion.clone(),
+                conclusion: target_conclusion.into_owned(),
                 rule: ProofRule::Assumption { index },
             }));
         }
-        if let Some(live_row) = self.find_live_axiom(&node.conclusion)? {
+        if let Some(live_row) = self.find_live_axiom(target_conclusion.as_ref())? {
             let index = self.intern_axiom(live_row);
             return Ok(Some(ProofNode {
-                conclusion: node.conclusion.clone(),
+                conclusion: target_conclusion.into_owned(),
                 rule: ProofRule::SemanticAxiom { index },
             }));
         }
@@ -2450,10 +3481,28 @@ impl<'a> DirectGraftContext<'a> {
             ProofRule::Primitive(judgment) => ProofRule::Primitive(*judgment),
             ProofRule::Assumption { index } => match self.remap_old_assumption(*index)? {
                 Some(new_index) => ProofRule::Assumption { index: new_index },
-                None => return self.synthesize_boolean_polarity_leaf(&node.conclusion),
+                None => {
+                    if let Some(polarity_leaf) =
+                        self.synthesize_boolean_polarity_leaf(target_conclusion.as_ref())?
+                    {
+                        return Ok(Some(polarity_leaf));
+                    }
+                    return self.synthesize_value_equality_leaf(
+                        &node.conclusion,
+                        target_conclusion.as_ref(),
+                        false,
+                    );
+                }
             },
-            ProofRule::SemanticAxiom { index } => ProofRule::SemanticAxiom {
-                index: try_opt!(self.remap_old_axiom(*index)),
+            ProofRule::SemanticAxiom { index } => match self.remap_old_axiom(*index)? {
+                Some(new_index) => ProofRule::SemanticAxiom { index: new_index },
+                None => {
+                    return self.synthesize_value_equality_leaf(
+                        &node.conclusion,
+                        target_conclusion.as_ref(),
+                        true,
+                    );
+                }
             },
             ProofRule::FloatIntegerConversion { premise, computed } => {
                 ProofRule::FloatIntegerConversion {
@@ -2482,7 +3531,7 @@ impl<'a> DirectGraftContext<'a> {
                     Some(rule) => rule,
                     None => {
                         return self.graft_polarity_transport(
-                            &node.conclusion,
+                            target_conclusion.as_ref(),
                             premise,
                             equalities,
                         );
@@ -2546,7 +3595,7 @@ impl<'a> DirectGraftContext<'a> {
             ProofRule::IntegerMathOrderTranslation { relation, addend } => {
                 ProofRule::IntegerMathOrderTranslation {
                     relation: try_opt!(self.graft_arc(relation)),
-                    addend: std::sync::Arc::clone(addend),
+                    addend: remap_math_term_with_subst(addend, self.substitutions),
                 }
             }
             ProofRule::IntegerMultiplyOrder {
@@ -2610,6 +3659,14 @@ impl<'a> DirectGraftContext<'a> {
                 witness,
             } => {
                 let mut updated_witness = (**witness).clone();
+                if !self.substitutions.is_empty() {
+                    updated_witness.root.remap_value_ids(|id| {
+                        lookup_value_substitution(self.substitutions, id).unwrap_or(id)
+                    });
+                    updated_witness.target.remap_value_ids(|id| {
+                        lookup_value_substitution(self.substitutions, id).unwrap_or(id)
+                    });
+                }
                 for axiom_index in &mut updated_witness.definition_axioms {
                     *axiom_index = try_opt!(self.remap_old_axiom(*axiom_index));
                 }
@@ -2644,6 +3701,14 @@ impl<'a> DirectGraftContext<'a> {
                 witness,
             } => {
                 let mut updated_witness = (**witness).clone();
+                if !self.substitutions.is_empty() {
+                    updated_witness.root.remap_value_ids(|id| {
+                        lookup_value_substitution(self.substitutions, id).unwrap_or(id)
+                    });
+                    updated_witness.target.remap_value_ids(|id| {
+                        lookup_value_substitution(self.substitutions, id).unwrap_or(id)
+                    });
+                }
                 for axiom_index in &mut updated_witness.definition_axioms {
                     *axiom_index = try_opt!(self.remap_old_axiom(*axiom_index));
                 }
@@ -2667,7 +3732,7 @@ impl<'a> DirectGraftContext<'a> {
             ProofRule::IntegerCorrelatedForbiddenRoots { .. } => return Ok(None),
         };
         Ok(Some(ProofNode {
-            conclusion: node.conclusion.clone(),
+            conclusion: target_conclusion.into_owned(),
             rule,
         }))
     }
@@ -2676,7 +3741,7 @@ impl<'a> DirectGraftContext<'a> {
 /// Rewrites a Pass 1 proof certificate directly against `SharedKnowledgeIndex`
 /// without materializing cones, `full_borrowed`, or `HypothesisRows` hash tables.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn graft_live_subproofs_directly(
+pub(super) fn graft_live_subproofs_directly_with_hints(
     shared: &super::knowledge_index::SharedKnowledgeIndex,
     graph: &Graph,
     tables: &MachineTables,
@@ -2684,82 +3749,146 @@ pub(super) fn graft_live_subproofs_directly(
     old_assumptions: &[Proposition],
     old_axioms: &[Proposition],
     proof_evidence: &ProofEvidenceEnvelope,
+    target_goal: &Proposition,
     needs_rows: bool,
+    opt_hints: Option<&PassOneOptHints>,
 ) -> Checked<Option<GraftedProof>> {
+    let raw_substitutions = opt_hints.map_or(&[][..], |hints| &hints.value_substitutions);
+    let elided_booleans = opt_hints.map_or(&[][..], |hints| &hints.elided_booleans);
+    let substitutions = if raw_substitutions.is_empty() {
+        Vec::new()
+    } else {
+        filter_type_checked_substitutions(raw_substitutions, &tables.values)
+    };
+    let goal_changed = *target_goal != proof_evidence.proof.conclusion;
+    if goal_changed {
+        let Some(remapped_goal) =
+            remap_proposition_with_subst(&proof_evidence.proof.conclusion, &substitutions)
+        else {
+            return Ok(None);
+        };
+        if remapped_goal.as_ref() != target_goal {
+            return Ok(None);
+        }
+    }
     let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
-    let mut ctx = DirectGraftContext {
-        shared,
-        graph,
-        tables,
-        point,
-        used_block,
-        used_pos,
-        used_dom,
-        old_assumptions,
-        old_axioms,
-        used_assumptions: Vec::new(),
-        used_axioms: Vec::new(),
-        has_bound_assumptions: false,
-        has_observation_axioms: false,
-        memo: PtrMap::default(),
-    };
-    let Some(mut rewritten_root) = ctx.graft_node(&proof_evidence.proof)? else {
-        return Ok(None);
-    };
-    if ctx.has_bound_assumptions || ctx.has_observation_axioms {
-        let mut remapped = RemappedProofNodes::default();
-        resolve_graft_sentinels(
-            &mut rewritten_root,
-            ctx.used_assumptions.len(),
-            ctx.used_axioms.len(),
-            &mut remapped,
-        );
-    }
-    let mut assumptions: Vec<Proposition> = ctx
-        .used_assumptions
-        .iter()
-        .map(|&row_idx| shared.row_proposition(tables, row_idx).clone())
-        .collect();
-    let mut assumption_rows: Vec<KnowledgeId> = if needs_rows {
-        ctx.used_assumptions
+    let run_pass = |active_substitutions: &[(ValueId, ValueId)],
+                    bridge_goal_to_target: bool|
+     -> Checked<Option<GraftedProof>> {
+        let mut ctx = DirectGraftContext {
+            shared,
+            graph,
+            tables,
+            point,
+            used_block,
+            used_pos,
+            used_dom,
+            old_assumptions,
+            old_axioms,
+            substitutions: active_substitutions,
+            elided_booleans,
+            used_assumptions: Vec::new(),
+            used_axioms: Vec::new(),
+            has_bound_assumptions: false,
+            has_observation_axioms: false,
+            memo: PtrMap::default(),
+        };
+        let Some(mut rewritten_root) = ctx.graft_node(&proof_evidence.proof)? else {
+            return Ok(None);
+        };
+        if bridge_goal_to_target && rewritten_root.conclusion != *target_goal {
+            let mut pairs = Vec::new();
+            rewritten_root.conclusion.visit_value_ids(|value_id| {
+                if let Some(new_value) = lookup_value_substitution(&substitutions, value_id)
+                    && !pairs.contains(&(value_id, new_value))
+                {
+                    pairs.push((value_id, new_value));
+                }
+            });
+            if pairs.is_empty() {
+                return Ok(None);
+            }
+            let mut equalities = Vec::new();
+            for (old_value, new_value) in pairs {
+                let Some(nodes) = ctx.collect_live_value_equality_bridge(old_value, new_value)?
+                else {
+                    return Ok(None);
+                };
+                equalities.extend(nodes);
+            }
+            rewritten_root = terminal_psi::ProofNode {
+                conclusion: target_goal.clone(),
+                rule: terminal_psi::ProofRule::ValueEqualityTransport {
+                    premise: std::sync::Arc::new(rewritten_root),
+                    equalities,
+                },
+            };
+        }
+        if rewritten_root.conclusion != *target_goal {
+            return Ok(None);
+        }
+        if ctx.has_bound_assumptions || ctx.has_observation_axioms {
+            let mut remapped = RemappedProofNodes::default();
+            resolve_graft_sentinels(
+                &mut rewritten_root,
+                ctx.used_assumptions.len(),
+                ctx.used_axioms.len(),
+                &mut remapped,
+            );
+        }
+        let mut assumptions: Vec<Proposition> = ctx
+            .used_assumptions
             .iter()
-            .map(|&row_idx| shared.row_knowledge_id(row_idx))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let mut axioms: Vec<Proposition> = ctx
-        .used_axioms
-        .iter()
-        .map(|&row_idx| shared.row_proposition(tables, row_idx).clone())
-        .collect();
-    let mut axiom_rows: Vec<KnowledgeId> = if needs_rows {
-        ctx.used_axioms
+            .map(|&row_idx| shared.row_proposition(tables, row_idx).clone())
+            .collect();
+        let mut assumption_rows: Vec<KnowledgeId> = if needs_rows {
+            ctx.used_assumptions
+                .iter()
+                .map(|&row_idx| shared.row_knowledge_id(row_idx))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut axioms: Vec<Proposition> = ctx
+            .used_axioms
             .iter()
-            .map(|&row_idx| shared.row_knowledge_id(row_idx))
-            .collect()
-    } else {
-        Vec::new()
+            .map(|&row_idx| shared.row_proposition(tables, row_idx).clone())
+            .collect();
+        let mut axiom_rows: Vec<KnowledgeId> = if needs_rows {
+            ctx.used_axioms
+                .iter()
+                .map(|&row_idx| shared.row_knowledge_id(row_idx))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut grafted_envelope = ProofEvidenceEnvelope {
+            identity: proof_evidence.identity,
+            proof_system_marker: proof_evidence.proof_system_marker,
+            proof: rewritten_root,
+        };
+        if let Some((kept_assumptions, kept_axioms)) =
+            compact_premises(&mut grafted_envelope, &mut assumptions, &mut axioms)
+            && needs_rows
+        {
+            retain_sorted_indices(&mut assumption_rows, &kept_assumptions);
+            retain_sorted_indices(&mut axiom_rows, &kept_axioms);
+        }
+        Ok(Some(GraftedProof {
+            assumptions,
+            assumption_rows,
+            axioms,
+            axiom_rows,
+            proof_evidence: grafted_envelope,
+        }))
     };
-    let mut grafted_envelope = ProofEvidenceEnvelope {
-        identity: proof_evidence.identity,
-        proof_system_marker: proof_evidence.proof_system_marker,
-        proof: rewritten_root,
-    };
-    if let Some((kept_assumptions, kept_axioms)) =
-        compact_premises(&mut grafted_envelope, &mut assumptions, &mut axioms)
-        && needs_rows
-    {
-        retain_sorted_indices(&mut assumption_rows, &kept_assumptions);
-        retain_sorted_indices(&mut axiom_rows, &kept_axioms);
+    if let Some(found) = run_pass(&substitutions, false)? {
+        return Ok(Some(found));
     }
-    Ok(Some(GraftedProof {
-        assumptions,
-        assumption_rows,
-        axioms,
-        axiom_rows,
-        proof_evidence: grafted_envelope,
-    }))
+    if !substitutions.is_empty() {
+        return run_pass(&[], goal_changed);
+    }
+    Ok(None)
 }
 
 /// Keep the actual program-point dependencies beside the kernel's accepted

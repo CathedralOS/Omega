@@ -6,12 +6,25 @@ use super::*;
 /// constants (`x & 0`, `x *% 0`, `x | ~0`), and negated total-order integer
 /// comparisons (`!(a < b) -> b <= a`, `!(a <= b) -> b < a`) on pure,
 /// check-free scalar ops while keeping value IDs intact.
+#[cfg(test)]
 pub(super) fn elide_proof_checks(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
     scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) {
-    let mut protected = protected_values(machine, tables, scalar_qualifications);
+    let qualification_values = qualification_values_for_machine(machine.id, scalar_qualifications);
+    let mut protected = LazyProtectedValues::new(&qualification_values);
+    let mut snapshot = LazyMachineSnapshot::default();
+    elide_proof_checks_lazy(machine, tables, &mut protected, &mut snapshot);
+}
+
+pub(super) fn elide_proof_checks_lazy(
+    machine: &mut TerminalMachine,
+    tables: &MachineTables,
+    protected_cache: &mut LazyProtectedValues<'_>,
+    snapshot: &mut LazyMachineSnapshot,
+) {
+    let mut short_circuit_guards = IdSet::default();
     let mut int_consts: IdTable<ValueId, Option<IntegerValue>> =
         runtime_value_table(machine, tables, None);
     let mut bool_consts: IdTable<ValueId, Option<bool>> =
@@ -29,7 +42,7 @@ pub(super) fn elide_proof_checks(
         } = &block.terminator
             && (when_true.arguments.contains(condition) || when_false.arguments.contains(condition))
         {
-            protected.insert(*condition);
+            short_circuit_guards.insert(*condition);
         }
         for operation in &block.operations {
             let Some(result) = operation.result.scalar() else {
@@ -177,13 +190,14 @@ pub(super) fn elide_proof_checks(
             }
         }
     }
-    for block in &mut machine.blocks {
-        for operation in &mut block.operations {
+    for block_slot in 0..machine.blocks.len() {
+        for op_slot in 0..machine.blocks[block_slot].operations.len() {
+            let operation = &machine.blocks[block_slot].operations[op_slot];
             let Some(result) = operation.result.scalar() else {
                 continue;
             };
             if result.qualifications != ScalarQualificationSetId::ZERO
-                || protected.contains(result.id)
+                || short_circuit_guards.contains(result.id)
             {
                 continue;
             }
@@ -400,8 +414,12 @@ pub(super) fn elide_proof_checks(
                 | OperationKind::AtomicAccess { .. }
                 | OperationKind::AtomicFence { .. } => None,
             };
-            if let Some(replacement) = replacement {
-                operation.kind = replacement;
+            if let Some(replacement) = replacement
+                && replacement != operation.kind
+                && !protected_cache.get(machine, tables).contains(result.id)
+            {
+                snapshot.ensure_machine(machine);
+                machine.blocks[block_slot].operations[op_slot].kind = replacement;
             }
         }
     }

@@ -61,6 +61,12 @@ struct VerifiedGoalEntry {
     goal: Proposition,
     premises: super::HashedPremises,
     from_pass_one: bool,
+    /// When `Some`, this entry was alpha-remapped from a Pass 1 verified scalar
+    /// judgment using an untrusted optimization hint; lookup MUST verify every
+    /// `(old_value, new_value, expected_scalar_type)` against Pass 2's live
+    /// `tables.values` (non-rigid, identical `ScalarType`) and verify every
+    /// remapped premise live & dominating at `point`.
+    required_type_checks: Option<Box<[(ValueId, ValueId, ScalarType)]>>,
 }
 
 #[derive(Default)]
@@ -118,6 +124,13 @@ impl VerifiedGoalTable {
         self.pass_one_context_identical
     }
 
+    #[inline]
+    pub(super) fn opt_hints(&self) -> Option<&super::verification::PassOneOptHints> {
+        self.proofs
+            .as_deref()
+            .and_then(super::ledger::MachineProofs::opt_hints)
+    }
+
     fn shards_for_lookup(
         &self,
     ) -> Option<&[std::sync::Mutex<VerifiedGoalShard>; VERIFIED_GOAL_SHARDS]> {
@@ -135,15 +148,85 @@ impl VerifiedGoalTable {
             .get_or_init(|| {
                 let mut unboxed_shards: [VerifiedGoalShard; VERIFIED_GOAL_SHARDS] =
                     std::array::from_fn(|_| VerifiedGoalShard::default());
+                let value_substitutions = if self.pass_one_context_identical {
+                    self.opt_hints()
+                        .map_or(&[][..], |hints| &hints.value_substitutions)
+                } else {
+                    &[][..]
+                };
                 if let Some(seed) = self.pass_one_seed.as_ref()
                     && let Some(entries) = seed.decode()
                 {
                     for (goal, assumptions, axioms) in entries {
+                        let remapped_entry = if !value_substitutions.is_empty()
+                            && super::knowledge_index::extra_observation_axioms(&goal).is_empty()
+                            && (goal.any_value_id(|id| {
+                                super::verification::lookup_value_substitution(
+                                    value_substitutions,
+                                    id,
+                                )
+                                .is_some()
+                            }) || assumptions.iter().chain(&axioms).any(|prop| {
+                                prop.any_value_id(|id| {
+                                    super::verification::lookup_value_substitution(
+                                        value_substitutions,
+                                        id,
+                                    )
+                                    .is_some()
+                                })
+                            })) {
+                            let mut checks = Vec::new();
+                            let mapped_goal =
+                                super::verification::remap_scalar_proposition_collecting_types(
+                                    &goal,
+                                    value_substitutions,
+                                    &mut checks,
+                                );
+                            let mapped_assumptions = assumptions
+                                .iter()
+                                .map(|prop| {
+                                    super::verification::remap_scalar_proposition_collecting_types(
+                                        prop,
+                                        value_substitutions,
+                                        &mut checks,
+                                    )
+                                })
+                                .collect::<Option<Vec<_>>>();
+                            let mapped_axioms = axioms
+                                .iter()
+                                .map(|prop| {
+                                    super::verification::remap_scalar_proposition_collecting_types(
+                                        prop,
+                                        value_substitutions,
+                                        &mut checks,
+                                    )
+                                })
+                                .collect::<Option<Vec<_>>>();
+                            match (mapped_goal, mapped_assumptions, mapped_axioms) {
+                                (Some(new_goal), Some(new_assumptions), Some(new_axioms))
+                                    if !checks.is_empty()
+                                        && super::knowledge_index::extra_observation_axioms(
+                                            &new_goal,
+                                        )
+                                        .is_empty() =>
+                                {
+                                    Some((
+                                        new_goal,
+                                        super::HashedPremises::new(new_assumptions, new_axioms),
+                                        checks.into_boxed_slice(),
+                                    ))
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
                         let premises = super::HashedPremises::new(assumptions, axioms);
                         let goal_hash = Self::hash_prop(&goal);
                         let shard = &mut unboxed_shards[goal_shard(goal_hash)];
                         if !shard.entries.contains(goal_hash, |existing| {
-                            existing.goal == goal
+                            existing.required_type_checks.is_none()
+                                && existing.goal == goal
                                 && existing.premises.assumptions() == premises.assumptions()
                                 && existing.premises.axioms() == premises.axioms()
                         }) {
@@ -153,8 +236,28 @@ impl VerifiedGoalTable {
                                     goal,
                                     premises,
                                     from_pass_one: true,
+                                    required_type_checks: None,
                                 },
                             );
+                        }
+                        if let Some((new_goal, new_premises, checks)) = remapped_entry {
+                            let new_hash = Self::hash_prop(&new_goal);
+                            let target_shard = &mut unboxed_shards[goal_shard(new_hash)];
+                            if !target_shard.entries.contains(new_hash, |existing| {
+                                existing.goal == new_goal
+                                    && existing.premises.assumptions() == new_premises.assumptions()
+                                    && existing.premises.axioms() == new_premises.axioms()
+                            }) {
+                                target_shard.entries.push_unchecked(
+                                    new_hash,
+                                    VerifiedGoalEntry {
+                                        goal: new_goal,
+                                        premises: new_premises,
+                                        from_pass_one: true,
+                                        required_type_checks: Some(checks),
+                                    },
+                                );
+                            }
                         }
                     }
                 }
@@ -177,6 +280,9 @@ impl VerifiedGoalTable {
             Vec::with_capacity(total);
         for shard in &shard_refs {
             for entry in shard.entries.as_slice() {
+                if entry.required_type_checks.is_some() {
+                    continue;
+                }
                 entries.push((
                     &entry.goal,
                     entry.premises.assumptions(),
@@ -242,6 +348,20 @@ impl VerifiedGoalTable {
                 if &entry.goal != goal {
                     return false;
                 }
+                if let Some(checks) = entry.required_type_checks.as_deref() {
+                    let types_ok = checks.iter().all(|&(old_value, new_value, expected_type)| {
+                        tables.values.get(old_value).is_some_and(|row| {
+                            row.rigid.is_none() && row.scalar_type == expected_type
+                        }) && tables.values.get(new_value).is_some_and(|row| {
+                            row.rigid.is_none() && row.scalar_type == expected_type
+                        })
+                    });
+                    if !types_ok
+                        || !super::knowledge_index::extra_observation_axioms(goal).is_empty()
+                    {
+                        return false;
+                    }
+                }
                 if let Ok(Some(selected)) = knowledge.verify_hint_directly(
                     graph,
                     tables,
@@ -285,7 +405,8 @@ impl VerifiedGoalTable {
         let matched = shard_guard
             .entries
             .get(goal_hash, |entry| {
-                &entry.goal == goal
+                entry.required_type_checks.is_none()
+                    && &entry.goal == goal
                     && entry.premises.assumptions().is_empty()
                     && entry.premises.axioms().is_empty()
             })
@@ -350,7 +471,8 @@ impl VerifiedGoalTable {
         let matched_from_pass_one: bool;
         let premises = {
             let entry = shard_guard.entries.get(goal_hash, |entry| {
-                &entry.goal == goal
+                entry.required_type_checks.is_none()
+                    && &entry.goal == goal
                     && assumptions
                         .resolve_hashed(
                             entry.premises.assumptions(),
@@ -396,7 +518,8 @@ impl VerifiedGoalTable {
         // Several proofs of the same goal may require different dominating
         // facts. Index every alternative and compare the exact premises.
         if shard_guard.entries.contains(goal_hash, |existing| {
-            existing.goal == goal
+            existing.required_type_checks.is_none()
+                && existing.goal == goal
                 && existing.premises.assumptions() == premises.assumptions()
                 && existing.premises.axioms() == premises.axioms()
         }) {
@@ -408,6 +531,7 @@ impl VerifiedGoalTable {
                 goal,
                 premises,
                 from_pass_one: false,
+                required_type_checks: None,
             },
         );
     }
@@ -1673,13 +1797,41 @@ pub(crate) fn decide_indexed_with_arrivals(
     let mut cone_status = None;
     if independent.is_none() {
         if let Some(certs) = pass_one_arrivals {
-            let matched_cert = certs
+            let opt_hints = verified_goals.and_then(VerifiedGoalTable::opt_hints);
+            let exact_matched_cert = certs
                 .binary_search_by_key(&obligation, |entry| entry.obligation)
                 .ok()
                 .and_then(|pos| certs.get(pos))
                 .filter(|entry| entry.goal == goal)
                 .or_else(|| certs.iter().find(|entry| entry.goal == goal));
-            if let Some(cert) = matched_cert {
+            let graft_only_cert = if exact_matched_cert.is_none()
+                && let Some(hints) = opt_hints
+                && !hints.value_substitutions.is_empty()
+            {
+                let filtered = super::verification::filter_type_checked_substitutions(
+                    &hints.value_substitutions,
+                    &tables.values,
+                );
+                if filtered.is_empty() {
+                    None
+                } else {
+                    certs
+                        .binary_search_by_key(&obligation, |entry| entry.obligation)
+                        .ok()
+                        .and_then(|pos| certs.get(pos))
+                        .filter(|entry| {
+                            super::verification::remap_proposition_with_subst(
+                                &entry.goal,
+                                &filtered,
+                            )
+                            .is_some_and(|remapped| remapped.as_ref() == &goal)
+                        })
+                }
+            } else {
+                None
+            };
+            let cert_goal_exact = exact_matched_cert.is_some();
+            if let Some(cert) = exact_matched_cert.or(graft_only_cert) {
                 let needs_rows = !matches!(disposition, ArrivalDisposition::VerifyOnly { .. });
                 let accept_cert = |used_assumptions: Vec<Proposition>,
                                    used_axioms: Vec<Proposition>,
@@ -1724,6 +1876,9 @@ pub(crate) fn decide_indexed_with_arrivals(
                     && matches!(disposition, ArrivalDisposition::VerifyOnly { cache: false });
                 let try_direct =
                     |live: &Hypotheses<&Proposition, &Proposition>| -> Option<ArrivalOutcome> {
+                        if !cert_goal_exact {
+                            return None;
+                        }
                         let (assumption_rows, axiom_rows) =
                             if cert.assumptions.is_empty() && cert.axioms.is_empty() {
                                 (Vec::new(), Vec::new())
@@ -1780,13 +1935,16 @@ pub(crate) fn decide_indexed_with_arrivals(
                     };
                 let try_graft =
                     |live: &Hypotheses<&Proposition, &Proposition>| -> Option<ArrivalOutcome> {
-                        let grafted = super::verification::graft_live_subproofs(
+                        let grafted = super::verification::graft_live_subproofs_with_hints(
                             &cert.assumptions,
                             &cert.axioms,
                             &cert.proof_evidence,
+                            &goal,
                             live,
                             Some(&shared_index),
                             needs_rows,
+                            opt_hints,
+                            Some(&tables.values),
                         )?;
                         if defer_cert {
                             return Some(ArrivalOutcome::DeferredVerify {
@@ -1831,7 +1989,8 @@ pub(crate) fn decide_indexed_with_arrivals(
                         ))
                     };
                 let mut try_full = false;
-                if shared_index.can_verify_hint_directly(graph)
+                if cert_goal_exact
+                    && shared_index.can_verify_hint_directly(graph)
                     && let Some((assumption_rows, axiom_rows)) = resolve_certificate_rows_directly(
                         &shared_index,
                         graph,
@@ -1890,16 +2049,20 @@ pub(crate) fn decide_indexed_with_arrivals(
                         ));
                     }
                 } else if shared_index.can_verify_hint_directly(graph) {
-                    if let Some(grafted) = super::verification::graft_live_subproofs_directly(
-                        &shared_index,
-                        graph,
-                        tables,
-                        point,
-                        &cert.assumptions,
-                        &cert.axioms,
-                        &cert.proof_evidence,
-                        needs_rows,
-                    )? {
+                    if let Some(grafted) =
+                        super::verification::graft_live_subproofs_directly_with_hints(
+                            &shared_index,
+                            graph,
+                            tables,
+                            point,
+                            &cert.assumptions,
+                            &cert.axioms,
+                            &cert.proof_evidence,
+                            &goal,
+                            needs_rows,
+                            opt_hints,
+                        )?
+                    {
                         if defer_cert {
                             return Ok(ArrivalOutcome::DeferredVerify {
                                 pending: Box::new(
@@ -3502,8 +3665,13 @@ fn decide_indexed_discharged_inner(
     }
     let shared_index = knowledge.shared_handle();
     let post_opt_seal = proofs.and_then(|proofs| proofs.candidate_post_opt(id, obligation, &goal));
+    let graft_only_seal = if candidate_seal.is_none() && post_opt_seal.is_none() {
+        proofs.and_then(|proofs| proofs.candidate_for_grafting(id, obligation))
+    } else {
+        None
+    };
     if let Some(proofs) = proofs
-        && (candidate_seal.is_some() || post_opt_seal.is_some())
+        && (candidate_seal.is_some() || post_opt_seal.is_some() || graft_only_seal.is_some())
     {
         let mut try_full = false;
         let cache = verified_goals.filter(|_| matches!(seal_mode, EvidenceMode::None));
@@ -3514,6 +3682,7 @@ fn decide_indexed_discharged_inner(
         let mut candidate_direct_missed = false;
         let mut post_opt_direct_missed = false;
         let mut direct_checked_all = false;
+        let graft_seal = candidate_seal.or(graft_only_seal);
         if defer_cert && shared_index.can_verify_hint_directly(graph) {
             if matches!(seal_mode, EvidenceMode::None)
                 && let Some(verified_goals) = verified_goals
@@ -3592,30 +3761,36 @@ fn decide_indexed_discharged_inner(
                 }
                 post_opt_direct_missed = true;
             }
-            if !proofs.records_output()
-                && let Some((parts, _)) = decoded_candidate.as_ref()
-                && let Some(pending) = proofs.prepare_decoded_grafted_candidate_for_batch_direct(
-                    obligation,
-                    point,
-                    &goal,
-                    parts,
-                    &shared_index,
-                    graph,
-                    tables,
-                    seal_mode,
-                )?
-            {
-                return Ok(BatchedObligationOutcome::Deferred {
-                    pending: Box::new(pending),
-                    mode: seal_mode,
-                });
+            if !proofs.records_output() {
+                if !candidate_decoded && let Some(seal) = graft_seal {
+                    decoded_candidate = proofs.decode_matched_candidate_parts(seal);
+                    candidate_decoded = true;
+                }
+                if let Some((parts, _)) = decoded_candidate.as_ref()
+                    && let Some(pending) = proofs
+                        .prepare_decoded_grafted_candidate_for_batch_direct(
+                            obligation,
+                            point,
+                            &goal,
+                            parts,
+                            &shared_index,
+                            graph,
+                            tables,
+                            seal_mode,
+                        )?
+                {
+                    return Ok(BatchedObligationOutcome::Deferred {
+                        pending: Box::new(pending),
+                        mode: seal_mode,
+                    });
+                }
             }
             direct_checked_all = true;
         }
         if !direct_checked_all {
             if defer_cert && !candidate_decoded {
                 decoded_candidate =
-                    candidate_seal.and_then(|seal| proofs.decode_matched_candidate_parts(seal));
+                    graft_seal.and_then(|seal| proofs.decode_matched_candidate_parts(seal));
             }
             if defer_cert && !post_opt_decoded {
                 decoded_post_opt =
@@ -3675,6 +3850,7 @@ fn decide_indexed_discharged_inner(
                                 parts,
                                 live,
                                 Some(&shared_index),
+                                Some(&tables.values),
                                 seal_mode,
                             )
                             .map(|pending| BatchedObligationOutcome::Deferred {
@@ -3691,6 +3867,7 @@ fn decide_indexed_discharged_inner(
                                 seal,
                                 live,
                                 Some(&shared_index),
+                                Some(&tables.values),
                                 seal_mode,
                                 cache,
                             )
@@ -3730,7 +3907,7 @@ fn decide_indexed_discharged_inner(
                 if matches!(available, NarrowedKnowledge::Narrowed(_)) {
                     try_full = true;
                 } else if !proofs.records_output()
-                    && let Some(seal) = candidate_seal
+                    && let Some(seal) = graft_seal
                     && let Some(outcome) = try_graft(seal, &decoded_candidate, initial)
                 {
                     return Ok(outcome);
@@ -3752,7 +3929,7 @@ fn decide_indexed_discharged_inner(
                     return Ok(outcome);
                 }
                 if !proofs.records_output()
-                    && let Some(seal) = candidate_seal
+                    && let Some(seal) = graft_seal
                     && let Some(outcome) = try_graft(seal, &decoded_candidate, &full)
                 {
                     return Ok(outcome);
@@ -3774,6 +3951,7 @@ fn decide_indexed_discharged_inner(
         && let Some(proofs) = proofs
         && candidate_seal.is_none()
         && post_opt_seal.is_none()
+        && graft_only_seal.is_none()
     {
         proofs.search();
     }

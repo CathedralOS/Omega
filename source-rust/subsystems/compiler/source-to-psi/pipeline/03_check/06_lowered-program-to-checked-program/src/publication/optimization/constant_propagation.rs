@@ -1142,10 +1142,11 @@ fn protect_rank_operands(
     }
 }
 
-pub(super) fn propagate_constants(
+pub(super) fn propagate_constants_lazy(
     machine: &mut TerminalMachine,
     tables: &terminal_check_tables::MachineTables,
-    scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
+    protected_cache: &mut LazyProtectedValues<'_>,
+    snapshot: &mut LazyMachineSnapshot,
 ) {
     if machine.blocks.is_empty() {
         return;
@@ -1189,40 +1190,70 @@ pub(super) fn propagate_constants(
         }
         propagation.values
     };
-    // The declared coercion source must retain the operation that computes
-    // the installed atomic resident, even when its bits are constant.
-    let mut protected = protected_values(machine, tables, scalar_qualifications);
-    protect_rank_operands(machine, tables, &mut protected);
-    for block in &mut machine.blocks {
-        for operation in &mut block.operations {
+    let mut candidates: Vec<(usize, usize, ValueId, OperationKind)> = Vec::new();
+    for (block_slot, block) in machine.blocks.iter().enumerate() {
+        for (op_slot, operation) in block.operations.iter().enumerate() {
             let Some(result) = operation.result.scalar() else {
                 continue;
             };
+            if result.qualifications != ScalarQualificationSetId::ZERO
+                || !is_dead_eliminable_pure_scalar(&operation.kind)
+            {
+                continue;
+            }
             match values.get(result.id).map(|state| state.fact) {
-                Some(Fact::Boolean(value))
-                    if result.qualifications == ScalarQualificationSetId::ZERO
-                        && !protected.contains(result.id)
-                        && is_dead_eliminable_pure_scalar(&operation.kind) =>
-                {
-                    // Keep operation and result IDs intact so uses, source sites,
-                    // and operation-local proof rows remain valid.
-                    operation.kind = OperationKind::BooleanConstant { value };
+                Some(Fact::Boolean(value)) => {
+                    candidates.push((
+                        block_slot,
+                        op_slot,
+                        result.id,
+                        OperationKind::BooleanConstant { value },
+                    ));
                 }
                 Some(Fact::Integer(value))
-                    if result.qualifications == ScalarQualificationSetId::ZERO
-                        && !protected.contains(result.id)
-                        && is_dead_eliminable_pure_scalar(&operation.kind)
-                        && result
-                            .scalar_type
-                            .as_integer()
-                            .is_some_and(|ty| ty.admits(value)) =>
+                    if result
+                        .scalar_type
+                        .as_integer()
+                        .is_some_and(|ty| ty.admits(value)) =>
                 {
-                    operation.kind = OperationKind::IntegerConstant { value };
+                    candidates.push((
+                        block_slot,
+                        op_slot,
+                        result.id,
+                        OperationKind::IntegerConstant { value },
+                    ));
                 }
-                Some(Fact::Unseen | Fact::Boolean(..) | Fact::Integer(..) | Fact::Varying)
-                | None => {}
+                Some(Fact::Unseen | Fact::Integer(..) | Fact::Varying) | None => {}
             }
         }
+    }
+    if candidates.is_empty() {
+        return;
+    }
+    // The declared coercion source must retain the operation that computes
+    // the installed atomic resident, even when its bits are constant.
+    let mut rank_protected = IdSet::default();
+    if matches!(
+        machine.ranked_scc,
+        Some(terminal_psi::TerminalRankedScc::Natural(_))
+    ) {
+        protect_rank_operands(machine, tables, &mut rank_protected);
+    }
+    let protected = protected_cache.get(machine, tables);
+    let mut edits: Vec<(usize, usize, OperationKind)> = Vec::new();
+    for (block_slot, op_slot, result_id, replacement) in candidates {
+        if !protected.contains(result_id) && !rank_protected.contains(result_id) {
+            edits.push((block_slot, op_slot, replacement));
+        }
+    }
+    if edits.is_empty() {
+        return;
+    }
+    snapshot.ensure_machine(machine);
+    for (block_slot, op_slot, replacement) in edits {
+        // Keep operation and result IDs intact so uses, source sites,
+        // and operation-local proof rows remain valid.
+        machine.blocks[block_slot].operations[op_slot].kind = replacement;
     }
 }
 

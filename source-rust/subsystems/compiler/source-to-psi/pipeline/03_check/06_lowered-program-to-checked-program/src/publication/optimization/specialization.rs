@@ -1,11 +1,9 @@
 // Specializes integer comparisons whose truth is fixed across a state's incoming literal ranges or an integer carrier's representation bounds.
-use super::{block_index, protected_values};
+use super::{LazyMachineSnapshot, LazyProtectedValues, block_index};
 use arena::{IdSet, IdTable};
 use semantic_vocabulary::{BlockId, IntegerType, IntegerValue, ScalarQualificationSetId, ValueId};
 use terminal_check_tables::MachineTables;
-use terminal_psi::{
-    OperationKind, ScalarQualificationCatalog, TerminalMachine, Terminator, ValueDeclaration,
-};
+use terminal_psi::{OperationKind, TerminalMachine, Terminator, ValueDeclaration};
 
 pub(super) enum Mode {
     State,
@@ -373,11 +371,12 @@ fn comparison_operands(kind: &OperationKind) -> Option<(ValueId, ValueId)> {
     }
 }
 
-pub(super) fn apply(
+pub(super) fn apply_lazy(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
-    qualifications: &ScalarQualificationCatalog,
+    protected_cache: &mut LazyProtectedValues<'_>,
     mode: Mode,
+    snapshot: &mut LazyMachineSnapshot,
 ) {
     if matches!(mode, Mode::State)
         && !machine
@@ -555,7 +554,6 @@ pub(super) fn apply(
         state_ranges(machine, &literals, &mut ranges);
     }
 
-    let protected = protected_values(machine, tables, qualifications);
     // In Mode::State, folding a comparison that guards a conditional branch
     // erases the edge proposition before Pass 2 re-checks the machine. Keep
     // those branch guards intact whenever the machine has proof obligations
@@ -565,11 +563,12 @@ pub(super) fn apply(
     } else {
         IdSet::default()
     };
-    for block in &mut machine.blocks {
-        if block.assembly_exit.is_some() {
+    for block_slot in 0..machine.blocks.len() {
+        if machine.blocks[block_slot].assembly_exit.is_some() {
             continue;
         }
-        for operation in &mut block.operations {
+        for op_slot in 0..machine.blocks[block_slot].operations.len() {
+            let operation = &machine.blocks[block_slot].operations[op_slot];
             let Some((left, right)) = comparison_operands(&operation.kind) else {
                 continue;
             };
@@ -580,7 +579,6 @@ pub(super) fn apply(
             // comparison pinned by proof tables, qualifications, or call/suspension hooks.
             if (literals.contains(left) && literals.contains(right))
                 || result.qualifications != ScalarQualificationSetId::ZERO
-                || protected.contains(result.id)
                 || branch_guards.contains(result.id)
                 || operation.static_reach_binding.is_some()
                 || operation.required_contract.is_some()
@@ -592,8 +590,12 @@ pub(super) fn apply(
             else {
                 continue;
             };
-            if let Some(value) = left.compare(&operation.kind, *right) {
-                operation.kind = OperationKind::BooleanConstant { value };
+            if let Some(value) = left.compare(&operation.kind, *right)
+                && !protected_cache.get(machine, tables).contains(result.id)
+            {
+                snapshot.ensure_machine(machine);
+                machine.blocks[block_slot].operations[op_slot].kind =
+                    OperationKind::BooleanConstant { value };
             }
         }
     }

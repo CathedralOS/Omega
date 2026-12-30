@@ -164,7 +164,7 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
         // Pass 2 recomputes `reusable_analyses` on the optimized closure; drop
         // Pass 1's copy before `PendingOptimization`, `apply_closure`, and Pass 2.
         drop(reusable_analyses.take());
-        let mut reuse = outcome.reuse.ok_or_else(|| {
+        let reuse = outcome.reuse.ok_or_else(|| {
             PublicationRejection::non_witness(vec![route_defect(
                 "accepted compilation lost Pass 1 reuse metadata",
             )])
@@ -197,9 +197,10 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
         .map_err(PublicationRejection::non_witness)?;
         #[cfg(feature = "publication-profile")]
         crate::reports::profile::boundary("original_released");
-        // Release deferred diagnostic data and start with the exact lowering
-        // inputs. Inferred knowledge may never become its own premise.
-        closure.elaboration.tables.machines = std::mem::take(&mut reuse.lowered_inputs);
+        // Release deferred diagnostic data and restore the exact pre-discharge
+        // lowering inputs in-place without cloning `MachineTables`. Inferred
+        // knowledge may never become its own premise.
+        reuse.restore_lowered_inputs(&mut closure.elaboration.tables.machines);
         // Reclaim Pass-1 tables, stripped diagnostic names, and worker-side
         // Format 330 fingerprint buffers from `PendingOptimization::new` before
         // `apply_closure` allocates optimization workspaces.
@@ -607,6 +608,15 @@ fn route_defect(detail: &str) -> Diagnostic {
         "internal compiler error: checker could not verify this program ({detail})"
     ))
     .with_refusal_kind(CheckingRefusalKind::CheckerDefect)
+}
+
+#[cfg(test)]
+pub(crate) fn apply_closure_for_test(
+    closure: &mut terminal_check_tables::program::Elaboration,
+    selections: &::optimization::PsiOptimizationSelections,
+    monitor: &crate::reports::slow_check::SlowCheckMonitor,
+) -> Result<crate::verdict::OptimizationChanges, Vec<diagnostics::Diagnostic>> {
+    optimization::apply_closure(closure, selections, monitor)
 }
 
 #[cfg(test)]
@@ -1161,9 +1171,9 @@ machine pause() suspends? {}
             },
         );
         let mut accepted = accept_compilation_judgment(outcome.judgment).expect("valid addition");
-        let mut reuse = outcome.reuse.expect("captured proof inputs");
+        let reuse = outcome.reuse.expect("captured proof inputs");
         let elaboration = &mut accepted.closure.elaboration;
-        elaboration.tables.machines = std::mem::take(&mut reuse.lowered_inputs);
+        reuse.restore_lowered_inputs(&mut elaboration.tables.machines);
         let mut changes = vec![Recheck::None; elaboration.module.machines.len()];
         for (slot, machine) in elaboration.module.machines.iter_mut().enumerate() {
             let before = machine.clone();

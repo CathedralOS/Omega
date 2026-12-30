@@ -72,8 +72,8 @@ pub(crate) use substitution::{
 };
 pub use verification::derive_contract_obligation;
 pub(crate) use verification::{
-    Hypotheses, PendingBatchProof, derive_theorem_obligation, hypotheses, verify,
-    verify_pending_batch, verify_proof_evidence,
+    ElidedBooleanHint, ElidedBooleanKind, Hypotheses, PassOneOptHints, PendingBatchProof,
+    derive_theorem_obligation, hypotheses, verify, verify_pending_batch, verify_proof_evidence,
 };
 
 use crate::calls::static_contracts;
@@ -378,9 +378,27 @@ pub(crate) struct PassOneMachineReuse {
     /// Kept as `&[bool]` because `terminal_semantics` validation hooks take a slice.
     pub(crate) changed_cfg_or_non_scalar: std::sync::Arc<[bool]>,
     pub(crate) slots: std::sync::Arc<[PassOneReuseSlot]>,
+    pub(crate) opt_hints: Option<std::sync::Arc<[Option<std::sync::Arc<PassOneOptHints>>]>>,
 }
 
 impl PassOneMachineReuse {
+    pub(crate) fn with_opt_hints(
+        mut self,
+        opt_hints: Box<[Option<std::sync::Arc<PassOneOptHints>>]>,
+    ) -> Self {
+        if opt_hints.len() == self.slots.len() && opt_hints.iter().any(Option::is_some) {
+            self.opt_hints = Some(std::sync::Arc::from(opt_hints));
+        }
+        self
+    }
+
+    #[inline]
+    pub(crate) fn opt_hints(&self, slot: usize) -> Option<std::sync::Arc<PassOneOptHints>> {
+        self.opt_hints
+            .as_deref()
+            .and_then(|hints| hints.get(slot))
+            .and_then(Clone::clone)
+    }
     #[inline]
     pub(crate) fn machine_count(&self) -> usize {
         self.slots.len()
@@ -586,6 +604,7 @@ impl PassOneMachineReuse {
         Self {
             changed_cfg_or_non_scalar: std::sync::Arc::from(changed_cfg_or_non_scalar),
             slots: std::sync::Arc::from(slots),
+            opt_hints: None,
         }
     }
 }
@@ -681,12 +700,16 @@ fn release_accepted_machine_tables(
     tables: &mut MachineTables,
     retention: DischargeRetention,
     has_branches: bool,
+    preserve_lowered_tables: bool,
 ) {
     if let DischargeRetention::ReleaseProofEvidence { advisories, .. } = retention
         && (!has_branches || advisories != crate::AdvisoryRequest::Deferred)
     {
         tables.knowledge = Default::default();
         tables.propositions = Default::default();
+        if preserve_lowered_tables {
+            return;
+        }
         tables.places = Default::default();
         tables.roots = Default::default();
         if !tables
@@ -1903,6 +1926,7 @@ pub(crate) fn finish_discharge(
         DischargeExecutionContext {
             retention,
             pass_one_reuse: PassOneDischargeReuse::None,
+            preserve_lowered_tables: false,
             proof_session: None,
             prelude_plan: None,
             activity,
@@ -1967,6 +1991,10 @@ pub(crate) struct StreamedDischargeOutcome {
 pub(crate) struct DischargeExecutionContext<'a, 'r> {
     pub(crate) retention: DischargeRetention,
     pub(crate) pass_one_reuse: PassOneDischargeReuse<'r>,
+    /// Keep lowered `MachineTables` columns intact during Pass 1 (releasing only
+    /// `knowledge`/`propositions`) so optimizing compilations can restore lowered
+    /// tables in-place before Pass 2 without cloning every `MachineTables`.
+    pub(crate) preserve_lowered_tables: bool,
     pub(crate) proof_session: Option<&'a crate::ProofSession>,
     pub(crate) prelude_plan: Option<&'a crate::publication::prelude_reuse::PreludeClosurePlan>,
     pub(crate) activity: &'a mut ProofSearchActivity,
@@ -2017,6 +2045,7 @@ pub(crate) fn finish_discharge_with_reuse(
     let DischargeExecutionContext {
         retention,
         mut pass_one_reuse,
+        preserve_lowered_tables,
         prelude_plan,
         proof_session,
         activity,
@@ -2361,7 +2390,12 @@ pub(crate) fn finish_discharge_with_reuse(
                     }
                     drop(owned_formed);
                     let (reused_discharge, reused_seals) = entry.discharge_and_seals();
-                    release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
+                    release_accepted_machine_tables(
+                        tables,
+                        retention,
+                        !inputs.branches.is_empty(),
+                        preserve_lowered_tables,
+                    );
                     return Ok(StreamedMachineOutcome::Checked {
                         machine: reused_discharge,
                         seals: MachineOutcomeSeals::Ready(reused_seals),
@@ -2417,6 +2451,7 @@ pub(crate) fn finish_discharge_with_reuse(
                             tables,
                             retention,
                             !inputs.branches.is_empty(),
+                            preserve_lowered_tables,
                         );
                         let discharge = reused.discharge.unwrap_or_else(|| MachineDischarge {
                             verdicts: tables.obligations.map(|_, _| Ok(Discharged::Verified)),
@@ -2655,6 +2690,8 @@ pub(crate) fn finish_discharge_with_reuse(
                         ))
                     })
                     .unwrap_or((None, None, None, None, None));
+                let pass_one_opt_hints =
+                    reuse_ref.and_then(|reuse| reuse.opt_hints(machine_slot));
                 let (effective_proofs, local_in_process_proofs) = if reuse_ref.is_some()
                     && !batch_proofs
                         .is_some_and(|machine_proofs| machine_proofs.has_prior_from_pass_one())
@@ -2667,11 +2704,24 @@ pub(crate) fn finish_discharge_with_reuse(
                             machine_slot,
                             seals,
                             stdlib_prior,
+                            pass_one_opt_hints,
                         ),
                     );
                     (Some(std::sync::Arc::clone(&built)), Some(built))
+                } else if let Some(machine_proofs) = batch_proofs {
+                    if let Some(hints) = pass_one_opt_hints {
+                        machine_proofs.set_opt_hints(hints);
+                    }
+                    (Some(std::sync::Arc::clone(machine_proofs)), None)
+                } else if let Some(hints) = pass_one_opt_hints {
+                    let built = std::sync::Arc::new(ledger::MachineProofs::from_opt_hints_only(
+                        machine_slot,
+                        hints,
+                        None,
+                    ));
+                    (Some(built), None)
                 } else {
-                    (batch_proofs.cloned(), None)
+                    (None, None)
                 };
                 let pass_one_joins = pass_one_joins_compressed
                     .and_then(CompressedPassOneJoinWitness::into_witness);
@@ -2851,6 +2901,7 @@ pub(crate) fn finish_discharge_with_reuse(
                             tables,
                             retention,
                             !inputs.branches.is_empty(),
+                            preserve_lowered_tables,
                         );
                     }
                 }
