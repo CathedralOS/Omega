@@ -426,7 +426,7 @@ fn accept_compilation_judgment(
                     )
                 }));
             }
-            Ok(RouteVerdict::FallBack(refused)) => {
+            Ok(RouteVerdict::Unsupported(refused)) => {
                 let mut diagnostic = Diagnostic::error(format!(
                     "not supported yet: {}; the checker does not support this construct yet, so the program is refused, with no claim that it is wrong",
                     refused.detail

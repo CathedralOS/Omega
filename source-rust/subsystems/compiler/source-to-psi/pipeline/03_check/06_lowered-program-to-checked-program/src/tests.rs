@@ -21,7 +21,7 @@ fn assert_accepted(source: &str) -> std::sync::Arc<crate::AcceptedClosure> {
         RouteVerdict::Accepted(accepted) => accepted,
         other @ RouteVerdict::Rejected { .. }
         | other @ RouteVerdict::Incomplete(_)
-        | other @ RouteVerdict::FallBack(_)
+        | other @ RouteVerdict::Unsupported(_)
         | other @ RouteVerdict::Laws(_)
         | other @ RouteVerdict::UnprovedLaws(_) => {
             panic!("expected accepted verdict, got {other:?}\nsource:\n{source}")
@@ -35,7 +35,7 @@ fn assert_rejected_unproved(source: &str) {
         other @ RouteVerdict::Accepted(_)
         | other @ RouteVerdict::Rejected { .. }
         | other @ RouteVerdict::Incomplete(_)
-        | other @ RouteVerdict::FallBack(_)
+        | other @ RouteVerdict::Unsupported(_)
         | other @ RouteVerdict::Laws(_)
         | other @ RouteVerdict::UnprovedLaws(_) => {
             panic!("expected rejected with unproved obligation, got {other:?}\nsource:\n{source}")
@@ -48,7 +48,7 @@ fn assert_rejected(source: &str) {
         RouteVerdict::Rejected { .. } => {}
         other @ RouteVerdict::Accepted(_)
         | other @ RouteVerdict::Incomplete(_)
-        | other @ RouteVerdict::FallBack(_)
+        | other @ RouteVerdict::Unsupported(_)
         | other @ RouteVerdict::Laws(_)
         | other @ RouteVerdict::UnprovedLaws(_) => {
             panic!("expected rejected verdict, got {other:?}\nsource:\n{source}")
@@ -468,7 +468,7 @@ machine entry() -> u64 reaches none {
         other @ RouteVerdict::Accepted(_)
         | other @ RouteVerdict::Rejected { .. }
         | other @ RouteVerdict::Incomplete(_)
-        | other @ RouteVerdict::FallBack(_)
+        | other @ RouteVerdict::Unsupported(_)
         | other @ RouteVerdict::Laws(_)
         | other @ RouteVerdict::UnprovedLaws(_) => {
             panic!("expected exceeded service ceiling rejection, got {other:?}")

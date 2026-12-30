@@ -1353,54 +1353,6 @@ impl SharedKnowledgeIndex {
             axioms,
         }))
     }
-
-    /// Iterates over every dominating axiom row that mentions `value`,
-    /// stopping early if `visit` returns `true`.
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::discharge) fn for_each_dominating_axiom_mentioning<'a>(
-        &'a self,
-        graph: &Graph,
-        tables: &'a MachineTables,
-        point: ProgramPoint,
-        used_block: BlockId,
-        used_pos: usize,
-        used_dom: &terminal_semantics::control_graph::DominanceInterval,
-        value: ValueId,
-        mut visit: impl FnMut(u32, &'a Proposition) -> bool,
-    ) -> Checked<()> {
-        let mut inspect = |row_idx: u32| -> Checked<bool> {
-            let row_slot = row_idx as usize;
-            if !self.rows[row_slot].is_axiom() {
-                return Ok(false);
-            }
-            if !self.dominates_row(graph, row_slot, point, used_block, used_pos, used_dom)? {
-                return Ok(false);
-            }
-            let prop = self.expanded.resolve(tables, self.rows[row_slot].fact);
-            Ok(visit(row_idx, prop))
-        };
-        if let Some(dense) = self.lookup_val(value) {
-            let (start, end) = self.values[dense as usize].direct_rows;
-            for entry in &self.val_rows[start as usize..end as usize] {
-                if inspect(entry.row_idx)? {
-                    return Ok(());
-                }
-            }
-        }
-        for &row_idx in &self.extra_rows {
-            if inspect(row_idx)? {
-                return Ok(());
-            }
-        }
-        if self.has_incomplete_rows {
-            for &row_idx in &self.always_kept {
-                if inspect(row_idx)? {
-                    return Ok(());
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 /// Collects `ValueId` and interned `StructuralCaseSubject` row dependencies of

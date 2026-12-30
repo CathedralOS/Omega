@@ -271,75 +271,6 @@ fn can_defer_obligations(
     !tables.obligations.is_empty() && activity.has_constant_search_budget() && !has_carrier
 }
 
-/// Select outstanding obligations for the indexed dominator walk.
-#[allow(clippy::too_many_arguments)]
-fn dispatch_trail(
-    trail: &mut prove::dominator_trail::DominatorTrailState,
-    items: &[DeferredObligation],
-    context: &semantic_vocabulary::PropositionContext,
-    graph: &crate::Graph,
-    tables: &MachineTables,
-    shared: &super::knowledge_index::SharedKnowledgeIndex,
-    verified: &super::goals::VerifiedGoalTable,
-    id: MachineId,
-) -> Checked<Vec<Result<prove::dominator_trail::Verified, usize>>> {
-    let mut selected = Vec::new();
-    let records_output = verified.records_output();
-
-    for (index, item) in items.iter().enumerate() {
-        let mode_supported = matches!(
-            item.mode,
-            EvidenceMode::None | EvidenceMode::OperationSafety
-        );
-        if !mode_supported
-            || matches!(
-                item.point,
-                ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. }
-            )
-            || !tables.obligations.get(item.obligation).is_some_and(|row| {
-                !matches!(row.kind, ObligationKind::CollectionRequirement { .. })
-            })
-            || verified.proofs().is_some_and(|proofs| {
-                proofs.candidate(id, item.obligation, &item.goal).is_some()
-                    || proofs
-                        .candidate_post_opt(id, item.obligation, &item.goal)
-                        .is_some()
-            })
-            || (item.mode == EvidenceMode::None
-                && verified
-                    .lookup_direct(shared, graph, tables, item.point, &item.goal, false)
-                    .is_some())
-        {
-            continue;
-        }
-        selected.push(index);
-    }
-    let results = shared.verify_trail_with_proof_requests(
-        trail,
-        context,
-        graph,
-        tables,
-        selected
-            .iter()
-            .map(|&index| {
-                let item = &items[index];
-                let needs_proof = item.mode == EvidenceMode::OperationSafety || records_output;
-                (item.point, &item.goal, None, needs_proof)
-            })
-            .collect(),
-    )?;
-    Ok(results
-        .into_iter()
-        .map(|result| {
-            result
-                .map(|mut hit| {
-                    hit.index = selected[hit.index];
-                    hit
-                })
-                .map_err(|index| selected[index])
-        })
-        .collect())
-}
 impl super::knowledge_index::SharedKnowledgeIndex {
     pub(crate) fn verify_trail(
         &self,
@@ -526,27 +457,9 @@ fn check_operation_batches<Operation: Sync, Output: Send>(
     committed
 }
 
-pub(super) type PassOneLoansClean = (
-    Box<[ObligationId]>,
-    Option<std::sync::Arc<[(EdgeId, PlaceId)]>>,
-);
-
-struct PreparedMachineOutcome {
-    discharge: MachineDischarge,
-    captured_joins: Option<super::PassOneJoinWitness>,
-    captured_verified_goals: Option<super::CompressedPassOneVerifiedGoals>,
-    captured_loans_clean: Option<PassOneLoansClean>,
-    captured_storage_clean: bool,
-    pass_one_verified_goal_hits: usize,
-    needs_non_deferred_join_retry: bool,
-}
-
 pub(super) struct MachineCheckOutcome {
     pub(super) discharge: MachineDischarge,
-    pub(super) captured_joins: Option<super::PassOneJoinWitness>,
-    pub(super) captured_verified_goals: Option<super::CompressedPassOneVerifiedGoals>,
-    pub(super) captured_prepared: Option<super::preparation::PassOnePreparedReuse>,
-    pub(super) pass_one_verified_goal_hits: usize,
+    pub(super) captured_context: Option<std::sync::Arc<semantic_vocabulary::PropositionContext>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -569,11 +482,8 @@ pub(super) fn machine(
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     retention: DischargeRetention,
     allow_nested_parallel: bool,
-    pass_one_joins: Option<&super::PassOneJoinWitness>,
-    pass_one_verified_goals: Option<super::CompressedPassOneVerifiedGoals>,
-    pass_one_prepared: Option<super::preparation::PassOnePreparedReuse>,
     pass_one_context: Option<&semantic_vocabulary::PropositionContext>,
-    capture_join_witness: bool,
+    capture_context: bool,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
 ) -> Checked<MachineCheckOutcome> {
@@ -587,22 +497,13 @@ pub(super) fn machine(
             "knowledge rows already present",
         ));
     }
-    let pass_one_prepared_context = pass_one_prepared
-        .as_ref()
-        .map(|reused| std::sync::Arc::clone(&reused.context));
-    let pass_one_loans_clean = pass_one_prepared
-        .as_ref()
-        .and_then(|reused| reused.loans_clean.clone());
-    let pass_one_storage_clean = pass_one_prepared
-        .as_ref()
-        .is_some_and(|reused| reused.storage_clean);
     monitor.set_subphase("prepare_machine", 0);
-    let (prepared, outcome, mut captured_prepared) = with_prepared_machine(
+    let (prepared, mut discharge, captured_context) = with_prepared_machine(
         formed,
         owned_formed,
-        pass_one_prepared,
         None,
-        capture_join_witness,
+        None,
+        capture_context,
         id,
         tables,
         inhabitation,
@@ -615,11 +516,8 @@ pub(super) fn machine(
             minted::MachineClaims::Module => minted::ClaimRows::Module(summaries),
         },
         |prepared, tables| {
-            let prepared_context_matches = pass_one_prepared_context
-                .as_deref()
-                .is_some_and(|p1_ctx| p1_ctx == prepared.context);
             check_prepared_machine(
-                proofs.clone(),
+                proofs,
                 prepared,
                 summaries.analyses,
                 inhabitation,
@@ -634,112 +532,12 @@ pub(super) fn machine(
                 borrow_ends,
                 retention,
                 allow_nested_parallel,
-                pass_one_joins,
-                pass_one_verified_goals,
-                prepared_context_matches,
-                pass_one_prepared_context.as_deref().or(pass_one_context),
-                pass_one_loans_clean.as_ref(),
-                pass_one_storage_clean,
-                capture_join_witness,
-                true,
+                pass_one_context,
                 activity,
                 monitor,
             )
         },
     )?;
-    let PreparedMachineOutcome {
-        mut discharge,
-        captured_joins,
-        captured_verified_goals,
-        captured_loans_clean,
-        captured_storage_clean,
-        pass_one_verified_goal_hits,
-        needs_non_deferred_join_retry,
-    } = outcome;
-    if needs_non_deferred_join_retry {
-        tables.knowledge = Default::default();
-        tables.propositions = Default::default();
-        let (retry_prepared, retry_outcome, mut retry_captured_prepared) = with_prepared_machine(
-            formed,
-            None,
-            None,
-            None,
-            capture_join_witness,
-            id,
-            tables,
-            inhabitation,
-            match claims_source {
-                minted::MachineClaims::Streamed(claims) => minted::ClaimRows::Streamed {
-                    module_checks: summaries,
-                    claims,
-                },
-                minted::MachineClaims::PassOneVerified => {
-                    minted::ClaimRows::PassOneVerified(summaries)
-                }
-                minted::MachineClaims::Module => minted::ClaimRows::Module(summaries),
-            },
-            |prepared, tables| {
-                check_prepared_machine(
-                    proofs,
-                    prepared,
-                    summaries.analyses,
-                    inhabitation,
-                    tables,
-                    unreached,
-                    call_witnesses,
-                    carried,
-                    branches,
-                    law_instances,
-                    proved,
-                    empty_contracts,
-                    borrow_ends,
-                    retention,
-                    allow_nested_parallel,
-                    None,
-                    None,
-                    false,
-                    None,
-                    None,
-                    false,
-                    capture_join_witness,
-                    false,
-                    activity,
-                    monitor,
-                )
-            },
-        )?;
-        let PreparedMachineOutcome {
-            discharge: mut retry_discharge,
-            captured_joins: retry_joins,
-            captured_verified_goals: retry_verified_goals,
-            captured_loans_clean: retry_loans_clean,
-            captured_storage_clean: retry_storage_clean,
-            pass_one_verified_goal_hits: retry_goal_hits,
-            ..
-        } = retry_outcome;
-        if let Some(ref mut prep) = retry_captured_prepared {
-            prep.loans_clean = retry_loans_clean;
-            prep.storage_clean = retry_storage_clean;
-        }
-        if !branches.is_empty()
-            && retention.retains_branch_warnings()
-            && !retry_discharge.branch_warnings.is_materialized()
-        {
-            retry_discharge.branch_warnings =
-                branch_warnings::Deferred::new(retry_prepared.branch_inputs.clone());
-        }
-        return Ok(MachineCheckOutcome {
-            discharge: retry_discharge,
-            captured_joins: retry_joins,
-            captured_verified_goals: retry_verified_goals,
-            captured_prepared: retry_captured_prepared,
-            pass_one_verified_goal_hits: retry_goal_hits,
-        });
-    }
-    if let Some(ref mut prep) = captured_prepared {
-        prep.loans_clean = captured_loans_clean;
-        prep.storage_clean = captured_storage_clean;
-    }
     if !branches.is_empty()
         && retention.retains_branch_warnings()
         && !discharge.branch_warnings.is_materialized()
@@ -748,10 +546,7 @@ pub(super) fn machine(
     }
     Ok(MachineCheckOutcome {
         discharge,
-        captured_joins,
-        captured_verified_goals,
-        captured_prepared,
-        pass_one_verified_goal_hits,
+        captured_context,
     })
 }
 
@@ -774,17 +569,10 @@ fn check_prepared_machine(
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     retention: DischargeRetention,
     allow_nested_parallel: bool,
-    pass_one_joins: Option<&super::PassOneJoinWitness>,
-    pass_one_verified_goals: Option<super::CompressedPassOneVerifiedGoals>,
-    reused_pass_one_prepared: bool,
     pass_one_context: Option<&semantic_vocabulary::PropositionContext>,
-    pass_one_loans_clean: Option<&PassOneLoansClean>,
-    pass_one_storage_clean: bool,
-    capture_join_witness: bool,
-    defer_join_batch: bool,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
-) -> Checked<PreparedMachineOutcome> {
+) -> Checked<MachineDischarge> {
     fn evidence_mode(
         retention: DischargeRetention,
         tables: &MachineTables,
@@ -843,27 +631,17 @@ fn check_prepared_machine(
 
     let mut decided: Vec<Option<Checked<Discharged>>> =
         (0..tables.obligations.len()).map(|_| None).collect();
-    let pass_one_context_identical = reused_pass_one_prepared
-        || pass_one_context.is_some_and(|p1_ctx| p1_ctx == prepared.context);
-    let seed_verified_goals = if pass_one_context_identical
-        && activity.mode() != crate::AutomaticDischargeMode::FloorOnly
-    {
-        pass_one_verified_goals
-    } else {
-        None
-    };
-    let mut verified_goals = super::goals::VerifiedGoalTable::new(
-        proofs.clone(),
-        pass_one_context_identical,
-        seed_verified_goals,
-    );
+    let pass_one_context_identical =
+        pass_one_context.is_some_and(|p1_ctx| p1_ctx == prepared.context);
+    let verified_goals = super::goals::VerifiedGoalTable::new(proofs, pass_one_context_identical);
     let (module, id) = (prepared.module, prepared.id);
     monitor.set_subphase("membership_tests", tables.knowledge.len());
     for (index, verdict) in membership_tests::judge(analyses, id, prepared.graph, tables)? {
         decided[index] = Some(verdict);
     }
     // Check declared block invariants and inferred join predicates on every arrival
-    // before using them downstream (`fact_validity.md`).
+    // before using them downstream (`fact_validity.md`). Each join wave verifies
+    // its own batch inline so no whole-machine restart is ever needed.
     monitor.set_subphase("check_joins", tables.knowledge.len());
     let mut counterexamples = Vec::new();
     let release_proofs = matches!(
@@ -873,24 +651,19 @@ fn check_prepared_machine(
             ..
         }
     );
-    let (_weakened_joins, reusable_knowledge, mut captured_join_witness, deferred_join_batch) =
-        prepared.check_joins(
-            tables,
-            Some(super::preparation::JoinDecisions {
-                verdicts: &mut decided,
-                release_proofs,
-            }),
-            Some(&mut counterexamples),
-            unreached,
-            law_instances,
-            allow_nested_parallel,
-            Some(&verified_goals),
-            pass_one_joins,
-            reused_pass_one_prepared,
-            capture_join_witness,
-            defer_join_batch && release_proofs,
-            activity,
-        )?;
+    let (_weakened_joins, reusable_knowledge) = prepared.check_joins(
+        tables,
+        Some(super::preparation::JoinDecisions {
+            verdicts: &mut decided,
+            release_proofs,
+        }),
+        Some(&mut counterexamples),
+        unreached,
+        law_instances,
+        allow_nested_parallel,
+        Some(&verified_goals),
+        activity,
+    )?;
     monitor.set_subphase("loans", tables.knowledge.len());
     if release_proofs {
         for slot in &mut decided {
@@ -985,78 +758,22 @@ fn check_prepared_machine(
         Some(index) => index,
         None => KnowledgeIndex::checkout_from(&mut activity.scratch, graph, tables)?,
     };
-    let mut captured_loans_clean: Option<(
-        Box<[ObligationId]>,
-        Option<std::sync::Arc<[(EdgeId, PlaceId)]>>,
-    )> = None;
-    let can_reuse_pass_one_loans =
-        pass_one_loans_clean.is_some_and(|(expected_loans, expected_ends)| {
-            let ends_match = match (borrow_ends, expected_ends.as_deref()) {
-                (None, None) => true,
-                (Some(actual), Some(expected)) => actual == expected,
-                _ => false,
-            };
-            if !ends_match {
-                return false;
-            }
-            let mut live_count = 0usize;
-            for (obligation, row) in tables.obligations.iter() {
-                if matches!(row.kind, ObligationKind::Loan { .. }) {
-                    if expected_loans.get(live_count) != Some(&obligation) {
-                        return false;
-                    }
-                    live_count += 1;
-                }
-            }
-            live_count == expected_loans.len()
-        });
     // Loan checking can use index proofs here; lifetime, access, and backing stay structural.
-    let (lent, conflicts) =
-        if can_reuse_pass_one_loans && let Some((expected_loans, _)) = pass_one_loans_clean {
-            (
-                expected_loans
-                    .iter()
-                    .map(|&obligation| (obligation, Ok(())))
-                    .collect(),
-                Vec::new(),
-            )
-        } else {
-            let mut oracle = super::goals::StorageIndexOracle::new(
-                super::goals::DecisionContext {
-                    context,
-                    graph,
-                    tables,
-                    knowledge: &mut knowledge,
-                    id,
-                    activity,
-                    verified_goals: Some(&verified_goals),
-                },
-                Construct::Machine,
-            );
-            let (lent, conflicts) = storage.loans_with_index_proof(
-                references,
-                analyses,
+    let (lent, conflicts) = {
+        let mut oracle = super::goals::StorageIndexOracle::new(
+            super::goals::DecisionContext {
+                context,
+                graph,
                 tables,
-                borrow_ends,
-                &mut oracle,
-            )?;
-            if capture_join_witness
-                && conflicts.is_empty()
-                && !oracle.queried_any()
-                && lent.iter().all(|(_, verdict)| verdict.is_ok())
-            {
-                let mut lent_ids: Vec<ObligationId> =
-                    lent.iter().map(|&(obligation, _)| obligation).collect();
-                if lent_ids.len() > 1 && !lent_ids.is_sorted() {
-                    lent_ids.sort_unstable();
-                }
-                captured_loans_clean = Some((
-                    lent_ids.into_boxed_slice(),
-                    borrow_ends.map(std::sync::Arc::from),
-                ));
-            }
-            (lent, conflicts)
-        };
+                knowledge: &mut knowledge,
+                id,
+                activity,
+                verified_goals: Some(&verified_goals),
+            },
+            Construct::Machine,
+        );
+        storage.loans_with_index_proof(references, analyses, tables, borrow_ends, &mut oracle)?
+    };
     for (obligation, verdict) in lent {
         let slot = decided
             .get_mut(usize::try_from(obligation.get() - 1).unwrap_or(usize::MAX))
@@ -1825,104 +1542,102 @@ fn check_prepared_machine(
     } else {
         deferred_unique = deferred;
     }
+    // Single dominator-DFS discharge pass:
+    // 1. Walk the dominator tree once with `DominatorTrail` inline for eligible
+    //    obligations (skipping exact cache hits and exact `ProofLedger` seals).
+    // 2. Escalate ONLY true trail misses and non-trail modes once through the
+    //    unified `discharge_goal` core, then kernel-verify in one wave batch.
     let shared = knowledge.shared_handle();
+    let direct = shared.can_verify_hint_directly(graph);
     let mut deferred_verified_inserts: Vec<(Proposition, Vec<Proposition>, Vec<Proposition>)> =
         Vec::new();
+    let mut escalated: Vec<DeferredObligation> = Vec::new();
     if !deferred_unique.is_empty()
         && prove::dominator_trail::eligible(graph, activity.mode())
-        && shared.can_verify_hint_directly(graph)
+        && direct
     {
-        let trail = &mut activity.scratch.worker().dominator_trail;
-        let mut results = dispatch_trail(
-            trail,
-            &deferred_unique,
-            context,
-            graph,
-            tables,
-            &shared,
-            &verified_goals,
-            id,
-        )?;
-        let mut trail_ok = vec![false; deferred_unique.len()];
-        for hit in results.iter().flatten() {
-            trail_ok[hit.index] = true;
-        }
-        results.sort_unstable_by_key(|result| match result {
-            Ok(hit) => deferred_unique[hit.index].index,
-            Err(index) => deferred_unique[*index].index,
-        });
         let proofs_ref = verified_goals.proofs();
-        for result in results {
-            match result {
-                Ok(hit) => {
-                    let item = &deferred_unique[hit.index];
-                    match item.mode {
-                        EvidenceMode::None => {
-                            if let Some(proofs) = proofs_ref
-                                && proofs.records_output()
-                            {
-                                let earlier_pending_same_goal = deferred_unique[..hit.index]
-                                    .iter()
-                                    .enumerate()
-                                    .any(|(prior_pos, prior)| {
-                                        prior.mode == EvidenceMode::None
-                                            && prior.goal == item.goal
-                                            && !trail_ok[prior_pos]
-                                    });
-                                if earlier_pending_same_goal {
-                                    continue;
-                                }
-                                if verified_goals.contains_empty(&item.goal) {
-                                    decided[item.index] = Some(Ok(Discharged::Verified));
-                                    continue;
-                                }
-                                let Some(proof_node) = hit.proof else {
-                                    continue;
-                                };
-                                let Some(identity) = semantic_vocabulary::EvidenceIdentity::new(
-                                    item.obligation.get(),
-                                ) else {
-                                    continue;
-                                };
-                                let envelope = proof_admission::ProofEvidenceEnvelope {
-                                    identity,
-                                    proof_system_marker:
-                                        proof_admission::ProofSystemMarker::CURRENT,
-                                    proof: proof_node,
-                                };
-                                proofs.search();
-                                proofs.record(
-                                    id,
-                                    item.obligation,
-                                    &item.goal,
-                                    &hit.assumptions,
-                                    &hit.axioms,
-                                    &envelope,
-                                );
-                                if hit.assumptions.is_empty() && hit.axioms.is_empty() {
-                                    verified_goals.insert(
-                                        item.goal.clone(),
-                                        hit.assumptions,
-                                        hit.axioms,
-                                    );
-                                } else {
-                                    deferred_verified_inserts.push((
-                                        item.goal.clone(),
-                                        hit.assumptions,
-                                        hit.axioms,
-                                    ));
-                                }
-                                decided[item.index] = Some(Ok(Discharged::Verified));
-                            } else {
-                                verified_goals.insert(
-                                    item.goal.clone(),
-                                    hit.assumptions,
-                                    hit.axioms,
-                                );
-                                decided[item.index] = Some(Ok(Discharged::Verified));
+        let records_output = verified_goals.records_output();
+        let mut trail_selected: Vec<usize> = Vec::new();
+        for (pos, item) in deferred_unique.iter().enumerate() {
+            if item.mode == EvidenceMode::None
+                && verified_goals
+                    .lookup_direct(&shared, graph, tables, item.point, &item.goal, false)
+                    .is_some()
+            {
+                decided[item.index] = Some(Ok(Discharged::Verified));
+                continue;
+            }
+            let eligible_for_trail = matches!(
+                item.mode,
+                EvidenceMode::None | EvidenceMode::OperationSafety
+            ) && !matches!(
+                item.point,
+                ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. }
+            ) && tables.obligations.get(item.obligation).is_some_and(
+                |row| !matches!(row.kind, ObligationKind::CollectionRequirement { .. }),
+            ) && !proofs_ref.is_some_and(|proofs| {
+                proofs.candidate(id, item.obligation, &item.goal).is_some()
+                    || proofs
+                        .candidate_post_opt(id, item.obligation, &item.goal)
+                        .is_some()
+            });
+            if eligible_for_trail {
+                trail_selected.push(pos);
+            }
+        }
+        if !trail_selected.is_empty() {
+            let trail = &mut activity.scratch.worker().dominator_trail;
+            let trail_requests: Vec<_> = trail_selected
+                .iter()
+                .map(|&pos| {
+                    let item = &deferred_unique[pos];
+                    let needs_proof = item.mode == EvidenceMode::OperationSafety || records_output;
+                    (item.point, &item.goal, None, needs_proof)
+                })
+                .collect();
+            let mut results = shared.verify_trail_with_proof_requests(
+                trail,
+                context,
+                graph,
+                tables,
+                trail_requests,
+            )?;
+            let mut trail_ok = vec![false; deferred_unique.len()];
+            for hit in results.iter().flatten() {
+                trail_ok[trail_selected[hit.index]] = true;
+            }
+            results.sort_unstable_by_key(|result| match result {
+                Ok(hit) => deferred_unique[trail_selected[hit.index]].index,
+                Err(sel) => deferred_unique[trail_selected[*sel]].index,
+            });
+            for result in results {
+                let Ok(hit) = result else {
+                    continue;
+                };
+                let pos = trail_selected[hit.index];
+                let item = &deferred_unique[pos];
+                match item.mode {
+                    EvidenceMode::None => {
+                        if let Some(proofs) = proofs_ref
+                            && proofs.records_output()
+                        {
+                            let earlier_pending_same_goal = deferred_unique[..pos]
+                                .iter()
+                                .enumerate()
+                                .any(|(prior_pos, prior)| {
+                                    prior.mode == EvidenceMode::None
+                                        && prior.goal == item.goal
+                                        && !trail_ok[prior_pos]
+                                        && decided[prior.index].is_none()
+                                });
+                            if earlier_pending_same_goal {
+                                continue;
                             }
-                        }
-                        EvidenceMode::OperationSafety => {
+                            if verified_goals.contains_empty(&item.goal) {
+                                decided[item.index] = Some(Ok(Discharged::Verified));
+                                continue;
+                            }
                             let Some(proof_node) = hit.proof else {
                                 continue;
                             };
@@ -1936,85 +1651,81 @@ fn check_prepared_machine(
                                 proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
                                 proof: proof_node,
                             };
-                            if let Some(proofs) = proofs_ref {
-                                proofs.search();
-                            }
-                            let observed = super::knowledge_index::formed_observation_axioms(
+                            proofs.search();
+                            proofs.record(
+                                id,
+                                item.obligation,
                                 &item.goal,
+                                &hit.assumptions,
                                 &hit.axioms,
+                                &envelope,
                             );
-                            let encoding_refusal = |error| Refusal {
-                                reason: RefusalReason::ForeignIdentity,
-                                site: terminal_check_tables::RefusalSite::Machine(
-                                    id,
-                                    Construct::Obligation(item.obligation),
-                                ),
-                                source_span: None,
-                                detail: format!("evidence encoding {error:?}").into_boxed_str(),
-                                obligation: None,
-                            };
-                            let sealed = match observed {
-                                std::borrow::Cow::Borrowed(_) => {
-                                    terminal_codec::ObligationEvidenceSeal::seal(
-                                        id,
-                                        item.obligation,
-                                        &item.goal,
-                                        &hit.assumptions,
-                                        &hit.axioms,
-                                        &envelope,
-                                    )
-                                    .map_err(encoding_refusal)
-                                    .map(|seal| {
-                                        if let Some(proofs) = proofs_ref {
-                                            proofs.record_seal(seal.clone());
-                                        }
-                                        Discharged::OperationSeal(std::sync::Arc::new(seal))
-                                    })
-                                }
-                                std::borrow::Cow::Owned(observed_axioms) => {
-                                    if let Some(proofs) = proofs_ref {
-                                        proofs.record(
-                                            id,
-                                            item.obligation,
-                                            &item.goal,
-                                            &hit.assumptions,
-                                            &hit.axioms,
-                                            &envelope,
-                                        );
-                                    }
-                                    terminal_codec::ObligationEvidenceSeal::seal(
-                                        id,
-                                        item.obligation,
-                                        &item.goal,
-                                        &hit.assumptions,
-                                        &observed_axioms,
-                                        &envelope,
-                                    )
-                                    .map_err(encoding_refusal)
-                                    .map(|seal| {
-                                        Discharged::OperationSeal(std::sync::Arc::new(seal))
-                                    })
-                                }
-                            };
-                            decided[item.index] = Some(sealed);
-                        }
-                        EvidenceMode::CollectionRequirement | EvidenceMode::Retained => {
-                            unreachable!("dispatch_trail only selects None and OperationSafety")
+                            if hit.assumptions.is_empty() && hit.axioms.is_empty() {
+                                verified_goals.insert(
+                                    item.goal.clone(),
+                                    hit.assumptions,
+                                    hit.axioms,
+                                );
+                            } else {
+                                deferred_verified_inserts.push((
+                                    item.goal.clone(),
+                                    hit.assumptions,
+                                    hit.axioms,
+                                ));
+                            }
+                            decided[item.index] = Some(Ok(Discharged::Verified));
+                        } else {
+                            verified_goals.insert(item.goal.clone(), hit.assumptions, hit.axioms);
+                            decided[item.index] = Some(Ok(Discharged::Verified));
                         }
                     }
+                    EvidenceMode::OperationSafety => {
+                        let Some(proof_node) = hit.proof else {
+                            continue;
+                        };
+                        let Some(identity) =
+                            semantic_vocabulary::EvidenceIdentity::new(item.obligation.get())
+                        else {
+                            continue;
+                        };
+                        let envelope = proof_admission::ProofEvidenceEnvelope {
+                            identity,
+                            proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+                            proof: proof_node,
+                        };
+                        if let Some(proofs) = proofs_ref {
+                            proofs.search();
+                        }
+                        let sealed = super::goals::seal_operation_evidence(
+                            id,
+                            item.obligation,
+                            &item.goal,
+                            &hit.assumptions,
+                            &hit.axioms,
+                            &envelope,
+                            proofs_ref,
+                        )
+                        .map(|seal| Discharged::OperationSeal(std::sync::Arc::new(seal)));
+                        decided[item.index] = Some(sealed);
+                    }
+                    EvidenceMode::CollectionRequirement | EvidenceMode::Retained => {
+                        unreachable!("trail pass only selects None and OperationSafety")
+                    }
                 }
-                // Leave misses undecided for the general prover batch.
-                Err(index) => debug_assert!(decided[deferred_unique[index].index].is_none()),
             }
         }
-        deferred_unique.retain(|item| decided[item.index].is_none());
+        escalated.extend(
+            deferred_unique
+                .into_iter()
+                .filter(|item| decided[item.index].is_none()),
+        );
+    } else {
+        escalated = deferred_unique;
     }
-    drop(shared);
-    let general_prover_queue = deferred_unique;
-    let check_deferred = |item: DeferredObligation,
-                          knowledge: &mut KnowledgeIndex,
-                          activity: &mut ProofSearchActivity,
-                          counterexamples: &mut Vec<_>| {
+    let check_escalated = |item: DeferredObligation,
+                           knowledge: &mut KnowledgeIndex,
+                           activity: &mut ProofSearchActivity,
+                           counterexamples: &mut Vec<_>| {
         let verdict = decide_indexed_discharged_batched(
             &mut super::goals::DecisionContext {
                 context,
@@ -2054,15 +1765,11 @@ fn check_prepared_machine(
                 decided[index] = Some(Err(refused));
             }
         };
-    // Sealed operations never read or populate the cache of verified-only
-    // goals. Keep counterexamples private until commit.
     use std::hash::BuildHasher as _;
-    let shared = knowledge.shared_handle();
-    let direct = shared.can_verify_hint_directly(graph);
     let committed = if allow_nested_parallel
         && worker_budget::current_workers() > 1
-        && general_prover_queue.len() >= MIN_PARALLEL_OPERATIONS
-        && general_prover_queue
+        && escalated.len() >= MIN_PARALLEL_OPERATIONS
+        && escalated
             .iter()
             .all(|item| item.mode == EvidenceMode::OperationSafety)
     {
@@ -2070,22 +1777,22 @@ fn check_prepared_machine(
         // use a committed proof without reordering budget consumption.
         let mut seen = arena::InlineProbeTable::<usize>::new();
         let independent = if !direct {
-            general_prover_queue.len()
+            escalated.len()
         } else {
-            general_prover_queue
+            escalated
                 .iter()
                 .enumerate()
                 .take_while(|&(index, item)| {
                     seen.insert_unique(
                         arena::BuildIndexHasher.hash_one(&item.goal),
-                        |&prior| general_prover_queue[prior].goal == item.goal,
+                        |&prior| escalated[prior].goal == item.goal,
                         index,
                     )
                 })
                 .count()
         };
         check_operation_batches(
-            &general_prover_queue[..independent],
+            &escalated[..independent],
             activity,
             |chunk, local| {
                 let mut scratch = local
@@ -2096,7 +1803,7 @@ fn check_prepared_machine(
                 let results: Vec<_> = chunk
                     .iter()
                     .cloned()
-                    .map(|item| check_deferred(item, &mut scratch, local, &mut examples))
+                    .map(|item| check_escalated(item, &mut scratch, local, &mut examples))
                     .collect();
                 local.scratch.return_knowledge(scratch);
                 (results, examples)
@@ -2111,8 +1818,6 @@ fn check_prepared_machine(
     } else {
         0
     };
-    // Pending proofs are hints only. Rebind all cited rows at the new point
-    // and give each reuse its own verdict in the combined kernel batch.
     let mut hints = arena::InlineProbeTable::new();
     let mut hashes = Vec::new();
     let hint_entry =
@@ -2127,8 +1832,7 @@ fn check_prepared_machine(
             );
             (position, start)
         };
-    let can_reuse =
-        committed < general_prover_queue.len() && general_prover_queue.len() > 1 && direct;
+    let can_reuse = committed < escalated.len() && escalated.len() > 1 && direct;
     if can_reuse {
         for (position, prior) in pending_proofs.iter().enumerate() {
             hints.push_unchecked(
@@ -2137,7 +1841,7 @@ fn check_prepared_machine(
             );
         }
     }
-    for item in general_prover_queue.into_iter().skip(committed) {
+    for item in escalated.into_iter().skip(committed) {
         let hash = can_reuse.then(|| arena::BuildIndexHasher.hash_one(&item.goal));
         let mut rebound = None;
         if let Some(hash) = hash {
@@ -2174,14 +1878,11 @@ fn check_prepared_machine(
                 selected,
                 evidence,
             );
-            // A rejected certificate must still trigger ordinary search at
-            // each new site. Never copy an obligation-specific seal.
             reused.from_certificate = pending_proofs[position].from_certificate;
-            reused.speculative_graft = pending_proofs[position].speculative_graft;
             pending_proofs.push(reused);
             continue;
         }
-        let result = check_deferred(item, &mut knowledge, activity, &mut counterexamples);
+        let result = check_escalated(item, &mut knowledge, activity, &mut counterexamples);
         let position = pending_proofs.len();
         record(result, &mut pending_proofs, &mut pending_meta);
         if let Some(hash) = hash
@@ -2191,216 +1892,18 @@ fn check_prepared_machine(
         }
     }
     drop(shared);
-    let join_batch_len = match &deferred_join_batch {
-        Some(crate::control_flow::joins::DeferredJoinBatch::Seeded { proofs, .. }) => proofs.len(),
-        Some(crate::control_flow::joins::DeferredJoinBatch::Normal { proofs, .. }) => proofs.len(),
-        None => 0,
-    };
-    let mut needs_non_deferred_join_retry = false;
-    if join_batch_len > 0 || !pending_proofs.is_empty() {
-        let combined_proofs: Vec<super::PendingBatchProof>;
-        let (join_meta_box, ob_proofs_offset) = match deferred_join_batch {
-            Some(crate::control_flow::joins::DeferredJoinBatch::Seeded {
-                entries,
-                mut proofs,
-            }) => {
-                let offset = proofs.len();
-                proofs.append(&mut pending_proofs);
-                combined_proofs = proofs;
-                (Some(Err(entries)), offset)
-            }
-            Some(crate::control_flow::joins::DeferredJoinBatch::Normal {
-                meta,
-                mut proofs,
-                captured_certificates,
-                settled_predicates,
-                all_slots_proved_if_ok,
-            }) => {
-                let offset = proofs.len();
-                proofs.append(&mut pending_proofs);
-                combined_proofs = proofs;
-                (
-                    Some(Ok((
-                        meta,
-                        captured_certificates,
-                        settled_predicates,
-                        all_slots_proved_if_ok,
-                    ))),
-                    offset,
-                )
-            }
-            None => {
-                combined_proofs = pending_proofs;
-                (None, 0)
-            }
-        };
+    if !pending_proofs.is_empty() {
         let batch_results = super::verify_pending_batch(
             context,
             id,
-            &combined_proofs,
+            &pending_proofs,
             &mut activity.scratch.worker().batch_verify,
         );
-        let mut combined_iter = combined_proofs.into_iter().zip(batch_results);
-        if let Some(join_kind) = join_meta_box {
-            match join_kind {
-                Err(entries) => {
-                    for ((slot, index, obligation, point), (pending, batch_res)) in entries
-                        .into_iter()
-                        .zip(combined_iter.by_ref().take(ob_proofs_offset))
-                    {
-                        if batch_res.is_ok() {
-                            verified_goals.insert(
-                                pending.goal,
-                                pending.assumptions.into_vec(),
-                                pending.axioms.into_vec(),
-                            );
-                        } else {
-                            let mut local_activity = activity.take_probe();
-                            let retry = crate::decide_indexed_with_arrivals(
-                                &mut super::goals::DecisionContext {
-                                    context,
-                                    graph,
-                                    tables,
-                                    knowledge: &mut knowledge,
-                                    id,
-                                    activity: &mut local_activity,
-                                    verified_goals: Some(&verified_goals),
-                                },
-                                super::goals::ObligationTarget {
-                                    obligation,
-                                    point,
-                                    goal: pending.goal,
-                                    unreached,
-                                },
-                                super::goals::ArrivalSlot {
-                                    verified_arrivals: &prepared.join_plan.verified_arrivals,
-                                    slot,
-                                    disposition: crate::ArrivalDisposition::VerifyOnly {
-                                        cache: false,
-                                    },
-                                    diagnose: false,
-                                    pass_one_arrivals: None,
-                                    capture_certificate: None,
-                                    capture_used_rows: None,
-                                    defer_verify: false,
-                                    edge_not_absurd: None,
-                                    disjunct_hint: None,
-                                },
-                                None,
-                            );
-                            activity.finish_probe(local_activity, retry.is_ok());
-                            match retry {
-                                Ok(crate::ArrivalOutcome::Verified) => {
-                                    decided[index] = Some(Ok(Discharged::Verified));
-                                }
-                                Ok(crate::ArrivalOutcome::Pending { entry, share_goal }) => {
-                                    entry.publish(
-                                        &prepared.join_plan.verified_arrivals[slot],
-                                        if share_goal {
-                                            Some(&verified_goals)
-                                        } else {
-                                            None
-                                        },
-                                    );
-                                    decided[index] = Some(Ok(Discharged::Verified));
-                                }
-                                Ok(crate::ArrivalOutcome::Evidence(evidence)) => {
-                                    decided[index] = Some(Ok(Discharged::ProofEvidence(
-                                        std::sync::Arc::new(evidence),
-                                    )));
-                                }
-                                Ok(
-                                    crate::ArrivalOutcome::Cached { .. }
-                                    | crate::ArrivalOutcome::DeferredVerify { .. },
-                                ) => {
-                                    decided[index] = Some(Err(refusal(
-                                        RefusalReason::Unproved(
-                                            terminal_check_tables::UnprovedCause::NoDerivation,
-                                        ),
-                                        id,
-                                        Construct::Obligation(obligation),
-                                        "seeded join arrival retry returned unexpected cached state",
-                                    )));
-                                }
-                                Err(refused) => {
-                                    decided[index] = Some(Err(refused));
-                                }
-                            }
-                        }
-                    }
-                }
-                Ok((
-                    meta_list,
-                    mut captured_certificates,
-                    settled_predicates,
-                    all_slots_proved_if_ok,
-                )) => {
-                    let mut all_ok = true;
-                    for (meta, (pending, batch_res)) in meta_list
-                        .into_iter()
-                        .zip(combined_iter.by_ref().take(ob_proofs_offset))
-                    {
-                        match batch_res {
-                            Ok(_) => {
-                                if let Some(slots) = captured_certificates.as_mut()
-                                    && let Some(cert_slot) = slots.get_mut(meta.slot)
-                                {
-                                    let concerns = Construct::Obligation(meta.obligation);
-                                    let (edge_scalar_arguments, has_erased_arguments) = match (
-                                        storage.arrival(meta.edge, concerns),
-                                        storage.arrival_erased(meta.edge, concerns),
-                                    ) {
-                                        (Ok((_, args, _)), Ok(erased)) => {
-                                            (args.to_vec().into_boxed_slice(), !erased.is_empty())
-                                        }
-                                        _ => (Box::default(), true),
-                                    };
-                                    *cert_slot = Some(super::PassOneArrivalCertificate {
-                                        obligation: meta.obligation,
-                                        edge_scalar_arguments,
-                                        has_erased_arguments,
-                                        goal: pending.goal.clone(),
-                                        assumptions: std::sync::Arc::from(
-                                            pending.assumptions.as_ref(),
-                                        ),
-                                        axioms: std::sync::Arc::from(pending.axioms.as_ref()),
-                                        proof_evidence: pending.proof_evidence,
-                                    });
-                                }
-                                verified_goals.insert(
-                                    pending.goal,
-                                    pending.assumptions.into_vec(),
-                                    pending.axioms.into_vec(),
-                                );
-                            }
-                            Err(refused) => {
-                                all_ok = false;
-                                if meta.target_can_weaken {
-                                    needs_non_deferred_join_retry = true;
-                                }
-                                decided[meta.index] = Some(Err(refused));
-                            }
-                        }
-                    }
-                    if all_ok
-                        && all_slots_proved_if_ok
-                        && let Some(certs) = captured_certificates
-                    {
-                        let mut arrival_certificates: Vec<_> =
-                            certs.into_iter().flatten().collect();
-                        arrival_certificates.sort_unstable_by_key(|cert| cert.obligation);
-                        if !settled_predicates.is_empty() || !arrival_certificates.is_empty() {
-                            captured_join_witness = Some(super::PassOneJoinWitness::new(
-                                settled_predicates.into(),
-                                arrival_certificates.into(),
-                            ));
-                        }
-                    }
-                }
-            }
-        }
         let proofs_ref = verified_goals.proofs();
-        for ((index, mode), (pending, batch_res)) in pending_meta.into_iter().zip(combined_iter) {
+        for ((index, mode), (pending, batch_res)) in pending_meta
+            .into_iter()
+            .zip(pending_proofs.into_iter().zip(batch_results))
+        {
             match batch_res {
                 Ok(route) => {
                     if mode == EvidenceMode::None {
@@ -2434,63 +1937,16 @@ fn check_prepared_machine(
                                 )));
                                 continue;
                             }
-                            let observed = super::knowledge_index::formed_observation_axioms(
+                            let sealed = super::goals::seal_operation_evidence(
+                                id,
+                                pending.obligation,
                                 &pending.goal,
+                                &used_assumptions,
                                 &used_axioms,
-                            );
-                            let encoding_refusal = |error| Refusal {
-                                reason: RefusalReason::ForeignIdentity,
-                                site: terminal_check_tables::RefusalSite::Machine(
-                                    id,
-                                    Construct::Obligation(pending.obligation),
-                                ),
-                                source_span: None,
-                                detail: format!("evidence encoding {error:?}").into_boxed_str(),
-                                obligation: None,
-                            };
-                            let sealed = match observed {
-                                std::borrow::Cow::Borrowed(_) => {
-                                    terminal_codec::ObligationEvidenceSeal::seal(
-                                        id,
-                                        pending.obligation,
-                                        &pending.goal,
-                                        &used_assumptions,
-                                        &used_axioms,
-                                        &pending.proof_evidence,
-                                    )
-                                    .map_err(encoding_refusal)
-                                    .map(|seal| {
-                                        if let Some(proofs) = proofs_ref {
-                                            proofs.record_seal(seal.clone());
-                                        }
-                                        Discharged::OperationSeal(std::sync::Arc::new(seal))
-                                    })
-                                }
-                                std::borrow::Cow::Owned(observed_axioms) => {
-                                    if let Some(proofs) = proofs_ref {
-                                        proofs.record(
-                                            id,
-                                            pending.obligation,
-                                            &pending.goal,
-                                            &used_assumptions,
-                                            &used_axioms,
-                                            &pending.proof_evidence,
-                                        );
-                                    }
-                                    terminal_codec::ObligationEvidenceSeal::seal(
-                                        id,
-                                        pending.obligation,
-                                        &pending.goal,
-                                        &used_assumptions,
-                                        &observed_axioms,
-                                        &pending.proof_evidence,
-                                    )
-                                    .map_err(encoding_refusal)
-                                    .map(|seal| {
-                                        Discharged::OperationSeal(std::sync::Arc::new(seal))
-                                    })
-                                }
-                            };
+                                &pending.proof_evidence,
+                                proofs_ref,
+                            )
+                            .map(|seal| Discharged::OperationSeal(std::sync::Arc::new(seal)));
                             decided[index] = Some(sealed);
                         }
                         EvidenceMode::CollectionRequirement => {
@@ -2628,10 +2084,8 @@ fn check_prepared_machine(
         &mut counterexamples,
     )?;
     monitor.set_subphase("storage_checks", tables.knowledge.len());
-    let mut had_proof_gated_bool_goals = false;
-    if !(pass_one_storage_clean && release_proofs) {
+    {
         let bool_view_goals = storage.proof_gated_boolean_view_goals(references, tables)?;
-        had_proof_gated_bool_goals = !bool_view_goals.is_empty();
         if !bool_view_goals.is_empty() {
             let mut loan_obligations: Vec<((ProgramPoint, ExactPlaceId), (usize, ObligationId))> =
                 tables
@@ -2762,7 +2216,6 @@ fn check_prepared_machine(
             | ObligationKind::RankComparison { .. } => None,
         })
         .collect();
-    let had_irrefutable_cases = !irrefutable_cases.is_empty();
     for (index, obligation, created_at, place, case) in irrefutable_cases {
         let concerns = Construct::Obligation(obligation);
         let (block, up_to) = graph.locate(created_at)?;
@@ -2869,54 +2322,10 @@ fn check_prepared_machine(
     }
     // Unproved stores, zeroed storage, and mutable literals open an invariant window
     // checked at each downstream consumption (`dependent_values.md`, "Invariant windows").
-    let has_data_domain = tables
-        .obligations
-        .iter()
-        .any(|(_, row)| matches!(row.kind, ObligationKind::DataDomain { .. }));
-    let reuse_clean_storage =
-        pass_one_storage_clean && release_proofs && !has_data_domain && !had_irrefutable_cases;
     let mut settled = IdTable::default();
-    let mut uses: Vec<crate::StorageUse> = Vec::new();
+    let mut uses: Vec<crate::StorageUse>;
     let mut closures: Vec<WindowUse> = Vec::new();
-    let mut captured_storage_clean = false;
-    if reuse_clean_storage {
-        for ((obligation, _), verdict) in tables.obligations.iter().zip(decided) {
-            settled.push(verdict.unwrap_or_else(|| {
-                Err(refusal(
-                    RefusalReason::ForeignIdentity,
-                    id,
-                    Construct::Obligation(obligation),
-                    "obligation left undecided",
-                ))
-            }));
-        }
-        let mut use_index = None;
-        let mut sparse_decision = super::goals::DecisionContext {
-            context,
-            graph,
-            tables,
-            knowledge: &mut knowledge,
-            id,
-            activity,
-            verified_goals: None,
-        };
-        for judged in
-            super::each_custody::check_sparse_each_custody(module, lowered, &mut sparse_decision)?
-        {
-            let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
-            match use_index.find_first_at(&uses, judged.at) {
-                Some(used_slot) if uses[used_slot].verdict.is_ok() => {
-                    uses[used_slot].verdict = judged.verdict;
-                }
-                Some(_) => {}
-                None => {
-                    let new_slot = uses.len();
-                    uses.push(judged);
-                    use_index.record_pushed(&uses, new_slot);
-                }
-            }
-        }
-    } else {
+    {
         let omission_transfers = storage.omission_transfers(tables)?;
         let mut windows: Vec<places::Window> = Vec::new();
         let mut restoring: Vec<(places::Owner, OperationId)> = Vec::new();
@@ -3109,7 +2518,6 @@ fn check_prepared_machine(
             inhabitation,
         )?;
         uses = built_uses;
-        let had_case_goals = !case_goals.is_empty();
         // Ordinary proved uses never need a lookup table. Build it at the first
         // producer verdict or failed case that actually needs to find a site.
         let mut use_index = None;
@@ -3128,7 +2536,6 @@ fn check_prepared_machine(
         }
         // Check byte-domain establishments at their producer, even if the result is unused.
         let byte_establishments = storage.byte_predicate_establishments(analyses, references)?;
-        let had_byte_establishments = !byte_establishments.is_empty();
         for judged in byte_establishments {
             let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
             match use_index.find_first_at(&uses, judged.at) {
@@ -3246,18 +2653,6 @@ fn check_prepared_machine(
                 verdict,
             });
         }
-        if capture_join_witness
-            && !had_proof_gated_bool_goals
-            && !had_irrefutable_cases
-            && !has_data_domain
-            && !had_case_goals
-            && !had_byte_establishments
-            && windows.is_empty()
-            && closures.is_empty()
-            && uses.iter().all(|used| used.verdict.is_ok())
-        {
-            captured_storage_clean = true;
-        }
     }
     let all_ok = settled.values().all(Result::is_ok)
         && uses.iter().all(|used| used.verdict.is_ok())
@@ -3284,34 +2679,17 @@ fn check_prepared_machine(
     } else {
         branch_warnings::Deferred::default()
     };
-    let records_output = proofs
-        .as_ref()
-        .is_some_and(|machine_proofs| machine_proofs.records_output());
-    let captured_verified_goals = if capture_join_witness && !records_output && all_ok {
-        verified_goals.snapshot_compressed()
-    } else {
-        None
-    };
-    let pass_one_verified_goal_hits = verified_goals.pass_one_hits();
     activity.scratch.return_knowledge(knowledge);
-    Ok(PreparedMachineOutcome {
-        discharge: MachineDischarge {
-            verdicts: settled,
-            uses,
-            windows: closures,
-            #[cfg(any(test, feature = "test-support"))]
-            weakened_joins: _weakened_joins,
-            conflicts,
-            counterexamples,
-            branch_warnings: materialized_warnings,
-            reused_seals: Vec::new(),
-        },
-        captured_joins: captured_join_witness,
-        captured_verified_goals,
-        captured_loans_clean,
-        captured_storage_clean,
-        pass_one_verified_goal_hits,
-        needs_non_deferred_join_retry,
+    Ok(MachineDischarge {
+        verdicts: settled,
+        uses,
+        windows: closures,
+        #[cfg(any(test, feature = "test-support"))]
+        weakened_joins: _weakened_joins,
+        conflicts,
+        counterexamples,
+        branch_warnings: materialized_warnings,
+        reused_seals: Vec::new(),
     })
 }
 
@@ -5054,7 +4432,7 @@ mod kernel_batch_tests {
             let batch =
                 Batch::prepare_pass_one(&session, &input.module, &input.tables, &activity).unwrap();
             assert!(batch.machines[0].records_output());
-            let goals = VerifiedGoalTable::new(Some(batch.machines[0].clone()), false, None);
+            let goals = VerifiedGoalTable::new(Some(batch.machines[0].clone()), false);
             let mut knowledge = KnowledgeIndex::new(&graph, tables).unwrap();
             let mut pending = Vec::new();
             let before = compile_work_counters().kernel_verifications;
@@ -5343,7 +4721,6 @@ machine entry(value: u64) -> u64 terminates by value {
                                     },
                                 },
                                 None,
-                                false,
                                 false,
                             ),
                         );

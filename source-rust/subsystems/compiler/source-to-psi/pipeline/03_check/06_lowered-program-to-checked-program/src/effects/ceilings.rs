@@ -2596,7 +2596,7 @@ machine apply(cb: Higher) -> u32 reaches none invokes cb {
         assert!(
             matches!(
                 fallback,
-                RouteVerdict::FallBack(ref refused)
+                RouteVerdict::Unsupported(ref refused)
                     if refused.reason == RefusalReason::Unsupported
                         && refused
                             .detail

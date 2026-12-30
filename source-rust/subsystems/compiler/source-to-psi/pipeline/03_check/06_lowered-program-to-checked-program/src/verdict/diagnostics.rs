@@ -871,7 +871,7 @@ pub(super) fn source_of(
 pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
     let (reason, site) = (refused.reason, refused.site);
     match (reason, site) {
-        (RefusalReason::Unsupported, _) => Ok(RouteVerdict::FallBack(refused)),
+        (RefusalReason::Unsupported, _) => Ok(RouteVerdict::Unsupported(refused)),
         (
             RefusalReason::ConflictingLoan(conflict),
             terminal_check_tables::RefusalSite::Machine(machine, _),

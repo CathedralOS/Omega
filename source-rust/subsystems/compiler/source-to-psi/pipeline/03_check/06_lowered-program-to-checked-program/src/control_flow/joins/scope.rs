@@ -245,21 +245,6 @@ impl<'a> BlockPredicates<'a> {
             })
             .collect()
     }
-
-    pub(super) fn settled_predicates(&self, tables: &MachineTables) -> Vec<(BlockId, Proposition)> {
-        self.blocks
-            .iter()
-            .enumerate()
-            .filter_map(|(position, entry)| {
-                let row = tables.knowledge.get(entry.row?)?;
-                let predicate = tables.propositions.get(row.proposition)?;
-                Some((
-                    BlockId::new(position as u64 + 1).expect("dense block"),
-                    predicate,
-                ))
-            })
-            .collect()
-    }
 }
 
 /// Fallback for forming a single goal outside the join-checking pass.
