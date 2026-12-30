@@ -1108,6 +1108,7 @@ public machine plan_and_encode_publication_from_outcomes_with_slices(
     maximum_file_bytes: u64,
     maximum_journal_bytes: u64,
     review_rows_scratch: @mutable [|transaction_state|::TargetReviewRow],
+    matched_flags: @mutable [bool8],
     matched_keys_scratch: @mutable [u64],
     receipts_scratch: @mutable [|command_lifecycle|::CompletionReviewReceipt],
     journal_out: @mutable [u8]
@@ -1137,6 +1138,7 @@ public machine plan_and_encode_publication_from_outcomes_with_slices(
                 after_lock,
                 maximum_file_bytes,
                 maximum_journal_bytes,
+                matched_flags,
                 matched_keys_scratch,
                 receipts_scratch,
                 journal_out
@@ -1164,6 +1166,7 @@ public machine plan_and_encode_publication_journal_with_slices(
     after_lock: @[u8],
     maximum_file_bytes: u64,
     maximum_journal_bytes: u64,
+    matched_flags: @mutable [bool8],
     matched_keys_scratch: @mutable [u64],
     receipts_scratch: @mutable [|command_lifecycle|::CompletionReviewReceipt],
     journal_out: @mutable [u8]
@@ -1204,6 +1207,7 @@ public machine plan_and_encode_publication_journal_with_slices(
                 true,
                 true,
                 true,
+                matched_flags,
                 matched_keys_scratch
             );
             match {

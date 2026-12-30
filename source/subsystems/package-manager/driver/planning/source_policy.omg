@@ -251,6 +251,7 @@ public machine validate_capture_and_workspace_member_paths_slice(
     has_requester_member: bool8,
     requester_member: @[u8],
     member_location: @[u8],
+    prefix_slots: @mutable [u64],
     entries_scratch: @mutable [|acq_selection|::CaptureEntry],
     segments_scratch: @mutable [|workspace_acceptance|::PathSegment]
 ) -> CapturePathsValidationSummary {
@@ -260,7 +261,12 @@ public machine validate_capture_and_workspace_member_paths_slice(
         false ->
             match insert_outcome.new_len <= entries_scratch.length {
                 true ->
-                    match |acq_selection|::validate_no_nested_capture_entries(path_pool, @entries_scratch[..], insert_outcome.new_len) {
+                    match |acq_selection|::validate_no_nested_capture_entries_with_scratch(
+                            path_pool,
+                            @entries_scratch[..],
+                            insert_outcome.new_len,
+                            prefix_slots
+                        ) {
                         |acq_selection|::CaptureOverlap::Disjoint -> |acq_selection|::REQ_OK,
                         |acq_selection|::CaptureOverlap::Nested { .. } -> |acq_selection|::REQ_ERR_NESTED,
                         |acq_selection|::CaptureOverlap::Invalid -> |acq_selection|::REQ_ERR_NONCANONICAL
@@ -292,6 +298,7 @@ public machine verify_locked_source_and_acceptance_slice(
     accepted_packages: @[|workspace_acceptance|::PackageEntry],
     accepted_package_count: u64,
     expected_compiler_id: u64,
+    package_slots: @mutable [u64],
     locked_packages: @[|accepted_admission|::LockedPackageRow],
     locked_package_count: u64,
     locked_edges: @[|accepted_admission|::LockedEdgeRow],
@@ -316,7 +323,8 @@ public machine verify_locked_source_and_acceptance_slice(
         current_package_count,
         accepted_packages,
         accepted_package_count,
-        expected_compiler_id
+        expected_compiler_id,
+        package_slots
     );
     let request_status: u64 = |accepted_admission|::admit_locked_source_request_in_slice(
         locked_packages,

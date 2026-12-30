@@ -2101,6 +2101,7 @@ public machine validate_capture_and_workspace_member_paths_slice(
     has_requester_member: bool8,
     requester_member: @[u8],
     member_location: @[u8],
+    prefix_slots: @mutable [u64],
     entries_scratch: @mutable [|acquisition_selection|::CaptureEntry],
     segments_scratch: @mutable [|workspace_acceptance|::PathSegment]
 ) -> |source_policy|::CapturePathsValidationSummary {
@@ -2110,6 +2111,7 @@ public machine validate_capture_and_workspace_member_paths_slice(
         has_requester_member,
         requester_member,
         member_location,
+        prefix_slots,
         entries_scratch,
         segments_scratch
     )
@@ -2124,6 +2126,7 @@ public machine verify_locked_source_and_acceptance_slice(
     accepted_packages: @[|workspace_acceptance|::PackageEntry],
     accepted_package_count: u64,
     expected_compiler_id: u64,
+    package_slots: @mutable [u64],
     locked_packages: @[|accepted_source_admission|::LockedPackageRow],
     locked_package_count: u64,
     locked_edges: @[|accepted_source_admission|::LockedEdgeRow],
@@ -2149,6 +2152,7 @@ public machine verify_locked_source_and_acceptance_slice(
         accepted_packages,
         accepted_package_count,
         expected_compiler_id,
+        package_slots,
         locked_packages,
         locked_package_count,
         locked_edges,

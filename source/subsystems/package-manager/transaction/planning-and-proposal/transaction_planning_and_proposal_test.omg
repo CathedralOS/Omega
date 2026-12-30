@@ -53,12 +53,14 @@ machine select_in_buffers(
 ) -> |planning|::SelectResult
     requires name_count <= 3u64
 {
+    mutable name_slots: [|planning|::NameSlot; 8];
     |planning|::select_update_packages(
         100u64,
         @buffers.root_edges[..],
         @buffers.packages[..],
         @buffers.names[0u64..name_count],
         @mutable buffers.scratch[..],
+        @mutable name_slots[..],
         @mutable buffers.out_selected[..]
     )
 }
@@ -162,6 +164,7 @@ public machine test_proposal_targets_envelope_and_source_diff(
     satisfies TransactionPlanningAndProposalTests::run
     crashes? Trap
 {
+    mutable name_slots: [|planning|::NameSlot; 8];
     buffers.targets[0] = 10u64;
     buffers.targets[1] = 20u64;
     buffers.targets[2] = 30u64;
@@ -219,6 +222,7 @@ public machine test_proposal_targets_envelope_and_source_diff(
         @buffers.packages[..],
         @buffers.names[0u64..1u64],
         @mutable buffers.scratch[0u64..1u64],
+        @mutable name_slots[..],
         @mutable buffers.out_selected[..]
     ).status == |planning|::SELECT_ERR_BUFFER_TOO_SMALL);
 
@@ -272,6 +276,7 @@ public machine test_proposal_targets_envelope_and_source_diff(
         @buffers.packages[..],
         @buffers.names[0u64..2u64],
         @mutable buffers.scratch[..],
+        @mutable name_slots[..],
         @mutable buffers.out_selected[..]
     );
     require_true(unsorted_ambiguous.status == |planning|::SELECT_ERR_AMBIGUOUS_NAME && buffers.out_selected[0] == 555u64 && buffers.out_selected[1] == 666u64);

@@ -854,13 +854,14 @@ public machine test_package_report_context_validation_owner_names_and_snapshots(
     ) == |package_report|::REPORT_ERR_FRESH_CONTEXT_MISMATCH);
 
     mutable owner_output: |package_report|::BoundedOutput = |package_report|::bounded_output_new(512u64);
-    assert_true(|package_report|::render_nominal_owner_name(
+    assert_true(|package_report|::build_package_display_index(@buffers.pkgs[..2u64], pool, @mutable buffers.display_entries[..]) == 2u64);
+    assert_true(|package_report|::render_nominal_owner_name_indexed(
         @mutable owner_output,
         @mutable buffers.out_buf[..],
         |package_report|::OWNER_KIND_PACKAGE,
         @key_first,
         "Run",
-        @buffers.pkgs[0u64..2u64],
+        @buffers.display_entries[..2u64],
         pool
     ) == |package_report|::REPORT_OK && owner_output.writer.len == 82u64);
 
@@ -944,7 +945,6 @@ public machine test_package_display_index_disambiguation_and_binary_lookup(
     assert_true(|package_report|::find_package_display_entry_by_digest(@buffers.display_entries[0u64..3u64], @digest_missing) == 3u64);
 
     mutable indexed_ambiguous: |package_report|::BoundedOutput = |package_report|::bounded_output_new(512u64);
-    mutable linear_ambiguous: |package_report|::BoundedOutput = |package_report|::bounded_output_new(512u64);
     assert_true(|package_report|::render_nominal_owner_name_indexed(
         @mutable indexed_ambiguous,
         @mutable buffers.out_buf[..],
@@ -954,18 +954,9 @@ public machine test_package_display_index_disambiguation_and_binary_lookup(
         @buffers.display_entries[0u64..3u64],
         name_pool
     ) == |package_report|::REPORT_OK);
-    assert_true(|package_report|::render_nominal_owner_name(
-        @mutable linear_ambiguous,
-        @mutable buffers.secondary_out_buf[..],
-        |package_report|::OWNER_KIND_PACKAGE,
-        @digest_alpha_first,
-        "Run",
-        @buffers.pkgs[0u64..3u64],
-        name_pool
-    ) == |package_report|::REPORT_OK);
-    assert_true(indexed_ambiguous.writer.len == 82u64 && linear_ambiguous.writer.len == 82u64 && |rendering|::bytes_eq(
-        @buffers.out_buf[0u64..82u64],
-        @buffers.secondary_out_buf[0u64..82u64]
+    assert_true(indexed_ambiguous.writer.len == 82u64 && |rendering|::bytes_eq(
+        @buffers.out_buf[..82u64],
+        "\"alpha\"::[30abcdef00000000000000000000000000000000000000000000000000000000]::\"Run\""
     ));
 
     mutable indexed_unique: |package_report|::BoundedOutput = |package_report|::bounded_output_new(512u64);

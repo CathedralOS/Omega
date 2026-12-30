@@ -8,6 +8,7 @@ public const BIDV_ERR_DUPLICATE: u8 = 2u8;
 public const BIDV_ERR_CAPACITY: u8 = 3u8;
 public const BIDV_ERR_MISSING_PLAN: u8 = 4u8;
 
+public const COORD_CAPACITY: u64 = 18446744073709551614u64;
 public const NO_DUP_INDEX: u64 = 18446744073709551615u64;
 
 public data NameSpan [copy] {
@@ -117,59 +118,6 @@ machine check_names_nonempty_and_ascending(
     };
     outcome
 }
-
-machine has_dup_name_inner(
-    pool: @[u8],
-    spans: @[NameSpan],
-    target: NameSpan,
-    index: u64
-) -> bool8
-    requires target.offset <= pool.length && target.length <= pool.length - target.offset && index <= spans.length
-    terminates by spans.length - index
-{
-    let outcome: bool8 = match (index < spans.length) {
-        false -> false,
-        true -> {
-            let current: NameSpan = spans[index];
-            match current.offset <= pool.length && current.length <= pool.length - current.offset {
-                false -> true,
-                true ->
-                    match cmp_name_span(pool, target, current) == 0i8 {
-                        true -> true,
-                        false -> has_dup_name_inner(pool, spans, target, index + 1u64)
-                    }
-            }
-        }
-    };
-    outcome
-}
-
-machine has_dup_name_outer(
-    pool: @[u8],
-    spans: @[NameSpan],
-    index: u64
-) -> bool8
-    requires index <= spans.length
-    terminates by spans.length - index
-{
-    let outcome: bool8 = match (index < spans.length) {
-        false -> false,
-        true -> {
-            let current: NameSpan = spans[index];
-            match current.offset <= pool.length && current.length <= pool.length - current.offset {
-                false -> true,
-                true ->
-                    match has_dup_name_inner(pool, spans, current, index + 1u64) {
-                        true -> true,
-                        false -> has_dup_name_outer(pool, spans, index + 1u64)
-                    }
-            }
-        }
-    };
-    outcome
-}
-
-// Mirrors `baseline.rs` unused generic `unbound_parameters` validation with
 
 public data OmittedOrdinalsSliceResult [copy] {
     status: u8;
@@ -386,29 +334,6 @@ public machine validate_unused_generic_unbound_params_with_scratch(
     outcome
 }
 
-// O(N) non-empty + strictly-ascending fast path before duplicate fallback.
-public machine validate_unused_generic_unbound_params(
-    pool: @[u8],
-    spans: @[NameSpan]
-) -> u8 {
-    let outcome: u8 = match spans.length == 0u64 {
-        true -> BIDV_ERR_EMPTY,
-        false -> {
-            let scan: u8 = check_names_nonempty_and_ascending(pool, spans, 0u64, true);
-            match scan {
-                1u8 -> BIDV_ERR_EMPTY,
-                0u8 -> BIDV_OK,
-                _ ->
-                    match has_dup_name_outer(pool, spans, 0u64) {
-                        true -> BIDV_ERR_DUPLICATE,
-                        false -> BIDV_OK
-                    }
-            }
-        }
-    };
-    outcome
-}
-
 machine copy_ordinals_slice_loop(
     binders: @[u32],
     index: u64,
@@ -472,48 +397,6 @@ machine coords_strictly_ascending_loop(
                 }
             }
         }
-    };
-    outcome
-}
-
-machine matches_prior_coord(
-    coords: @[DataCoordinate],
-    current: DataCoordinate,
-    prior_index: u64,
-    limit: u64
-) -> bool8
-    requires limit <= coords.length && prior_index <= limit
-    terminates by limit - prior_index
-{
-    let outcome: bool8 = match (prior_index < limit) {
-        false -> false,
-        true -> {
-            let position: DataCoordinate = coords[prior_index];
-            let same_name: bool8 = position.name_key == current.name_key;
-            let same_id: bool8 = current.has_identity && position.has_identity && position.identity == current.identity;
-            match same_name || same_id {
-                true -> true,
-                false -> matches_prior_coord(coords, current, prior_index + 1u64, limit)
-            }
-        }
-    };
-    outcome
-}
-
-machine find_earliest_dup_coord_loop(
-    coords: @[DataCoordinate],
-    index: u64
-) -> u64
-    requires index <= coords.length
-    terminates by coords.length - index
-{
-    let outcome: u64 = match (index < coords.length) {
-        false -> NO_DUP_INDEX,
-        true ->
-            match matches_prior_coord(coords, coords[index], 0u64, index) {
-                true -> index,
-                false -> find_earliest_dup_coord_loop(coords, index + 1u64)
-            }
     };
     outcome
 }
@@ -693,9 +576,8 @@ machine min_dup_in_sorted_coord_order_loop(
     outcome
 }
 
-// O(N) strictly-ascending fast path + O(N log N) scratch heapsort exact
-// earliest-duplicate index finder (matches `earliest_duplicate_data_coordinate`
-// identically without quadratic scans; falls back if scratch is undersized).
+// Unsorted input requires one ordering slot per coordinate.
+// Return the earliest repeated name or identity, using caller-owned ordering scratch.
 public machine earliest_duplicate_data_coordinate_with_scratch(
     coords: @[DataCoordinate],
     order_scratch: @mutable [u64]
@@ -707,7 +589,7 @@ public machine earliest_duplicate_data_coordinate_with_scratch(
                 true -> NO_DUP_INDEX,
                 false -> {
                     match (coords.length <= order_scratch.length && coords.length <= 18446744073709551615u64 / 32u64) {
-                        false -> find_earliest_dup_coord_loop(coords, 1u64),
+                        false -> COORD_CAPACITY,
                         true -> {
                             let count: u64 = coords.length;
                             init_order_indices_loop(order_scratch, count, 0u64);
@@ -727,23 +609,6 @@ public machine earliest_duplicate_data_coordinate_with_scratch(
                         }
                     }
                 }
-            }
-    };
-    outcome
-}
-
-// Mirrors `public_policy/validation/data.rs::earliest_duplicate_coordinate`:
-// O(N) strictly-ascending fast path for names and optional identities, falling
-// back to exact earliest duplicate index detection otherwise.
-public machine earliest_duplicate_data_coordinate(
-    coords: @[DataCoordinate]
-) -> u64 {
-    let outcome: u64 = match coords.length <= 1u64 {
-        true -> NO_DUP_INDEX,
-        false ->
-            match coords_strictly_ascending_loop(coords, 0u64, false, 0u64, false, 0u64) {
-                true -> NO_DUP_INDEX,
-                false -> find_earliest_dup_coord_loop(coords, 1u64)
             }
     };
     outcome

@@ -2638,14 +2638,14 @@ public machine verify_bound_calling_policies(
         subject_trait: u32,
         active_machine: u32,
         active_symbol: u32,
+        frontier: @mutable [u32],
         out_reason: @mutable [u8]
     ) -> CallingPolicyCheckOutcome
         reaches |virtual_memory|::OsPageMemory
+        requires parent_links.length < frontier.length
         terminates?
     {
-        mutable frontier: [u32; 256];
-        frontier[0u64] = subject_trait;
-        let count: u64 = expand_trait_ancestors(parent_links, @mutable frontier[..], 0u64, 1u64, 256u64);
+        let count: u64 = |policy|::collect_trait_hierarchy(parent_links, subject_trait, frontier);
         walk_traits(
             resolved,
             program,
@@ -2659,72 +2659,6 @@ public machine verify_bound_calling_policies(
             0u64,
             out_reason
         )
-
-        machine frontier_has(
-            frontier: @[u32],
-            count: u64,
-            item: u32,
-            index: u64
-        ) -> bool8
-            requires index <= count && count <= frontier.length
-            terminates by count - index
-        {
-            transition {
-                index == count -> false,
-                frontier[index] == item -> true,
-                _ -> frontier_has(frontier, count, item, index + 1u64)
-            }
-        }
-
-        machine push_parents(
-            parent_links: @[|policy|::TraitParentLink],
-            current: u32,
-            frontier: @mutable [u32],
-            tail: u64,
-            edge_index: u64
-        ) -> u64
-            requires tail <= frontier.length && edge_index <= parent_links.length
-            ensures result >= tail && result <= frontier.length
-            terminates by parent_links.length - edge_index
-        {
-            let outcome: u64 = match edge_index == parent_links.length {
-                true -> tail,
-                false -> {
-                    let link: |policy|::TraitParentLink = parent_links[edge_index];
-                    let link_child: u32 = |policy|::trait_parent_child(link);
-                    let link_parent: u32 = |policy|::trait_parent_parent(link);
-                    match link_child == current && tail < frontier.length && !frontier_has(@$frontier, tail, link_parent, 0u64) {
-                        true -> {
-                            frontier[tail] = link_parent;
-                            push_parents(parent_links, current, frontier, tail + 1u64, edge_index + 1u64)
-                        },
-                        false -> push_parents(parent_links, current, frontier, tail, edge_index + 1u64)
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine expand_trait_ancestors(
-            parent_links: @[|policy|::TraitParentLink],
-            frontier: @mutable [u32],
-            head: u64,
-            tail: u64,
-            budget: u64
-        ) -> u64
-            requires head <= tail && tail <= frontier.length
-            ensures result <= frontier.length
-            terminates by budget
-        {
-            let outcome: u64 = match head == tail || budget == 0u64 {
-                true -> tail,
-                false -> {
-                    let next_tail: u64 = push_parents(parent_links, frontier[head], frontier, tail, 0u64);
-                    expand_trait_ancestors(parent_links, frontier, head + 1u64, next_tail, budget - 1u64)
-                }
-            };
-            outcome
-        }
 
         machine walk_trait_methods(
             resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -2891,6 +2825,7 @@ public machine verify_bound_calling_policies(
         out_reason: @mutable [u8]
     ) -> CallingPolicyCheckOutcome
         reaches |virtual_memory|::OsPageMemory
+        requires parent_links.length < queue.length
         requires index <= selections.length && machine_count <= machines.length
         terminates?
     {
@@ -2899,7 +2834,13 @@ public machine verify_bound_calling_policies(
             false -> {
                 let sel_row: |policy|::SelectedProviderBinding = selections[index];
                 let subject_trait: u32 = |policy|::selected_provider_subject(sel_row);
-                let active: |policy|::PolicyTraitAttachment = |policy|::resolve_active_calling_policy(selections, parent_links, attachments, subject_trait);
+                let active: |policy|::PolicyTraitAttachment = |policy|::resolve_active_calling_policy(
+                    selections,
+                    parent_links,
+                    attachments,
+                    subject_trait,
+                    queue
+                );
                 let active_conf: u32 = |policy|::attachment_conformance(active);
                 let active_machine: u32 = |policy|::attachment_machine(active);
                 match active_conf == 0u32 && active_machine == 0u32 {
@@ -2953,6 +2894,7 @@ public machine verify_bound_calling_policies(
                                             subject_trait,
                                             active_machine,
                                             active_symbol,
+                                            queue,
                                             out_reason
                                         );
                                         match eval_outcome.status != POLICY_CHECK_OK {
@@ -3118,6 +3060,10 @@ public machine verify_bound_calling_policies(
         requires machine_count <= machines.length && sel_count <= sel_rows.length && sel_count <= bnd_alloc
         terminates?
     {
+        let queue_length: u64 = match parent_links.length < q_alloc {
+            true -> q_alloc,
+            false -> parent_links.length +| 1u64
+        };
         let outcome: CallingPolicyCheckOutcome = match |dynamic_buffer|::allocate_zeroed::<|policy|::PolicyProviderBinding>(bnd_alloc) {
             |dynamic_buffer|::CreateOutcome::<|policy|::PolicyProviderBinding>::Failed -> policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32),
             |dynamic_buffer|::CreateOutcome::<|policy|::PolicyProviderBinding>::Ok { buffer as owned_bnds } ->
@@ -3127,7 +3073,7 @@ public machine verify_bound_calling_policies(
                         policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32)
                     },
                     |dynamic_buffer|::CreateOutcome::<|policy|::PolicyCallEdge>::Ok { buffer as owned_edges } ->
-                        match |dynamic_buffer|::allocate_zeroed::<u32>(q_alloc) {
+                        match |dynamic_buffer|::allocate_zeroed::<u32>(queue_length) {
                             |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
                                 |dynamic_buffer|::release::<|policy|::PolicyCallEdge>(move owned_edges);
                                 |dynamic_buffer|::release::<|policy|::PolicyProviderBinding>(move owned_bnds);
@@ -3165,7 +3111,7 @@ public machine verify_bound_calling_policies(
                                             0u64
                                         );
                                         let edge_slice: @[|policy|::PolicyCallEdge] = |dynamic_buffer|::as_slice::<|policy|::PolicyCallEdge>(@edge_buf);
-                                        let check_res: CallingPolicyCheckOutcome = match edges_ok && edge_count <= edge_slice.length {
+                                        let check_res: CallingPolicyCheckOutcome = match edges_ok && edge_count <= edge_slice.length && parent_links.length < |dynamic_buffer|::len::<u32>(@q_buf) {
                                             false -> policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32),
                                             true ->
                                                 check_selected_traits_loop(

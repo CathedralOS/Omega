@@ -47,7 +47,7 @@ public data PackageEntry [copy] {
 public data AcceptanceResult [copy] {
     err: u64;
     aligned_hits: u64;
-    linear_fallbacks: u64;
+    indexed_lookups: u64;
 }
 
 public data PinDecodeResult [copy] {
@@ -385,113 +385,86 @@ machine resolve_segments(
     outcome
 }
 
-machine is_strictly_ascending_keys_loop(
+// Slots contain row indices plus one. Clear dirty storage before each build.
+machine clear_slots(
+    slots: @mutable [u64],
+    index: u64
+)
+    requires index <= slots.length
+    terminates by slots.length - index
+{
+    match index < slots.length {
+        false -> {},
+        true -> {
+            slots[index] = 0u64;
+            clear_slots(slots, index + 1u64)
+        }
+    };
+}
+
+machine probe(
     packages: @[PackageEntry],
-    count: u64,
+    slots: @[u64],
+    key: u64,
+    slot: u64,
+    remaining: u64
+) -> u64
+    requires slot < slots.length
+    terminates by remaining
+{
+    let stored: u64 = slots[slot];
+    let result_slot: u64 = match {
+        remaining == 0u64 -> slots.length,
+        stored == 0u64 -> slot,
+        stored > packages.length -> slots.length,
+        packages[stored - 1u64].key == key -> slot,
+        _ -> probe(packages, slots, key, (slot + 1u64) % slots.length, remaining - 1u64)
+    };
+    result_slot
+}
+
+machine index_packages(
+    packages: @[PackageEntry],
+    slots: @mutable [u64],
     index: u64
 ) -> bool8
-    requires count <= packages.length && index <= count
-    terminates by count - index
+    requires index <= packages.length
+    terminates by packages.length - index
 {
-    let outcome: bool8 = match (index >= count) {
-        true -> true,
-        false -> {
-            match (index == 0u64) {
-                true -> is_strictly_ascending_keys_loop(packages, count, 1u64),
-                false -> {
-                    match (packages[index - 1u64].key < packages[index].key) {
-                        true -> is_strictly_ascending_keys_loop(packages, count, index + 1u64),
-                        false -> false
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine find_package_linear_slice(
-    packages: @[PackageEntry],
-    count: u64,
-    key: u64,
-    index: u64
-) -> u64
-    requires count <= packages.length && index <= count
-    terminates by count - index
-{
-    let outcome: u64 = match (index >= count) {
-        true -> count,
-        false -> {
-            match (packages[index].key == key) {
-                true -> index,
-                false -> find_package_linear_slice(packages, count, key, index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-machine find_package_bsearch_slice(
-    packages: @[PackageEntry],
-    count: u64,
-    key: u64,
-    low_index: u64,
-    remaining_span: u64
-) -> u64
-    requires count <= packages.length && low_index <= count && remaining_span <= count - low_index
-    terminates by remaining_span
-{
-    let outcome: u64 = match remaining_span == 0u64 {
-        true -> count,
-        false -> {
-            let half_span: u64 = remaining_span / 2u64;
-            match half_span < remaining_span && half_span < count - low_index {
-                false -> count,
+    let valid: bool8 = match {
+        index == packages.length -> true,
+        slots.length < packages.length -> false,
+        _ -> {
+            let key: u64 = packages[index].key;
+            let position: u64 = probe(packages, @slots[..], key, key % slots.length, slots.length);
+            match position < slots.length && slots[position] == 0u64 {
+                false -> false,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    let mid_key: u64 = packages[mid].key;
-                    match mid_key == key {
-                        true -> mid,
-                        false -> {
-                            match mid_key < key {
-                                true -> {
-                                    let next_low: u64 = mid + 1u64;
-                                    let next_span: u64 = remaining_span - half_span - 1u64;
-                                    match next_low <= count && next_span <= count - next_low && next_span < remaining_span {
-                                        true -> find_package_bsearch_slice(packages, count, key, next_low, next_span),
-                                        false -> count
-                                    }
-                                },
-                                false -> find_package_bsearch_slice(packages, count, key, low_index, half_span)
-                            }
-                        }
-                    }
+                    slots[position] = index + 1u64;
+                    index_packages(packages, slots, index + 1u64)
                 }
             }
         }
     };
-    outcome
+    valid
 }
 
-machine has_duplicate_package_key_slice_loop(
+machine lookup_package(
     packages: @[PackageEntry],
-    count: u64,
-    index: u64
-) -> bool8
-    requires count <= packages.length && index <= count
-    terminates by count - index
-{
-    let outcome: bool8 = match (index >= count) {
-        true -> false,
+    slots: @[u64],
+    key: u64
+) -> u64 {
+    let found: u64 = match slots.length == 0u64 {
+        true -> packages.length,
         false -> {
-            let duplicate: u64 = find_package_linear_slice(packages, count, packages[index].key, index + 1u64);
-            match (duplicate < count) {
-                true -> true,
-                false -> has_duplicate_package_key_slice_loop(packages, count, index + 1u64)
+            let position: u64 = probe(packages, slots, key, key % slots.length, slots.length);
+            match position < slots.length && slots[position] > 0u64 {
+                true -> slots[position] - 1u64,
+                false -> packages.length
             }
         }
     };
-    outcome
+    found
 }
 
 machine check_packages_slice_loop(
@@ -499,28 +472,28 @@ machine check_packages_slice_loop(
     current_count: u64,
     accepted: @[PackageEntry],
     accepted_package_count: u64,
-    accepted_packages_sorted: bool8,
+    accepted_index: @[u64],
     expected_compiler: u64,
     index: u64,
     aligned_hits: u64,
-    linear_fallbacks: u64
+    indexed_lookups: u64
 ) -> AcceptanceResult
     requires current_count <= current.length
         && accepted_package_count <= accepted.length
         && index <= current_count
         && aligned_hits <= index
-        && linear_fallbacks <= index
+        && indexed_lookups <= index
     terminates by current_count - index
 {
     let outcome: AcceptanceResult = match (index >= current_count) {
         true -> AcceptanceResult {
                 err: ACCEPT_OK,
                 aligned_hits: aligned_hits,
-                linear_fallbacks: linear_fallbacks
+                indexed_lookups: indexed_lookups
             },
         false -> {
             let current_value: PackageEntry = current[index];
-            // O(1) aligned index fast path before sorted binary search or linear fallback
+            // O(1) aligned index fast path before probing the accepted package index
             let aligned: bool8 = index < accepted_package_count && accepted[index].key == current_value.key;
             match (aligned) {
                 true -> {
@@ -530,21 +503,21 @@ machine check_packages_slice_loop(
                         true -> AcceptanceResult {
                                 err: ACCEPT_SOURCE_CHANGED,
                                 aligned_hits: next_hits,
-                                linear_fallbacks: linear_fallbacks
+                                indexed_lookups: indexed_lookups
                             },
                         false -> {
                             match (prev.dep_projection != current_value.dep_projection || prev.navigation != current_value.navigation) {
                                 true -> AcceptanceResult {
                                         err: ACCEPT_SELECTION_CHANGED,
                                         aligned_hits: next_hits,
-                                        linear_fallbacks: linear_fallbacks
+                                        indexed_lookups: indexed_lookups
                                     },
                                 false -> {
                                     match (prev.compiler_id != expected_compiler) {
                                         true -> AcceptanceResult {
                                                 err: ACCEPT_COMPILER_CHANGED,
                                                 aligned_hits: next_hits,
-                                                linear_fallbacks: linear_fallbacks
+                                                indexed_lookups: indexed_lookups
                                             },
                                         false ->
                                             check_packages_slice_loop(
@@ -552,11 +525,11 @@ machine check_packages_slice_loop(
                                                 current_count,
                                                 accepted,
                                                 accepted_package_count,
-                                                accepted_packages_sorted,
+                                                accepted_index,
                                                 expected_compiler,
                                                 index + 1u64,
                                                 next_hits,
-                                                linear_fallbacks
+                                                indexed_lookups
                                             )
                                     }
                                 }
@@ -565,16 +538,13 @@ machine check_packages_slice_loop(
                     }
                 },
                 false -> {
-                    let found: u64 = match (accepted_packages_sorted) {
-                        true -> find_package_bsearch_slice(accepted, accepted_package_count, current_value.key, 0u64, accepted_package_count),
-                        false -> find_package_linear_slice(accepted, accepted_package_count, current_value.key, 0u64)
-                    };
-                    let next_fallbacks: u64 = linear_fallbacks + 1u64;
+                    let found: u64 = lookup_package(@accepted[..accepted_package_count], accepted_index, current_value.key);
+                    let next_lookups: u64 = indexed_lookups + 1u64;
                     match (found >= accepted_package_count) {
                         true -> AcceptanceResult {
                                 err: ACCEPT_MISSING_PACKAGE,
                                 aligned_hits: aligned_hits,
-                                linear_fallbacks: next_fallbacks
+                                indexed_lookups: next_lookups
                             },
                         false -> {
                             let prev: PackageEntry = accepted[found];
@@ -582,14 +552,14 @@ machine check_packages_slice_loop(
                                 true -> AcceptanceResult {
                                         err: ACCEPT_SOURCE_CHANGED,
                                         aligned_hits: aligned_hits,
-                                        linear_fallbacks: next_fallbacks
+                                        indexed_lookups: next_lookups
                                     },
                                 false -> {
                                     match (prev.dep_projection != current_value.dep_projection || prev.navigation != current_value.navigation) {
                                         true -> AcceptanceResult {
                                                 err: ACCEPT_SELECTION_CHANGED,
                                                 aligned_hits: aligned_hits,
-                                                linear_fallbacks: next_fallbacks
+                                                indexed_lookups: next_lookups
                                             },
                                         false -> {
                                             match (prev.compiler_id != expected_compiler) {
@@ -597,7 +567,7 @@ machine check_packages_slice_loop(
                                                     AcceptanceResult {
                                                         err: ACCEPT_COMPILER_CHANGED,
                                                         aligned_hits: aligned_hits,
-                                                        linear_fallbacks: next_fallbacks
+                                                        indexed_lookups: next_lookups
                                                     },
                                                 false ->
                                                     check_packages_slice_loop(
@@ -605,11 +575,11 @@ machine check_packages_slice_loop(
                                                         current_count,
                                                         accepted,
                                                         accepted_package_count,
-                                                        accepted_packages_sorted,
+                                                        accepted_index,
                                                         expected_compiler,
                                                         index + 1u64,
                                                         aligned_hits,
-                                                        next_fallbacks
+                                                        next_lookups
                                                     )
                                             }
                                         }
@@ -633,44 +603,40 @@ public machine require_current_acceptance_in_slice(
     current_count: u64,
     accepted: @[PackageEntry],
     accepted_package_count: u64,
-    expected_compiler: u64
+    expected_compiler: u64,
+    slots: @mutable [u64]
 ) -> AcceptanceResult {
     let outcome: AcceptanceResult = match (!context_matches) {
         true -> AcceptanceResult {
                 err: ACCEPT_CONTEXT_CHANGED,
                 aligned_hits: 0u64,
-                linear_fallbacks: 0u64
+                indexed_lookups: 0u64
             },
         false -> {
             match (!root_matches) {
                 true -> AcceptanceResult {
                         err: ACCEPT_ROOT_CHANGED,
                         aligned_hits: 0u64,
-                        linear_fallbacks: 0u64
+                        indexed_lookups: 0u64
                     },
                 false -> {
                     match (current_count > current.length || accepted_package_count > accepted.length) {
                         true -> AcceptanceResult {
                                 err: ACCEPT_DEPS_CHANGED,
                                 aligned_hits: 0u64,
-                                linear_fallbacks: 0u64
+                                indexed_lookups: 0u64
                             },
                         false -> {
-                            let current_sorted: bool8 = is_strictly_ascending_keys_loop(current, current_count, 0u64);
-                            let accepted_packages_sorted: bool8 = is_strictly_ascending_keys_loop(accepted, accepted_package_count, 0u64);
-                            let current_has_duplicate: bool8 = match (current_sorted) {
-                                true -> false,
-                                false -> has_duplicate_package_key_slice_loop(current, current_count, 0u64)
-                            };
-                            let accepted_packages_have_duplicate_key: bool8 = match (accepted_packages_sorted) {
-                                true -> false,
-                                false -> has_duplicate_package_key_slice_loop(accepted, accepted_package_count, 0u64)
-                            };
+                            clear_slots(slots, 0u64);
+                            let current_has_duplicate: bool8 = !index_packages(@current[..current_count], slots, 0u64);
+                            clear_slots(slots, 0u64);
+                            let accepted_packages_have_duplicate_key: bool8 = !index_packages(@accepted[..accepted_package_count], slots, 0u64);
+                            let accepted_index: @[u64] = @slots[..];
                             match (current_has_duplicate || accepted_packages_have_duplicate_key) {
                                 true -> AcceptanceResult {
                                         err: ACCEPT_DEPS_CHANGED,
                                         aligned_hits: 0u64,
-                                        linear_fallbacks: 0u64
+                                        indexed_lookups: 0u64
                                     },
                                 false -> {
                                     let package_result: AcceptanceResult = check_packages_slice_loop(
@@ -678,7 +644,7 @@ public machine require_current_acceptance_in_slice(
                                         current_count,
                                         accepted,
                                         accepted_package_count,
-                                        accepted_packages_sorted,
+                                        accepted_index,
                                         expected_compiler,
                                         0u64,
                                         0u64,
@@ -692,7 +658,7 @@ public machine require_current_acceptance_in_slice(
                                                     AcceptanceResult {
                                                         err: ACCEPT_DEPS_CHANGED,
                                                         aligned_hits: package_result.aligned_hits,
-                                                        linear_fallbacks: package_result.linear_fallbacks
+                                                        indexed_lookups: package_result.indexed_lookups
                                                     },
                                                 false -> package_result
                                             }

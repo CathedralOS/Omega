@@ -5,7 +5,6 @@
 // - `policy_validation_helpers.omg` — policy validation helpers
 
 use boundary_shape_graph.omg;
-use policy_validation_helpers.omg;
 
 public machine shapes_validate_boundary_shape_graph(
     shapes: @[|boundary_shape_graph|::BoundaryShape],
@@ -16,10 +15,4 @@ public machine shapes_validate_boundary_shape_graph(
     occupied: @mutable [|boundary_shape_graph|::ByteRange]
 ) -> u8 {
     |boundary_shape_graph|::validate_boundary_shape_graph(shapes, fields, roots, colors, frames, occupied)
-}
-
-public machine shapes_is_normalized_lifetime_partition(
-    partition: @[u32]
-) -> bool8 {
-    |policy_validation_helpers|::is_normalized_lifetime_partition(partition)
 }

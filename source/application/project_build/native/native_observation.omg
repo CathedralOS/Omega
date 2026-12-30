@@ -443,7 +443,15 @@ machine observe(
     mutable outputs: [|staged|::TreeEntryRef; 0];
     mutable digests: [[u8; 32]; 0];
     mutable lengths: [u64; 0];
-    let empty: |staged|::CommitmentResult = |staged|::checked_retained_commitment(@outputs[..], "", "", @mutable digests[..], @mutable lengths[..]);
+    mutable slots: [u64; 0];
+    let empty: |staged|::CommitmentResult = |staged|::checked_retained_commitment_indexed(
+        @outputs[..],
+        "",
+        "",
+        @mutable digests[..],
+        @mutable lengths[..],
+        @mutable slots[..]
+    );
     let outcome: Result = match !empty.ok || empty.status != |staged|::TREE_OK {
         true -> Result::Invalid,
         false -> {

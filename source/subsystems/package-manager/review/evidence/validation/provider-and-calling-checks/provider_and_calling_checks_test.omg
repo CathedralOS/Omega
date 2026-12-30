@@ -23,6 +23,8 @@ public machine test_lifetime_partition_and_monotonic_uniqueness()
     crashes? Trap
 {
     // Normalized partitions: empty, [0, 0, 1, 0, 2].
+    let bad_start: [u32; 1] = [1u32];
+    assert_true(!|provider_and_calling_checks|::is_normalized_lifetime_partition(@bad_start[..], 1u64));
     let valid_partition: [u32; 5] = [0u32, 0u32, 1u32, 0u32, 2u32];
     assert_true(|provider_and_calling_checks|::is_normalized_lifetime_partition(@valid_partition[..], 0u64));
     assert_true(|provider_and_calling_checks|::is_normalized_lifetime_partition(@valid_partition[..], 5u64));
