@@ -230,10 +230,19 @@ operation, width, operands, ordering and state transition as applicable.
 The selected completion provider must satisfy this policy. Its own body
 cannot define what counts as success.
 
-The package owns routing and device protocols. Any reliance on external
-device behavior follows the [boundary trust rules](external_roots.md#external-installation-conditions).
-Omega checks the configured routes and proves the implementation against
-the policy using the target's [instruction effects](../language/assembly.md#instruction-obligations).
+The package owns routing and device protocols. The correspondence between
+the declared protocol and the physical device in the selected mode is an
+explicit [boundary assumption](external_roots.md#external-installation-conditions).
+This includes any claim that the device requires no action. Record the
+exact correspondence relied on, even if every case requires no action.
+Acceptance cannot establish that program code configured that mode,
+selected the right case or performed the required actions.
+
+Use ordinary contracts, domain issuance, linear ownership and the target's
+[instruction effects](../language/assembly.md#instruction-obligations)
+to check these obligations. Omega checks the configured routes and proves
+the implementation against the policy. No controller-specific compiler
+rule or independent trust mechanism is required.
 
 Before publication, prove that the installed routes and checked dispatch
 determine exactly one applicable case for every deliverable origin and

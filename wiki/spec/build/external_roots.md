@@ -22,8 +22,11 @@ provider contract through deployment.
    cannot approve its own premises. Selection alone grants no trust.
 3. Omega derives the conditions used by each installation from those
    invocations. Check the program for every external state allowed by
-   the conditions. Reject inconsistent premises, an unauthorized import or
-   a proof that requires a stronger condition. Preserve each dependency on
+   the conditions. Reject incompatible configurations, claims refuted by
+   established facts, unauthorized imports and proofs that require stronger
+   conditions. [Checking a derivation](../proofs/contracts.md#axioms-and-receiving-policy)
+   cannot certify consistency of arbitrary premises. Whoever accepts an
+   external premise is responsible for its truth. Preserve each dependency on
    an external condition in the installation record and artifact report,
    including the exact predicate and the provider invocation that imported it.
 4. At [receiver admission](permissions.md#artifact-production-versus-receiver-admission)
@@ -48,6 +51,14 @@ against the accepted configuration and maintain each condition throughout
 its interval. Changes to the bound program, plan or deployment require
 renewed admission before use. A receiver that cannot maintain an exclusion
 must admit a plan covering the additional possibilities or refuse activation.
+
+For bare metal, the deployment owner may perform this check offline before
+distribution or launch. The owner must ensure that the image and actual
+machine match the approved configuration and that the conditions hold
+throughout use. The same organization may build and deploy the image.
+Acceptance must still come from the owner's deployment policy independently
+of the image and its Build grants. This requires neither an Omega-aware
+bootloader nor runtime admission code.
 
 | Interval | Required coverage |
 | --- | --- |
