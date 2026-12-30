@@ -5,7 +5,7 @@ use operation_evidence::provenance::WorkSettlement;
 use semantic_vocabulary::{EdgeId, MachineId, ObligationId, OperationId, ValueId};
 
 use std::num::NonZeroU16;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SelectedInstructionProvenanceData {
@@ -124,21 +124,29 @@ impl PartialEq for ProvenanceStorage {
 
 impl Eq for ProvenanceStorage {}
 
-// The semantic ID constructors are not const. Initialize each table once in
-// static storage so packed evidence can borrow a typed slice without allocating.
+// Packed IDs index one-based, typed tables so slice access only borrows static data.
 const ID_COUNT: usize = 4096;
-static STATIC_OPERATION_IDS: LazyLock<[OperationId; ID_COUNT]> = LazyLock::new(|| {
-    std::array::from_fn(|index| OperationId::new(index as u64 + 1).expect("one-based ID"))
-});
-static STATIC_VALUE_IDS: LazyLock<[ValueId; ID_COUNT]> = LazyLock::new(|| {
-    std::array::from_fn(|index| ValueId::new(index as u64 + 1).expect("one-based ID"))
-});
-static STATIC_EDGE_IDS: LazyLock<[EdgeId; ID_COUNT]> = LazyLock::new(|| {
-    std::array::from_fn(|index| EdgeId::new(index as u64 + 1).expect("one-based ID"))
-});
-static STATIC_OBLIGATION_IDS: LazyLock<[ObligationId; ID_COUNT]> = LazyLock::new(|| {
-    std::array::from_fn(|index| ObligationId::new(index as u64 + 1).expect("one-based ID"))
-});
+macro_rules! id_table {
+    ($table:ident, $id:ident) => {
+        static $table: [$id; ID_COUNT] = {
+            const fn build() -> [$id; ID_COUNT] {
+                let mut ids = [$id::from_nonzero(std::num::NonZeroU64::MIN); ID_COUNT];
+                let mut index = 1;
+                while index < ID_COUNT {
+                    ids[index] = $id::new(index as u64 + 1).expect("one-based ID");
+                    index += 1;
+                }
+                ids
+            }
+            build()
+        };
+    };
+}
+
+id_table!(STATIC_OPERATION_IDS, OperationId);
+id_table!(STATIC_VALUE_IDS, ValueId);
+id_table!(STATIC_EDGE_IDS, EdgeId);
+id_table!(STATIC_OBLIGATION_IDS, ObligationId);
 
 #[inline]
 fn pack(raw: u64) -> Option<NonZeroU16> {
@@ -253,26 +261,54 @@ impl Columns<'_> {
     }
 }
 
+// Each column has three singleton and four packed transitions. Already-present
+// columns compare in place. Only a distinct second ID or a wide pair must spill.
 macro_rules! push_id {
-    ($push:ident, $id:ty, $column:ident, $slice:ident) => {
+    ($push:ident, $id:ident, $column:ident, $single:ident, $new:ident,
+     singles { $($other:ident($old:ident) => $pair:ident($first:ident, $second:ident)),+ }
+     packed { $($source:ident($($field:ident),+) => $target:ident($($output:expr),+)),+ }
+     present { $($existing:ident($($pattern:pat_param),+))|+ => $current:ident }
+    ) => {
         #[inline]
         pub fn $push(&mut self, entry: $id) {
-            if self.$slice().is_empty() && self.storage().is_none() {
-                let mut columns = self.columns();
-                columns.$column = std::slice::from_ref(&entry);
-                if let Some(inner) = columns.inline() {
-                    self.inner = inner;
+            let next = match &mut self.inner {
+                Evidence::Empty => Some(Evidence::$single(entry)),
+                Evidence::$single(current) => {
+                    if *current == entry {
+                        return;
+                    }
+                    None
+                }
+                $(Evidence::$other($old) => pack($old.get()).zip(pack(entry.get()))
+                    .map(|($old, $new)| Evidence::$pair($first, $second)),)+
+                $(Evidence::$source($($field),+) => pack(entry.get())
+                    .map(|$new| Evidence::$target($($output),+)),)+
+                $(Evidence::$existing($($pattern),+))|+ => {
+                    if u64::from($current.get()) == entry.get() {
+                        return;
+                    }
+                    None
+                }
+                Evidence::Heap(storage) => {
+                    if !storage.data().$column.contains(&entry) {
+                        push_unique(&mut Arc::make_mut(storage).data_mut().$column, entry);
+                    }
                     return;
                 }
-            } else if self.$slice().contains(&entry) {
-                return;
+            };
+            if let Some(inner) = next {
+                self.inner = inner;
+            } else {
+                push_unique(&mut self.storage_mut().data_mut().$column, entry);
             }
-            let entries = &mut self.storage_mut().data_mut().$column;
-            entries.push(entry);
-            entries.sort_unstable();
-            entries.dedup();
         }
     };
+}
+
+fn push_unique<Id: Ord>(entries: &mut Vec<Id>, entry: Id) {
+    entries.push(entry);
+    entries.sort_unstable();
+    entries.dedup();
 }
 
 // Ordered builders preserve positional operands and duplicate claims for validation.
@@ -316,6 +352,11 @@ impl SelectedInstructionProvenance {
             .unwrap_or_else(|| Evidence::Heap(Arc::new(ProvenanceStorage::Plain(data))));
         Self { inner }
     }
+    fn from_heap(data: SelectedInstructionProvenanceData) -> Self {
+        Self {
+            inner: Evidence::Heap(Arc::new(ProvenanceStorage::Plain(data))),
+        }
+    }
     fn matches_inline(&self, inline: &Self) -> bool {
         self.inlined_machine().is_none()
             && self.inlined_call_chain().is_empty()
@@ -337,15 +378,6 @@ impl SelectedInstructionProvenance {
             obligations: &data.obligations,
         }
         .inline()
-    }
-    #[inline]
-    fn columns(&self) -> Columns<'_> {
-        Columns {
-            operations: self.operations_slice(),
-            values: self.values_slice(),
-            edges: self.edges_slice(),
-            obligations: self.obligations_slice(),
-        }
     }
     #[inline]
     pub fn from_operation(operation: OperationId) -> Self {
@@ -372,7 +404,7 @@ impl SelectedInstructionProvenance {
                 inner: Evidence::OpVal16(first, second),
             };
         }
-        Self::from_data(SelectedInstructionProvenanceData {
+        Self::from_heap(SelectedInstructionProvenanceData {
             operations: vec![operation],
             values: vec![value],
             ..Default::default()
@@ -385,7 +417,7 @@ impl SelectedInstructionProvenance {
                 inner: Evidence::OpEdge16(first, second),
             };
         }
-        Self::from_data(SelectedInstructionProvenanceData {
+        Self::from_heap(SelectedInstructionProvenanceData {
             operations: vec![operation],
             edges: vec![edge],
             ..Default::default()
@@ -398,7 +430,7 @@ impl SelectedInstructionProvenance {
                 inner: Evidence::ValEdge16(first, second),
             };
         }
-        Self::from_data(SelectedInstructionProvenanceData {
+        Self::from_heap(SelectedInstructionProvenanceData {
             values: vec![value],
             edges: vec![edge],
             ..Default::default()
@@ -411,7 +443,7 @@ impl SelectedInstructionProvenance {
                 inner: Evidence::OpObl16(first, second),
             };
         }
-        Self::from_data(SelectedInstructionProvenanceData {
+        Self::from_heap(SelectedInstructionProvenanceData {
             operations: vec![operation],
             obligations: vec![obligation],
             ..Default::default()
@@ -559,14 +591,93 @@ impl SelectedInstructionProvenance {
             }
         }
     }
-    push_id!(push_operation, OperationId, operations, operations_slice);
-    push_id!(push_value, ValueId, values, values_slice);
-    push_id!(push_edge, EdgeId, edges, edges_slice);
-    push_id!(
-        push_obligation,
-        ObligationId,
-        obligations,
-        obligations_slice
+    push_id!(push_operation, OperationId, operations, SingleOperation, operation,
+        singles {
+            SingleValue(value) => OpVal16(operation, value),
+            SingleEdge(edge) => OpEdge16(operation, edge),
+            SingleObligation(obligation) => OpObl16(operation, obligation)
+        }
+        packed {
+            ValEdge16(value, edge) => OpValEdge16(operation, *value, *edge),
+            ValObl16(value, obligation) => OpValObl16(operation, *value, *obligation),
+            EdgeObl16(edge, obligation) => OpEdgeObl16(operation, *edge, *obligation),
+            ValEdgeObl16(value, edge, obligation) => OpValEdgeObl16(operation, *value, *edge, *obligation)
+        }
+        present {
+            OpVal16(current, _)
+            | OpEdge16(current, _)
+            | OpObl16(current, _)
+            | OpValEdge16(current, _, _)
+            | OpValObl16(current, _, _)
+            | OpEdgeObl16(current, _, _)
+            | OpValEdgeObl16(current, _, _, _) => current
+        }
+    );
+    push_id!(push_value, ValueId, values, SingleValue, value,
+        singles {
+            SingleOperation(operation) => OpVal16(operation, value),
+            SingleEdge(edge) => ValEdge16(value, edge),
+            SingleObligation(obligation) => ValObl16(value, obligation)
+        }
+        packed {
+            OpEdge16(operation, edge) => OpValEdge16(*operation, value, *edge),
+            OpObl16(operation, obligation) => OpValObl16(*operation, value, *obligation),
+            EdgeObl16(edge, obligation) => ValEdgeObl16(value, *edge, *obligation),
+            OpEdgeObl16(operation, edge, obligation) => OpValEdgeObl16(*operation, value, *edge, *obligation)
+        }
+        present {
+            OpVal16(_, current)
+            | ValEdge16(current, _)
+            | ValObl16(current, _)
+            | OpValEdge16(_, current, _)
+            | OpValObl16(_, current, _)
+            | ValEdgeObl16(current, _, _)
+            | OpValEdgeObl16(_, current, _, _) => current
+        }
+    );
+    push_id!(push_edge, EdgeId, edges, SingleEdge, edge,
+        singles {
+            SingleOperation(operation) => OpEdge16(operation, edge),
+            SingleValue(value) => ValEdge16(value, edge),
+            SingleObligation(obligation) => EdgeObl16(edge, obligation)
+        }
+        packed {
+            OpVal16(operation, value) => OpValEdge16(*operation, *value, edge),
+            OpObl16(operation, obligation) => OpEdgeObl16(*operation, edge, *obligation),
+            ValObl16(value, obligation) => ValEdgeObl16(*value, edge, *obligation),
+            OpValObl16(operation, value, obligation) => OpValEdgeObl16(*operation, *value, edge, *obligation)
+        }
+        present {
+            OpEdge16(_, current)
+            | ValEdge16(_, current)
+            | EdgeObl16(current, _)
+            | OpValEdge16(_, _, current)
+            | OpEdgeObl16(_, current, _)
+            | ValEdgeObl16(_, current, _)
+            | OpValEdgeObl16(_, _, current, _) => current
+        }
+    );
+    push_id!(push_obligation, ObligationId, obligations, SingleObligation, obligation,
+        singles {
+            SingleOperation(operation) => OpObl16(operation, obligation),
+            SingleValue(value) => ValObl16(value, obligation),
+            SingleEdge(edge) => EdgeObl16(edge, obligation)
+        }
+        packed {
+            OpVal16(operation, value) => OpValObl16(*operation, *value, obligation),
+            OpEdge16(operation, edge) => OpEdgeObl16(*operation, *edge, obligation),
+            ValEdge16(value, edge) => ValEdgeObl16(*value, *edge, obligation),
+            OpValEdge16(operation, value, edge) => OpValEdgeObl16(*operation, *value, *edge, obligation)
+        }
+        present {
+            OpObl16(_, current)
+            | ValObl16(_, current)
+            | EdgeObl16(_, current)
+            | OpValObl16(_, _, current)
+            | OpEdgeObl16(_, _, current)
+            | ValEdgeObl16(_, _, current)
+            | OpValEdgeObl16(_, _, _, current) => current
+        }
     );
     pub fn push_work(&mut self, work: WorkSettlement) {
         self.storage_mut().data_mut().work.push(work);
@@ -928,6 +1039,28 @@ mod packing_tests {
             assert_eq!(actual.values_slice(), expected.values);
             assert_eq!(actual.obligations_slice(), expected.obligations);
             assert_eq!(actual.edges_slice(), expected.edges);
+            // Exercise every outgoing transition, including duplicate and wide IDs.
+            macro_rules! check_push {
+                ($push:ident, $column:ident, $id:ident, $original:ident) => {
+                    for raw in [$original.get(), 2, 4097, u64::MAX] {
+                        let entry = $id::new(raw).unwrap();
+                        let mut pushed = actual.clone();
+                        pushed.$push(entry);
+                        let mut data = expected.clone();
+                        data.$column.push(entry);
+                        data.$column.sort_unstable();
+                        data.$column.dedup();
+                        let reference = Provenance::from_data(data);
+                        assert_eq!(pushed, reference);
+                        assert_eq!(pushed.storage().is_some(), reference.storage().is_some());
+                    }
+                };
+            }
+            check_push!(push_operation, operations, OperationId, operation);
+            check_push!(push_value, values, ValueId, value);
+            check_push!(push_edge, edges, EdgeId, edge);
+            check_push!(push_obligation, obligations, ObligationId, obligation);
+
             let mut shared = Provenance::from_data(expected);
             assert!(shared.storage().is_none());
             assert_eq!(shared, actual);
@@ -938,6 +1071,27 @@ mod packing_tests {
             assert!(shared.storage().is_none());
             assert_eq!(actual, shared);
         }
+    }
+
+    #[test]
+    fn heap_push_preserves_inlined_metadata_and_shared_duplicates() {
+        let machine = super::MachineId::new(7).unwrap();
+        let obligation = ObligationId::new(9).unwrap();
+        let mut original = Provenance::from_data(SelectedInstructionProvenanceData {
+            obligations: vec![obligation, obligation],
+            ..Default::default()
+        });
+        original.set_inlined_machine(machine);
+        original.push_inlined_obligation(machine, obligation);
+        let mut edited = original.clone();
+        edited.push_obligation(obligation);
+        assert_eq!(edited.obligations_slice(), [obligation, obligation]);
+        let earlier = ObligationId::new(1).unwrap();
+        edited.push_obligation(earlier);
+        assert_eq!(edited.obligations_slice(), [earlier, obligation]);
+        assert_eq!(edited.inlined_machine(), Some(machine));
+        assert_eq!(edited.inlined_obligations(), [(machine, obligation)]);
+        assert_eq!(original.obligations_slice(), [obligation, obligation]);
     }
 
     #[test]
