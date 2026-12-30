@@ -253,6 +253,16 @@ impl AsRef<[u8]> for ImageBytes {
     }
 }
 
+impl From<crate::SectionBytes> for ImageBytes {
+    fn from(bytes: crate::SectionBytes) -> Self {
+        Self {
+            start: 0,
+            end: bytes.len(),
+            backing: ImageBytesBacking::Owned(bytes.0),
+        }
+    }
+}
+
 impl From<Vec<u8>> for ImageBytes {
     fn from(bytes: Vec<u8>) -> Self {
         if bytes.is_empty() {

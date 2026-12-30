@@ -63,7 +63,8 @@ fn assert_text_rejection(
         apply_relocations(&mut image, image_layout, "test image").expect_err(expect_reason);
     unexpected!(diagnostic, expected_needle);
     assert_eq!(
-        image.memory.text, encoded,
+        image.memory.text.as_slice(),
+        encoded,
         "the rejected plan must not patch the encoded text",
     );
 }
@@ -260,7 +261,7 @@ fn x86_64_rejects_addend_targets_that_overflow_the_address_space() {
             &format!("x86_64 relocation target overflows after addend {addend}")
         );
         assert_eq!(
-            image.memory.data,
+            image.memory.data.as_slice(),
             vec![0; 8],
             "the rejected plan must not patch the data image",
         );
@@ -334,7 +335,7 @@ fn x86_64_rejects_patches_to_sections_without_backing_bytes() {
     let diagnostic = apply_relocations(&mut image, &layout(), "test image")
         .expect_err("a sectionless record has no address base");
     unexpected!(diagnostic, "x86_64 relative relocation has no section");
-    assert_eq!(image.memory.text, encoded);
+    assert_eq!(image.memory.text.as_slice(), encoded);
 
     // And the byte cursor stays bounds-checked: a field that runs past the
     // section it claims to patch is a diagnostic, not a panic.
@@ -540,7 +541,7 @@ fn aarch64_rejects_foreign_kinds_overflowing_addends_and_non_text_fields() {
             "AArch64 instruction relocation targets non-text section Data"
         );
         assert_eq!(
-            image.memory.data,
+            image.memory.data.as_slice(),
             vec![0; 8],
             "the rejected plan must not patch the data image",
         );

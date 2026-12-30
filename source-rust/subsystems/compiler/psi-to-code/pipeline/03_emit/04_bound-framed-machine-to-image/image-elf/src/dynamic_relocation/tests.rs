@@ -14,7 +14,7 @@ use target::TargetProfile;
 fn data_slot_import_relocations_emit_exact_general_rela_rows() {
     for target in [TargetProfile::LinuxX64, TargetProfile::LinuxArm64] {
         let mut image = crate::image_elf::test_support::import_image(target, 8, 2);
-        image.memory.data = vec![0; 16];
+        image.memory.data = vec![0; 16].into();
         text_entry(&mut image, 0);
         let symbol = versioned_import(
             &mut image,
@@ -89,7 +89,7 @@ fn malformed_call_placeholders_and_overlapping_relocations_reject() {
     assert!(classify_import_relocations(target, &bad_opcode, &imports, &bindings).is_err());
 
     let mut unaligned_data = crate::image_elf::test_support::import_image(target, 8, 1);
-    unaligned_data.memory.data = vec![0; 16];
+    unaligned_data.memory.data = vec![0; 16].into();
     let symbol = versioned_import(
         &mut unaligned_data,
         "__omega_unaligned",

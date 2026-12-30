@@ -556,7 +556,7 @@ fn rejects_unaligned_straddling_entry_invalid_stack_size_and_truncated_thunk_reg
     // 1. Entry at exact .text end, unaligned ARM64 entry, and straddling ARM64 entry are refused.
     for (text_len, entry_offset) in [(4usize, 4usize), (8, 2), (6, 4)] {
         let mut image = storage_image(0, 0, 8);
-        image.memory.text = vec![0x1f; text_len];
+        image.memory.text = vec![0x1f; text_len].into();
         let entry_handle = image.symbol_table.entry_symbol;
         image.symbol_table.symbols.get_mut(entry_handle).offset = entry_offset;
         assert!(
@@ -565,7 +565,7 @@ fn rejects_unaligned_straddling_entry_invalid_stack_size_and_truncated_thunk_reg
         );
     }
     let mut aligned_arm64 = storage_image(0, 0, 8);
-    aligned_arm64.memory.text = vec![0x1f; 8];
+    aligned_arm64.memory.text = vec![0x1f; 8].into();
     let entry_handle = aligned_arm64.symbol_table.entry_symbol;
     aligned_arm64
         .symbol_table
@@ -592,7 +592,7 @@ fn rejects_unaligned_straddling_entry_invalid_stack_size_and_truncated_thunk_reg
 
     // 3. Loader mapping verifier rejects an ARM64 entry that leaves fewer than 4 bytes in __text.
     let mut six_byte_text = storage_image(0, 0, 8);
-    six_byte_text.memory.text = vec![0x1f; 6];
+    six_byte_text.memory.text = vec![0x1f; 6].into();
     let emitted = emit_macho_executable(six_byte_text).expect("entry at 0 in 6-byte text emits");
     let mut tampered = emitted.bytes.to_vec();
     let main_offset = find_command_offset(&tampered, 0x8000_0028).expect("LC_MAIN command");

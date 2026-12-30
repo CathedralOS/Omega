@@ -127,6 +127,8 @@ pub(crate) fn assemble(source: &ObjectPublication) -> Result<FunctionObjectSecti
     let text = source.text();
     let mut object = ObjectPlan::with_capacity(text.target, 1, text.functions.len());
     let mut functions = Vec::with_capacity(text.functions.len());
+    use std::fmt::Write;
+    let mut name = String::with_capacity(48);
     // Machine IDs include roots from other deployments. Only the local
     // placement order belongs in this object's private symbol names.
     for (position, placed) in text.functions.iter().enumerate() {
@@ -136,7 +138,9 @@ pub(crate) fn assemble(source: &ObjectPublication) -> Result<FunctionObjectSecti
             name: if placed.machine == text.semantic_entry {
                 entry_symbol_name(text.target).into()
             } else {
-                format!("omega_terminal_machine_{}", position + 1).into()
+                name.clear();
+                write!(name, "omega_terminal_machine_{}", position + 1).expect("writing to String");
+                name.as_str().into()
             },
             section: SymbolSection::Section(SectionKind::Text),
             offset,
@@ -171,7 +175,7 @@ pub(crate) fn assemble(source: &ObjectPublication) -> Result<FunctionObjectSecti
         source.text(),
     )
     .map_err(Error::ForeignCalls)?;
-    let mut text_bytes = fixed_activations::resolved_text(source, &foreign_calls)?.into_owned();
+    let mut text_bytes = fixed_activations::resolved_text(source, &foreign_calls)?;
     let private_identities =
         private_addresses::identities(&foreign_calls, &text.unresolved_image_addresses, text.psi)?;
     private_addresses::declare(&private_identities, &mut object)?;
@@ -242,7 +246,8 @@ pub(crate) fn assemble(source: &ObjectPublication) -> Result<FunctionObjectSecti
     Ok(FunctionObjectSections {
         object: std::sync::Arc::new(object),
         relocations: std::sync::Arc::new(relocations),
-        text_bytes: std::sync::Arc::new(text_bytes),
+        // Published sections own an Arc<Vec<u8>> independently of the placement.
+        text_bytes: std::sync::Arc::new(text_bytes.into_owned()),
         data_bytes: std::sync::Arc::new(data_bytes),
         functions: functions.into(),
         foreign_calls: foreign_calls.into(),

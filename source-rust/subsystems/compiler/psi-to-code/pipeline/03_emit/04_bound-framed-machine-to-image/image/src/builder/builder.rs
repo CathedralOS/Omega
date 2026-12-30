@@ -18,13 +18,17 @@ use crate::symbols::final_image_symbol_handle;
 use native_object::{ObjectPlan, RelocationPlan, SectionKind, SymbolKind, SymbolSection};
 use target::NativeTarget;
 
-pub struct FinalImageInput<'a, Imports = &'a machine_code::import_code::EncodedImportProgram> {
+pub struct FinalImageInput<
+    'a,
+    Imports = &'a machine_code::import_code::EncodedImportProgram,
+    Bytes = &'a [u8],
+> {
     pub target: NativeTarget,
     pub import_program: Imports, // Borrowed (`build_final_image`) or owned (`into_image`) encoded import thunks.
     pub object: &'a ObjectPlan,
     pub relocations: &'a RelocationPlan,
-    pub text_bytes: &'a [u8], // Finalized `.text` bytes matching `object` symbol offsets/sizes.
-    pub data_bytes: &'a [u8], // Finalized `.data` bytes before image-level relocation patching.
+    pub text_bytes: Bytes, // Finalized `.text` bytes matching `object` symbol offsets/sizes.
+    pub data_bytes: Bytes, // Finalized `.data` bytes before image-level relocation patching.
 }
 
 pub fn build_final_image(input: FinalImageInput<'_>) -> FinalImage {
@@ -41,6 +45,20 @@ pub fn build_final_image(input: FinalImageInput<'_>) -> FinalImage {
 
 impl FinalImageInput<'_, machine_code::import_code::EncodedImportProgram> {
     pub fn into_image(self) -> FinalImage {
+        FinalImageInput {
+            target: self.target,
+            import_program: self.import_program,
+            object: self.object,
+            relocations: self.relocations,
+            text_bytes: std::sync::Arc::new(self.text_bytes.to_owned()),
+            data_bytes: std::sync::Arc::new(self.data_bytes.to_owned()),
+        }
+        .into_shared_image()
+    }
+}
+
+impl FinalImageInput<'_, machine_code::import_code::EncodedImportProgram, std::sync::Arc<Vec<u8>>> {
+    pub fn into_shared_image(self) -> FinalImage {
         let mut import_count = 0usize;
         let mut executable_region_count = 0usize;
         for (_, symbol) in self.object.layout.symbols.iter() {
@@ -52,11 +70,11 @@ impl FinalImageInput<'_, machine_code::import_code::EncodedImportProgram> {
         }
         let (bss_size, bss_alignment) = sections::bss_layout(self.object);
         let relocation_count = self.relocations.record_count();
-        let mut image = FinalImage::with_capacity(
+        let mut image = FinalImage::with_sections(
             self.target,
             FinalImageMemory {
-                text: self.text_bytes.to_vec(),
-                data: self.data_bytes.to_vec(),
+                text: crate::SectionBytes(self.text_bytes),
+                data: crate::SectionBytes(self.data_bytes),
                 bss_size,
                 bss_alignment,
             },

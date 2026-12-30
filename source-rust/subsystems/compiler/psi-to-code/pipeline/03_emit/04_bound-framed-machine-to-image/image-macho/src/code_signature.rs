@@ -222,11 +222,19 @@ pub(super) fn macho_ad_hoc_code_signature_for_container(
     bytes.resize(page_hashes_start + page_hashes_len, 0);
     let slots = &mut bytes[page_hashes_start..page_hashes_start + page_hashes_len];
     let (slot_arrays, _) = slots.as_chunks_mut::<32>();
-    for (slot, page) in slot_arrays
-        .iter_mut()
-        .zip(code_bytes.chunks(layout.page_size))
-    {
-        *slot = sha256_macho_page(page);
+    if slot_arrays.len() >= 16 && image::worker_budget::current_workers() > 1 {
+        use image::worker_budget::prelude::*;
+        slot_arrays
+            .par_iter_mut()
+            .zip(code_bytes.par_chunks(layout.page_size))
+            .for_each(|(slot, page)| *slot = sha256_macho_page(page));
+    } else {
+        for (slot, page) in slot_arrays
+            .iter_mut()
+            .zip(code_bytes.chunks(layout.page_size))
+        {
+            *slot = sha256_macho_page(page);
+        }
     }
     debug_assert_eq!(bytes.len(), layout.requirements_offset);
 

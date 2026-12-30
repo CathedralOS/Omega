@@ -397,22 +397,15 @@ pub fn prepare_streamed_object_for_image(
         | target::Architecture::Wasm64 => 0,
     };
 
-    let total_attributions: usize = projections
-        .iter()
-        .map(|projection| projection.attribution_rows.len())
-        .sum();
-    let mut functions = Vec::with_capacity(locations.len());
-    let mut machine_attribution_ranges = Vec::with_capacity(locations.len());
-    let mut semantic_code_attribution = Vec::with_capacity(total_attributions);
-    let mut port_effects = Vec::new();
-    let mut boundary_settlements = Vec::new();
-
-    for ((location, placed), projection) in locations
-        .iter()
-        .cloned()
-        .zip(&text.functions)
-        .zip(projections)
-    {
+    let (
+        functions,
+        machine_attribution_ranges,
+        semantic_code_attribution,
+        port_effects,
+        boundary_settlements,
+    ) = prepare_streamed_rows(projections, |index, projection| {
+        let location = locations[index].clone();
+        let placed = &text.functions[index];
         let machine = location.machine;
         if projection.machine != machine || machine != placed.machine {
             return Err(Error::Mismatch(
@@ -429,7 +422,7 @@ pub fn prepare_streamed_object_for_image(
             "shared function has no unique current source",
         )?;
         let abi = source::function_abi(source, machine)?;
-        let offset = location.text_offset;
+
         let frame =
             Some(frame_index.unique(machine, "shared frame has no unique function geometry")?);
         let frame_bytes = u32::try_from(frame.map_or(0, |frame| frame.frame_size_bytes))
@@ -493,82 +486,51 @@ pub fn prepare_streamed_object_for_image(
             (
                 Vec::new(),
                 Vec::new(),
-                projection.parameters,
-                projection.parameter_homes,
+                std::mem::take(&mut projection.parameters),
+                std::mem::take(&mut projection.parameter_homes),
             )
         } else {
             (
-                projection.parameters,
-                projection.parameter_homes,
+                std::mem::take(&mut projection.parameters),
+                std::mem::take(&mut projection.parameter_homes),
                 Vec::new(),
                 Vec::new(),
             )
         };
-        functions.push(ObjectFunction {
-            location,
-            assembly_verbatim: abi.assembly_verbatim,
-            attachment: projection.attachment,
-            scalar_abi: abi.scalar.clone(),
-            mixed_structural_scalar_abi: abi.mixed_structural_scalar.clone(),
-            parameter_abi: abi.parameter_abi().map(|(call_plan, parameters, _)| {
-                machine_code::ParameterFunctionAbiRecord {
-                    call_plan: call_plan.clone(),
-                    parameters: parameters.to_vec(),
-                }
-            }),
-            provenance: projection.provenance,
-            unit_stack: unit.then_some(ObjectUnitStack {
-                frame_bytes,
-                local_peak_bytes: local_peak,
-                stack_alignment: alignment,
-            }),
-            scalar_stack: (!unit).then_some(ObjectScalarStack {
-                local_peak_bytes: local_peak,
-                stack_alignment: alignment,
-            }),
-            unit_call_stacks,
-            scalar_call_stacks,
-            internal_unit_calls: projection.internal_unit_calls,
-            unit_parameters,
-            unit_parameter_homes,
-            scalar_structural_parameters,
-            scalar_structural_parameter_homes,
-        });
-
-        let attribution_start = semantic_code_attribution.len();
-        for attribution in projection.attribution_rows {
-            semantic_code_attribution.push(ObjectCodeAttribution {
-                machine,
-                text_offset: offset
-                    .checked_add(attribution.code_offset)
-                    .ok_or(Error::Overflow)?,
-                attribution,
-            });
-        }
-        machine_attribution_ranges.push(attribution_start..semantic_code_attribution.len());
-
-        for effect in projection.port_effects {
-            let text_offset = offset
-                .checked_add(effect.code_offset)
-                .ok_or(Error::Overflow)?;
-            port_effects.push(crate::ObjectPortEffect {
-                machine,
-                text_offset,
-                effect,
-            });
-        }
-        for settlement in projection.boundary_settlements {
-            let text_offset = offset
-                .checked_add(settlement.code_offset)
-                .ok_or(Error::Overflow)?;
-            boundary_settlements.push(crate::ObjectBoundarySettlement {
-                machine,
-                text_offset,
-                settlement,
-            });
-        }
-    }
-
+        Ok((
+            location.text_offset,
+            ObjectFunction {
+                location,
+                assembly_verbatim: abi.assembly_verbatim,
+                attachment: projection.attachment,
+                scalar_abi: abi.scalar.clone(),
+                mixed_structural_scalar_abi: abi.mixed_structural_scalar.clone(),
+                parameter_abi: abi.parameter_abi().map(|(call_plan, parameters, _)| {
+                    machine_code::ParameterFunctionAbiRecord {
+                        call_plan: call_plan.clone(),
+                        parameters: parameters.to_vec(),
+                    }
+                }),
+                provenance: std::mem::take(&mut projection.provenance),
+                unit_stack: unit.then_some(ObjectUnitStack {
+                    frame_bytes,
+                    local_peak_bytes: local_peak,
+                    stack_alignment: alignment,
+                }),
+                scalar_stack: (!unit).then_some(ObjectScalarStack {
+                    local_peak_bytes: local_peak,
+                    stack_alignment: alignment,
+                }),
+                unit_call_stacks,
+                scalar_call_stacks,
+                internal_unit_calls: std::mem::take(&mut projection.internal_unit_calls),
+                unit_parameters,
+                unit_parameter_homes,
+                scalar_structural_parameters,
+                scalar_structural_parameter_homes,
+            },
+        ))
+    })?;
     let image_data = super::image_data::ObjectImageData::prepare(source)?;
     let text_relocation_spans = ObjectArtifact::build_text_relocation_spans(&relocations);
     let bindings = source.publication().bindings();
@@ -619,4 +581,164 @@ pub fn prepare_streamed_object_for_image(
             .map_err(Error::PhysicalEntry)?;
     }
     Ok(artifact)
+}
+
+type PreparedRows<Function> = (
+    Vec<Function>,
+    Vec<std::ops::Range<usize>>,
+    Vec<ObjectCodeAttribution>,
+    Vec<crate::ObjectPortEffect>,
+    Vec<crate::ObjectBoundarySettlement>,
+);
+
+fn prepare_streamed_rows<Function: Send>(
+    mut projections: Vec<StreamedFunctionProjection>,
+    prepare_function: impl Fn(
+        usize,
+        &mut StreamedFunctionProjection,
+    ) -> Result<(usize, Function), Error>
+    + Sync,
+) -> Result<PreparedRows<Function>, Error> {
+    use image::worker_budget::prelude::*;
+    let count = projections.len();
+    let width = count
+        .div_ceil(image::worker_budget::current_workers())
+        .max(1);
+    let prepare = |start: usize, projections: &mut [StreamedFunctionProjection]| {
+        let total_attributions: usize = projections
+            .iter()
+            .map(|projection| projection.attribution_rows.len())
+            .sum();
+        let mut functions = Vec::with_capacity(projections.len());
+        let mut machine_attribution_ranges = Vec::with_capacity(projections.len());
+        let mut semantic_code_attribution = Vec::with_capacity(total_attributions);
+        let mut port_effects = Vec::new();
+        let mut boundary_settlements = Vec::new();
+
+        for (index, projection) in projections.iter_mut().enumerate() {
+            let machine = projection.machine;
+            let (offset, function) = prepare_function(start + index, projection)?;
+            functions.push(function);
+            let attribution_start = semantic_code_attribution.len();
+            for attribution in std::mem::take(&mut projection.attribution_rows) {
+                semantic_code_attribution.push(ObjectCodeAttribution {
+                    machine,
+                    text_offset: offset
+                        .checked_add(attribution.code_offset)
+                        .ok_or(Error::Overflow)?,
+                    attribution,
+                });
+            }
+            machine_attribution_ranges.push(attribution_start..semantic_code_attribution.len());
+
+            for effect in std::mem::take(&mut projection.port_effects) {
+                let text_offset = offset
+                    .checked_add(effect.code_offset)
+                    .ok_or(Error::Overflow)?;
+                port_effects.push(crate::ObjectPortEffect {
+                    machine,
+                    text_offset,
+                    effect,
+                });
+            }
+            for settlement in std::mem::take(&mut projection.boundary_settlements) {
+                let text_offset = offset
+                    .checked_add(settlement.code_offset)
+                    .ok_or(Error::Overflow)?;
+                boundary_settlements.push(crate::ObjectBoundarySettlement {
+                    machine,
+                    text_offset,
+                    settlement,
+                });
+            }
+        }
+
+        Ok::<_, Error>((
+            functions,
+            machine_attribution_ranges,
+            semantic_code_attribution,
+            port_effects,
+            boundary_settlements,
+        ))
+    };
+
+    if count <= width {
+        return prepare(0, &mut projections);
+    }
+    // Indexed collection preserves both the first refusal and function order.
+    let results: Vec<_> = projections
+        .par_chunks_mut(width)
+        .enumerate()
+        .map(|(index, chunk)| prepare(index * width, chunk))
+        .collect();
+    let chunks = results.into_iter().collect::<Result<Vec<_>, _>>()?;
+    let mut functions = Vec::with_capacity(count);
+    let mut ranges = Vec::with_capacity(count);
+    let mut rows = Vec::with_capacity(chunks.iter().map(|chunk| chunk.2.len()).sum());
+    let mut effects = Vec::new();
+    let mut settlements = Vec::new();
+    for (local_functions, local_ranges, local_rows, local_effects, local_settlements) in chunks {
+        let prefix = rows.len();
+        ranges.extend(
+            local_ranges
+                .into_iter()
+                .map(|range| prefix + range.start..prefix + range.end),
+        );
+        functions.extend(local_functions);
+        rows.extend(local_rows);
+        effects.extend(local_effects);
+        settlements.extend(local_settlements);
+    }
+    Ok((functions, ranges, rows, effects, settlements))
+}
+
+#[test]
+fn streamed_rows_preserve_empty_ranges_offsets_and_first_error() {
+    use semantic_vocabulary::{MachineId, OperationId};
+    let run = |workers, invalid| {
+        image::worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                let projections = (0..97usize)
+                    .map(|index| StreamedFunctionProjection {
+                        machine: MachineId::new(index as u64 + 1).unwrap(),
+                        attachment: None,
+                        provenance: Default::default(),
+                        attribution_rows: (0..index % 5)
+                            .map(|code_offset| machine_code::SemanticCodeAttribution {
+                                site: machine_code::SemanticCodeSite::Operation(
+                                    OperationId::new(1).unwrap(),
+                                ),
+                                operation_ordinal: 0,
+                                code_offset,
+                                byte_count: 1,
+                            })
+                            .collect(),
+                        internal_unit_calls: vec![],
+                        parameters: vec![],
+                        parameter_homes: vec![],
+                        port_effects: vec![],
+                        boundary_settlements: vec![],
+                    })
+                    .collect();
+                prepare_streamed_rows(projections, |index, projection| {
+                    if invalid && index == 72 {
+                        return Err(Error::Mismatch("later function"));
+                    }
+                    let offset = if invalid && index == 17 {
+                        usize::MAX
+                    } else {
+                        index * 16
+                    };
+                    Ok((offset, projection.machine))
+                })
+            })
+    };
+    let serial = run(1, false).unwrap();
+    assert_eq!(serial, run(16, false).unwrap());
+    assert_eq!(serial.1[0], 0..0);
+    assert_eq!(serial.2[serial.1[93].start].text_offset, 93 * 16);
+    for workers in [1, 16] {
+        assert!(matches!(run(workers, true), Err(Error::Overflow)));
+    }
 }

@@ -58,7 +58,7 @@ fn absolute_relocation_applies_signed_addend_per_target() {
         .expect("data relocation should apply");
 
         assert_eq!(
-            u64::from_le_bytes(image.memory.data.try_into().unwrap()),
+            u64::from_le_bytes(image.memory.data.as_slice().try_into().unwrap()),
             expected
         );
     }

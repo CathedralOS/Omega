@@ -262,6 +262,7 @@ impl Fragments<'_> {
             begin: self.begin,
             end,
             unwind: info,
+            parent_offset: None,
         });
         self.begin = end;
         Ok(())

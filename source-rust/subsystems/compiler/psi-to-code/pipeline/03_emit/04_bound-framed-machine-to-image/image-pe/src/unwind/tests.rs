@@ -960,3 +960,57 @@ fn unwind_emitter_and_reader_validate_text_bounds_optional_header_and_chained_pa
     bad_parent_info[parent_off + 8..parent_off + 12].copy_from_slice(&mutated_info.to_le_bytes());
     assert!(read_pe_function_frames(&bad_parent_info).is_err());
 }
+
+#[test]
+fn parallel_unwind_preserves_chains_and_first_refusal() {
+    use super::{PeIsa, build_unwind_tables};
+    for (target, isa, frame) in [
+        (
+            NativeTarget::windows_x64(),
+            PeIsa::X86_64,
+            x64_frame(x64_probed_prologue(30, 0), vec![]),
+        ),
+        (
+            NativeTarget::windows_arm64(),
+            PeIsa::Aarch64,
+            arm64_lr_frame(32, 16, vec![496]),
+        ),
+    ] {
+        let mut image = image_with(target, 512, frame.clone());
+        for index in 1..64 {
+            let symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
+                name: "next".into(),
+                section: FinalImageSection::Text,
+                offset: 16 + index * 512,
+                size: 512,
+                kind: SymbolKind::Function,
+            });
+            image.function_unwinds.push(FinalFunctionUnwind {
+                symbol,
+                frame: frame.clone(),
+            });
+        }
+        image.memory.text.resize(16 + 64 * 512, 0);
+        let encode = |image: &FinalImage, workers| {
+            image::worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    build_unwind_tables(image, isa, 0x4000)
+                        .map(|tables| {
+                            (tables.bytes, tables.directory_offset, tables.directory_size)
+                        })
+                        .map_err(|error| format!("{error:?}"))
+                })
+        };
+        let serial = encode(&image, 1).unwrap();
+        assert_eq!(serial, encode(&image, 16).unwrap());
+        match isa {
+            PeIsa::Aarch64 => image.function_unwinds[33].frame.epilogue_offsets[0] = 600,
+            PeIsa::X86_64 => image.function_unwinds[33].frame.prologue[0].end_offset = 600,
+        }
+        assert_eq!(
+            encode(&image, 1).unwrap_err(),
+            encode(&image, 16).unwrap_err()
+        );
+    }
+}

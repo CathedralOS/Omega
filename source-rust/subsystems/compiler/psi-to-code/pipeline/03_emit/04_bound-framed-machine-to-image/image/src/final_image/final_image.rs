@@ -56,7 +56,7 @@ pub use executable_regions::{
 };
 pub use exports::{SharedLibraryExport, validate_shared_library_exports};
 pub use layout::FinalImageLayout;
-pub use memory::FinalImageMemory;
+pub use memory::{FinalImageMemory, SectionBytes};
 pub use relocations::{FinalImageRelocation, FinalImageRelocationTable};
 pub use root::{FinalFunctionUnwind, FinalImage};
 pub(crate) use symbols::FinalImageSymbolTable;

@@ -124,7 +124,7 @@ fn optional_sections_publish_only_their_owned_ranges() {
                         names.push(b".rdata\0\0");
                     }
                     if has_data {
-                        image.memory.data = INITIALIZED_BYTES.to_vec();
+                        image.memory.data = INITIALIZED_BYTES.to_vec().into();
                         names.push(b".data\0\0\0");
                     }
                     if has_bss {
@@ -238,7 +238,7 @@ fn emitted_reloc_section_matches_the_planned_data_rva() {
             let mut image = returning_image_for(target);
             let base_len = image.memory.text.len();
             image.memory.text.resize(base_len + text_padding, 0x90);
-            image.memory.data = vec![0; 8];
+            image.memory.data = vec![0; 8].into();
             let entry = image.symbol_table.entry_symbol;
             image
                 .relocation_table
