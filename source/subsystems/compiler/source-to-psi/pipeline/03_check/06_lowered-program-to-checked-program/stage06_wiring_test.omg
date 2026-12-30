@@ -3609,3 +3609,865 @@ public machine test_c4_sibling_tail_scc_crash_free_twins()
         refusal
     }
 }
+
+// Item 1 (`walk_confined_parent`): `OP_CALL` `ResultUpperBound` + dominating `!=`
+// discharges exact `slash + 1u64`, recursive `offset <= relative.length`, and
+// `terminates by relative.length - offset` (paired with non-strict `ResultLowerBound`).
+public machine test_s06_xtask_call_upper_ne_plus1_twins()
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    require_ok(run_walk_case(0u8) == |cverdict|::CHECK_REFUSAL_NONE);
+    // Negative twin 1: missing `slash != relative.length` branch fails overflow on `slash + 1u64`.
+    require_ok(run_walk_case(1u8) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    // Negative twin 2: comparing against an unrelated slice `other.length` fails overflow on `slash + 1u64`.
+    require_ok(run_walk_case(2u8) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    // Negative twin 3: passing `slash + 1u64` with unrelated slice `other` fails `offset <= other.length`.
+    require_ok(run_walk_case(3u8) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    // Negative twin 4: dropping `ensures result >= index` on `next_slash` fails termination rank descent.
+    require_ok(run_walk_case(4u8) == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+
+    machine run_walk_case(
+        mode: u8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable prog: |lowered_program|::LoweredProgram = s06_test_make_program();
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+        |lowered_program|::init_lowered_program(@mutable prog);
+        |fixture_types|::seed(@mutable prog.types);
+
+        let slice_u8: u32 = |fixture_types|::intern_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
+        let ref_slice_u8: u32 = |fixture_types|::intern_shared_reference(@mutable prog.types.pool, slice_u8);
+        let bool_ty: u32 = |fixture_types|::intern_boolean(@mutable prog.types.pool, 8u64);
+
+        // Machine 1 (`next_slash`, spec_id = 951): (path: @[u8], index: u64) -> u64
+        // requires index <= path.length; ensures result <= path.length; ensures result >= index (unless mode == 4)
+        let ns_path: u32 = |lowered_program|::append_local(@mutable prog, 9501u32, ref_slice_u8, true, false);
+        let ns_idx: u32 = |lowered_program|::append_local(@mutable prog, 9502u32, |lowered_types|::TYPE_U64, true, false);
+        let b_ns: u32 = |lowered_program|::append_block(@mutable prog);
+        |lowered_program|::begin_block_insts(@mutable prog, b_ns);
+        _ = |lowered_program|::append_inst(@mutable prog, b_ns, |lowered_program|::OP_PARAM, ref_slice_u8, ns_path, 0u32, 0u64);
+        let p_ns_idx: u32 = |lowered_program|::append_inst(@mutable prog, b_ns, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, ns_idx, 0u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_ns, |lowered_program|::TERM_RETURN, p_ns_idx, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 951u32,
+                spec_id: 951u32,
+                param_start: 0u32,
+                param_count: 2u32,
+                return_type: |lowered_types|::TYPE_U64,
+                entry_block: b_ns,
+                block_start: b_ns -| 1u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 2u32,
+                assembly_verbatim: false
+            }
+        );
+        _ = |lowered_program|::append_comparison(
+            @mutable prog,
+            |lowered_program|::ParameterComparison {
+                relation: |lowered_program|::ParameterRelation::LessOrEqual,
+                owner: 0u64,
+                left: ns_idx,
+                right: ns_path,
+                left_length: false,
+                right_length: true,
+                carrier: |lowered_types|::TYPE_U64
+            },
+            951u32
+        );
+        _ = |lowered_program|::append_result_upper_bound(
+            @mutable prog,
+            |lowered_program|::ResultUpperBound { owner: 0u64, param_local: ns_path, is_length: true, .. }
+        );
+        match mode != 4u8 {
+            true -> {
+                _ = |lowered_program|::append_result_lower_bound(
+                    @mutable prog,
+                    |lowered_program|::ResultLowerBound { owner: 0u64, param_local: ns_idx, strict: false, .. }
+                );
+            },
+            false -> {}
+        };
+
+        // Machine 2 (`walk_confined`, spec_id = 952): (relative: @[u8], other: @[u8], offset: u64) -> u64
+        // requires offset <= relative.length; terminates by relative.length - offset
+        let wk_rel: u32 = |lowered_program|::append_local(@mutable prog, 9503u32, ref_slice_u8, true, false);
+        let wk_oth: u32 = |lowered_program|::append_local(@mutable prog, 9504u32, ref_slice_u8, true, false);
+        let wk_off: u32 = |lowered_program|::append_local(@mutable prog, 9505u32, |lowered_types|::TYPE_U64, true, false);
+        let b_entry: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_done: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_step: u32 = |lowered_program|::append_block(@mutable prog);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_entry);
+        let p_rel: u32 = |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_PARAM, ref_slice_u8, wk_rel, 0u32, 0u64);
+        let p_oth: u32 = |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_PARAM, ref_slice_u8, wk_oth, 0u32, 0u64);
+        let p_off: u32 = |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, wk_off, 0u32, 0u64);
+        let ns_args: u32 = prog.arg_count;
+        _ = |lowered_program|::append_arg(@mutable prog, p_rel);
+        _ = |lowered_program|::append_arg(@mutable prog, p_off);
+        let slash: u32 = |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_CALL, |lowered_types|::TYPE_U64, 951u32, ns_args, 2u64);
+        let len_target: u32 = match mode == 2u8 {
+            true -> p_oth,
+            false -> p_rel
+        };
+        let target_len: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            b_entry,
+            |lowered_program|::OP_COLLECTION_LENGTH,
+            |lowered_types|::TYPE_U64,
+            len_target,
+            0u32,
+            0u64
+        );
+        let at_end: u32 = |lowered_program|::append_inst(@mutable prog, b_entry, |lowered_program|::OP_EQ, bool_ty, slash, target_len, 0u64);
+        match mode == 1u8 {
+            true -> |lowered_program|::set_block_terminator(@mutable prog, b_entry, |lowered_program|::TERM_JUMP, 0u32, 0u32, b_step, 0u32),
+            false -> |lowered_program|::set_block_terminator(@mutable prog, b_entry, |lowered_program|::TERM_BRANCH, at_end, 0u32, b_done, b_step)
+        };
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_done);
+        |lowered_program|::set_block_terminator(@mutable prog, b_done, |lowered_program|::TERM_RETURN, slash, 0u32, 0u32, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_step);
+        let c1: u32 = |lowered_program|::append_inst(@mutable prog, b_step, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+        let next_off: u32 = |lowered_program|::append_inst(@mutable prog, b_step, |lowered_program|::OP_ADD, |lowered_types|::TYPE_U64, slash, c1, 0u64);
+        let rec_args: u32 = prog.arg_count;
+        match mode == 3u8 {
+            true -> {
+                _ = |lowered_program|::append_arg(@mutable prog, p_oth);
+                _ = |lowered_program|::append_arg(@mutable prog, p_rel);
+            },
+            false -> {
+                _ = |lowered_program|::append_arg(@mutable prog, p_rel);
+                _ = |lowered_program|::append_arg(@mutable prog, p_oth);
+            }
+        };
+        _ = |lowered_program|::append_arg(@mutable prog, next_off);
+        let rec_call: u32 = |lowered_program|::append_inst(@mutable prog, b_step, |lowered_program|::OP_CALL, |lowered_types|::TYPE_U64, 952u32, rec_args, 3u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_step, |lowered_program|::TERM_RETURN, rec_call, 0u32, 0u32, 0u32);
+
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 952u32,
+                spec_id: 952u32,
+                param_start: 2u32,
+                param_count: 3u32,
+                return_type: |lowered_types|::TYPE_U64,
+                entry_block: b_entry,
+                block_start: b_entry -| 1u32,
+                block_count: 3u32,
+                local_start: 2u32,
+                local_count: 3u32,
+                assembly_verbatim: false
+            }
+        );
+        _ = |lowered_program|::append_comparison(
+            @mutable prog,
+            |lowered_program|::ParameterComparison {
+                relation: |lowered_program|::ParameterRelation::LessOrEqual,
+                owner: 1u64,
+                left: wk_off,
+                right: wk_rel,
+                left_length: false,
+                right_length: true,
+                carrier: |lowered_types|::TYPE_U64
+            },
+            952u32
+        );
+        let rank_start: u32 = prog.rank_component_count;
+        _ = |lowered_program|::append_rank_component(
+            @mutable prog,
+            |lowered_program|::RankingComponent {
+                rank_local: wk_off,
+                rank_upper_local: wk_rel,
+                rank_upper_is_length: true,
+                bounded_distance: true,
+                rank_scale: 1u64,
+                ..
+            }
+        );
+        _ = |lowered_program|::set_progress(
+            @mutable prog,
+            1u64,
+            |lowered_program|::MachineProgress {
+                may_diverge: false,
+                derive_termination: false,
+                rank_start: rank_start,
+                rank_count: 1u32
+            }
+        );
+
+        |s6_check_lowered|::check_lowered_program(@prog, @mutable verdict);
+        let refusal: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move prog);
+        refusal
+    }
+}
+
+// Item 2 (`compare_images` + `report_first_diff`):
+// - `zero_lower_difference_proved` symmetric `value == 0` with `min_u64` `ResultUpperBound`s
+// - `ScalarGuard::DifferenceBound` indexing + `byte_offset + 1` exact add under `&&` conjunction.
+public machine test_s06_xtask_difference_bound_min_and_index_twins()
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    require_ok(run_diff_case(0u8) == |cverdict|::CHECK_REFUSAL_NONE);
+    // Negative twin 1: `compare_images` passes unrelated 3rd slice `c` to `report_first_diff`.
+    require_ok(run_diff_case(1u8) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    // Negative twin 2: `compare_images` passes `offset = 1u64` instead of `0u64`.
+    require_ok(run_diff_case(2u8) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    // Negative twin 3: `report_first_diff` indexes `a[offset]` without `remaining > 0`.
+    require_ok(run_diff_case(3u8) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    // Negative twin 4: `report_first_diff` adds `offset + 2u64` under only `remaining > 0`.
+    require_ok(run_diff_case(4u8) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+
+    machine run_diff_case(
+        mode: u8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable prog: |lowered_program|::LoweredProgram = s06_test_make_program();
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+        |lowered_program|::init_lowered_program(@mutable prog);
+        |fixture_types|::seed(@mutable prog.types);
+
+        let slice_u8: u32 = |fixture_types|::intern_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
+        let ref_slice_u8: u32 = |fixture_types|::intern_shared_reference(@mutable prog.types.pool, slice_u8);
+        let bool_ty: u32 = |fixture_types|::intern_boolean(@mutable prog.types.pool, 8u64);
+
+        // Machine 1 (`min_u64`, spec_id = 961): (left: u64, right: u64) -> u64
+        // ensures result <= left && result <= right
+        let mn_l: u32 = |lowered_program|::append_local(@mutable prog, 9601u32, |lowered_types|::TYPE_U64, true, false);
+        let mn_r: u32 = |lowered_program|::append_local(@mutable prog, 9602u32, |lowered_types|::TYPE_U64, true, false);
+        let b_mn_e: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_mn_l: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_mn_r: u32 = |lowered_program|::append_block(@mutable prog);
+        |lowered_program|::begin_block_insts(@mutable prog, b_mn_e);
+        let p_mn_l: u32 = |lowered_program|::append_inst(@mutable prog, b_mn_e, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, mn_l, 0u32, 0u64);
+        let p_mn_r: u32 = |lowered_program|::append_inst(@mutable prog, b_mn_e, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, mn_r, 0u32, 0u64);
+        let mn_cmp: u32 = |lowered_program|::append_inst(@mutable prog, b_mn_e, |lowered_program|::OP_LE, bool_ty, p_mn_l, p_mn_r, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_mn_e, |lowered_program|::TERM_BRANCH, mn_cmp, 0u32, b_mn_l, b_mn_r);
+        |lowered_program|::begin_block_insts(@mutable prog, b_mn_l);
+        |lowered_program|::set_block_terminator(@mutable prog, b_mn_l, |lowered_program|::TERM_RETURN, p_mn_l, 0u32, 0u32, 0u32);
+        |lowered_program|::begin_block_insts(@mutable prog, b_mn_r);
+        |lowered_program|::set_block_terminator(@mutable prog, b_mn_r, |lowered_program|::TERM_RETURN, p_mn_r, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 961u32,
+                spec_id: 961u32,
+                param_start: 0u32,
+                param_count: 2u32,
+                return_type: |lowered_types|::TYPE_U64,
+                entry_block: b_mn_e,
+                block_start: b_mn_e -| 1u32,
+                block_count: 3u32,
+                local_start: 0u32,
+                local_count: 2u32,
+                assembly_verbatim: false
+            }
+        );
+        _ = |lowered_program|::append_result_upper_bound(@mutable prog, |lowered_program|::ResultUpperBound { owner: 0u64, param_local: mn_l,.. });
+        _ = |lowered_program|::append_result_upper_bound(@mutable prog, |lowered_program|::ResultUpperBound { owner: 0u64, param_local: mn_r,.. });
+
+        // Machine 2 (`report_first_diff`, spec_id = 962): (a: @[u8], b: @[u8], off: u64, rem: u64, flg: bool8) -> u8
+        let rd_a: u32 = |lowered_program|::append_local(@mutable prog, 9603u32, ref_slice_u8, true, false);
+        let rd_b: u32 = |lowered_program|::append_local(@mutable prog, 9604u32, ref_slice_u8, true, false);
+        let rd_off: u32 = |lowered_program|::append_local(@mutable prog, 9605u32, |lowered_types|::TYPE_U64, true, false);
+        let rd_rem: u32 = |lowered_program|::append_local(@mutable prog, 9606u32, |lowered_types|::TYPE_U64, true, false);
+        let rd_flg: u32 = |lowered_program|::append_local(@mutable prog, 9607u32, bool_ty, true, false);
+        let b_rd_e: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_rd_t: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_rd_f: u32 = |lowered_program|::append_block(@mutable prog);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_rd_e);
+        let p_a: u32 = |lowered_program|::append_inst(@mutable prog, b_rd_e, |lowered_program|::OP_PARAM, ref_slice_u8, rd_a, 0u32, 0u64);
+        let p_b: u32 = |lowered_program|::append_inst(@mutable prog, b_rd_e, |lowered_program|::OP_PARAM, ref_slice_u8, rd_b, 0u32, 0u64);
+        let p_off: u32 = |lowered_program|::append_inst(@mutable prog, b_rd_e, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, rd_off, 0u32, 0u64);
+        let p_rem: u32 = |lowered_program|::append_inst(@mutable prog, b_rd_e, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, rd_rem, 0u32, 0u64);
+        let p_flg: u32 = |lowered_program|::append_inst(@mutable prog, b_rd_e, |lowered_program|::OP_PARAM, bool_ty, rd_flg, 0u32, 0u64);
+        let c0: u32 = |lowered_program|::append_inst(@mutable prog, b_rd_e, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+        let rem_gt0: u32 = |lowered_program|::append_inst(@mutable prog, b_rd_e, |lowered_program|::OP_GT, bool_ty, p_rem, c0, 0u64);
+        let conj_cond: u32 = |lowered_program|::append_inst(@mutable prog, b_rd_e, |lowered_program|::OP_LOG_AND, bool_ty, rem_gt0, p_flg, 0u64);
+        let br_cond: u32 = match mode == 3u8 {
+            true -> p_flg,
+            false -> conj_cond
+        };
+        |lowered_program|::set_block_terminator(@mutable prog, b_rd_e, |lowered_program|::TERM_BRANCH, br_cond, 0u32, b_rd_t, b_rd_f);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_rd_t);
+        _ = |lowered_program|::append_inst(@mutable prog, b_rd_t, |lowered_program|::OP_INDEX_READ, |lowered_types|::TYPE_U8, p_a, p_off, 0u64);
+        _ = |lowered_program|::append_inst(@mutable prog, b_rd_t, |lowered_program|::OP_INDEX_READ, |lowered_types|::TYPE_U8, p_b, p_off, 0u64);
+        let step_val: u64 = match mode == 4u8 {
+            true -> 2u64,
+            false -> 1u64
+        };
+        let c_step: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            b_rd_t,
+            |lowered_program|::OP_CONST_UINT,
+            |lowered_types|::TYPE_U64,
+            0u32,
+            0u32,
+            step_val
+        );
+        let c1_rd: u32 = |lowered_program|::append_inst(@mutable prog, b_rd_t, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+        let next_off: u32 = |lowered_program|::append_inst(@mutable prog, b_rd_t, |lowered_program|::OP_ADD, |lowered_types|::TYPE_U64, p_off, c_step, 0u64);
+        let next_rem: u32 = |lowered_program|::append_inst(@mutable prog, b_rd_t, |lowered_program|::OP_SUB, |lowered_types|::TYPE_U64, p_rem, c1_rd, 0u64);
+        let rd_rec_args: u32 = prog.arg_count;
+        _ = |lowered_program|::append_arg(@mutable prog, p_a);
+        _ = |lowered_program|::append_arg(@mutable prog, p_b);
+        _ = |lowered_program|::append_arg(@mutable prog, next_off);
+        _ = |lowered_program|::append_arg(@mutable prog, next_rem);
+        _ = |lowered_program|::append_arg(@mutable prog, p_flg);
+        let rd_rec: u32 = |lowered_program|::append_inst(@mutable prog, b_rd_t, |lowered_program|::OP_CALL, |lowered_types|::TYPE_U8, 962u32, rd_rec_args, 5u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_rd_t, |lowered_program|::TERM_RETURN, rd_rec, 0u32, 0u32, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_rd_f);
+        let c0_u8: u32 = |lowered_program|::append_inst(@mutable prog, b_rd_f, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U8, 0u32, 0u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_rd_f, |lowered_program|::TERM_RETURN, c0_u8, 0u32, 0u32, 0u32);
+
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 962u32,
+                spec_id: 962u32,
+                param_start: 2u32,
+                param_count: 5u32,
+                return_type: |lowered_types|::TYPE_U8,
+                entry_block: b_rd_e,
+                block_start: b_rd_e -| 1u32,
+                block_count: 3u32,
+                local_start: 2u32,
+                local_count: 5u32,
+                assembly_verbatim: false
+            }
+        );
+        _ = |lowered_program|::append_comparison(
+            @mutable prog,
+            |lowered_program|::ParameterComparison {
+                relation: |lowered_program|::ParameterRelation::LessOrEqual,
+                owner: 1u64,
+                left: rd_rem,
+                right: rd_a,
+                left_length: false,
+                right_length: true,
+                carrier: |lowered_types|::TYPE_U64
+            },
+            962u32
+        );
+        _ = |lowered_program|::append_comparison(
+            @mutable prog,
+            |lowered_program|::ParameterComparison {
+                relation: |lowered_program|::ParameterRelation::LessOrEqual,
+                owner: 1u64,
+                left: rd_rem,
+                right: rd_b,
+                left_length: false,
+                right_length: true,
+                carrier: |lowered_types|::TYPE_U64
+            },
+            962u32
+        );
+        _ = |lowered_program|::append_guard(
+            @mutable prog,
+            |lowered_program|::EntryGuard {
+                machine_id: 2u32,
+                carrier: |lowered_types|::TYPE_U64,
+                predicate: |lowered_program|::ScalarGuard::DifferenceBound {
+                    value: |lowered_program|::GuardSubject { local: rd_off, field: 0u32, is_length: false },
+                    lower: |lowered_program|::GuardSubject { local: rd_rem, field: 0u32, is_length: false },
+                    upper: |lowered_program|::GuardSubject { local: rd_a, field: 0u32, is_length: true }
+                }
+            },
+            962u32
+        );
+        _ = |lowered_program|::append_guard(
+            @mutable prog,
+            |lowered_program|::EntryGuard {
+                machine_id: 2u32,
+                carrier: |lowered_types|::TYPE_U64,
+                predicate: |lowered_program|::ScalarGuard::DifferenceBound {
+                    value: |lowered_program|::GuardSubject { local: rd_off, field: 0u32, is_length: false },
+                    lower: |lowered_program|::GuardSubject { local: rd_rem, field: 0u32, is_length: false },
+                    upper: |lowered_program|::GuardSubject { local: rd_b, field: 0u32, is_length: true }
+                }
+            },
+            962u32
+        );
+        let rd_rank_start: u32 = prog.rank_component_count;
+        _ = |lowered_program|::append_rank_component(@mutable prog, |lowered_program|::RankingComponent { rank_local: rd_rem, rank_scale: 1u64,.. });
+        _ = |lowered_program|::set_progress(
+            @mutable prog,
+            1u64,
+            |lowered_program|::MachineProgress {
+                may_diverge: false,
+                derive_termination: false,
+                rank_start: rd_rank_start,
+                rank_count: 1u32
+            }
+        );
+
+        // Machine 3 (`compare_images`, spec_id = 963): (a: @[u8], b: @[u8], c: @[u8], flg: bool8) -> u8
+        let ci_a: u32 = |lowered_program|::append_local(@mutable prog, 9608u32, ref_slice_u8, true, false);
+        let ci_b: u32 = |lowered_program|::append_local(@mutable prog, 9609u32, ref_slice_u8, true, false);
+        let ci_c: u32 = |lowered_program|::append_local(@mutable prog, 9610u32, ref_slice_u8, true, false);
+        let ci_flg: u32 = |lowered_program|::append_local(@mutable prog, 9611u32, bool_ty, true, false);
+        let b_ci: u32 = |lowered_program|::append_block(@mutable prog);
+        |lowered_program|::begin_block_insts(@mutable prog, b_ci);
+        let p_ci_a: u32 = |lowered_program|::append_inst(@mutable prog, b_ci, |lowered_program|::OP_PARAM, ref_slice_u8, ci_a, 0u32, 0u64);
+        let p_ci_b: u32 = |lowered_program|::append_inst(@mutable prog, b_ci, |lowered_program|::OP_PARAM, ref_slice_u8, ci_b, 0u32, 0u64);
+        let p_ci_c: u32 = |lowered_program|::append_inst(@mutable prog, b_ci, |lowered_program|::OP_PARAM, ref_slice_u8, ci_c, 0u32, 0u64);
+        let p_ci_flg: u32 = |lowered_program|::append_inst(@mutable prog, b_ci, |lowered_program|::OP_PARAM, bool_ty, ci_flg, 0u32, 0u64);
+        let len_a: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            b_ci,
+            |lowered_program|::OP_COLLECTION_LENGTH,
+            |lowered_types|::TYPE_U64,
+            p_ci_a,
+            0u32,
+            0u64
+        );
+        let len_b: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            b_ci,
+            |lowered_program|::OP_COLLECTION_LENGTH,
+            |lowered_types|::TYPE_U64,
+            p_ci_b,
+            0u32,
+            0u64
+        );
+        let mn_args: u32 = prog.arg_count;
+        _ = |lowered_program|::append_arg(@mutable prog, len_a);
+        _ = |lowered_program|::append_arg(@mutable prog, len_b);
+        let min_len: u32 = |lowered_program|::append_inst(@mutable prog, b_ci, |lowered_program|::OP_CALL, |lowered_types|::TYPE_U64, 961u32, mn_args, 2u64);
+        let init_off_val: u64 = match mode == 2u8 {
+            true -> 1u64,
+            false -> 0u64
+        };
+        let init_off: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            b_ci,
+            |lowered_program|::OP_CONST_UINT,
+            |lowered_types|::TYPE_U64,
+            0u32,
+            0u32,
+            init_off_val
+        );
+        let second_slice: u32 = match mode == 1u8 {
+            true -> p_ci_c,
+            false -> p_ci_b
+        };
+        let ci_call_args: u32 = prog.arg_count;
+        _ = |lowered_program|::append_arg(@mutable prog, p_ci_a);
+        _ = |lowered_program|::append_arg(@mutable prog, second_slice);
+        _ = |lowered_program|::append_arg(@mutable prog, init_off);
+        _ = |lowered_program|::append_arg(@mutable prog, min_len);
+        _ = |lowered_program|::append_arg(@mutable prog, p_ci_flg);
+        let ci_res: u32 = |lowered_program|::append_inst(@mutable prog, b_ci, |lowered_program|::OP_CALL, |lowered_types|::TYPE_U8, 962u32, ci_call_args, 5u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_ci, |lowered_program|::TERM_RETURN, ci_res, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 963u32,
+                spec_id: 963u32,
+                param_start: 7u32,
+                param_count: 4u32,
+                return_type: |lowered_types|::TYPE_U8,
+                entry_block: b_ci,
+                block_start: b_ci -| 1u32,
+                block_count: 1u32,
+                local_start: 7u32,
+                local_count: 4u32,
+                assembly_verbatim: false
+            }
+        );
+
+        |s6_check_lowered|::check_lowered_program(@prog, @mutable verdict);
+        let refusal: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move prog);
+        refusal
+    }
+}
+
+// Item 3 (`apply_pe_fixups`): nested exact unsigned subtraction
+// `optional_header_size <= (image.length - pe_offset) - 24u64` discharges
+// `(pe_offset + 24u64) + optional_header_size <= image.length`.
+public machine test_s06_xtask_nested_sub_pe_fixup_twins()
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    require_ok(run_pe_case(0u8) == |cverdict|::CHECK_REFUSAL_NONE);
+    // Negative twin 1: sum adds `+ 25u64` while guard subtracts `- 24u64` -> fails precondition.
+    require_ok(run_pe_case(1u8) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    // Negative twin 2: guard omits `- 24u64` (only checks `opt_size <= image.length - pe_offset`) -> fails precondition.
+    require_ok(run_pe_case(2u8) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    machine run_pe_case(
+        mode: u8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable prog: |lowered_program|::LoweredProgram = s06_test_make_program();
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+        |lowered_program|::init_lowered_program(@mutable prog);
+        |fixture_types|::seed(@mutable prog.types);
+
+        let slice_u8: u32 = |fixture_types|::intern_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
+        let ref_slice_u8: u32 = |fixture_types|::intern_shared_reference(@mutable prog.types.pool, slice_u8);
+        let bool_ty: u32 = |fixture_types|::intern_boolean(@mutable prog.types.pool, 8u64);
+
+        // Machine 1 (`load_sections`, spec_id = 971): (image: @[u8], cursor: u64) -> u64
+        // requires cursor <= image.length
+        let ls_img: u32 = |lowered_program|::append_local(@mutable prog, 9701u32, ref_slice_u8, true, false);
+        let ls_cur: u32 = |lowered_program|::append_local(@mutable prog, 9702u32, |lowered_types|::TYPE_U64, true, false);
+        let b_ls: u32 = |lowered_program|::append_block(@mutable prog);
+        |lowered_program|::begin_block_insts(@mutable prog, b_ls);
+        _ = |lowered_program|::append_inst(@mutable prog, b_ls, |lowered_program|::OP_PARAM, ref_slice_u8, ls_img, 0u32, 0u64);
+        let p_cur: u32 = |lowered_program|::append_inst(@mutable prog, b_ls, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, ls_cur, 0u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_ls, |lowered_program|::TERM_RETURN, p_cur, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 971u32,
+                spec_id: 971u32,
+                param_start: 0u32,
+                param_count: 2u32,
+                return_type: |lowered_types|::TYPE_U64,
+                entry_block: b_ls,
+                block_start: b_ls -| 1u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 2u32,
+                assembly_verbatim: false
+            }
+        );
+        _ = |lowered_program|::append_comparison(
+            @mutable prog,
+            |lowered_program|::ParameterComparison {
+                relation: |lowered_program|::ParameterRelation::LessOrEqual,
+                owner: 0u64,
+                left: ls_cur,
+                right: ls_img,
+                left_length: false,
+                right_length: true,
+                carrier: |lowered_types|::TYPE_U64
+            },
+            971u32
+        );
+
+        // Machine 2 (`apply_pe_fixups`, spec_id = 972): (image: @[u8], pe_off: u64, opt_size: u64) -> u64
+        let pe_img: u32 = |lowered_program|::append_local(@mutable prog, 9703u32, ref_slice_u8, true, false);
+        let pe_off: u32 = |lowered_program|::append_local(@mutable prog, 9704u32, |lowered_types|::TYPE_U64, true, false);
+        let pe_opt: u32 = |lowered_program|::append_local(@mutable prog, 9705u32, |lowered_types|::TYPE_U64, true, false);
+        // Bound pe_off and opt_size away from u64::MAX so negative twins test the precondition (not overflow).
+        |lowered_program|::set_local_entry_range(
+            @mutable prog,
+            (pe_off -| 1u32) as u64,
+            |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 1000000i128 }
+        );
+        |lowered_program|::set_local_entry_range(
+            @mutable prog,
+            (pe_opt -| 1u32) as u64,
+            |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 1000000i128 }
+        );
+
+        let b0: u32 = |lowered_program|::append_block(@mutable prog);
+        let b1: u32 = |lowered_program|::append_block(@mutable prog);
+        let b2: u32 = |lowered_program|::append_block(@mutable prog);
+        let b3: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_fail: u32 = |lowered_program|::append_block(@mutable prog);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b0);
+        let p_img: u32 = |lowered_program|::append_inst(@mutable prog, b0, |lowered_program|::OP_PARAM, ref_slice_u8, pe_img, 0u32, 0u64);
+        let p_off: u32 = |lowered_program|::append_inst(@mutable prog, b0, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, pe_off, 0u32, 0u64);
+        let p_opt: u32 = |lowered_program|::append_inst(@mutable prog, b0, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, pe_opt, 0u32, 0u64);
+        let img_len: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            b0,
+            |lowered_program|::OP_COLLECTION_LENGTH,
+            |lowered_types|::TYPE_U64,
+            p_img,
+            0u32,
+            0u64
+        );
+        let c_le_len: u32 = |lowered_program|::append_inst(@mutable prog, b0, |lowered_program|::OP_LE, bool_ty, p_off, img_len, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b0, |lowered_program|::TERM_BRANCH, c_le_len, 0u32, b1, b_fail);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b1);
+        let rem: u32 = |lowered_program|::append_inst(@mutable prog, b1, |lowered_program|::OP_SUB, |lowered_types|::TYPE_U64, img_len, p_off, 0u64);
+        let c24: u32 = |lowered_program|::append_inst(@mutable prog, b1, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 24u64);
+        let c_ge24: u32 = |lowered_program|::append_inst(@mutable prog, b1, |lowered_program|::OP_GE, bool_ty, rem, c24, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b1, |lowered_program|::TERM_BRANCH, c_ge24, 0u32, b2, b_fail);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b2);
+        let rem24: u32 = |lowered_program|::append_inst(@mutable prog, b2, |lowered_program|::OP_SUB, |lowered_types|::TYPE_U64, rem, c24, 0u64);
+        let opt_limit: u32 = match mode == 2u8 {
+            true -> rem,
+            false -> rem24
+        };
+        let c_gt_lim: u32 = |lowered_program|::append_inst(@mutable prog, b2, |lowered_program|::OP_GT, bool_ty, p_opt, opt_limit, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b2, |lowered_program|::TERM_BRANCH, c_gt_lim, 0u32, b_fail, b3);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b3);
+        let add_const_val: u64 = match mode == 1u8 {
+            true -> 25u64,
+            false -> 24u64
+        };
+        let c_add: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            b3,
+            |lowered_program|::OP_CONST_UINT,
+            |lowered_types|::TYPE_U64,
+            0u32,
+            0u32,
+            add_const_val
+        );
+        let hdr_end: u32 = |lowered_program|::append_inst(@mutable prog, b3, |lowered_program|::OP_ADD, |lowered_types|::TYPE_U64, p_off, c_add, 0u64);
+        let sec_off: u32 = |lowered_program|::append_inst(@mutable prog, b3, |lowered_program|::OP_ADD, |lowered_types|::TYPE_U64, hdr_end, p_opt, 0u64);
+        let ls_args: u32 = prog.arg_count;
+        _ = |lowered_program|::append_arg(@mutable prog, p_img);
+        _ = |lowered_program|::append_arg(@mutable prog, sec_off);
+        let res: u32 = |lowered_program|::append_inst(@mutable prog, b3, |lowered_program|::OP_CALL, |lowered_types|::TYPE_U64, 971u32, ls_args, 2u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b3, |lowered_program|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_fail);
+        let c0: u32 = |lowered_program|::append_inst(@mutable prog, b_fail, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_fail, |lowered_program|::TERM_RETURN, c0, 0u32, 0u32, 0u32);
+
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 972u32,
+                spec_id: 972u32,
+                param_start: 2u32,
+                param_count: 3u32,
+                return_type: |lowered_types|::TYPE_U64,
+                entry_block: b0,
+                block_start: b0 -| 1u32,
+                block_count: 5u32,
+                local_start: 2u32,
+                local_count: 3u32,
+                assembly_verbatim: false
+            }
+        );
+
+        |s6_check_lowered|::check_lowered_program(@prog, @mutable verdict);
+        let refusal: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move prog);
+        refusal
+    }
+}
+
+// Item 4 (`read_exponent_digits`): nested 2-level `OP_BLOCK_PARAM` over
+// `OP_STRUCT_INIT` arms recovers the sound field interval hull on `OP_FIELD_READ`
+// and fails closed if any leaf arm violates the bound or is unknown.
+public machine test_s06_xtask_phi_ctor_field_range_twins()
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    require_ok(run_phi_ctor_case(0u8) == |cverdict|::CHECK_REFUSAL_NONE);
+    // Negative twin 1: one of the 3 `OP_STRUCT_INIT` arms sets `next_mag = -1i64` -> fails precondition.
+    require_ok(run_phi_ctor_case(1u8) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    // Negative twin 2: one of the 3 `OP_STRUCT_INIT` arms uses an unguarded `i64` parameter -> fails precondition.
+    require_ok(run_phi_ctor_case(2u8) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    machine run_phi_ctor_case(
+        mode: u8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable prog: |lowered_program|::LoweredProgram = s06_test_make_program();
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+        |lowered_program|::init_lowered_program(@mutable prog);
+        |fixture_types|::seed(@mutable prog.types);
+
+        let bool_ty: u32 = |fixture_types|::intern_boolean(@mutable prog.types.pool, 8u64);
+        let step_sym: u32 = 980u32;
+        let step_ty: u32 = |fixture_types|::intern_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_DATA, step_sym, 0u32, 0u32);
+        require_ok(|lowered_types|::ensure_sym_types_capacity(@mutable prog.types, 1024u64));
+        require_ok(|publication|::ensure_publication_symbol_capacity(@mutable prog.types.publication, 1024u64));
+        prog.types.symbol_count = 1024u64;
+        prog.types.publication.symbol_count = 1024u32;
+        _ = |lowered_types|::set_sym_type_at(@mutable prog.types, (step_sym - 1u32) as u64, step_ty);
+        |lowered_program|::set_record_at(@mutable prog, (step_sym - 1u32) as u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+        _ = |lowered_types|::set_sym_type_at(@mutable prog.types, 980u64, bool_ty);
+        _ = |lowered_types|::set_sym_type_at(@mutable prog.types, 981u64, |lowered_types|::TYPE_I64);
+        _ = |lowered_program|::set_fields_at(@mutable prog, 0u64, |lowered_program|::SourceField { symbol: 981u32, type_id: bool_ty,.. });
+        _ = |lowered_program|::set_fields_at(@mutable prog, 1u64, |lowered_program|::SourceField { symbol: 982u32, type_id: |lowered_types|::TYPE_I64,.. });
+        prog.field_count = 2u64;
+
+        // Machine 1 (`consume_nonneg`, spec_id = 981): (mag: i64) -> i64; requires mag >= 0i64
+        let cn_mag: u32 = |lowered_program|::append_local(@mutable prog, 9811u32, |lowered_types|::TYPE_I64, true, false);
+        |lowered_program|::set_local_entry_range(
+            @mutable prog,
+            (cn_mag -| 1u32) as u64,
+            |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 9223372036854775807i128 }
+        );
+        let b_cn: u32 = |lowered_program|::append_block(@mutable prog);
+        |lowered_program|::begin_block_insts(@mutable prog, b_cn);
+        let p_cn_mag: u32 = |lowered_program|::append_inst(@mutable prog, b_cn, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_I64, cn_mag, 0u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_cn, |lowered_program|::TERM_RETURN, p_cn_mag, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 981u32,
+                spec_id: 981u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lowered_types|::TYPE_I64,
+                entry_block: b_cn,
+                block_start: b_cn -| 1u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        // Machine 2 (`read_exponent_digits`, spec_id = 982): (c1: bool8, c2: bool8, mag: i64, unguarded: i64) -> i64
+        // requires mag >= 0i64
+        let re_c1: u32 = |lowered_program|::append_local(@mutable prog, 9821u32, bool_ty, true, false);
+        let re_c2: u32 = |lowered_program|::append_local(@mutable prog, 9822u32, bool_ty, true, false);
+        let re_mag: u32 = |lowered_program|::append_local(@mutable prog, 9823u32, |lowered_types|::TYPE_I64, true, false);
+        let re_any: u32 = |lowered_program|::append_local(@mutable prog, 9824u32, |lowered_types|::TYPE_I64, true, false);
+        let re_step: u32 = |lowered_program|::append_local(@mutable prog, 9825u32, step_ty, false, false);
+        |lowered_program|::set_local_entry_range(
+            @mutable prog,
+            (re_mag -| 1u32) as u64,
+            |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 9223372036854775807i128 }
+        );
+
+        let b_e: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_arm1: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_mid: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_arm2: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_arm3: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_inner_join: u32 = |lowered_program|::append_block(@mutable prog);
+        let b_outer_join: u32 = |lowered_program|::append_block(@mutable prog);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_e);
+        let p_c1: u32 = |lowered_program|::append_inst(@mutable prog, b_e, |lowered_program|::OP_PARAM, bool_ty, re_c1, 0u32, 0u64);
+        let p_c2: u32 = |lowered_program|::append_inst(@mutable prog, b_e, |lowered_program|::OP_PARAM, bool_ty, re_c2, 0u32, 0u64);
+        let p_mag: u32 = |lowered_program|::append_inst(@mutable prog, b_e, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_I64, re_mag, 0u32, 0u64);
+        let p_any: u32 = |lowered_program|::append_inst(@mutable prog, b_e, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_I64, re_any, 0u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_e, |lowered_program|::TERM_BRANCH, p_c1, 0u32, b_arm1, b_mid);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_arm1);
+        let b_true1: u32 = |lowered_program|::append_inst(@mutable prog, b_arm1, |lowered_program|::OP_CONST_BOOL, bool_ty, 0u32, 0u32, 1u64);
+        let a1_args: u32 = prog.arg_count;
+        _ = |lowered_program|::append_arg(@mutable prog, b_true1);
+        _ = |lowered_program|::append_arg(@mutable prog, p_mag);
+        let init1: u32 = |lowered_program|::append_inst(@mutable prog, b_arm1, |lowered_program|::OP_STRUCT_INIT, step_ty, a1_args, 2u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_arm1, |lowered_program|::TERM_JUMP, init1, 0u32, b_outer_join, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_mid);
+        |lowered_program|::set_block_terminator(@mutable prog, b_mid, |lowered_program|::TERM_BRANCH, p_c2, 0u32, b_arm3, b_arm2);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_arm2);
+        let b_true2: u32 = |lowered_program|::append_inst(@mutable prog, b_arm2, |lowered_program|::OP_CONST_BOOL, bool_ty, 0u32, 0u32, 1u64);
+        let a2_args: u32 = prog.arg_count;
+        _ = |lowered_program|::append_arg(@mutable prog, b_true2);
+        _ = |lowered_program|::append_arg(@mutable prog, p_mag);
+        let init2: u32 = |lowered_program|::append_inst(@mutable prog, b_arm2, |lowered_program|::OP_STRUCT_INIT, step_ty, a2_args, 2u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_arm2, |lowered_program|::TERM_JUMP, init2, 0u32, b_inner_join, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_arm3);
+        let b_false3: u32 = |lowered_program|::append_inst(@mutable prog, b_arm3, |lowered_program|::OP_CONST_BOOL, bool_ty, 0u32, 0u32, 0u64);
+        let arm3_mag: u32 = match {
+            mode == 1u8 ->
+                |lowered_program|::append_inst(
+                    @mutable prog,
+                    b_arm3,
+                    |lowered_program|::OP_CONST_INT,
+                    |lowered_types|::TYPE_I64,
+                    0u32,
+                    0u32,
+                    18446744073709551615u64
+                ),
+            mode == 2u8 -> p_any,
+            _ -> |lowered_program|::append_inst(@mutable prog, b_arm3, |lowered_program|::OP_CONST_INT, |lowered_types|::TYPE_I64, 0u32, 0u32, 42u64)
+        };
+        let a3_args: u32 = prog.arg_count;
+        _ = |lowered_program|::append_arg(@mutable prog, b_false3);
+        _ = |lowered_program|::append_arg(@mutable prog, arm3_mag);
+        let init3: u32 = |lowered_program|::append_inst(@mutable prog, b_arm3, |lowered_program|::OP_STRUCT_INIT, step_ty, a3_args, 2u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_arm3, |lowered_program|::TERM_JUMP, init3, 0u32, b_inner_join, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_inner_join);
+        let inner_bp: u32 = |lowered_program|::append_inst(@mutable prog, b_inner_join, |lowered_program|::OP_BLOCK_PARAM, step_ty, 0u32, 0u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable prog, b_inner_join, |lowered_program|::TERM_JUMP, inner_bp, 0u32, b_outer_join, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable prog, b_outer_join);
+        let outer_bp: u32 = |lowered_program|::append_inst(@mutable prog, b_outer_join, |lowered_program|::OP_BLOCK_PARAM, step_ty, 0u32, 0u32, 0u64);
+        _ = |lowered_program|::append_inst(@mutable prog, b_outer_join, |lowered_program|::OP_STORE_LOCAL, step_ty, re_step, outer_bp, 0u64);
+        let load_step: u32 = |lowered_program|::append_inst(@mutable prog, b_outer_join, |lowered_program|::OP_LOAD_LOCAL, step_ty, re_step, 0u32, 0u64);
+        let field_mag: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            b_outer_join,
+            |lowered_program|::OP_FIELD_READ,
+            |lowered_types|::TYPE_I64,
+            load_step,
+            1u32,
+            0u64
+        );
+        let cn_args: u32 = prog.arg_count;
+        _ = |lowered_program|::append_arg(@mutable prog, field_mag);
+        let call_res: u32 = |lowered_program|::append_inst(
+            @mutable prog,
+            b_outer_join,
+            |lowered_program|::OP_CALL,
+            |lowered_types|::TYPE_I64,
+            981u32,
+            cn_args,
+            1u64
+        );
+        |lowered_program|::set_block_terminator(@mutable prog, b_outer_join, |lowered_program|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
+
+        _ = |lowered_program|::append_machine(
+            @mutable prog,
+            |lowered_program|::LoweredMachine {
+                sym_id: 982u32,
+                spec_id: 982u32,
+                param_start: 1u32,
+                param_count: 4u32,
+                return_type: |lowered_types|::TYPE_I64,
+                entry_block: b_e,
+                block_start: b_e -| 1u32,
+                block_count: 7u32,
+                local_start: 1u32,
+                local_count: 5u32,
+                assembly_verbatim: false
+            }
+        );
+
+        |s6_check_lowered|::check_lowered_program(@prog, @mutable verdict);
+        let refusal: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move prog);
+        refusal
+    }
+}
+
+public machine test_s06_xtask_bounds_and_precondition_twins()
+    satisfies Stage06DynamicWaveTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    test_s06_xtask_call_upper_ne_plus1_twins();
+    test_s06_xtask_difference_bound_min_and_index_twins();
+    test_s06_xtask_nested_sub_pe_fixup_twins();
+    test_s06_xtask_phi_ctor_field_range_twins();
+}

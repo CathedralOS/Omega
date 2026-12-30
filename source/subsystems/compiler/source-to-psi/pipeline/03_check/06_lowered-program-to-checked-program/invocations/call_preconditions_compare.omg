@@ -1,4 +1,5 @@
 use proofs/bounds/arithmetic/branch_bounds.omg;
+use proofs/bounds/arithmetic/guard_facts.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -3315,14 +3316,15 @@ machine comparison_pass4_holds(
     let bp_prefix_ok: bool8 = !conj_ok && !lt_add_ok && !lower_efb_ok && !lt_plus1_le_ok && !win_col_ok && !length_valid && !min_bp_ok && !is_eq
         && !eff_left_length && !eff_right_length && cp_prefix_bp_all_arms_le(program, facts, workspace, verdict, caller_machine_idx, eff_left, eff_right, is_lt);
     let plus1_less_than_valid: bool8 = !conj_ok && !lt_add_ok && !lower_efb_ok && !lt_plus1_le_ok && !win_col_ok && !length_valid && !min_bp_ok
-        && !bp_prefix_ok && is_le && !eff_left_length && !eff_right_length && has_dom && cp_plus1_lt_implies_le(
+        && !bp_prefix_ok && is_le && !eff_left_length && has_dom && cp_plus1_lt_implies_le(
         program,
         facts,
         workspace,
         verdict,
         block,
         eff_left,
-        eff_right
+        eff_right,
+        eff_right_length
     );
     let mono_ok: bool8 = !conj_ok && !lt_add_ok && !lower_efb_ok && !lt_plus1_le_ok && !win_col_ok && !length_valid && !min_bp_ok && !bp_prefix_ok
         && !plus1_less_than_valid && !is_eq && !eff_left_length && cp_unsigned_monotone_cmp_holds(
@@ -4835,16 +4837,81 @@ machine cp_extract_sub_limit(
         && second_iv.known && second_iv.minimum >= 0i128 && second_iv.maximum <= sub_iv.minimum);
     let first_le_sub: bool8 = |cp_shared|::cp_same_scalar(program, facts, workspace, difference_instruction.arg_b, add_first) || (sub_iv.known
         && first_iv.known && first_iv.minimum >= 0i128 && first_iv.maximum <= sub_iv.minimum);
-    let pair_matches: bool8 = diff_ok && ((|cp_shared|::cp_same_scalar(program, facts, workspace, small_side, add_first) && second_le_sub) || (|cp_shared|::cp_same_scalar(
-        program,
-        facts,
-        workspace,
-        small_side,
-        add_second
-    ) && first_le_sub));
-    transition pair_matches {
-        true -> difference_instruction.arg_a,
-        false -> 0u32
+    let first_is_small: bool8 = diff_ok && |cp_shared|::cp_same_scalar(program, facts, workspace, small_side, add_first);
+    let second_is_small: bool8 = diff_ok && |cp_shared|::cp_same_scalar(program, facts, workspace, small_side, add_second);
+    let pair_matches: bool8 = (first_is_small && second_le_sub) || (second_is_small && first_le_sub);
+    let nested_limit: u32 = match {
+        pair_matches -> difference_instruction.arg_a,
+        first_is_small -> nested_sub_matches_add(program, facts, workspace, verdict, diff_carrier, difference_instruction, add_second),
+        second_is_small -> nested_sub_matches_add(program, facts, workspace, verdict, diff_carrier, difference_instruction, add_first),
+        _ -> 0u32
+    };
+    nested_limit
+
+    machine term_le_sub(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        term: u32,
+        sub_operand: u32
+    ) -> bool8 {
+        let same: bool8 = |cp_shared|::cp_same_scalar(program, facts, workspace, term, sub_operand);
+        let outcome: bool8 = match same {
+            true -> true,
+            false -> {
+                let term_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, term).range;
+                let sub_operand_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, sub_operand).range;
+                term_iv.known && sub_operand_iv.known && term_iv.minimum >= 0i128 && term_iv.maximum <= sub_operand_iv.minimum
+            }
+        };
+        outcome
+    }
+
+    // Exact unsigned `(L - inner_b) - outer_b` paired with exact unsigned `x + y`
+    // where `(x <= inner_b && y <= outer_b)` or `(x <= outer_b && y <= inner_b)`
+    // proves `small_side + (x + y) <= L`.
+    machine nested_sub_matches_add(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        diff_carrier: u32,
+        outer_sub: |lowered_program|::LoweredInst,
+        other_add: u32
+    ) -> u32 {
+        let inner_id: u32 = |branch_bounds|::unique_immutable_init(program, outer_sub.arg_a);
+        let inner_slot: u64 = (inner_id as u64) -| 1u64;
+        let inner_inst: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, inner_id);
+        let inner_ok: bool8 = inner_id > 0u32 && inner_inst.op == |lowered_program|::OP_SUB && inner_inst.imm_u64 == 0u64 && inner_slot < |cverdict|::exact_arithmetic_proved_len(verdict)
+            && |cverdict|::exact_arithmetic_proved_at(verdict, inner_slot) && |branch_bounds|::unwrap_integer_carrier(facts, inner_inst.type_id as u32) == diff_carrier;
+        let add_id: u32 = match inner_ok {
+            true -> |branch_bounds|::unique_immutable_init(program, other_add),
+            false -> 0u32
+        };
+        let add_slot: u64 = (add_id as u64) -| 1u64;
+        let add_inst: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, add_id);
+        let add_ok: bool8 = inner_ok && add_id > 0u32 && add_inst.op == |lowered_program|::OP_ADD && add_inst.imm_u64 == 0u64 && add_slot < |cverdict|::exact_arithmetic_proved_len(verdict)
+            && |cverdict|::exact_arithmetic_proved_at(verdict, add_slot) && |branch_bounds|::unwrap_integer_carrier(facts, add_inst.type_id as u32) == diff_carrier;
+        let matched: bool8 = add_ok && ((term_le_sub(program, facts, workspace, verdict, add_inst.arg_a, inner_inst.arg_b) && term_le_sub(
+            program,
+            facts,
+            workspace,
+            verdict,
+            add_inst.arg_b,
+            outer_sub.arg_b
+        )) || (term_le_sub(program, facts, workspace, verdict, add_inst.arg_a, outer_sub.arg_b) && term_le_sub(
+            program,
+            facts,
+            workspace,
+            verdict,
+            add_inst.arg_b,
+            inner_inst.arg_b
+        )));
+        transition matched {
+            true -> inner_inst.arg_a,
+            false -> 0u32
+        }
     }
 }
 
@@ -4966,22 +5033,58 @@ machine cp_add_window_or_sub_bound_le_target(
             eff_right_length
         );
         let sub_carrier: u32 = |branch_bounds|::unwrap_integer_carrier(facts, bound_inst.type_id as u32);
-        let exact_sub: bool8 = !via_window_len && bound_id != 0u32 && bound_inst.op == |lowered_program|::OP_SUB && bound_inst.imm_u64 == 0u64
+        let exact_sub_shape: bool8 = !via_window_len && bound_id != 0u32 && bound_inst.op == |lowered_program|::OP_SUB && bound_inst.imm_u64 == 0u64
             && bound_slot < |cverdict|::exact_arithmetic_proved_len(verdict) && |cverdict|::exact_arithmetic_proved_at(verdict, bound_slot) && |lowered_types|::type_kind(
             @facts.pool,
             sub_carrier
         ) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, sub_carrier) == 0u32 && |lowered_types|::type_data_b(
             @facts.pool,
             sub_carrier
-        ) <= 64u32 && |cp_shared|::cp_same_scalar(program, facts, workspace, base, bound_inst.arg_b);
-        via_window_len || (exact_sub && cp_limit_le_target_via_bp(
+        ) <= 64u32;
+        let exact_sub: bool8 = exact_sub_shape && |cp_shared|::cp_same_scalar(program, facts, workspace, base, bound_inst.arg_b);
+        let nested_limit: u32 = match exact_sub_shape && !exact_sub {
+            false -> 0u32,
+            true -> {
+                let inner_id: u32 = |branch_bounds|::unique_immutable_init(program, bound_inst.arg_a);
+                let inner_slot: u64 = (inner_id as u64) -| 1u64;
+                let inner_inst: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, inner_id);
+                let inner_ok: bool8 = inner_id > 0u32 && inner_inst.op == |lowered_program|::OP_SUB && inner_inst.imm_u64 == 0u64 && inner_slot < |cverdict|::exact_arithmetic_proved_len(verdict)
+                    && |cverdict|::exact_arithmetic_proved_at(verdict, inner_slot) && |branch_bounds|::unwrap_integer_carrier(facts, inner_inst.type_id as u32) == sub_carrier;
+                let base_id: u32 = match inner_ok {
+                    true -> |branch_bounds|::unique_immutable_init(program, base),
+                    false -> 0u32
+                };
+                let base_slot: u64 = (base_id as u64) -| 1u64;
+                let base_inst: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, base_id);
+                let base_ok: bool8 = inner_ok && base_id > 0u32 && base_inst.op == |lowered_program|::OP_ADD && base_inst.imm_u64 == 0u64 && base_slot < |cverdict|::exact_arithmetic_proved_len(verdict)
+                    && |cverdict|::exact_arithmetic_proved_at(verdict, base_slot) && |branch_bounds|::unwrap_integer_carrier(facts, base_inst.type_id as u32) == sub_carrier;
+                let nested_match: bool8 = base_ok && ((|cp_shared|::cp_same_scalar(program, facts, workspace, base_inst.arg_a, inner_inst.arg_b)
+                    && |cp_shared|::cp_same_scalar(program, facts, workspace, base_inst.arg_b, bound_inst.arg_b)) || (|cp_shared|::cp_same_scalar(
+                    program,
+                    facts,
+                    workspace,
+                    base_inst.arg_a,
+                    bound_inst.arg_b
+                ) && |cp_shared|::cp_same_scalar(program, facts, workspace, base_inst.arg_b, inner_inst.arg_b)));
+                match nested_match {
+                    true -> inner_inst.arg_a,
+                    false -> 0u32
+                }
+            }
+        };
+        let sub_upper: u32 = match {
+            exact_sub -> bound_inst.arg_a,
+            nested_limit != 0u32 -> nested_limit,
+            _ -> 0u32
+        };
+        via_window_len || (sub_upper != 0u32 && cp_limit_le_target_via_bp(
             program,
             facts,
             workspace,
             verdict,
             caller_machine_idx,
             block,
-            bound_inst.arg_a,
+            sub_upper,
             eff_right,
             eff_right_length
         ))
@@ -6400,7 +6503,8 @@ machine cp_prefix_bp_all_arms_le(
                             verdict,
                             b_local,
                             arm_v,
-                            end_val
+                            end_val,
+                            false
                         )) || call_arm_bounded_by_prefix(program, facts, workspace, verdict, arm_v, end_val, need_strict));
                         match arm_ok {
                             false -> false,
@@ -6428,7 +6532,9 @@ machine cp_prefix_bp_all_arms_le(
     }
 }
 
-// Pass 9 (P9-3): exact unsigned `OP_ADD(base, 1) <= right` from dominating branch `base < right`.
+// Pass 9 (P9-3): exact unsigned `OP_ADD(base, 1) <= right` (scalar or `.length`)
+// from dominating `base < right` OR `(base <= right && base != right)` where
+// `base <= right` comes from a dominating branch or unconditional `ResultUpperBound`.
 machine cp_plus1_lt_implies_le(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -6436,27 +6542,48 @@ machine cp_plus1_lt_implies_le(
     verdict: @|cverdict|::CheckedProgramVerdict,
     block: u64,
     left_v: u32,
-    right_v: u32
+    right_v: u32,
+    right_length: bool8
 ) -> bool8
     requires block < workspace.dominators.length
 {
     let immutable_initializer: u32 = |branch_bounds|::unique_immutable_init(program, |cp_shared|::cp_peel_widening(program, facts, left_v));
+    let init_slot: u64 = (immutable_initializer as u64) -| 1u64;
     let row: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, immutable_initializer);
     let type_id: u32 = row.type_id as u32;
     let is_unsigned: bool8 = |lowered_types|::type_kind(@facts.pool, type_id) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
         @facts.pool,
         type_id
     ) == 0u32;
-    let outcome: bool8 = match row.op != |lowered_program|::OP_ADD || row.imm_u64 != 0u64 || !is_unsigned {
+    let exact_add: bool8 = immutable_initializer > 0u32 && row.op == |lowered_program|::OP_ADD && row.imm_u64 == 0u64 && is_unsigned && init_slot < |cverdict|::exact_arithmetic_proved_len(verdict)
+        && |cverdict|::exact_arithmetic_proved_at(verdict, init_slot);
+    let outcome: bool8 = match !exact_add {
         true -> false,
         false -> {
             let a_one: bool8 = is_one_const(program, verdict, row.arg_a);
             let b_one: bool8 = is_one_const(program, verdict, row.arg_b);
-            match {
-                b_one -> cp_conj_branch_proves_cmp(program, facts, workspace, verdict, block, row.arg_a, false, right_v, false, true),
-                a_one -> cp_conj_branch_proves_cmp(program, facts, workspace, verdict, block, row.arg_b, false, right_v, false, true),
-                _ -> false
-            }
+            let base: u32 = match {
+                b_one -> row.arg_a,
+                a_one -> row.arg_b,
+                _ -> 0u32
+            };
+            base != 0u32 && (cp_conj_branch_proves_cmp(program, facts, workspace, verdict, block, base, false, right_v, right_length, true) || (dom_proves_ne(
+                program,
+                facts,
+                workspace,
+                block,
+                base,
+                right_v,
+                right_length
+            ) && (cp_conj_branch_proves_cmp(program, facts, workspace, verdict, block, base, false, right_v, right_length, false) || call_upper_le_right(
+                program,
+                facts,
+                workspace,
+                type_id,
+                base,
+                right_v,
+                right_length
+            ))))
         }
     };
     outcome
@@ -6472,6 +6599,226 @@ machine cp_plus1_lt_implies_le(
             false -> {
                 let value_interval: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, val);
                 value_interval.has_min && value_interval.has_max && value_interval.min_val == 1i128 && value_interval.max_val == 1i128
+            }
+        };
+        outcome
+    }
+
+    machine matches_right_expr(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        expr_id: u32,
+        right_v: u32,
+        right_length: bool8
+    ) -> bool8 {
+        let outcome: bool8 = match right_length {
+            false -> |cp_shared|::cp_same_scalar(program, facts, workspace, expr_id, right_v),
+            true -> {
+                let inst: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, |branch_bounds|::unique_immutable_init(program, expr_id));
+                let target_local: u32 = |branch_bounds|::stable_collection_local(program, facts, right_v);
+                inst.op == |lowered_program|::OP_COLLECTION_LENGTH && (inst.arg_a == right_v || |index_bounds|::same_collection_source(
+                    program,
+                    facts,
+                    workspace,
+                    inst.arg_a,
+                    right_v
+                ) || (target_local != 0u32 && target_local == |branch_bounds|::stable_collection_local(program, facts, inst.arg_a)))
+            }
+        };
+        outcome
+    }
+
+    machine pair_proves_ne(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        op: u8,
+        lhs: u32,
+        rhs: u32,
+        truth: bool8,
+        base: u32,
+        right_v: u32,
+        right_length: bool8
+    ) -> bool8 {
+        let is_ne: bool8 = (truth && op == |lowered_program|::OP_NE) || (!truth && op == |lowered_program|::OP_EQ);
+        is_ne && ((|cp_shared|::cp_same_scalar(program, facts, workspace, lhs, base) && matches_right_expr(
+            program,
+            facts,
+            workspace,
+            rhs,
+            right_v,
+            right_length
+        )) || (|cp_shared|::cp_same_scalar(program, facts, workspace, rhs, base) && matches_right_expr(program, facts, workspace, lhs, right_v, right_length)))
+    }
+
+    machine scan_ne_evidence(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        evidence: @[|guard_facts|::Fact],
+        base: u32,
+        right_v: u32,
+        right_length: bool8
+    ) -> bool8
+        terminates by evidence.length
+    {
+        let outcome: bool8 = match evidence.length == 0u64 {
+            true -> false,
+            false -> {
+                let fact: |guard_facts|::Fact = evidence[0u64];
+                match pair_proves_ne(program, facts, workspace, fact.op, fact.arg_a, fact.arg_b, fact.positive, base, right_v, right_length) {
+                    true -> true,
+                    false -> scan_ne_evidence(program, facts, workspace, @evidence[1u64..], base, right_v, right_length)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_ne_set(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        set: @|branch_bounds|::BlockSet,
+        truth: bool8,
+        slot: u64,
+        limit: u64,
+        base: u32,
+        right_v: u32,
+        right_length: bool8
+    ) -> bool8
+        requires slot <= limit
+        terminates by limit - slot
+    {
+        let outcome: bool8 = match slot == limit || slot >= workspace.branches.length {
+            true -> false,
+            false -> {
+                let br: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, slot);
+                let has: bool8 = |branch_bounds|::has_block(set, slot);
+                let direct: bool8 = has && pair_proves_ne(program, facts, workspace, br.op, br.left_value, br.right_value, truth, base, right_v, right_length);
+                let unpacked: bool8 = match has && !direct && |guard_facts|::splits(br.op, truth, !truth) {
+                    true -> {
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: br.left_value, right: br.right_value },
+                            truth,
+                            @mutable evidence[..]
+                        );
+                        scan_ne_evidence(program, facts, workspace, @evidence[..collected.count], base, right_v, right_length)
+                    },
+                    false -> false
+                };
+                match direct || unpacked {
+                    true -> true,
+                    false -> scan_ne_set(program, facts, workspace, set, truth, slot + 1u64, limit, base, right_v, right_length)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine dom_proves_ne(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block: u64,
+        base: u32,
+        right_v: u32,
+        right_length: bool8
+    ) -> bool8
+        requires block < workspace.dominators.length
+    {
+        let dom: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
+        scan_ne_set(program, facts, workspace, @dom.positive, true, 0u64, dom.positive.limit, base, right_v, right_length) || scan_ne_set(
+            program,
+            facts,
+            workspace,
+            @dom.negative,
+            false,
+            0u64,
+            dom.negative.limit,
+            base,
+            right_v,
+            right_length
+        )
+    }
+
+    machine call_upper_le_right(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        carrier: u32,
+        base: u32,
+        right_v: u32,
+        right_length: bool8
+    ) -> bool8 {
+        let call_id: u32 = |branch_bounds|::unique_immutable_init(program, base);
+        let call_inst: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, call_id);
+        let callee_id: u64 = match call_inst.op == |lowered_program|::OP_CALL && call_inst.type_id == carrier {
+            true -> |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64,
+            false -> 0u64
+        };
+        let outcome: bool8 = match callee_id == 0u64 || callee_id > program.machines.length || callee_id > program.machine_meta.length || |lowered_program|::residual_ensures_at(
+                program,
+                callee_id - 1u64
+            ) {
+            true -> false,
+            false -> {
+                let owner: u64 = callee_id - 1u64;
+                let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
+                let lim: u64 = program.result_upper_bounds.length;
+                callee.return_type == carrier && scan_rub(program, facts, workspace, callee, owner, call_inst, right_v, right_length, 0u64, lim)
+            }
+        };
+        outcome
+    }
+
+    machine scan_rub(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        callee: |lowered_program|::LoweredMachine,
+        owner: u64,
+        call_inst: |lowered_program|::LoweredInst,
+        right_v: u32,
+        right_length: bool8,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= program.result_upper_bounds.length
+        terminates by lim - idx
+    {
+        let outcome: bool8 = match idx == lim {
+            true -> false,
+            false -> {
+                let row: |lowered_program|::ResultUpperBound = |lowered_program|::result_upper_bounds_at(program, idx);
+                let pslot: u64 = (row.param_local as u64) -| 1u64;
+                let pstart: u64 = callee.param_start as u64;
+                let poff: u64 = pslot -| pstart;
+                let aidx: u64 = (call_inst.arg_b as u64) +| poff;
+                let row_ok: bool8 = row.owner == owner && row.is_length == right_length && !row.has_sentinel && row.sub_param_local == 0u32 && row.field_offset == 0u32
+                    && row.field_offset_inner == 0u32 && row.offset == 0u64 && row.param_local > callee.param_start && poff < (callee.param_count as u64)
+                    && poff < call_inst.imm_u64 && aidx < (program.arg_count as u64) && aidx < program.args.length && |lowered_program|::args_at(program, aidx) != 0u32;
+                let hit: bool8 = match row_ok {
+                    false -> false,
+                    true -> {
+                        let actual: u32 = |lowered_program|::args_at(program, aidx);
+                        match right_length {
+                            false -> |cp_shared|::cp_same_scalar(program, facts, workspace, actual, right_v),
+                            true -> {
+                                let target_local: u32 = |branch_bounds|::stable_collection_local(program, facts, right_v);
+                                actual == right_v || |index_bounds|::same_collection_source(program, facts, workspace, actual, right_v) || (target_local != 0u32
+                                    && target_local == |branch_bounds|::stable_collection_local(program, facts, actual))
+                            }
+                        }
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_rub(program, facts, workspace, callee, owner, call_inst, right_v, right_length, idx + 1u64, lim)
+                }
             }
         };
         outcome
