@@ -854,7 +854,7 @@ fn resolve_conformance_header_only(
             | ConformanceMember::TraitDefault { machine, .. }
             | ConformanceMember::Synthesized(machine) => {
                 if let Some(member_symbol) = sink
-                    .side_table
+                    .read_side_table()
                     .conformance_member_symbol(item_scope.raw(), ordinal)
                 {
                     member_symbols.push(member_symbol);
@@ -902,7 +902,7 @@ fn resolve_conformance_header_only(
                         .record(symbol)
                         .is_some_and(|record| record.kind == SideTableSymbolKind::Machine)
                     && let Some(member) = sink
-                        .side_table
+                        .read_side_table()
                         .conformance_member_symbol(item_scope.raw(), ordinal)
                 {
                     sink.side_table.selected_machines.push((member, symbol));
@@ -1684,7 +1684,7 @@ fn resolve_item_body_inner(
                                 .record(symbol)
                                 .is_some_and(|record| record.kind == SideTableSymbolKind::Machine)
                             && let Some(member) = sink
-                                .side_table
+                                .read_side_table()
                                 .conformance_member_symbol(item_scope.raw(), ordinal)
                         {
                             sink.side_table.selected_machines.push((member, symbol));

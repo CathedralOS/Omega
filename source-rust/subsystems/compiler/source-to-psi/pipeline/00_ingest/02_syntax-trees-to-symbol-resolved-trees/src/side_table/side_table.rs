@@ -1834,7 +1834,11 @@ fn parallel_body_determinism_twins() {
                     .enumerate()
                     {
                         let mut source = if page == 0 {
-                            "use helper.omg as helper;".to_owned()
+                            "use helper.omg as helper;\n\
+                             trait Step { machine apply(value: u64) -> u64; }\n\
+                             machine keep(value: u64) -> u64 { value }\n\
+                             Keeper satisfies Step { Step::apply = keep; }"
+                                .to_owned()
                         } else {
                             "public machine identity<Value>(value: Value) -> Value { value }"
                                 .to_owned()
