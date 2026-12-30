@@ -263,15 +263,16 @@ fn search_proof_evidence_inner(
     ));
     #[cfg(feature = "publication-profile")]
     let _sample = crate::reports::profile::SEARCH.start(assumptions.len() + axioms.len());
-    let proof = if let Some(direct) = if activity.mode() == crate::AutomaticDischargeMode::Default {
-        activity
-            .scratch
-            .worker()
-            .flat
-            .prove(context, values, goal, assumptions, axioms)
-    } else {
-        try_direct_proof(context, goal, assumptions, axioms, 0)
-    } {
+    let proof = if let Some(direct) = try_direct_proof(context, goal, assumptions, axioms, 0)
+        .or_else(|| {
+            (activity.mode() == crate::AutomaticDischargeMode::Default).then(|| {
+                activity
+                    .scratch
+                    .worker()
+                    .flat
+                    .prove(context, values, goal, assumptions, axioms)
+            })?
+        }) {
         direct
     } else {
         let mut prover = prove::Prover::from_slice(context, assumptions, axioms, values, activity);
