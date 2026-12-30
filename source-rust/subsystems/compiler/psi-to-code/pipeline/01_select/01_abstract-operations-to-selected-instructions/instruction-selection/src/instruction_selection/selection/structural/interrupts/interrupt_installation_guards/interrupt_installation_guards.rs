@@ -109,11 +109,10 @@ pub(crate) fn with_validated(
             || entry.requirement.entry != entry.entry.callback.machine
             || !entry.requirement.entry_plan.has_canonical_geometry()
             || entry.gate_byte_offset % 16 != 0
-            || entry
+            || !entry
                 .gate_byte_offset
                 .checked_add(16)
-                .map(|end| end > layout.table_bytes)
-                .unwrap_or(true)
+                .is_some_and(|end| end <= layout.table_bytes)
         {
             return Err(failure(
                 "installed entry lost its exact operation, target, stack or gate association",

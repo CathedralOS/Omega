@@ -250,8 +250,7 @@ pub(crate) fn register_ordered_operands(
         && operands.windows(2).all(|pair| pair[0].0 <= pair[1].0)
         && operands
             .last()
-            .map(|&(argument_index, _)| argument_index < order.len())
-            .unwrap_or(true)
+            .is_some_and(|&(argument_index, _)| argument_index < order.len())
     {
         return Ok(operands.iter().map(|&(_, register)| register).collect());
     }

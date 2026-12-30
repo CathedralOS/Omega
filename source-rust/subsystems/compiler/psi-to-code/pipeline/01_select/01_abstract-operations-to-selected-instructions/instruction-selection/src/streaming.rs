@@ -1867,13 +1867,10 @@ fn prescan_one_legalized_function(
     {
         // Only structural homes or parameters of `>= 32` bytes can emit 256/512-bit
         // vector copies, zero-fills, or `halves::Copies` 64-byte ZMM promotions.
-        let type_is_wide = |ty: semantic_vocabulary::StructuralTypeId| -> bool {
+        // Keep the wide pass enabled until every shape is known to be narrow.
+        let type_is_narrow = |ty: semantic_vocabulary::StructuralTypeId| {
             geometry_opt
-                .map(|geometry| match geometry.shape(ty) {
-                    Ok(shape) => shape.byte_size >= 32,
-                    Err(_) => true,
-                })
-                .unwrap_or(true)
+                .is_some_and(|geometry| geometry.shape(ty).is_ok_and(|shape| shape.byte_size < 32))
         };
         if signature
             .parameters
@@ -1882,12 +1879,12 @@ fn prescan_one_legalized_function(
             || signature
                 .result
                 .as_ref()
-                .is_some_and(|result| type_is_wide(result.structural_type))
+                .is_some_and(|result| !type_is_narrow(result.structural_type))
             || source.blocks.iter().any(|block| {
                 block
                     .structural_parameters
                     .iter()
-                    .any(|param| type_is_wide(param.structural_type))
+                    .any(|param| !type_is_narrow(param.structural_type))
             })
         {
             has_wide_candidate = true;
@@ -1905,9 +1902,9 @@ fn prescan_one_legalized_function(
                     }
                     | StructuralPlaceKind::TrivialAffineLocal {
                         structural_type, ..
-                    } => type_is_wide(structural_type),
+                    } => !type_is_narrow(structural_type),
                     StructuralPlaceKind::ProviderAttachment { attachment, .. } => {
-                        type_is_wide(attachment)
+                        !type_is_narrow(attachment)
                     }
                     StructuralPlaceKind::Parameter { .. }
                     | StructuralPlaceKind::BlockParameter { .. }

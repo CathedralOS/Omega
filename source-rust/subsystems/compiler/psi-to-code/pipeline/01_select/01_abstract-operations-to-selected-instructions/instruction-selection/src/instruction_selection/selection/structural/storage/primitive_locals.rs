@@ -327,9 +327,7 @@ pub(crate) fn read(
         | LegalizedScalarInstructionKind::ByteSequenceLength { indices, .. } => indices,
         _ => &[],
     };
-    if pointer_slots
-        .last()
-        .map(|slot| !slot.scalar_descriptor).unwrap_or(true)
+    if !pointer_slots.last().is_some_and(|slot| slot.scalar_descriptor)
         && byte_offset == 0
         && let Some(codec) = crate::instruction_selection::selection::reference_input::uniform_block_parameter_scalar_codec(
             source,

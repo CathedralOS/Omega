@@ -169,6 +169,16 @@ fn hash_outgoing_slot_id(slot: selected_instructions::OutgoingArgumentSlotId) ->
     hash ^ (hash >> 31)
 }
 
+fn insert_by_place<T>(entries: &mut Vec<T>, entry: T, place: impl Fn(&T) -> PlaceId) {
+    let key = place(&entry);
+    if entries.last().is_some_and(|last| place(last) > key) {
+        let index = entries.partition_point(|existing| place(existing) <= key);
+        entries.insert(index, entry);
+    } else {
+        entries.push(entry);
+    }
+}
+
 impl Transport<'_> {
     pub(crate) fn contains_outgoing_slot(
         &self,
@@ -381,35 +391,11 @@ impl Transport<'_> {
     }
 
     pub(crate) fn push_view(&mut self, view: ByteViewHomes) {
-        if self
-            .views
-            .last()
-            .map(|last| last.place <= view.place)
-            .unwrap_or(true)
-        {
-            self.views.push(view);
-        } else {
-            let insert_index = self
-                .views
-                .partition_point(|existing| existing.place <= view.place);
-            self.views.insert(insert_index, view);
-        }
+        insert_by_place(&mut self.views, view, |entry| entry.place);
     }
 
     pub(crate) fn push_element_view(&mut self, view: ElementViewHomes) {
-        if self
-            .element_views
-            .last()
-            .map(|last| last.place <= view.place)
-            .unwrap_or(true)
-        {
-            self.element_views.push(view);
-        } else {
-            let insert_index = self
-                .element_views
-                .partition_point(|existing| existing.place <= view.place);
-            self.element_views.insert(insert_index, view);
-        }
+        insert_by_place(&mut self.element_views, view, |entry| entry.place);
     }
 
     pub(crate) fn view(&self, place: PlaceId) -> Option<&ByteViewHomes> {

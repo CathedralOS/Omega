@@ -368,14 +368,12 @@ impl ScalarImageCodec {
                         if container_width == 0
                             || container_width > 64
                             || !container_width.is_multiple_of(8)
-                            || destination_lsb
+                            || !destination_lsb
                                 .checked_add(bit_count)
-                                .map(|end| end > container_width)
-                                .unwrap_or(true)
-                            || source_lsb
+                                .is_some_and(|end| end <= container_width)
+                            || !source_lsb
                                 .checked_add(bit_count)
-                                .map(|end| end > u64::from(width) * 8)
-                                .unwrap_or(true)
+                                .is_some_and(|end| end <= u64::from(width) * 8)
                         {
                             return Err(failure(
                                 "resident scalar fragment exceeds its container or carrier",
