@@ -211,7 +211,7 @@ public machine test_callee_saved_vec_frames_and_pe_unwind_twins(
     bufs.bf_functions[0u64].callee_saved_vec_mask = 0x00c0u32;
     bufs.bf_functions[0u64].callee_saved_vec_count = 2u64;
     bufs.bf_instructions[0u64] = make_vec_inst(|machine_forms|::OP_MOV_IMM64, 0u8, 0u64, |bound_ir|::PHYS_REG_NONE, 0u8, 0u8, 0u8);
-    bufs.bf_instructions[0u64].destination_spill_slot = 1u16;
+    bufs.bf_instructions[0u64].destination_spill_slot = 1u32;
     bufs.bf_instructions[1u64] = make_vec_inst(
         |machine_forms|::OP_PACKED_INTEGER_BINARY,
         0u8,
@@ -221,8 +221,8 @@ public machine test_callee_saved_vec_frames_and_pe_unwind_twins(
         6u8,
         0u8
     );
-    bufs.bf_instructions[1u64].source_left_spill_slot = 1u16;
-    bufs.bf_instructions[1u64].destination_spill_slot = 2u16;
+    bufs.bf_instructions[1u64].source_left_spill_slot = 1u32;
+    bufs.bf_instructions[1u64].destination_spill_slot = 2u32;
     bufs.bf_instructions[2u64] = |test_support|::move_immediate(0u8, 7u64);
     let win_out: |emitter|::EmittedNativeImage = |pipeline_test|::emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
     |test_support|::require_ok(win_out.admitted && win_out.status == |emitter|::EMIT_OK && win_out.text_byte_length <= bufs.workspace.text_bytes.length);
@@ -242,7 +242,7 @@ public machine test_callee_saved_vec_frames_and_pe_unwind_twins(
     bufs.bf_functions[0u64].spill_slot_count = 1u64;
     bufs.bf_functions[0u64].vec_spill_slot_count = 3u64;
     bufs.bf_instructions[0u64] = make_vec_inst(|machine_forms|::OP_MOV_IMM64, 0u8, 0u64, |bound_ir|::PHYS_REG_NONE, 0u8, 0u8, 0u8);
-    bufs.bf_instructions[0u64].destination_spill_slot = 1u16;
+    bufs.bf_instructions[0u64].destination_spill_slot = 1u32;
     bufs.bf_instructions[1u64] = make_vec_inst(
         |machine_forms|::OP_PACKED_FLOAT_TERNARY,
         0u8,
@@ -252,10 +252,10 @@ public machine test_callee_saved_vec_frames_and_pe_unwind_twins(
         |bound_ir|::PHYS_REG_NONE,
         |bound_ir|::PHYS_REG_NONE
     );
-    bufs.bf_instructions[1u64].source_left_spill_slot = 1u16;
-    bufs.bf_instructions[1u64].source_right_spill_slot = 2u16;
-    bufs.bf_instructions[1u64].source_third_spill_slot = 3u16;
-    bufs.bf_instructions[1u64].destination_spill_slot = 3u16;
+    bufs.bf_instructions[1u64].source_left_spill_slot = 1u32;
+    bufs.bf_instructions[1u64].source_right_spill_slot = 2u32;
+    bufs.bf_instructions[1u64].source_third_spill_slot = 3u32;
+    bufs.bf_instructions[1u64].destination_spill_slot = 3u32;
     bufs.bf_instructions[2u64] = |test_support|::move_immediate(0u8, 9u64);
     let sysv_out: |emitter|::EmittedNativeImage = |pipeline_test|::emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
     |test_support|::require_ok(sysv_out.admitted && sysv_out.status == |emitter|::EMIT_OK);
@@ -268,7 +268,7 @@ public machine test_callee_saved_vec_frames_and_pe_unwind_twins(
     bufs.bf_functions[0u64].callee_saved_vec_mask = 0x0300u32;
     bufs.bf_functions[0u64].callee_saved_vec_count = 2u64;
     bufs.bf_instructions[0u64] = make_vec_inst(|machine_forms|::OP_MOV_IMM64, 0u8, 0u64, |bound_ir|::PHYS_REG_NONE, 0u8, 0u8, 0u8);
-    bufs.bf_instructions[0u64].destination_spill_slot = 1u16;
+    bufs.bf_instructions[0u64].destination_spill_slot = 1u32;
     bufs.bf_instructions[1u64] = make_vec_inst(
         |machine_forms|::OP_PACKED_FLOAT_TERNARY,
         0u8,
@@ -278,9 +278,9 @@ public machine test_callee_saved_vec_frames_and_pe_unwind_twins(
         8u8,
         |bound_ir|::PHYS_REG_NONE
     );
-    bufs.bf_instructions[1u64].source_left_spill_slot = 1u16;
-    bufs.bf_instructions[1u64].source_third_spill_slot = 2u16;
-    bufs.bf_instructions[1u64].destination_spill_slot = 2u16;
+    bufs.bf_instructions[1u64].source_left_spill_slot = 1u32;
+    bufs.bf_instructions[1u64].source_third_spill_slot = 2u32;
+    bufs.bf_instructions[1u64].destination_spill_slot = 2u32;
     bufs.bf_instructions[2u64] = |test_support|::move_immediate(0u8, 11u64);
     let win_arm: |emitter|::EmittedNativeImage = |pipeline_test|::emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_ARM64);
     |test_support|::require_ok(win_arm.admitted && win_arm.status == |emitter|::EMIT_OK);
@@ -294,8 +294,8 @@ public machine test_callee_saved_vec_frames_and_pe_unwind_twins(
     let mac_arm: |emitter|::EmittedNativeImage = |pipeline_test|::emit_program(bufs, |target_profile_mod|::PROFILE_MACOS_ARM64);
     |test_support|::require_ok(mac_arm.admitted && mac_arm.status == |emitter|::EMIT_OK);
 
-    // 4. Negative twin: excessive `vec_spill_slot_count` overflowing `FRAME_HOME_BYTES_U16_LIMIT` fails closed.
-    bufs.bf_functions[0u64].vec_spill_slot_count = 40000u64;
+    // 4. Negative twin: excessive `vec_spill_slot_count` overflowing `X86_FRAME_BYTES_LIMIT` fails closed.
+    bufs.bf_functions[0u64].vec_spill_slot_count = 134217728u64;
     let bad_vec_frame: |emitter|::EmittedNativeImage = |pipeline_test|::emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_ARM64);
     |test_support|::require_ok(!bad_vec_frame.admitted);
 }
@@ -459,10 +459,10 @@ public machine test_x86_64_cpu_supports_atomics_and_packed_simd_twins(
         |bound_ir|::PHYS_REG_NONE,
         |bound_ir|::PHYS_REG_NONE
     );
-    bufs.bf_instructions[22u64].source_left_spill_slot = 1u16;
-    bufs.bf_instructions[22u64].source_right_spill_slot = 2u16;
-    bufs.bf_instructions[22u64].source_third_spill_slot = 3u16;
-    bufs.bf_instructions[22u64].destination_spill_slot = 4u16;
+    bufs.bf_instructions[22u64].source_left_spill_slot = 1u32;
+    bufs.bf_instructions[22u64].source_right_spill_slot = 2u32;
+    bufs.bf_instructions[22u64].source_third_spill_slot = 3u32;
+    bufs.bf_instructions[22u64].destination_spill_slot = 4u32;
     // REG_CLASS_VEC128 misc ops (zero, imm64, load, store, copy).
     bufs.bf_instructions[23u64] = make_vec_inst(|machine_forms|::OP_MOV_IMM64, 0u8, 0u64, 0u8, 0u8, 0u8, 0u8);
     bufs.bf_instructions[24u64] = make_vec_inst(|machine_forms|::OP_MOV_IMM64, 0u8, 0x0102_0304_0506_0708u64, 1u8, 0u8, 0u8, 0u8);
@@ -695,10 +695,10 @@ public machine test_aarch64_cpu_supports_atomics_and_packed_simd_twins(
         |bound_ir|::PHYS_REG_NONE,
         |bound_ir|::PHYS_REG_NONE
     );
-    bufs.bf_instructions[23u64].source_left_spill_slot = 1u16;
-    bufs.bf_instructions[23u64].source_right_spill_slot = 2u16;
-    bufs.bf_instructions[23u64].source_third_spill_slot = 3u16;
-    bufs.bf_instructions[23u64].destination_spill_slot = 4u16;
+    bufs.bf_instructions[23u64].source_left_spill_slot = 1u32;
+    bufs.bf_instructions[23u64].source_right_spill_slot = 2u32;
+    bufs.bf_instructions[23u64].source_third_spill_slot = 3u32;
+    bufs.bf_instructions[23u64].destination_spill_slot = 4u32;
     // REG_CLASS_VEC128 misc ops + all 6 OP_PACKED_* classes.
     bufs.bf_instructions[24u64] = make_vec_inst(|machine_forms|::OP_MOV_IMM64, 0u8, 0u64, 0u8, 0u8, 0u8, 0u8);
     bufs.bf_instructions[25u64] = make_vec_inst(|machine_forms|::OP_MOV_IMM64, 0u8, 0x0102_0304_0506_0708u64, 1u8, 0u8, 0u8, 0u8);

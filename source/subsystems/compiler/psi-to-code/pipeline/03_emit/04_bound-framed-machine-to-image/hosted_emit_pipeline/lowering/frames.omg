@@ -338,7 +338,7 @@ public machine count_prologue_step_budget(
                 callee_saved_vec_mask
             );
             let chunks: u64 = ((frame_bytes - 1u64) / probe_interval) + 1u64;
-            match frame_bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || chunks > 1000000000u64 {
+            match frame_bytes > |bound_ir|::max_frame_bytes_for_arch(target_arch) || chunks > 1000000000u64 {
                 true -> 18446744073709551615u64,
                 false -> saved + (chunks * 3u64) + 2u64
             }
@@ -398,19 +398,19 @@ machine record_saved_slot_step(
     arch: u8,
     restore: bool8,
     register_num: u8,
-    slot: u16,
+    slot: u32,
     after_length: u64,
     unwind_steps: @mutable [|pe_unwind|::FrameProtocolStep],
     unwind_cursor: @mutable PePrologueCursor
 ) {
-    match restore || slot == 0u16 {
+    match restore || slot == 0u32 {
         true -> {},
         false -> {
             let register_class: u8 = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
                 true -> |pe_unwind|::REG_X86_GPR,
                 false -> |pe_unwind|::REG_ARM64_X
             };
-            let byte_offset: u32 = ((slot - 1u16) as u32) * 8u32;
+            let byte_offset: u32 = (slot - 1u32) *| 8u32;
             record_prologue_step(unwind_steps, unwind_cursor, after_length, |pe_unwind|::EFFECT_REGISTER, byte_offset, register_class, register_num);
         }
     };
@@ -421,7 +421,7 @@ machine emit_callee_saved_slots_mode(
     target_arch: u8,
     callee_saved_mask: u32,
     is_restore: bool8,
-    slot_cursor: u16,
+    slot_cursor: u32,
     register_index: u64,
     register_limit: u64,
     include_lr: bool8,
@@ -449,9 +449,9 @@ machine emit_callee_saved_slots_mode(
                         unwind_steps,
                         unwind_cursor
                     );
-                    let next_slot: u16 = match slot_cursor == 0u16 {
-                        true -> 0u16,
-                        false -> slot_cursor - 1u16
+                    let next_slot: u32 = match slot_cursor == 0u32 {
+                        true -> 0u32,
+                        false -> slot_cursor - 1u32
                     };
                     emit_callee_saved_loop(
                         text_store,
@@ -496,13 +496,13 @@ machine emit_callee_saved_slots_mode(
         arch: u8,
         restore: bool8,
         register_num: u8,
-        slot: u16,
+        slot: u32,
         current_length: u64,
         scratch: @mutable |pipeline|::EmitScratch,
         uw_steps: @mutable [|pe_unwind|::FrameProtocolStep],
         uw_cursor: @mutable PePrologueCursor
     ) -> u64 {
-        let outcome: u64 = match slot == 0u16 {
+        let outcome: u64 = match slot == 0u32 {
             true -> |text|::INVALID_OFFSET,
             false -> {
                 let next_length: u64 = match restore {
@@ -520,7 +520,7 @@ machine emit_callee_saved_slots_mode(
         text_store: @mutable [u8],
         arch: u8,
         restore: bool8,
-        current_slot: u16,
+        current_slot: u32,
         current_register: u64,
         pending_register: u8,
         current_length: u64,
@@ -530,12 +530,12 @@ machine emit_callee_saved_slots_mode(
     ) -> u64
         requires current_register <= 30u64
     {
-        let outcome: u64 = match current_slot < 2u16 {
+        let outcome: u64 = match current_slot < 2u32 {
             true -> |text|::INVALID_OFFSET,
             false -> {
-                match current_slot - 2u16 <= 63u16 {
+                match current_slot - 2u32 <= 63u32 {
                     true -> {
-                        let imm7: u32 = ((current_slot - 2u16) & 127u16) as u32;
+                        let imm7: u32 = ((current_slot - 2u32) & 127u32) as u32;
                         let pair_base: u32 = match restore {
                             true -> |opcodes|::ARM64_OPC_LDP_X_OFF,
                             false -> |opcodes|::ARM64_OPC_STP_X_OFF
@@ -555,7 +555,7 @@ machine emit_callee_saved_slots_mode(
                             uw_steps,
                             uw_cursor
                         );
-                        emit_single_slot(text_store, arch, restore, current_register as u8, current_slot - 1u16, after_first, scratch, uw_steps, uw_cursor)
+                        emit_single_slot(text_store, arch, restore, current_register as u8, current_slot - 1u32, after_first, scratch, uw_steps, uw_cursor)
                     }
                 }
             }
@@ -568,7 +568,7 @@ machine emit_callee_saved_slots_mode(
         arch: u8,
         mask: u32,
         restore: bool8,
-        current_slot: u16,
+        current_slot: u32,
         current_register: u64,
         limit: u64,
         has_pending: bool8,
@@ -643,9 +643,9 @@ machine emit_callee_saved_slots_mode(
                                             uw_steps,
                                             uw_cursor
                                         );
-                                        let next_slot: u16 = match current_slot < 2u16 {
-                                            true -> 0u16,
-                                            false -> current_slot - 2u16
+                                        let next_slot: u32 = match current_slot < 2u32 {
+                                            true -> 0u32,
+                                            false -> current_slot - 2u32
                                         };
                                         emit_callee_saved_loop(
                                             text_store,
@@ -677,9 +677,9 @@ machine emit_callee_saved_slots_mode(
                                     uw_steps,
                                     uw_cursor
                                 );
-                                let next_slot: u16 = match current_slot == 0u16 {
-                                    true -> 0u16,
-                                    false -> current_slot - 1u16
+                                let next_slot: u32 = match current_slot == 0u32 {
+                                    true -> 0u32,
+                                    false -> current_slot - 1u32
                                 };
                                 emit_callee_saved_loop(
                                     text_store,
@@ -711,7 +711,7 @@ machine emit_callee_saved_slots(
     target_arch: u8,
     callee_saved_mask: u32,
     is_restore: bool8,
-    slot_cursor: u16,
+    slot_cursor: u32,
     register_index: u64,
     register_limit: u64,
     include_lr: bool8,
@@ -869,7 +869,7 @@ public machine arm64_stack_parameter(
     };
     let carrier: |arithmetic|::ClosedIntegerDesc = parameter.carrier;
     let outcome: u64 = match {
-        register > 30 || frame_bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || carrier.bits >(parameter.stack_bytes as u16) * 8 || carrier.carrier != |arithmetic|::CARRIER_FIXED || carrier.sign > |arithmetic|::SIGN_UNSIGNED ->
+        register > 30 || frame_bytes > |bound_ir|::ARM64_FRAME_BYTES_LIMIT || carrier.bits >(parameter.stack_bytes as u16) * 8 || carrier.carrier != |arithmetic|::CARRIER_FIXED || carrier.sign > |arithmetic|::SIGN_UNSIGNED ->
             |text|::INVALID_OFFSET,
         spilled && (parameter.spill_slot == |bound_ir|::SPILL_SLOT_NONE || (parameter.spill_slot as u64) > frame.spill_slot_count) -> |text|::INVALID_OFFSET,
         !spilled && (parameter.spill_slot != |bound_ir|::SPILL_SLOT_NONE || (frame.callee_saved_mask & (1u32 << (register as u32))) == 0) ->
@@ -894,7 +894,7 @@ public machine arm64_stack_parameter(
 machine load_stack_parameter(
     text: @mutable [u8],
     destination: u8,
-    slot: u16,
+    slot: u32,
     carrier: |arithmetic|::ClosedIntegerDesc,
     offset: u64,
     workspace: @mutable |pipeline|::EmitScratch
@@ -955,11 +955,11 @@ public machine emit_parameter_moves(
                     // Slots are one-based. The saved return address sits
                     // between the realized frame and incoming slot zero.
                     let incoming_index: u64 = index - bank.register_count;
-                    match frame_bytes <= |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT && program.scalar_calls.shadow_bytes <= 32 && source == |bound_ir|::PHYS_REG_NONE
-                            && (frame_bytes >> 3u64) + 2u64 + ((program.scalar_calls.shadow_bytes as u64) >> 3u64) + incoming_index <= 65535u64 {
+                    match frame_bytes <= |bound_ir|::X86_FRAME_BYTES_LIMIT && program.scalar_calls.shadow_bytes <= 32 && source == |bound_ir|::PHYS_REG_NONE
+                            && (frame_bytes >> 3u64) + 2u64 + ((program.scalar_calls.shadow_bytes as u64) >> 3u64) + incoming_index <= (|bound_ir|::X86_FRAME_BYTES_LIMIT >> 3u64) + 1u64 {
                         false -> |text|::INVALID_OFFSET,
                         true -> {
-                            let incoming: u16 = ((frame_bytes >> 3) + 2 + ((program.scalar_calls.shadow_bytes as u64) >> 3) + incoming_index) as u16;
+                            let incoming: u32 = ((frame_bytes >> 3) + 2 + ((program.scalar_calls.shadow_bytes as u64) >> 3) + incoming_index) as u32;
                             match {
                                 destination == |bound_ir|::PHYS_REG_NONE && (move_record.spill_slot as u64) <= frame.spill_slot_count -> {
                                     let loaded: u64 = load_stack_parameter(text_store, 10, incoming, move_record.carrier, text_length, workspace);
@@ -1156,6 +1156,58 @@ machine record_stack_adjust_steps(
     };
 }
 
+// Keep RSP stable across the back edge so each instruction has one unwind
+// state. Preserve the incoming RCX, touch every intervening page, then
+// commit the remainder in one signed imm32 adjustment and touch the bottom.
+machine probe_x86_pages(
+    text: @mutable [u8],
+    extent: u64,
+    position: u64,
+    steps: @mutable [|pe_unwind|::FrameProtocolStep],
+    cursor: @mutable PePrologueCursor
+) -> u64
+    requires extent > 12288u64 && extent <= |bound_ir|::X86_FRAME_BYTES_LIMIT && position <= |text|::REL32_SPAN
+{
+    let last_page: u64 = ((extent - 1u64) >> 12u64) << 12u64;
+    let limit: u32 = 0u32 -% (last_page as u32);
+    let prefix: [u8; 18] = [
+        0x51,
+        0x31,
+        0xc9, // push rcx, xor ecx, ecx
+        0x48,
+        0x81,
+        0xe9,
+        0,
+        0x10,
+        0,
+        0, // sub rcx, 4096
+        0x80,
+        0x7c,
+        0x0c,
+        8,
+        0, // cmp byte [rsp + rcx + 8], 0
+        0x48,
+        0x81,
+        0xf9 // cmp rcx, limit
+    ];
+    let tail: [u8; 6] = [0x75, 0xeb, 0x48, 0x8b, 0x0c, 0x24]; // jne, mov rcx, [rsp]
+    let after_prefix: u64 = |text|::append_text_slice(@prefix[..], 18, position, text);
+    let after_limit: u64 = |text|::append_u32_le_text(limit, after_prefix, text);
+    let restored: u64 = |text|::append_text_slice(@tail[..], 6, after_limit, text);
+    let adjusted: u64 = emit_x86_adjust_rsp(text, false, extent - 8, restored);
+    let end: u64 = |text|::append_u32_le_text(0x00243c80u32, adjusted, text);
+    record_prologue_step(steps, cursor, position + 1, |pe_unwind|::EFFECT_ADJUST_STACK, 8, 0, 0);
+    record_prologue_step(steps, cursor, position + 3, |pe_unwind|::EFFECT_UNCHANGED, 0, 0, 0);
+    record_prologue_step(steps, cursor, position + 10, |pe_unwind|::EFFECT_UNCHANGED, 0, 0, 0);
+    record_prologue_step(steps, cursor, position + 15, |pe_unwind|::EFFECT_UNCHANGED, 0, 0, 0);
+    record_prologue_step(steps, cursor, after_limit, |pe_unwind|::EFFECT_UNCHANGED, 0, 0, 0);
+    record_prologue_step(steps, cursor, position + 24, |pe_unwind|::EFFECT_UNCHANGED, 0, 0, 0);
+    record_prologue_step(steps, cursor, restored, |pe_unwind|::EFFECT_UNCHANGED, 0, 0, 0);
+    record_prologue_step(steps, cursor, adjusted, |pe_unwind|::EFFECT_ADJUST_STACK, (extent - 8) as u32, 0, 0);
+    record_prologue_step(steps, cursor, end, |pe_unwind|::EFFECT_UNCHANGED, 0, 0, 0);
+    end
+}
+
 // Walk the committed extent in target-sized steps. PUSHes have already
 // consumed part of the first step. Large frames touch even the final tail.
 machine grow_frame_with_probe_recorded(
@@ -1169,7 +1221,12 @@ machine grow_frame_with_probe_recorded(
     unwind_steps: @mutable [|pe_unwind|::FrameProtocolStep],
     unwind_cursor: @mutable PePrologueCursor
 ) -> u64 {
-    step(text, arch, extent, interval, pushed, position, probe, unwind_steps, unwind_cursor)
+    transition {
+        pushed > extent || position > |text|::REL32_SPAN || interval == 0 -> |text|::INVALID_OFFSET,
+        arch == |bound_ir|::BOUND_ARCH_X86_64 && probe && interval == 4096u64 && extent - pushed > 12288u64 && extent <= |bound_ir|::X86_FRAME_BYTES_LIMIT ->
+            probe_x86_pages(text, extent - pushed, position, unwind_steps, unwind_cursor),
+        _ -> step(text, arch, extent, interval, pushed, position, probe, unwind_steps, unwind_cursor)
+    }
 
     machine step(
         output_bytes: @mutable [u8],
@@ -1189,7 +1246,7 @@ machine grow_frame_with_probe_recorded(
             false -> granule
         };
         let outcome: u64 = match {
-            cursor > |text|::REL32_SPAN || saved > chunk || chunk > remaining || chunk > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT -> |text|::INVALID_OFFSET,
+            cursor > |text|::REL32_SPAN || saved > chunk || chunk > remaining || chunk > |bound_ir|::max_frame_bytes_for_arch(target) -> |text|::INVALID_OFFSET,
             remaining == 0 -> cursor,
             chunk == 0 -> |text|::INVALID_OFFSET,
             _ -> {
@@ -1288,7 +1345,7 @@ machine emit_arm64_pair_pre_prologue(
                         target_arch,
                         remaining_mask,
                         false,
-                        total_slots as u16,
+                        total_slots as u32,
                         0u64,
                         callee_saved_reg_limit(target_arch),
                         false,
@@ -1343,13 +1400,13 @@ machine emit_arm64_dreg_sp_slot(
     text_store: @mutable [u8],
     is_load: bool8,
     d_register: u8,
-    slot: u16,
+    slot: u32,
     text_length: u64
 ) -> u64 {
-    let outcome: u64 = match text_length > |text|::REL32_SPAN || d_register >= 32u8 || slot == 0u16 {
+    let outcome: u64 = match text_length > |text|::REL32_SPAN || d_register >= 32u8 || slot == 0u32 {
         true -> |text|::INVALID_OFFSET,
         false -> {
-            let slot_index: u32 = (slot - 1u16) as u32;
+            let slot_index: u32 = (slot - 1u32) as u32;
             match slot_index > 4095u32 {
                 true -> |text|::INVALID_OFFSET,
                 false -> {
@@ -1373,7 +1430,7 @@ machine emit_vec128_spill_transfer(
     is_load: bool8,
     vec_register: u8,
     spill_slot_count: u64,
-    vec_spill_slot: u16,
+    vec_spill_slot: u32,
     text_length: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
@@ -1381,9 +1438,9 @@ machine emit_vec128_spill_transfer(
         true -> |text|::INVALID_OFFSET,
         false -> {
             let base_bytes: u64 = vec_spill_base_bytes(spill_slot_count);
-            let slot_bytes: u64 = ((vec_spill_slot - 1u16) as u64) *| 16u64;
+            let slot_bytes: u64 = ((vec_spill_slot - 1u32) as u64) *| 16u64;
             let byte_offset: u64 = base_bytes +| slot_bytes;
-            match byte_offset > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || (byte_offset & 15u64) != 0u64 {
+            match byte_offset > |bound_ir|::max_frame_bytes_for_arch(target_arch) || (byte_offset & 15u64) != 0u64 {
                 true -> |text|::INVALID_OFFSET,
                 false ->
                     match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
@@ -1413,7 +1470,7 @@ public machine emit_vec128_spill_load(
     target_arch: u8,
     destination_register: u8,
     spill_slot_count: u64,
-    vec_spill_slot: u16,
+    vec_spill_slot: u32,
     text_length: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
@@ -1425,7 +1482,7 @@ public machine emit_vec128_spill_store(
     target_arch: u8,
     source_register: u8,
     spill_slot_count: u64,
-    vec_spill_slot: u16,
+    vec_spill_slot: u32,
     text_length: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
@@ -1464,7 +1521,7 @@ machine emit_x86_callee_saved_vec(
                         unwind_cursor
                     ),
                 false ->
-                    match byte_offset > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || (byte_offset & 15u64) != 0u64 {
+                    match byte_offset > |bound_ir|::X86_FRAME_BYTES_LIMIT || (byte_offset & 15u64) != 0u64 {
                         true -> |text|::INVALID_OFFSET,
                         false -> {
                             let next_length: u64 = emit_x86_movdqu_rsp(text_store, is_restore, register_index as u8, byte_offset as u32, text_length, workspace);
@@ -1505,7 +1562,7 @@ machine emit_arm64_callee_saved_vec(
     text_store: @mutable [u8],
     vec_mask: u32,
     is_restore: bool8,
-    slot_cursor: u16,
+    slot_cursor: u32,
     register_index: u64,
     text_length: u64,
     unwind_steps: @mutable [|pe_unwind|::FrameProtocolStep],
@@ -1522,13 +1579,13 @@ machine emit_arm64_callee_saved_vec(
                 true ->
                     emit_arm64_callee_saved_vec(text_store, vec_mask, is_restore, slot_cursor, register_index + 1u64, text_length, unwind_steps, unwind_cursor),
                 false ->
-                    match slot_cursor == 0u16 {
+                    match slot_cursor == 0u32 {
                         true -> |text|::INVALID_OFFSET,
                         false -> {
                             let next_length: u64 = emit_arm64_dreg_sp_slot(text_store, is_restore, register_index as u8, slot_cursor, text_length);
                             match !is_restore {
                                 true -> {
-                                    let byte_offset: u32 = ((slot_cursor - 1u16) as u32) * 8u32;
+                                    let byte_offset: u32 = (slot_cursor - 1u32) *| 8u32;
                                     record_prologue_step(
                                         unwind_steps,
                                         unwind_cursor,
@@ -1545,7 +1602,7 @@ machine emit_arm64_callee_saved_vec(
                                 text_store,
                                 vec_mask,
                                 is_restore,
-                                slot_cursor - 1u16,
+                                slot_cursor - 1u32,
                                 register_index + 1u64,
                                 next_length,
                                 unwind_steps,
@@ -1604,7 +1661,7 @@ machine emit_arm64_split_prologue(
                         target_arch,
                         callee_saved_mask,
                         false,
-                        saved_slots as u16,
+                        saved_slots as u32,
                         0u64,
                         callee_saved_reg_limit(target_arch),
                         include_lr,
@@ -1625,7 +1682,7 @@ machine emit_arm64_split_prologue(
                                 text_store,
                                 callee_saved_vec_mask,
                                 false,
-                                (saved_slots - gpr_saved_count) as u16,
+                                (saved_slots - gpr_saved_count) as u32,
                                 0u64,
                                 after_gpr_saves,
                                 unwind_steps,
@@ -1675,7 +1732,7 @@ public machine emit_function_prologue_recorded(
                 false -> |text|::INVALID_OFFSET
             },
         false -> {
-            match frame_bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || (frame_bytes & 7u64) != 0u64 {
+            match frame_bytes > |bound_ir|::max_frame_bytes_for_arch(target_arch) || (frame_bytes & 7u64) != 0u64 {
                 true -> |text|::INVALID_OFFSET,
                 false -> {
                     let include_lr: bool8 = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls;
@@ -1783,7 +1840,7 @@ public machine emit_function_prologue_recorded(
                             let after_gpr_saves: u64 = match (callee_saved_mask == 0u32 && !include_lr) || after_growth > |text|::REL32_SPAN {
                                 true -> after_growth,
                                 false ->
-                                    match total_slots == 0u64 || total_slots > 65535u64 {
+                                    match total_slots == 0u64 || total_slots > |bound_ir|::max_frame_slots_for_arch(target_arch) {
                                         true -> |text|::INVALID_OFFSET,
                                         false ->
                                             emit_callee_saved_slots_mode(
@@ -1791,7 +1848,7 @@ public machine emit_function_prologue_recorded(
                                                 target_arch,
                                                 callee_saved_mask,
                                                 false,
-                                                total_slots as u16,
+                                                total_slots as u32,
                                                 0u64,
                                                 callee_saved_reg_limit(target_arch),
                                                 include_lr,
@@ -1820,14 +1877,14 @@ public machine emit_function_prologue_recorded(
                                                 unwind_cursor
                                             ),
                                         false ->
-                                            match total_slots <= saved_count || total_slots - saved_count > 65535u64 {
+                                            match total_slots <= saved_count || total_slots - saved_count > |bound_ir|::max_frame_slots_for_arch(target_arch) {
                                                 true -> |text|::INVALID_OFFSET,
                                                 false ->
                                                     emit_arm64_callee_saved_vec(
                                                         text_store,
                                                         callee_saved_vec_mask,
                                                         false,
-                                                        (total_slots - saved_count) as u16,
+                                                        (total_slots - saved_count) as u32,
                                                         0u64,
                                                         after_gpr_saves,
                                                         unwind_steps,
@@ -1879,7 +1936,7 @@ machine emit_arm64_split_epilogue(
                         target_arch,
                         callee_saved_mask,
                         true,
-                        saved_slots as u16,
+                        saved_slots as u32,
                         0u64,
                         callee_saved_reg_limit(target_arch),
                         include_lr,
@@ -1900,7 +1957,7 @@ machine emit_arm64_split_epilogue(
                                 text_store,
                                 callee_saved_vec_mask,
                                 true,
-                                (saved_slots - gpr_saved_count) as u16,
+                                (saved_slots - gpr_saved_count) as u32,
                                 0u64,
                                 after_gpr_restore,
                                 @mutable empty_steps[..],
@@ -1937,7 +1994,7 @@ machine emit_function_epilogue_mode(
                 false -> |text|::INVALID_OFFSET
             },
         false ->
-            match frame_bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || (frame_bytes & 7u64) != 0u64 {
+            match frame_bytes > |bound_ir|::max_frame_bytes_for_arch(target_arch) || (frame_bytes & 7u64) != 0u64 {
                 true -> |text|::INVALID_OFFSET,
                 false -> {
                     let include_lr: bool8 = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls;
@@ -2036,7 +2093,7 @@ machine emit_function_epilogue_mode(
                                                 target_arch,
                                                 remaining_mask,
                                                 true,
-                                                total_slots as u16,
+                                                total_slots as u32,
                                                 0u64,
                                                 limit,
                                                 false,
@@ -2075,7 +2132,7 @@ machine emit_function_epilogue_mode(
                             let after_gpr_restore: u64 = match callee_saved_mask == 0u32 && !include_lr {
                                 true -> text_length,
                                 false ->
-                                    match total_slots == 0u64 || total_slots > 65535u64 {
+                                    match total_slots == 0u64 || total_slots > |bound_ir|::max_frame_slots_for_arch(target_arch) {
                                         true -> |text|::INVALID_OFFSET,
                                         false ->
                                             emit_callee_saved_slots_mode(
@@ -2083,7 +2140,7 @@ machine emit_function_epilogue_mode(
                                                 target_arch,
                                                 callee_saved_mask,
                                                 true,
-                                                total_slots as u16,
+                                                total_slots as u32,
                                                 0u64,
                                                 callee_saved_reg_limit(target_arch),
                                                 include_lr,
@@ -2112,14 +2169,14 @@ machine emit_function_epilogue_mode(
                                                 @mutable cursor
                                             ),
                                         false ->
-                                            match total_slots <= saved_count || total_slots - saved_count > 65535u64 {
+                                            match total_slots <= saved_count || total_slots - saved_count > |bound_ir|::max_frame_slots_for_arch(target_arch) {
                                                 true -> |text|::INVALID_OFFSET,
                                                 false ->
                                                     emit_arm64_callee_saved_vec(
                                                         text_store,
                                                         callee_saved_vec_mask,
                                                         true,
-                                                        (total_slots - saved_count) as u16,
+                                                        (total_slots - saved_count) as u32,
                                                         0u64,
                                                         after_gpr_restore,
                                                         @mutable empty_steps[..],
@@ -2175,20 +2232,20 @@ public machine emit_spill_load(
     text_store: @mutable [u8],
     target_arch: u8,
     destination_register: u8,
-    spill_slot: u16,
+    spill_slot: u32,
     text_length: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
-    let outcome: u64 = match text_length > |text|::REL32_SPAN || spill_slot == |bound_ir|::SPILL_SLOT_NONE || (spill_slot as u64) > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
+    let outcome: u64 = match text_length > |text|::REL32_SPAN || spill_slot == |bound_ir|::SPILL_SLOT_NONE || spill_slot > 0x10000000u32 || (spill_slot as u64) > |bound_ir|::max_frame_slots_for_arch(target_arch) {
         true -> |text|::INVALID_OFFSET,
         false -> {
-            let slot_index: u32 = (spill_slot - 1u16) as u32;
+            let slot_index: u32 = (spill_slot - 1u32) as u32;
             match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                 true ->
                     match destination_register < 16u8 {
                         false -> |text|::INVALID_OFFSET,
                         true -> {
-                            let displacement: u32 = slot_index * 8u32;
+                            let displacement: u32 = slot_index *| 8u32;
                             let rex: u8 = 72u8 | (
                                 match destination_register >= 8u8 {
                                     true -> 4u8,
@@ -2214,7 +2271,7 @@ public machine emit_spill_load(
                                 },
                                 false -> {
                                     // Materialize SP + hi_pages<<12 in X17 (self-reloading if dst_reg==17) so X16 stays live.
-                                    let displacement: u32 = slot_index * 8u32;
+                                    let displacement: u32 = slot_index *| 8u32;
                                     let hi_pages: u32 = displacement >> 12u32;
                                     let lo_scaled: u32 = (displacement & 4095u32) >> 3u32;
                                     let add_word: u32 = |opcodes|::ARM64_OPC_ADD_X_IMM | |opcodes|::ARM64_IMM12_SHIFT_12 | ((hi_pages & 4095u32) << 10u32) | (31u32 << 5u32) | 17u32;
@@ -2239,20 +2296,20 @@ public machine emit_spill_store(
     text_store: @mutable [u8],
     target_arch: u8,
     source_register: u8,
-    spill_slot: u16,
+    spill_slot: u32,
     text_length: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
-    let outcome: u64 = match text_length > |text|::REL32_SPAN || spill_slot == |bound_ir|::SPILL_SLOT_NONE || (spill_slot as u64) > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
+    let outcome: u64 = match text_length > |text|::REL32_SPAN || spill_slot == |bound_ir|::SPILL_SLOT_NONE || spill_slot > 0x10000000u32 || (spill_slot as u64) > |bound_ir|::max_frame_slots_for_arch(target_arch) {
         true -> |text|::INVALID_OFFSET,
         false -> {
-            let slot_index: u32 = (spill_slot - 1u16) as u32;
+            let slot_index: u32 = (spill_slot - 1u32) as u32;
             match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                 true ->
                     match source_register < 16u8 {
                         false -> |text|::INVALID_OFFSET,
                         true -> {
-                            let displacement: u32 = slot_index * 8u32;
+                            let displacement: u32 = slot_index *| 8u32;
                             let rex: u8 = 72u8 | (
                                 match source_register >= 8u8 {
                                     true -> 4u8,
@@ -2282,7 +2339,7 @@ public machine emit_spill_store(
                                         true -> 16u32,
                                         false -> 17u32
                                     };
-                                    let displacement: u32 = slot_index * 8u32;
+                                    let displacement: u32 = slot_index *| 8u32;
                                     let hi_pages: u32 = displacement >> 12u32;
                                     let lo_scaled: u32 = (displacement & 4095u32) >> 3u32;
                                     let add_word: u32 = |opcodes|::ARM64_OPC_ADD_X_IMM | |opcodes|::ARM64_IMM12_SHIFT_12 | ((hi_pages & 4095u32) << 10u32) | (31u32 << 5u32) | address_register;
@@ -2316,7 +2373,7 @@ machine arm64_stack_immediate(
     let high: u32 = ((bytes >> 12) & 4095) as u32;
     let base: u32 = opcode | (31u32 << 5) | (destination as u32);
     let outcome: u64 = match {
-        position > |text|::REL32_SPAN || bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || destination > 31 -> |text|::INVALID_OFFSET,
+        position > |text|::REL32_SPAN || bytes > |bound_ir|::ARM64_FRAME_BYTES_LIMIT || destination > 31 -> |text|::INVALID_OFFSET,
         high == 0 -> |text|::append_u32_le_text(base | (low << 10), position, text),
         _ -> {
             let next: u64 = |text|::append_u32_le_text(base | |opcodes|::ARM64_IMM12_SHIFT_12 | (high << 10), position, text);

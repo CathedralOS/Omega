@@ -109,6 +109,9 @@ public data ExternalImportEntry [copy] {
     library_len: u32;
     symbol_start: u32;
     symbol_len: u32;
+    // Only ELF versioned imports own a nonempty version in the name pool.
+    version_start: u32;
+    version_len: u32;
     param_start: u32;
     param_count: u32;
     is_process_exit: bool8;
@@ -332,7 +335,7 @@ public machine external_imports_fingerprint(
                     mix_u64(mix_u64(mix_u64(mix_u64(acc_hi, row.library_len as u64), row.symbol_len as u64), row.param_count as u64), row.syscall_number as u64),
                     bool_tag(row.is_process_exit) +% (bool_tag(row.is_linux_syscall) *% 2u64)
                 );
-                mix_entries(rows, limit, index + 1u64, next_lo, next_hi)
+                mix_entries(rows, limit, index + 1u64, mix_u64(next_lo, row.version_start as u64), mix_u64(next_hi, row.version_len as u64))
             }
         };
         outcome
@@ -406,10 +409,11 @@ public machine same_imports(
                 let ap_start: u64 = after.param_start as u64;
                 let ap_count: u64 = after.param_count as u64;
                 match before.boundary_id == after.boundary_id && before.library_start == after.library_start && before.library_len == after.library_len
-                        && before.symbol_start == after.symbol_start && before.symbol_len == after.symbol_len && before.is_process_exit == after.is_process_exit
-                        && before.is_linux_syscall == after.is_linux_syscall && before.syscall_number == after.syscall_number && bp_count == ap_count
-                        && bp_start <= first_param_len && bp_count <= first_param_len - bp_start && ap_start <= second_param_len && ap_count <= second_param_len - ap_start
-                        && bp_start <= first_params.length && bp_count <= first_params.length - bp_start && ap_start <= second_params.length && ap_count <= second_params.length - ap_start {
+                        && before.symbol_start == after.symbol_start && before.symbol_len == after.symbol_len && before.version_start == after.version_start
+                        && before.version_len == after.version_len && before.is_process_exit == after.is_process_exit && before.is_linux_syscall == after.is_linux_syscall
+                        && before.syscall_number == after.syscall_number && bp_count == ap_count && bp_start <= first_param_len && bp_count <= first_param_len - bp_start
+                        && ap_start <= second_param_len && ap_count <= second_param_len - ap_start && bp_start <= first_params.length && bp_count <= first_params.length - bp_start
+                        && ap_start <= second_params.length && ap_count <= second_params.length - ap_start {
                     false -> false,
                     true ->
                         match equal_bytes(@first_params[bp_start..bp_start + bp_count], @second_params[ap_start..ap_start + ap_count], 0) {
@@ -420,5 +424,46 @@ public machine same_imports(
             }
         };
         outcome
+    }
+}
+
+public machine valid_elf_import(
+    entry: ExternalImportEntry,
+    names: @[u8]
+) -> bool8 {
+    !entry.is_linux_syscall && !entry.is_process_exit && entry.syscall_number == 0 && valid_name(names, entry.library_start as u64, entry.library_len as u64)
+        && valid_name(names, entry.symbol_start as u64, entry.symbol_len as u64) && valid_name(names, entry.version_start as u64, entry.version_len as u64)
+
+    machine valid_name(
+        pool: @[u8],
+        start: u64,
+        length: u64
+    ) -> bool8 {
+        length > 0 && start <= pool.length && length <= pool.length - start && nonzero(pool, start, start + length)
+    }
+
+    machine nonzero(
+        pool: @[u8],
+        position: u64,
+        end: u64
+    ) -> bool8
+        requires position <= end && end <= pool.length
+        terminates by end - position
+    {
+        transition {
+            position == end -> true,
+            pool[position] == 0 -> false,
+            _ -> nonzero(pool, position + 1, end)
+        }
+    }
+}
+
+public machine valid_linux_import(
+    entry: ExternalImportEntry,
+    names: @[u8]
+) -> bool8 {
+    transition entry.is_linux_syscall {
+        true -> entry.library_len == 0 && entry.symbol_len == 0 && entry.version_len == 0,
+        false -> valid_elf_import(entry, names)
     }
 }

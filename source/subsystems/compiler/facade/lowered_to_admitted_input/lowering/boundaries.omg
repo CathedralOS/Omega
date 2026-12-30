@@ -13,6 +13,7 @@ use lowering/storage_ops.omg;
 use lowering/types_and_layouts.omg;
 use {admit_native_pipeline}/external_imports.omg;
 use {backend_target}/alpha_abi.omg;
+use {backend_target}/target_profile.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/publication_facts.omg as pub_facts;
@@ -884,9 +885,21 @@ machine lower_native_binding_call(
                         let lib_len: u64 = binding.object_len as u64;
                         let sym_start: u64 = binding.symbol_start as u64;
                         let sym_len: u64 = binding.symbol_len as u64;
+                        let version_start: u64 = binding.version_start as u64;
+                        let version_len: u64 = binding.version_len as u64;
+                        let linux: bool8 = tables.selected_profile == |target_profile|::PROFILE_LINUX_X64 || tables.selected_profile == |target_profile|::PROFILE_LINUX_ARM64;
+                        // NativeBinding.import_kind follows the manifest DllImport discriminants.
+                        let locator_ok: bool8 = match {
+                            is_syscall -> linux && version_len == 0 && lib_len == 0 && sym_len == 0,
+                            linux -> binding.import_kind == 2u8 && version_len > 0,
+                            |target_profile|::profile_imports_through_pe(tables.selected_profile) -> binding.import_kind == 0u8 && version_len == 0,
+                            |target_profile|::profile_macho_platform(tables.selected_profile) != |target_profile|::MACHO_PLATFORM_NONE ->
+                                binding.import_kind == 3u8 && version_len == 0,
+                            _ -> false
+                        };
                         let spans_ok: bool8 = is_syscall || (lib_start <= nb_bytes.length && lib_len <= nb_bytes.length - lib_start && sym_start <= nb_bytes.length
-                            && sym_len <= nb_bytes.length - sym_start);
-                        match !spans_ok || param_kind_count > param_kinds_buf.length || binding.syscall_number > 4294967295u64 {
+                            && sym_len <= nb_bytes.length - sym_start && version_start <= nb_bytes.length && version_len <= nb_bytes.length - version_start);
+                        match !locator_ok || !spans_ok || param_kind_count > param_kinds_buf.length || binding.syscall_number > 4294967295u64 {
                             true -> |bridge_tables|::BRIDGE_ERR_IMPORTS,
                             false -> {
                                 mutable spec: |publication|::ExternalImportEntry = zero_value::<|publication|::ExternalImportEntry>();
@@ -896,14 +909,22 @@ machine lower_native_binding_call(
                                 import_slot = tables.imports.table.count;
                                 let added: bool8 = match is_syscall {
                                     true ->
-                                        |external_imports|::append_import_dynamic(@mutable tables.imports, spec, @param_kinds_buf[..param_kind_count], "", ""),
+                                        |external_imports|::append_import_dynamic(
+                                            @mutable tables.imports,
+                                            spec,
+                                            @param_kinds_buf[..param_kind_count],
+                                            "",
+                                            "",
+                                            ""
+                                        ),
                                     false ->
                                         |external_imports|::append_import_dynamic(
                                             @mutable tables.imports,
                                             spec,
                                             @param_kinds_buf[..param_kind_count],
                                             @nb_bytes[lib_start..lib_start + lib_len],
-                                            @nb_bytes[sym_start..sym_start + sym_len]
+                                            @nb_bytes[sym_start..sym_start + sym_len],
+                                            @nb_bytes[version_start..version_start + version_len]
                                         )
                                 };
                                 match added {

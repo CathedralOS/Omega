@@ -19,7 +19,7 @@ public data RegisterMaps [linear] {
     vregs: |dynamic_buffer|::DynamicBuffer<u64>;
     defined: |dynamic_buffer|::DynamicBuffer<bool8>;
     assigned_preg: |dynamic_buffer|::DynamicBuffer<u8>;
-    assigned_spill: |dynamic_buffer|::DynamicBuffer<u16>;
+    assigned_spill: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 data RegisterMapsOutcome {
@@ -37,7 +37,7 @@ machine release_register_maps(
     |dynamic_buffer|::release::<u64>(move vregs);
     |dynamic_buffer|::release::<bool8>(move defined);
     |dynamic_buffer|::release::<u8>(move assigned_preg);
-    |dynamic_buffer|::release::<u16>(move assigned_spill);
+    |dynamic_buffer|::release::<u32>(move assigned_spill);
 }
 
 machine alloc_register_maps(
@@ -68,7 +68,7 @@ machine alloc_register_maps(
                                     RegisterMapsOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as assigned_preg } ->
-                                    match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
+                                    match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |dynamic_buffer|::release::<u64>(move domain_of);
                                             |dynamic_buffer|::release::<u64>(move vregs);
@@ -1031,7 +1031,7 @@ machine reserve_tables(
             ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable buffers.registers.vregs, domains) && |dynamic_buffer|::resize_zeroed_in_place::<bool8>(
                 @mutable buffers.registers.defined,
                 registers
-            ) && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable buffers.registers.assigned_preg, registers) && |dynamic_buffer|::resize_zeroed_in_place::<u16>(
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable buffers.registers.assigned_preg, registers) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
                 @mutable buffers.registers.assigned_spill,
                 registers
             ) && |dynamic_buffer|::resize_zeroed_in_place::<|exact|::SolverEdge>(@mutable buffers.domains.edges, edges) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
@@ -1233,7 +1233,7 @@ public machine allocate_with_buffers_mode(
                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.registers.vregs),
                 |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bufs.registers.defined),
                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable bufs.registers.assigned_preg),
-                |dynamic_buffer|::as_mut_slice::<u16>(@mutable bufs.registers.assigned_spill),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.registers.assigned_spill),
                 |dynamic_buffer|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.domains.edges),
                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.occupants),
                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.blocked),
@@ -1339,7 +1339,7 @@ public machine allocate_streamed_function_with_buffers(
                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.registers.vregs),
                 |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bufs.registers.defined),
                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable bufs.registers.assigned_preg),
-                |dynamic_buffer|::as_mut_slice::<u16>(@mutable bufs.registers.assigned_spill),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.registers.assigned_spill),
                 |dynamic_buffer|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.domains.edges),
                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.occupants),
                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.blocked),

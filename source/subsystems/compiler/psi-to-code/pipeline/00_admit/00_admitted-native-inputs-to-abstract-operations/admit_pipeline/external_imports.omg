@@ -225,7 +225,8 @@ public machine append_import(
     spec: |publication|::ExternalImportEntry,
     param_kinds: @[u8],
     library: @[u8],
-    symbol: @[u8]
+    symbol: @[u8],
+    version: @[u8]
 ) -> bool8 {
     let slot: u64 = table.count;
     let name_start: u64 = table.name_len;
@@ -236,11 +237,12 @@ public machine append_import(
     let syscall: bool8 = spec.is_linux_syscall;
     let duplicate_boundary: bool8 = spec.boundary_id != 0u64 && |publication|::find_external_import_by_boundary(table, @entries[..], spec.boundary_id) < entries.length;
     // Reserve entry, names, and parameter kinds together. A refusal leaves the complete prefix intact.
-    let outcome: bool8 = match slot >= entries.length || duplicate_boundary || !|publication|::valid_external_param_kinds(param_kinds, 0u64) || (!syscall
-            && (library.length == 0 || symbol.length == 0)) || name_start > name_capacity || library.length > name_capacity - name_start || symbol.length > name_capacity - name_start - library.length
+    let outcome: bool8 = match (syscall && (version.length != 0 || library.length != 0 || symbol.length != 0)) || slot >= entries.length || duplicate_boundary
+            || !|publication|::valid_external_param_kinds(param_kinds, 0u64) || (!syscall && (library.length == 0 || symbol.length == 0)) || name_start > name_capacity
+            || library.length > name_capacity - name_start || symbol.length > name_capacity - name_start - library.length || version.length > name_capacity - name_start - library.length - symbol.length
             || param_start > param_capacity || param_kinds.length > param_capacity - param_start || name_start > U32_LIMIT || library.length > U32_LIMIT
             || symbol.length > U32_LIMIT || param_start > U32_LIMIT || param_kinds.length > U32_LIMIT || (!syscall && (name_start + library.length > U32_LIMIT
-            || name_start + library.length + symbol.length > U32_LIMIT)) || param_start + param_kinds.length > U32_LIMIT {
+            || name_start + library.length + symbol.length + version.length > U32_LIMIT)) || param_start + param_kinds.length > U32_LIMIT {
         true -> false,
         false -> {
             let lib_start: u64 = match syscall {
@@ -251,9 +253,13 @@ public machine append_import(
                 true -> 0u64,
                 false -> |publication|::append_external_import_name(table, name_pool, symbol)
             };
+            let version_start: u64 = match version.length == 0u64 {
+                true -> 0u64,
+                false -> |publication|::append_external_import_name(table, name_pool, version)
+            };
             let params_offset: u64 = |publication|::append_external_import_params(table, param_pool, param_kinds);
-            match lib_start > name_capacity || symbol_start > name_capacity || lib_start > U32_LIMIT || symbol_start > U32_LIMIT || params_offset > param_capacity
-                    || params_offset > U32_LIMIT {
+            match version_start > name_capacity || version_start > U32_LIMIT || lib_start > name_capacity || symbol_start > name_capacity || lib_start > U32_LIMIT
+                    || symbol_start > U32_LIMIT || params_offset > param_capacity || params_offset > U32_LIMIT {
                 true -> {
                     table.name_len = name_start;
                     table.param_len = param_start;
@@ -264,6 +270,8 @@ public machine append_import(
                     entry.library_len = library.length as u32;
                     entry.symbol_start = symbol_start as u32;
                     entry.symbol_len = symbol.length as u32;
+                    entry.version_start = version_start as u32;
+                    entry.version_len = version.length as u32;
                     entry.param_start = params_offset as u32;
                     entry.param_count = param_kinds.length as u32;
                     entries[slot] = entry;
@@ -288,14 +296,15 @@ public machine append_import_dynamic(
     spec: |publication|::ExternalImportEntry,
     param_kinds: @[u8],
     library: @[u8],
-    symbol: @[u8]
+    symbol: @[u8],
+    version: @[u8]
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
     let next_count: u64 = storage.table.count +| 1u64;
     let extra_names: u64 = match spec.is_linux_syscall {
         true -> 0u64,
-        false -> library.length +| symbol.length
+        false -> library.length +| symbol.length +| version.length
     };
     let next_names: u64 = storage.table.name_len +| extra_names;
     let next_params: u64 = storage.table.param_len +| param_kinds.length;
@@ -318,7 +327,7 @@ public machine append_import_dynamic(
                     match slot < ids.length {
                         false -> false,
                         true -> {
-                            let added: bool8 = append_import(@mutable storage.table, entries, names, params, spec, param_kinds, library, symbol);
+                            let added: bool8 = append_import(@mutable storage.table, entries, names, params, spec, param_kinds, library, symbol, version);
                             match added {
                                 false -> false,
                                 true -> {
@@ -353,12 +362,12 @@ public machine complete_imports_dynamic(
             let darwin: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();
             match {
                 |targets|::profile_imports_through_pe(target) ->
-                    append_import_dynamic(storage, entry, @exit_params[..], @names.windows_library[..], @names.windows_symbol[..]),
+                    append_import_dynamic(storage, entry, @exit_params[..], @names.windows_library[..], @names.windows_symbol[..], ""),
                 |targets|::profile_platform_family(target) == |targets|::FAMILY_MACOS || |targets|::profile_platform_family(target) == |targets|::FAMILY_IOS ->
-                    append_import_dynamic(storage, entry, @exit_params[..], @darwin.library [..], @names.darwin_symbol[..]),
+                    append_import_dynamic(storage, entry, @exit_params[..], @darwin.library [..], @names.darwin_symbol[..], ""),
                 target == |targets|::PROFILE_LINUX_X64 || target == |targets|::PROFILE_LINUX_ARM64 -> {
                     entry.is_linux_syscall = true;
-                    append_import_dynamic(storage, entry, @exit_params[..], "", "")
+                    append_import_dynamic(storage, entry, @exit_params[..], "", "", "")
                 },
                 _ -> false
             }

@@ -245,7 +245,7 @@ public machine alpha_read_home(
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     register: u8,
-    spill: u16,
+    spill: u32,
     destination: u8
 ) -> bool8 {
     |frame|::read_home(table, out, func, register, spill, destination)

@@ -298,7 +298,7 @@ public machine release_hosted_unwind_tables(
     |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
 }
 
-machine imports_match_profile(
+public machine imports_match_profile(
     table: @|publication|::ExternalImportTable,
     entries: @[|publication|::ExternalImportEntry],
     name_pool: @[u8],
@@ -309,6 +309,7 @@ machine imports_match_profile(
     requires index <= entries.length
     terminates by entries.length - index
 {
+    let linux: bool8 = profile == |target_profile_mod|::PROFILE_LINUX_X64 || profile == |target_profile_mod|::PROFILE_LINUX_ARM64;
     let outcome: bool8 = match {
         table.count > entries.length || table.name_len > name_pool.length || table.param_len > param_pool.length -> false,
         table.has_process_exit && table.process_exit_import_index >= table.count -> false,
@@ -316,8 +317,8 @@ machine imports_match_profile(
         index >= table.count || index >= entries.length -> false,
         (entries[index].param_start as u64) > table.param_len || (entries[index].param_count as u64) > table.param_len - (entries[index].param_start as u64) ->
             false,
-        entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_LINUX_X64 && profile != |target_profile_mod|::PROFILE_LINUX_ARM64 -> false,
-        !entries[index].is_linux_syscall && !|target_profile_mod|::profile_imports_through_pe(profile) && |target_profile_mod|::profile_macho_platform(profile) == |target_profile_mod|::MACHO_PLATFORM_NONE ->
+        linux && !|publication|::valid_linux_import(entries[index], @name_pool[..table.name_len]) -> false,
+        !linux && (entries[index].is_linux_syscall || entries[index].version_len != 0 || (!|target_profile_mod|::profile_imports_through_pe(profile) && |target_profile_mod|::profile_macho_platform(profile) == |target_profile_mod|::MACHO_PLATFORM_NONE)) ->
             false,
         _ -> imports_match_profile(table, entries, name_pool, param_pool, profile, index + 1u64)
     };

@@ -15,6 +15,9 @@ use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use hosted_emit_pipeline.omg as emitter;
+use lowering/frames.omg;
+use {image_pe}/unwind/unwind.omg as pe_unwind;
+use {native_image_elf}/static_executable.omg as elf;
 use image/text_buffer.omg as text;
 use x86/x86_instructions.omg as x86;
 use arm64/arm64_instructions.omg as arm64;
@@ -348,7 +351,7 @@ public machine test_hosted_emit_end_to_end_and_profile_rejection()
     let functions: [|bound_ir|::BoundFunctionEntry; 1] = [|bound_ir|::BoundFunctionEntry { machine_id: 1u64, entry_block_id: 1u64, blocks_start: 0u64, blocks_len: 1u64, spill_slot_count: 1u64, frame_size_bytes: 16u64,.. }];
     let no_moves: [|bound_ir|::ParameterMove; 0] = [];
     let blocks: [|bound_ir|::BoundBlockEntry; 1] = [|bound_ir|::BoundBlockEntry { block_id: 1u64, instructions_start: 0u64, instructions_len: 2u64 }];
-    // Include spilled `source_third_spill_slot == 1u16` on `COPY_BYTES` to exercise 3-GPR reload!
+    // Include spilled `source_third_spill_slot == 1u32` on `COPY_BYTES` to exercise 3-GPR reload!
     let instructions: [|bound_ir|::BoundInstructionEntry; 2] = [
         resident_zero_inst(0u8, 1u8),
         |bound_ir|::BoundInstructionEntry {
@@ -358,7 +361,7 @@ public machine test_hosted_emit_end_to_end_and_profile_rejection()
             source_left_preg: 0u8,
             source_right_preg: 1u8,
             source_third_preg: |bound_ir|::PHYS_REG_NONE,
-            source_third_spill_slot: 1u16,
+            source_third_spill_slot: 1u32,
             ..
         }
     ];
@@ -509,4 +512,113 @@ public machine test_hosted_emit_end_to_end_and_profile_rejection()
         @mutable image_output[..]
     );
     require_ok(!alpha_refused.admitted && alpha_refused.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_TARGET);
+}
+
+public machine test_large_x86_frame_probes_and_last_word()
+    satisfies HostedEmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable code: [u8; 96];
+    mutable scratch: |emitter|::EmitScratch = |emitter|::EmitScratch { .. };
+    mutable steps: [|pe_unwind|::FrameProtocolStep; 10];
+    mutable cursor: |frames|::PePrologueCursor = |frames|::PePrologueCursor { enabled: true, .. };
+    let arch: u8 = |bound_ir|::BOUND_ARCH_X86_64;
+    let prologue: u64 = |frames|::emit_function_prologue_recorded(
+        @mutable code[..],
+        arch,
+        1086976,
+        4096,
+        135872,
+        0,
+        false,
+        0,
+        0,
+        0,
+        @mutable scratch,
+        @mutable steps[..],
+        @mutable cursor
+    );
+    require_ok(prologue == 39 && !cursor.overflow && cursor.count == 9);
+    require_ok(code[0] == 0x51 && read_le_u32(@code[..], 6) == 4096 && code[22] == 0x75 && code[23] == 0xeb);
+    require_ok(code[28] == 0x48 && code[29] == 0x81 && code[30] == 0xec && read_le_u32(@code[..], 31) == 1086968);
+    let stored: u64 = |frames|::emit_spill_store(@mutable code[..], arch, 0, 135872, prologue, @mutable scratch);
+    let loaded: u64 = |frames|::emit_spill_load(@mutable code[..], arch, 0, 135872, stored, @mutable scratch);
+    require_ok(stored == 47 && loaded == 55 && code[40] == 0x89 && code[48] == 0x8b);
+    require_ok(read_le_u32(@code[..], 43) == 1086968 && read_le_u32(@code[..], 51) == 1086968);
+    require_ok(|frames|::emit_spill_load(@mutable code[..], arch, 0, 0x10000001u32, 0, @mutable scratch) == |text|::INVALID_OFFSET);
+}
+
+public machine test_linux_versioned_calls_and_bad_metadata()
+    satisfies HostedEmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let names: @[u8] = "libc.so.6__errno_locationGLIBC_2.2.5realpathGLIBC_2.3";
+    mutable entries: [|publication|::ExternalImportEntry; 3] = [
+        |publication|::ExternalImportEntry { is_linux_syscall: true, .. },
+        |publication|::ExternalImportEntry {
+            library_len: 9,
+            symbol_start: 9,
+            symbol_len: 16,
+            version_start: 25,
+            version_len: 11,
+            ..
+        },
+        |publication|::ExternalImportEntry {
+            library_len: 9,
+            symbol_start: 36,
+            symbol_len: 8,
+            version_start: 44,
+            version_len: 9,
+            ..
+        }
+    ];
+    let table: |publication|::ExternalImportTable = |publication|::ExternalImportTable { count: 3, name_len: names.length, .. };
+    let sites: [|imports_and_thunks|::SlotCallSite; 2] = [
+        |imports_and_thunks|::SlotCallSite { text_offset: 0, import_index: 1 },
+        |imports_and_thunks|::SlotCallSite { text_offset: 5, import_index: 2 }
+    ];
+    let code: [u8; 11] = [0xe8, 0, 0, 0, 0, 0xe8, 0, 0, 0, 0, 0xc3];
+    let arch: u8 = |target_profile_mod|::ARCH_X86_64;
+    let profile: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    mutable image: [u8; 135168];
+    require_ok(|emitter|::imports_match_profile(@table, @entries[..], names, "", profile, 0));
+    let emitted: |elf|::StaticEmitResult = |elf|::emit_dynamic_elf_executable(@mutable image[..], arch, profile, @code[..], 0, @entries[..], names, @sites[..]);
+    require_ok(emitted.status == |elf|::ELF_OK && emitted.total_bytes <= image.length);
+    require_ok(read_le_u32(@image[..], 64) == 3 && read_le_u32(@image[..], 288) == 2);
+    let headers: u64 = read_le_u32(@image[..], 40) as u64;
+    require_ok(headers <= image.length - 832);
+    require_ok(read_le_u32(@image[..], headers + 388) == 0x6ffffffe && read_le_u32(@image[..], headers + 452) == 4);
+    let need: u64 = read_le_u32(@image[..], headers + 408) as u64;
+    let rela: u64 = read_le_u32(@image[..], headers + 472) as u64;
+    let strings: u64 = read_le_u32(@image[..], headers + 152) as u64;
+    require_ok(need <= image.length - 48 && rela <= image.length - 48 && strings <= image.length - 64);
+    require_ok(read_le_u32(@image[..], need) == 0x00020001 && read_le_u32(@image[..], need + 16) == 0x09691a75);
+    require_ok(read_le_u32(@image[..], rela + 8) == 7 && read_le_u32(@image[..], rela + 12) == 1 && read_le_u32(@image[..], rela + 36) == 2);
+    require_ok(|target_profile_mod|::bytes_eq(@image[strings + 28..strings + 39], "GLIBC_2.2.5"));
+    require_ok(read_le_u32(@image[..], 65537) == 11 && read_le_u32(@image[..], 65542) == 22);
+    let arm_code: [u8; 8] = [0, 0, 0, 0x94, 0, 0, 0, 0x94];
+    let arm_sites: [|imports_and_thunks|::SlotCallSite; 2] = [
+        |imports_and_thunks|::SlotCallSite { text_offset: 0, import_index: 1 },
+        |imports_and_thunks|::SlotCallSite { text_offset: 4, import_index: 2 }
+    ];
+    let arm: |elf|::StaticEmitResult = |elf|::emit_dynamic_elf_executable(
+        @mutable image[..],
+        |target_profile_mod|::ARCH_AARCH64,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @arm_code[..],
+        0,
+        @entries[..],
+        names,
+        @arm_sites[..]
+    );
+    require_ok(arm.status == |elf|::ELF_OK && read_le_u32(@image[..], rela + 8) == 1026);
+    require_ok(read_le_u32(@image[..], 65536) == 0x94000004 && read_le_u32(@image[..], 65540) == 0x94000007);
+    entries[1].version_len = 0;
+    require_ok(!|emitter|::imports_match_profile(@table, @entries[..], names, "", profile, 0));
+    require_ok(|elf|::emit_dynamic_elf_executable(@mutable image[..], arch, profile, @code[..], 0, @entries[..], names, @sites[..]).status != |elf|::ELF_OK);
+    entries[1].version_len = 11;
+    entries[1].version_start = 0xffffffffu32;
+    require_ok(!|emitter|::imports_match_profile(@table, @entries[..], names, "", profile, 0));
 }

@@ -553,7 +553,7 @@ machine seed_spill_and_memory(
     buffers.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
-        destination_spill_slot: 1u16,
+        destination_spill_slot: 1u32,
         immediate_value: 42u64,
         ..
     };
@@ -561,7 +561,7 @@ machine seed_spill_and_memory(
         opcode: |machine_forms|::OP_AND_MASK,
         destination_preg: 0u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
-        source_left_spill_slot: 1u16,
+        source_left_spill_slot: 1u32,
         immediate_value: 255u64,
         ..
     };
@@ -596,12 +596,12 @@ machine seed_spilled_return(
     buffers.bf_instructions[2] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_CALL_DIRECT,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
-        destination_spill_slot: 1u16,
+        destination_spill_slot: 1u32,
         call_target_id: 2u64,
         ..
     };
     buffers.bf_terminators[0] = |test_support|::return_register(0u8);
-    buffers.bf_terminators[1] = |test_support|::return_spill_slot(1u16);
+    buffers.bf_terminators[1] = |test_support|::return_spill_slot(1u32);
 }
 
 machine seed_signed_division(
@@ -781,7 +781,7 @@ public machine test_arm64_external_calls(
         param_count: 3,
         ..
     };
-    require_ok(|emitter|::imports_match_profile(
+    require_ok(|hosted_pipe|::imports_match_profile(
         @bufs.bound.external_imports,
         @bufs.import_entries[..],
         @bufs.import_names[..],
@@ -789,7 +789,7 @@ public machine test_arm64_external_calls(
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         0
     ));
-    require_ok(!|emitter|::imports_match_profile(
+    require_ok(!|hosted_pipe|::imports_match_profile(
         @bufs.bound.external_imports,
         @bufs.import_entries[..],
         @bufs.import_names[..],
@@ -1403,7 +1403,7 @@ public machine test_hosted_frame_growth(
     require_ok(|test_support|::checked_word(@bufs.workspace.text_bytes[..], mac) == 0xd1400bff);
     require_ok(|test_support|::checked_word(@bufs.workspace.text_bytes[..], mac +| 4) == 0xd10043ff);
 
-    bufs.bf_functions[1].frame_size_bytes = |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT + 16;
+    bufs.bf_functions[1].frame_size_bytes = |bound_ir|::ARM64_FRAME_BYTES_LIMIT + 16;
     require_ok(!emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_ARM64).admitted);
 
     seed_call_program(bufs, |bound_ir|::BOUND_ARCH_X86_64);
@@ -1687,12 +1687,12 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
 
     // 3. Negative twins:
     //    3a. Out-of-bounds terminator spill slot fails closed.
-    bufs.bf_terminators[1].condition_spill_slot = 9u16;
+    bufs.bf_terminators[1].condition_spill_slot = 9u32;
     let bad_spill: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_MACOS_ARM64);
     require_ok(!bad_spill.admitted && bad_spill.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
 
     //    3b. Invalid `auxiliary_kind = 0` on MUL_ADD_SHIFTED fails closed.
-    bufs.bf_terminators[1].condition_spill_slot = 1u16;
+    bufs.bf_terminators[1].condition_spill_slot = 1u32;
     bufs.bf_instructions[1].auxiliary_kind = 0u8;
     let bad_mul_a0: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_ARM64);
     require_ok(!bad_mul_a0.admitted && bad_mul_a0.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
@@ -1999,7 +1999,7 @@ public machine test_parameter_move_precedes_first_branch_target(
     bufs.bf_functions[0].callee_saved_mask = 8u32;
     bufs.bf_functions[0].callee_saved_count = 1u64;
     bufs.bf_functions[0].frame_size_bytes = 16u64;
-    bufs.bf_parameter_moves[0] = |bound_ir|::ParameterMove { source: 7u8, destination: 3u8, spill_slot: 0u16, .. };
+    bufs.bf_parameter_moves[0] = |bound_ir|::ParameterMove { source: 7u8, destination: 3u8, spill_slot: 0u32, .. };
     let image: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
     let start: u64 = bufs.workspace.block_offsets[0];
     require_ok(image.admitted && start >= 3u64 && start <= 4096u64);
@@ -2057,7 +2057,7 @@ public machine test_parameter_move_precedes_first_branch_target(
     bufs.bf_functions[0].parameter_moves_len = 1u64;
     bufs.bound.parameter_move_count = 1u64;
     bufs.bf_functions[0].parameter_count = 1;
-    bufs.bf_parameter_moves[0] = |bound_ir|::ParameterMove { source: 7u8, destination: 3u8, spill_slot: 0u16, .. };
+    bufs.bf_parameter_moves[0] = |bound_ir|::ParameterMove { source: 7u8, destination: 3u8, spill_slot: 0u32, .. };
     bufs.bf_functions[0].callee_saved_mask = 0u32;
     let invalid: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
     require_ok(!invalid.admitted);
@@ -2065,7 +2065,7 @@ public machine test_parameter_move_precedes_first_branch_target(
     bufs.bound.abi = 3;
     bufs.bound.scalar_calls = |bound_ir|::ScalarCallLayout { register_count: 8, registers: [0, 1, 2, 3, 4, 5, 6, 7], .. };
     bufs.bf_functions[0].callee_saved_mask = 524288u32;
-    bufs.bf_parameter_moves[0] = |bound_ir|::ParameterMove { source: 0u8, destination: 19u8, spill_slot: 0u16, .. };
+    bufs.bf_parameter_moves[0] = |bound_ir|::ParameterMove { source: 0u8, destination: 19u8, spill_slot: 0u32, .. };
     let arm: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_ARM64);
     let first: u64 = bufs.workspace.block_offsets[0];
     require_ok(arm.admitted && first >= 4u64 && first <= 4096u64);
@@ -2417,11 +2417,11 @@ public machine test_emit_x86_64_compact_frame_and_spill_slots(
     bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
-        destination_spill_slot: 1u16,
+        destination_spill_slot: 1u32,
         immediate_value: 42u64,
         ..
     };
-    bufs.bf_terminators[0] = |test_support|::return_spill_slot(1u16);
+    bufs.bf_terminators[0] = |test_support|::return_spill_slot(1u32);
     let img: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
     let total_length: u64 = img.text_byte_length;
     require_ok(img.admitted && total_length >= 14u64 && total_length <= 32u64);
@@ -4992,8 +4992,8 @@ public machine test_caller_sized_hosted_rows(
     require_ok(x86_bad.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
     let left_count_register: |bound_ir|::CallArgument = |bound_ir|::CallArgument { preg: 1u8, spill_slot: |bound_ir|::SPILL_SLOT_NONE, .. };
     let right_count_register: |bound_ir|::CallArgument = |bound_ir|::CallArgument { preg: 3u8, spill_slot: |bound_ir|::SPILL_SLOT_NONE, .. };
-    let left_count_spill: |bound_ir|::CallArgument = |bound_ir|::CallArgument { preg: |bound_ir|::PHYS_REG_NONE, spill_slot: 1u16, .. };
-    let right_count_spill: |bound_ir|::CallArgument = |bound_ir|::CallArgument { preg: |bound_ir|::PHYS_REG_NONE, spill_slot: 2u16, .. };
+    let left_count_spill: |bound_ir|::CallArgument = |bound_ir|::CallArgument { preg: |bound_ir|::PHYS_REG_NONE, spill_slot: 1u32, .. };
+    let right_count_spill: |bound_ir|::CallArgument = |bound_ir|::CallArgument { preg: |bound_ir|::PHYS_REG_NONE, spill_slot: 2u32, .. };
     let a64_eq: |text|::EncodeCursor = |arm64|::encode_aarch64_byte_sequence_equal(
         @mutable bufs.workspace.text_bytes[..],
         0u8,
@@ -5504,7 +5504,7 @@ public machine test_large_frame_slots_x64_and_aarch64_with_refusals(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_AARCH64,
         0u8,
-        4096u16,
+        4096u32,
         0u64,
         scratch
     );
@@ -5513,7 +5513,7 @@ public machine test_large_frame_slots_x64_and_aarch64_with_refusals(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_AARCH64,
         0u8,
-        4096u16,
+        4096u32,
         4u64,
         scratch
     );
@@ -5524,7 +5524,7 @@ public machine test_large_frame_slots_x64_and_aarch64_with_refusals(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_AARCH64,
         17u8,
-        12290u16,
+        12290u32,
         0u64,
         scratch
     );
@@ -5539,7 +5539,7 @@ public machine test_large_frame_slots_x64_and_aarch64_with_refusals(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_AARCH64,
         17u8,
-        12290u16,
+        12290u32,
         0u64,
         scratch
     );
@@ -5561,14 +5561,14 @@ public machine test_large_frame_slots_x64_and_aarch64_with_refusals(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_X86_64,
         0u8,
-        12290u16,
+        12290u32,
         0u64,
         scratch
     );
     require_ok(x64_large_load_offset == 8u64);
     |test_support|::require_word_at(@bufs.workspace.text_bytes[..], 4u64, 0x00018008u32);
 
-    // 5. Negative twins: SPILL_SLOT_NONE (0) and FRAME_HOME_SLOTS_U16_LIMIT + 1 (65,409) fail closed on both targets.
+    // 5. Negative twins: SPILL_SLOT_NONE (0) and X86_FRAME_SLOTS_LIMIT + 1 fail closed on both targets.
     require_ok(|frames|::emit_spill_load(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_AARCH64,
@@ -5581,7 +5581,7 @@ public machine test_large_frame_slots_x64_and_aarch64_with_refusals(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_AARCH64,
         0u8,
-        (|bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT + 1u64) as u16,
+        (|bound_ir|::X86_FRAME_SLOTS_LIMIT + 1u64) as u32,
         0u64,
         scratch
     ) == |text|::INVALID_OFFSET);
@@ -5590,7 +5590,7 @@ public machine test_large_frame_slots_x64_and_aarch64_with_refusals(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_X86_64,
         0u8,
-        (|bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT + 1u64) as u16,
+        (|bound_ir|::X86_FRAME_SLOTS_LIMIT + 1u64) as u32,
         0u64,
         scratch
     ) == |text|::INVALID_OFFSET);
@@ -6202,7 +6202,7 @@ public machine test_live_emit_x86_gpr_liveness_after_carry_fusion_twins(
             register_class: |machine_forms|::REG_CLASS_GPR64,
             destination_preg: 0u8,
             source_left_preg: 1u8,
-            source_left_spill_slot: 1u16,
+            source_left_spill_slot: 1u32,
             ..
         },
         |test_support|::copy_register_instruction(1u8, 0u8)
@@ -7462,7 +7462,7 @@ public machine test_emit_exceeds_legacy_128_import_and_8kib_ceilings(
 // inline Linux syscalls (with zero unresolved slot calls) and refuse any
 // indirect slot call or non-syscall external import rather than publishing
 // unpatched `FF 15 00 00 00 00` / `ADRP+LDR+BLR` placeholders.
-public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
+public machine test_elf_container_refuses_syscall_slots_and_missing_versions(
     bufs: @mutable EmitTestBuffers
 )
     satisfies EmitExternalImportTests::run
@@ -7577,7 +7577,7 @@ public machine test_elf_container_refuses_slot_calls_and_non_syscall_imports(
     );
     require_ok(!arm64_slot_refused.admitted && arm64_slot_refused.status == |emitter|::EMIT_REFUSAL_IMAGE_EMISSION);
 
-    // Negative twin 2: non-syscall external import (`is_linux_syscall == false`, even with `slot_call_count == 0`)
+    // Negative twin 2: missing version on a non-syscall external import (`is_linux_syscall == false`, even with `slot_call_count == 0`)
     // fails closed at `emit_container` on both Linux x86-64 and AArch64.
     |publication|::reset_external_imports(@mutable bufs.bound.external_imports);
     let libc_off: u64 = |publication|::append_external_import_name(@mutable bufs.bound.external_imports, @mutable bufs.import_names[..], "libc.so.6");
@@ -8221,6 +8221,8 @@ public machine test_emit_macho_exceeds_15_dylib_roster_cap(
                             library_len: 27u32,
                             symbol_start: sym_off as u32,
                             symbol_len: 12u32,
+                            version_start: 0u32,
+                            version_len: 0u32,
                             param_start: 0u32,
                             param_count: 0u32,
                             is_process_exit: false,

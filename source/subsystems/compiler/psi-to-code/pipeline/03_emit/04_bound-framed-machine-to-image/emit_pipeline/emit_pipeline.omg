@@ -1,3 +1,4 @@
+use {emit_hosted_native_pipeline}/hosted_emit_pipeline.omg as hosted_pipe;
 use {emit_hosted_native_pipeline}/image/text_buffer.omg as text;
 // Stage 04 entry for bound machine batches. See README.md for the encoding and image paths.
 use image/hosted_image.omg;
@@ -305,32 +306,6 @@ public data EmitPipelineWorkspace {
     state: EmitScratch;
 }
 
-machine imports_match_profile(
-    table: @|publication|::ExternalImportTable,
-    entries: @[|publication|::ExternalImportEntry],
-    name_pool: @[u8],
-    param_pool: @[u8],
-    profile: u8,
-    index: u64
-) -> bool8
-    requires index <= entries.length
-    terminates by entries.length - index
-{
-    let outcome: bool8 = match {
-        table.count > entries.length || table.name_len > name_pool.length || table.param_len > param_pool.length -> false,
-        table.has_process_exit && table.process_exit_import_index >= table.count -> false,
-        index == table.count -> true,
-        index >= table.count || index >= entries.length -> false,
-        (entries[index].param_start as u64) > table.param_len || (entries[index].param_count as u64) > table.param_len - (entries[index].param_start as u64) ->
-            false,
-        entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_LINUX_X64 && profile != |target_profile_mod|::PROFILE_LINUX_ARM64 -> false,
-        !entries[index].is_linux_syscall && !|target_profile_mod|::profile_imports_through_pe(profile) && |target_profile_mod|::profile_macho_platform(profile) == |target_profile_mod|::MACHO_PLATFORM_NONE ->
-            false,
-        _ -> imports_match_profile(table, entries, name_pool, param_pool, profile, index + 1u64)
-    };
-    outcome
-}
-
 // Keep the full hosted text span representable by relative displacements.
 machine hosted_text_length(
     capacity: u64
@@ -361,7 +336,7 @@ public machine emit_alpha_image(
 ) -> EmittedNativeImage
     reaches |virtual_memory|::OsPageMemory
 {
-    let imports_ok: bool8 = imports_match_profile(@bound.external_imports, import_entries, import_names, import_params, selected_profile, 0u64);
+    let imports_ok: bool8 = |hosted_pipe|::imports_match_profile(@bound.external_imports, import_entries, import_names, import_params, selected_profile, 0u64);
     let entry_ok: bool8 = |publication|::entry_matches_profile(bound.entry, selected_profile);
     let has_realization: bool8 = |target_profile_mod|::profile_has_native_realization(selected_profile);
     transition {
@@ -573,7 +548,7 @@ public machine emit_batch_with_storage(
     };
     let outcome: EmittedNativeImage = match {
         !ready -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
-        !imports_match_profile(@bound.external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
+        !|hosted_pipe|::imports_match_profile(@bound.external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
             failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, first, selected_profile),
         !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0, selected_profile),
         !|publication|::entry_matches_profile(bound.entry, selected_profile) || !|target_profile_mod|::profile_has_native_realization(selected_profile) ->
@@ -680,7 +655,7 @@ public machine emit_single_function(
 {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let outcome: EmittedNativeImage = match {
-        !imports_match_profile(@bound.external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
+        !|hosted_pipe|::imports_match_profile(@bound.external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
             failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, fn_slot, selected_profile),
         !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, fn_slot, selected_profile),
         bound.function_count != 1u64 -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, fn_slot, selected_profile),
@@ -762,7 +737,7 @@ public machine link_image(
 {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let outcome: EmittedNativeImage = match {
-        !imports_match_profile(external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
+        !|hosted_pipe|::imports_match_profile(external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
             failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, total_fns, selected_profile),
         !|target_profile_mod|::profile_has_native_realization(selected_profile) || selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
@@ -928,7 +903,7 @@ public machine emit_streamed_function_with_storage(
     workspace.selections = selections;
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let outcome: EmittedNativeImage = match {
-        !imports_match_profile(@bound.external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
+        !|hosted_pipe|::imports_match_profile(@bound.external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
             failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, emit_seq, selected_profile),
         !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, emit_seq, selected_profile),
         bound.function_count != 1u64 -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, emit_seq, selected_profile),
@@ -1011,7 +986,7 @@ public machine link_streamed_image_with_storage(
 {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let outcome: EmittedNativeImage = match {
-        !imports_match_profile(external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
+        !|hosted_pipe|::imports_match_profile(external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
             failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, total_fns, selected_profile),
         !|target_profile_mod|::profile_has_native_realization(selected_profile) || selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),

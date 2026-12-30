@@ -1019,9 +1019,9 @@ machine store_mem_le_bytes(
 
 machine is_allocatable_register(
     register: u8,
-    spill: u16
+    spill: u32
 ) -> bool8 {
-    spill == 0u16 && register >= 16u8 && register < 32u8
+    spill == 0u32 && register >= 16u8 && register < 32u8
 }
 
 // Little-endian memory store of right operand to `left + op.memory_offset`.
@@ -2743,9 +2743,9 @@ machine zero_bytes(
 machine valid_home_operand(
     function: @|bound|::BoundFunctionEntry,
     register: u8,
-    spill_slot: u16
+    spill_slot: u32
 ) -> bool8 {
-    (spill_slot == 0u16 && register >= 16u8 && register < 32u8) || (register == |bound|::PHYS_REG_NONE && spill_slot > 0u16 && (spill_slot as u64) <= function.spill_slot_count)
+    (spill_slot == 0u32 && register >= 16u8 && register < 32u8) || (register == |bound|::PHYS_REG_NONE && spill_slot > 0u32 && (spill_slot as u64) <= function.spill_slot_count)
 }
 
 // Emits `BOUND_OP_CORE_RESIDENT_ZERO_BYTES` (`79u8`): zeroes `source_right`

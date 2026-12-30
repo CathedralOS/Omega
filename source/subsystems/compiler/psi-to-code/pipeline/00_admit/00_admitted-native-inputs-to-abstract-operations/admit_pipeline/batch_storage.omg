@@ -57,7 +57,7 @@ public machine for_program(
         operations: input.operation_count,
         arguments: input.arguments.count,
         bindings: input.bindings.count,
-        types: types,
+        types: types +| usage.external_type_bytes,
         result_fields: usage.fields,
         direct_calls: usage.calls
     }
@@ -85,6 +85,7 @@ machine count_types(
 }
 
 data OperationUsage [copy] {
+    external_type_bytes: u64;
     fields: u64;
     calls: u64;
 }
@@ -110,6 +111,7 @@ machine count_operations(
                 operations,
                 index + 1u64,
                 OperationUsage {
+                    external_type_bytes: usage.external_type_bytes +| (operations[index].external_parameter_types.count as u64),
                     fields: usage.fields +| (operations[index].result_field_count as u64),
                     calls: usage.calls +| call
                 }

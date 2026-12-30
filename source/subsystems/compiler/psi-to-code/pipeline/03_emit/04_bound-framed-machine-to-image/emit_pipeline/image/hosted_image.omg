@@ -1222,7 +1222,7 @@ machine emit_hosted_image_impl(
                         ws.dense_prefix = true;
                         let is_entry_function: bool8 = function.machine_id == prog.entry_machine_id;
                         let spill_slots: u64 = function.spill_slot_count;
-                        match spill_slots > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
+                        match spill_slots > |bound_ir|::max_frame_slots_for_arch(prog.target_arch) {
                             true ->
                                 |text|::EncodeCursor {
                                     status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1232,7 +1232,7 @@ machine emit_hosted_image_impl(
                                 },
                             false -> {
                                 let frame_bytes: u64 = |blocks|::compute_function_frame_bytes(prog.target_arch, profile, is_entry_function, function);
-                                let frame_fits: bool8 = frame_bytes <= |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT;
+                                let frame_fits: bool8 = frame_bytes <= |bound_ir|::max_frame_bytes_for_arch(prog.target_arch);
                                 let call_start_ok: bool8 = ws.call_patch_count <= 4294967295u64;
                                 match call_start_ok && frame_fits {
                                     true -> {

@@ -241,6 +241,7 @@ data Pass0IpraBufsOutcome {
 }
 
 data FnScanTotals [copy] {
+    external_type_bytes: u64;
     operations: u64;
     fields: u64;
     calls: u64;
@@ -993,7 +994,7 @@ machine scan_pass0_functions(
                 max_calls: max_u64_pair(acc.max_calls, scanned.calls),
                 max_bindings: max_u64_pair(acc.max_bindings, scanned.bindings),
                 max_arguments: max_u64_pair(acc.max_arguments, scanned.arguments),
-                max_type_bytes: max_u64_pair(acc.max_type_bytes, type_bytes),
+                max_type_bytes: max_u64_pair(acc.max_type_bytes, type_bytes +| scanned.external_type_bytes),
                 direct_edge_count: acc.direct_edge_count +| scanned.direct_edges
             };
             scan_pass0_functions(
@@ -1091,6 +1092,7 @@ machine scan_pass0_functions(
                         calls: acc.calls +| direct_call,
                         bindings: acc.bindings,
                         arguments: next_args,
+                        external_type_bytes: acc.external_type_bytes +| (operation.external_parameter_types.count as u64),
                         direct_edges: acc.direct_edges +| added_edge,
                         has_any_call: acc.has_any_call || is_any_call
                     }
@@ -1134,6 +1136,7 @@ machine scan_pass0_functions(
                 let next_binds: u64 = acc.bindings +| (blk.scalar_edges.taken.count as u64) +| (blk.scalar_edges.other.count as u64);
                 let next_args: u64 = acc.arguments +| (blk.returned_fields.count as u64);
                 let base_acc: FnScanTotals = FnScanTotals {
+                    external_type_bytes: acc.external_type_bytes,
                     operations: acc.operations +| op_len,
                     fields: acc.fields,
                     calls: acc.calls,

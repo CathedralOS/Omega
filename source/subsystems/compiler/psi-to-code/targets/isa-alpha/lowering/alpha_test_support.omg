@@ -300,7 +300,7 @@ machine instruction_left_right_immediate(
 machine instruction_immediate_spill(
     opcode: u8,
     destination_register: u8,
-    spill_slot: u16,
+    spill_slot: u32,
     immediate_value: u64
 ) -> |bound|::BoundInstructionEntry {
     |bound|::BoundInstructionEntry {

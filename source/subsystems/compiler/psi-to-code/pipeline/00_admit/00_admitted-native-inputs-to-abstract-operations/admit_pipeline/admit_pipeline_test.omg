@@ -1648,7 +1648,8 @@ public machine test_external_import_table_exceeds_legacy_32_cap(
                 duplicate_spec,
                 @twelve_params[..],
                 @library_name[..],
-                @long_symbol[..]
+                @long_symbol[..],
+                ""
             );
             let duplicate_refused: bool8 = !duplicate_accepted && storage.table.count == 141u64 && storage.table.name_len == 10080u64 + 23u64;
 
@@ -1661,7 +1662,8 @@ public machine test_external_import_table_exceeds_legacy_32_cap(
                 invalid_kind_spec,
                 @invalid_params[..],
                 @library_name[..],
-                @long_symbol[..]
+                @long_symbol[..],
+                ""
             );
             let invalid_refused: bool8 = !invalid_accepted && storage.table.count == 141u64;
 
@@ -1692,7 +1694,8 @@ public machine test_external_import_table_exceeds_legacy_32_cap(
         first_spec,
         @valid_params[..],
         @short_library[..],
-        @short_symbol[..]
+        @short_symbol[..],
+        ""
     ));
     |test_support|::require_ok(table.count == 1u64 && table.name_len == 7u64 && table.param_len == 2u64);
     mutable second_spec: |publication|::ExternalImportEntry;
@@ -1705,7 +1708,8 @@ public machine test_external_import_table_exceeds_legacy_32_cap(
         second_spec,
         @valid_params[..],
         @short_library[..],
-        @short_symbol[..]
+        @short_symbol[..],
+        ""
     ));
     |test_support|::require_ok(table.count == 1u64 && table.name_len == 7u64 && table.param_len == 2u64);
 
@@ -1725,7 +1729,7 @@ public machine test_external_import_table_exceeds_legacy_32_cap(
             false -> {
                 mutable entry: |publication|::ExternalImportEntry;
                 entry.boundary_id = boundary_id;
-                match |external_imports|::append_import_dynamic(storage, entry, param_kinds, library, symbol) {
+                match |external_imports|::append_import_dynamic(storage, entry, param_kinds, library, symbol, "") {
                     false -> false,
                     true -> append_many_dynamic(storage, boundary_id +% 1u64, remaining - 1u64, param_kinds, library, symbol)
                 }

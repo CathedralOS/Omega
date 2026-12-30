@@ -6,6 +6,10 @@ use {native_stack_demand}/model/linux_stack.omg;
 use {encoding_and_layout_entry_encoders}/entry_encoders.omg;
 use {backend_target}/target_profile.omg;
 use dynamic/relocation.omg;
+use {native_image}/imports_and_thunks.omg;
+use {native_machine_forms}/entry.omg as publication;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {published_object_verification}/containers/obj_verify.omg;
 
@@ -517,17 +521,16 @@ public machine emit_static_elf_executable(
                                                         false -> {}
                                                     };
                                                     let wt: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, sections.text_offset, text);
-                                                    let wd: |codec_bytes|::WriteResult = match
-                                                    data.length > 0u64 {
+                                                    let wd: |codec_bytes|::WriteResult = match data.length > 0u64 {
                                                         true -> {
                                                             match wt.next_pos <= sections.data_offset && sections.data_offset <= out.length {
                                                                 true -> zero_range(out, wt.next_pos, sections.data_offset),
                                                                 false -> {}
                                                             };
                                                             |codec_bytes|::write_bytes(out, sections.data_offset, data)
-                                                        }, false -> |codec_bytes|::WriteResult { ok: true, next_pos: wt.next_pos }
-                                                    }
-                                                    ;
+                                                        },
+                                                        false -> |codec_bytes|::WriteResult { ok: true, next_pos: wt.next_pos }
+                                                    };
                                                     match field_write_0.ok && field_write_1.ok && field_write_2.ok && wt.ok && wd.ok {
                                                         false ->
                                                             StaticEmitResult {
@@ -811,32 +814,702 @@ public machine append_elf64_local_symtab(
         }
     };
     outcome
+}
 
-    machine write_elf64_shdr(
-        buffer: @mutable [u8],
-        position: u64,
-        sh_name: u32,
-        sh_type: u32,
-        sh_flags: u64,
-        sh_address: u64,
-        sh_offset: u64,
-        sh_size: u64,
-        sh_link: u32,
-        sh_info: u32,
-        sh_addralign: u64,
-        sh_entsize: u64
-    ) -> bool8 {
-        let after_writing_sh_name: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(buffer, position, sh_name);
-        let after_writing_sh_type: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(buffer, after_writing_sh_name.next_pos, sh_type);
-        let after_writing_sh_flags: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_type.next_pos, sh_flags);
-        let after_writing_sh_address: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_flags.next_pos, sh_address);
-        let after_writing_sh_offset: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_address.next_pos, sh_offset);
-        let after_writing_sh_size: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_offset.next_pos, sh_size);
-        let after_writing_sh_link: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(buffer, after_writing_sh_size.next_pos, sh_link);
-        let after_writing_sh_info: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(buffer, after_writing_sh_link.next_pos, sh_info);
-        let r8: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_info.next_pos, sh_addralign);
-        let after_writing_sh_entsize: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, r8.next_pos, sh_entsize);
-        after_writing_sh_name.ok && after_writing_sh_type.ok && after_writing_sh_flags.ok && after_writing_sh_address.ok && after_writing_sh_offset.ok
-            && after_writing_sh_size.ok && after_writing_sh_link.ok && after_writing_sh_info.ok && r8.ok && after_writing_sh_entsize.ok
+machine write_elf64_shdr(
+    buffer: @mutable [u8],
+    position: u64,
+    sh_name: u32,
+    sh_type: u32,
+    sh_flags: u64,
+    sh_address: u64,
+    sh_offset: u64,
+    sh_size: u64,
+    sh_link: u32,
+    sh_info: u32,
+    sh_addralign: u64,
+    sh_entsize: u64
+) -> bool8 {
+    let after_writing_sh_name: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(buffer, position, sh_name);
+    let after_writing_sh_type: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(buffer, after_writing_sh_name.next_pos, sh_type);
+    let after_writing_sh_flags: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_type.next_pos, sh_flags);
+    let after_writing_sh_address: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_flags.next_pos, sh_address);
+    let after_writing_sh_offset: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_address.next_pos, sh_offset);
+    let after_writing_sh_size: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_offset.next_pos, sh_size);
+    let after_writing_sh_link: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(buffer, after_writing_sh_size.next_pos, sh_link);
+    let after_writing_sh_info: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(buffer, after_writing_sh_link.next_pos, sh_info);
+    let r8: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, after_writing_sh_info.next_pos, sh_addralign);
+    let after_writing_sh_entsize: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(buffer, r8.next_pos, sh_entsize);
+    after_writing_sh_name.ok && after_writing_sh_type.ok && after_writing_sh_flags.ok && after_writing_sh_address.ok && after_writing_sh_offset.ok
+        && after_writing_sh_size.ok && after_writing_sh_link.ok && after_writing_sh_info.ok && r8.ok && after_writing_sh_entsize.ok
+}
+
+// One entry per published boundary. The dynamic symbol index is one-based
+// and assigned only to referenced imports. Syscalls never consume a GOT slot.
+data ImportSlot [copy] {
+    referenced: bool8;
+    symbol: u64;
+    object: u64;
+    version: u64;
+    first_version: u64;
+    last_version: u64;
+    version_count: u64;
+    next_version: u64;
+    owns_version: bool8;
+    string_offset: u64;
+}
+
+data DynamicLayout [copy] {
+    symbols: u64;
+    objects: u64;
+    versions: u64;
+    strings: u64;
+    dynstr: u64;
+    dynsym: u64;
+    hash: u64;
+    versym: u64;
+    verneed: u64;
+    rela: u64;
+    text: u64;
+    plt: u64;
+    got: u64;
+    dynamic: u64;
+    shstr: u64;
+    headers: u64;
+    total: u64;
+}
+
+machine mark_calls(
+    slots: @mutable [ImportSlot],
+    entries: @[|publication|::ExternalImportEntry],
+    calls: @[|imports_and_thunks|::SlotCallSite],
+    index: u64
+) -> bool8
+    requires index <= calls.length
+    terminates by calls.length - index
+{
+    let ok: bool8 = match index == calls.length {
+        true -> true,
+        false -> {
+            let slot: u64 = calls[index].import_index as u64;
+            match slot >= slots.length || slot >= entries.length || entries[slot].is_linux_syscall {
+                true -> false,
+                false -> {
+                    slots[slot].referenced = true;
+                    mark_calls(slots, entries, calls, index + 1)
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine same_name(
+    pool: @[u8],
+    first: u32,
+    second: u32,
+    size: u32
+) -> bool8 {
+    let left: u64 = first as u64;
+    let right: u64 = second as u64;
+    let width: u64 = size as u64;
+    left <= pool.length && width <= pool.length - left && right <= pool.length && width <= pool.length - right && |target_profile|::bytes_eq(
+        @pool[left..left + width],
+        @pool[right..right + width]
+    )
+}
+
+// Find the first requirement for this object, or the exact version if
+// already assigned. Only referenced entries have a symbol number.
+machine prior_requirement(
+    slots: @[ImportSlot],
+    entries: @[|publication|::ExternalImportEntry],
+    names: @[u8],
+    index: u64,
+    cursor: u64,
+    prior: u64
+) -> u64
+    requires cursor <= index && index < slots.length && index < entries.length
+    terminates by index - cursor
+{
+    let result_index: u64 = match cursor == index {
+        true -> prior,
+        false -> {
+            let current: |publication|::ExternalImportEntry = entries[index];
+            let other: |publication|::ExternalImportEntry = entries[cursor];
+            let same_object: bool8 = slots[cursor].symbol != 0 && other.library_len == current.library_len && same_name(
+                names,
+                current.library_start,
+                other.library_start,
+                current.library_len
+            );
+            match {
+                same_object && other.version_len == current.version_len && same_name(names, current.version_start, other.version_start, current.version_len) ->
+                    cursor,
+                same_object && prior == index -> prior_requirement(slots, entries, names, index, cursor + 1, cursor),
+                _ -> prior_requirement(slots, entries, names, index, cursor + 1, prior)
+            }
+        }
+    };
+    result_index
+}
+
+machine plan_imports(
+    slots: @mutable [ImportSlot],
+    entries: @[|publication|::ExternalImportEntry],
+    names: @[u8],
+    plan: @mutable DynamicLayout,
+    index: u64
+) -> bool8
+    requires index <= entries.length && slots.length == entries.length
+    terminates by entries.length - index
+{
+    let ok: bool8 = match {
+        index == entries.length -> plan.symbols > 0,
+        !slots[index].referenced -> plan_imports(slots, entries, names, plan, index + 1),
+        !|publication|::valid_elf_import(entries[index], names) || plan.symbols >= 0xffffffffu64 -> false,
+        _ -> {
+            let row: |publication|::ExternalImportEntry = entries[index];
+            let prior: u64 = prior_requirement(@slots[..], entries, names, index, 0, index);
+            slots[index].string_offset = plan.strings;
+            plan.strings = plan.strings +| (row.library_len as u64) +| (row.symbol_len as u64) +| (row.version_len as u64) +| 3u64;
+            plan.symbols = plan.symbols + 1;
+            slots[index].symbol = plan.symbols;
+            match prior > index || plan.strings > 0xffffffffu64 {
+                true -> false,
+                false -> {
+                    let same_version: bool8 = prior < index && entries[prior].version_len == row.version_len && same_name(
+                        names,
+                        row.version_start,
+                        entries[prior].version_start,
+                        row.version_len
+                    );
+                    let owner: u64 = match prior == index {
+                        true -> index,
+                        false -> slots[prior].object
+                    };
+                    match {
+                        owner > index -> false,
+                        same_version -> {
+                            slots[index].object = owner;
+                            slots[index].version = slots[prior].version;
+                            plan_imports(slots, entries, names, plan, index + 1)
+                        },
+                        plan.versions >= 32766u64 -> false,
+                        _ -> {
+                            let previous: u64 = slots[owner].last_version;
+                            match previous > index {
+                                true -> false,
+                                false -> {
+                                    slots[index].object = owner;
+                                    slots[index].owns_version = true;
+                                    slots[index].version = plan.versions + 2;
+                                    match owner == index {
+                                        true -> {
+                                            slots[owner].first_version = plan.versions;
+                                            plan.objects = plan.objects +| 1;
+                                        },
+                                        false -> {
+                                            slots[previous].next_version = plan.versions + 2;
+                                        }
+                                    };
+                                    slots[owner].last_version = index;
+                                    slots[owner].version_count = slots[owner].version_count +| 1;
+                                    plan.versions = plan.versions + 1;
+                                    plan_imports(slots, entries, names, plan, index + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine version_hash(
+    name: @[u8],
+    index: u64,
+    hash: u32
+) -> u32
+    requires index <= name.length
+    terminates by name.length - index
+{
+    let value: u32 = match index == name.length {
+        true -> hash,
+        false -> {
+            let shifted: u32 = (hash *% 16u32) +% (name[index] as u32);
+            let high: u32 = shifted & 0xf0000000u32;
+            version_hash(name, index + 1, (shifted ^ (high >> 24u32)) & 0x0fffffffu32)
+        }
+    };
+    value
+}
+
+machine write_tag(
+    out: @mutable [u8],
+    offset: u64,
+    tag: u64,
+    value: u64
+) -> bool8 {
+    |codec_bytes|::write_u64(out, offset, tag).ok && |codec_bytes|::write_u64(out, offset +| 8, value).ok
+}
+
+machine write_import(
+    out: @mutable [u8],
+    arch: u8,
+    plan: @DynamicLayout,
+    slot: ImportSlot,
+    object_index: u64,
+    library: @[u8],
+    symbol: @[u8],
+    version: @[u8]
+) -> bool8
+    requires slot.version >= 2 && slot.version <= 32767 && slot.symbol > 0 && slot.symbol <= 0xffffffffu64
+{
+    let library_name: u64 = slot.string_offset;
+    let symbol_name: u64 = library_name +| library.length +| 1;
+    let version_name: u64 = symbol_name +| symbol.length +| 1;
+    let symbol_row: u64 = plan.dynsym +| (slot.symbol *| 24);
+    let need: u64 = plan.verneed +| (object_index *| 16);
+    let aux: u64 = plan.verneed +| (plan.objects *| 16) +| ((slot.version -% 2) *| 16);
+    let first: u64 = plan.verneed +| ((plan.objects +| slot.first_version) *| 16);
+    let next_need: u32 = match object_index +| 1 < plan.objects {
+        true -> 16,
+        false -> 0
+    };
+    let next_aux: u32 = match slot.next_version > slot.version && slot.next_version <= 32767u64 {
+        true -> ((slot.next_version - slot.version) as u32) * 16u32,
+        false -> 0
+    };
+    let imports_ok: bool8 = symbol_name <= 0xffffffffu64 && |codec_bytes|::write_bytes(out, plan.dynstr +| library_name, library).ok && |codec_bytes|::write_bytes(
+        out,
+        plan.dynstr +| symbol_name,
+        symbol
+    ).ok && |codec_bytes|::write_bytes(out, plan.dynstr +| version_name, version).ok && |codec_bytes|::write_u32(out, symbol_row, symbol_name as u32).ok
+        && |codec_bytes|::write_u16(out, symbol_row +| 4, 0x12u16).ok && |codec_bytes|::write_u16(out, plan.versym +| (slot.symbol *| 2), slot.version as u16).ok;
+    let need_ok: bool8 = slot.version_count == 0 || (first >= need && first - need <= 0xffffffffu64 && library_name <= 0xffffffffu64 && slot.version_count <= 32766
+        && write_tag(out, plan.dynamic +| (object_index *| 16), 1, library_name) && |codec_bytes|::write_u16(out, need, 1).ok && |codec_bytes|::write_u16(
+        out,
+        need +| 2,
+        slot.version_count as u16
+    ).ok && |codec_bytes|::write_u32(out, need +| 4, library_name as u32).ok && |codec_bytes|::write_u32(out, need +| 8, (first - need) as u32).ok
+        && |codec_bytes|::write_u32(out, need +| 12, next_need).ok);
+    let version_ok: bool8 = !slot.owns_version || (version_name <= 0xffffffffu64 && |codec_bytes|::write_u32(out, aux, version_hash(version, 0, 0)).ok
+        && |codec_bytes|::write_u16(out, aux +| 6, slot.version as u16).ok && |codec_bytes|::write_u32(out, aux +| 8, version_name as u32).ok
+        && |codec_bytes|::write_u32(out, aux +| 12, next_aux).ok);
+    let ordinal: u64 = slot.symbol -% 1;
+    let plt: u64 = plan.plt +| (ordinal *| 16);
+    let got: u64 = plan.got +| 24 +| (ordinal *| 8);
+    let rela: u64 = plan.rela +| (ordinal *| 24);
+    let kind: u32 = match arch == |target_profile|::ARCH_X86_64 {
+        true -> |relocation|::R_X86_64_JUMP_SLOT,
+        false -> |relocation|::R_AARCH64_JUMP_SLOT
+    };
+    let rows: [|relocation|::ElfRelaEntry; 1] = [|relocation|::ElfRelaEntry { offset: IMAGE_BASE +| got, symbol_index: slot.symbol as u32, reloc_type: kind, addend: 0 }];
+    let ok: bool8 = match !imports_ok || !need_ok || !version_ok || rela > out.length {
+        true -> false,
+        false -> {
+            let written: |codec_bytes|::WriteResult = |relocation|::encode_rela_table(out, rela, @rows[..]);
+            let stub: bool8 = match arch == |target_profile|::ARCH_X86_64 {
+                true -> |codec_bytes|::write_u16(out, plt, 0x25ffu16).ok,
+                false ->
+                    |codec_bytes|::write_u32(out, plt, 0x90000010u32).ok && |codec_bytes|::write_u32(out, plt +| 4, 0xf9400210u32).ok && |codec_bytes|::write_u32(
+                        out,
+                        plt +| 8,
+                        0xd61f0200u32
+                    ).ok
+            };
+            written.ok && stub && |imports_and_thunks|::patch_slot_thunk(arch, out, plt, IMAGE_BASE +| plt, IMAGE_BASE +| got) == |imports_and_thunks|::THUNK_OK
+        }
+    };
+    ok
+}
+
+machine write_imports(
+    out: @mutable [u8],
+    arch: u8,
+    plan: @DynamicLayout,
+    slots: @[ImportSlot],
+    entries: @[|publication|::ExternalImportEntry],
+    names: @[u8],
+    index: u64,
+    objects: u64
+) -> bool8
+    requires index <= slots.length && slots.length == entries.length
+    terminates by slots.length - index
+{
+    let ok: bool8 = match {
+        index == slots.length -> objects == plan.objects,
+        !slots[index].referenced -> write_imports(out, arch, plan, slots, entries, names, index + 1, objects),
+        _ -> {
+            let slot: ImportSlot = slots[index];
+            let row: |publication|::ExternalImportEntry = entries[index];
+            let library: u64 = row.library_start as u64;
+            let symbol: u64 = row.symbol_start as u64;
+            let version: u64 = row.version_start as u64;
+            let library_end: u64 = library +| (row.library_len as u64);
+            let symbol_end: u64 = symbol +| (row.symbol_len as u64);
+            let version_end: u64 = version +| (row.version_len as u64);
+            let next: u64 = match slot.version_count > 0 {
+                true -> objects +| 1,
+                false -> objects
+            };
+            match library > library_end || library_end > names.length || symbol > symbol_end || symbol_end > names.length || version > version_end
+                    || version_end > names.length || slot.version < 2 || slot.version > 32767 || slot.symbol == 0 || slot.symbol > 0xffffffffu64 {
+                true -> false,
+                false -> {
+                    let written: bool8 = write_import(
+                        out,
+                        arch,
+                        plan,
+                        slot,
+                        objects,
+                        @names[library..library_end],
+                        @names[symbol..symbol_end],
+                        @names[version..version_end]
+                    );
+                    match written {
+                        false -> false,
+                        true -> write_imports(out, arch, plan, slots, entries, names, index + 1, next)
+                    }
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine patch_plt_calls(
+    code: @mutable [u8],
+    arch: u8,
+    plan: @DynamicLayout,
+    slots: @[ImportSlot],
+    sites: @[|imports_and_thunks|::SlotCallSite],
+    index: u64,
+    previous_end: u64
+) -> bool8
+    requires index <= sites.length
+    terminates by sites.length - index
+{
+    let ok: bool8 = match index == sites.length {
+        true -> true,
+        false -> {
+            let start: u64 = sites[index].text_offset as u64;
+            let slot: u64 = sites[index].import_index as u64;
+            let x86: bool8 = arch == |target_profile|::ARCH_X86_64;
+            let offset: u64 = match x86 {
+                true -> start +| 1,
+                false -> start
+            };
+            let kind: u8 = match x86 {
+                true -> |relocation|::FIXUP_X86_PC_REL32,
+                false -> |relocation|::FIXUP_AARCH64_BRANCH26
+            };
+            let site: |relocation|::CallSiteResult = |relocation|::validate_call_site(arch, @code[..], offset, 4);
+            match start < previous_end || site.status != |relocation|::RELOC_OK || slot >= slots.length || slots[slot].symbol == 0 {
+                true -> false,
+                false -> {
+                    let target: u64 = plan.plt +| ((slots[slot].symbol - 1) *| 16);
+                    let status: u8 = |relocation|::apply_elf_fixup(code, offset, kind, IMAGE_BASE +| plan.text +| offset, IMAGE_BASE +| target);
+                    match status == |relocation|::RELOC_OK {
+                        false -> false,
+                        true -> patch_plt_calls(code, arch, plan, slots, sites, index + 1, offset +| 4)
+                    }
+                }
+            }
+        }
+    };
+    ok
+}
+
+// Resolve all JUMP_SLOTs before entry. PLT stubs are simple indirect jumps
+// and never require a lazy resolver or an executable writable segment.
+machine write_dynamic_tags(
+    out: @mutable [u8],
+    plan: @DynamicLayout
+) -> bool8 {
+    let start: u64 = plan.dynamic +| (plan.objects *| 16);
+    write_tag(out, start, 4, IMAGE_BASE +| plan.hash) && write_tag(out, start +| 16, 5, IMAGE_BASE +| plan.dynstr) && write_tag(
+        out,
+        start +| 32,
+        6,
+        IMAGE_BASE +| plan.dynsym
+    ) && write_tag(out, start +| 48, 10, plan.strings) && write_tag(out, start +| 64, 11, ELF64_SYMBOL_SIZE) && write_tag(
+        out,
+        start +| 80,
+        3,
+        IMAGE_BASE +| plan.got
+    ) && write_tag(out, start +| 96, 2, plan.symbols *| ELF64_RELA_SIZE) && write_tag(out, start +| 112, 20, 7) && write_tag(
+        out,
+        start +| 128,
+        23,
+        IMAGE_BASE +| plan.rela
+    ) && write_tag(out, start +| 144, 24, 0) && write_tag(out, start +| 160, 0x6ffffff0, IMAGE_BASE +| plan.versym) && write_tag(
+        out,
+        start +| 176,
+        0x6ffffffe,
+        IMAGE_BASE +| plan.verneed
+    ) && write_tag(out, start +| 192, 0x6fffffff, plan.objects) && write_tag(out, start +| 208, 0, 0)
+}
+
+machine aligned_offset(
+    offset: u64,
+    mask: u64
+) -> u64 {
+    (offset +| mask) & (0xffffffffffffffffu64 - mask)
+}
+
+machine layout_dynamic_image(
+    plan: @mutable DynamicLayout,
+    text_size: u64,
+    names_size: u64
+) {
+    plan.dynstr = 384;
+    plan.dynsym = aligned_offset(plan.dynstr +| plan.strings, 7);
+    plan.hash = plan.dynsym +| ((plan.symbols +| 1) *| 24);
+    plan.versym = plan.hash +| ((plan.symbols +| 4) *| 4);
+    plan.verneed = aligned_offset(plan.versym +| ((plan.symbols +| 1) *| 2), 3);
+    plan.rela = aligned_offset(plan.verneed +| ((plan.objects +| plan.versions) *| 16), 7);
+    plan.text = aligned_offset(plan.rela +| (plan.symbols *| 24), 65535);
+    plan.plt = aligned_offset(plan.text +| text_size, 15);
+    plan.got = aligned_offset(plan.plt +| (plan.symbols *| 16), 65535);
+    plan.dynamic = plan.got +| ((plan.symbols +| 3) *| 8);
+    plan.shstr = plan.dynamic +| ((plan.objects +| 14) *| 16);
+    plan.headers = aligned_offset(plan.shstr +| names_size, 7);
+    plan.total = plan.headers +| (13u64 * 64u64);
+}
+
+machine write_dynamic_headers(
+    out: @mutable [u8],
+    arch: u8,
+    plan: @DynamicLayout,
+    entry: u64,
+    text_size: u64,
+    path_size: u64,
+    names_size: u64
+) -> bool8 {
+    let dynamic_size: u64 = (plan.objects +| 14) *| 16;
+    let code_size: u64 = (plan.plt +| (plan.symbols *| 16)) -% plan.text;
+    let data_size: u64 = plan.shstr -% plan.got;
+    let text_address: u64 = IMAGE_BASE +| plan.text;
+    let data_address: u64 = IMAGE_BASE +| plan.got;
+    let dynamic_address: u64 = IMAGE_BASE +| plan.dynamic;
+    let headers_ok: bool8 = write_elf_header(out, 0, ET_EXEC, elf_machine_for_arch(arch), entry, 64, plan.headers, 5, 64, 13, 12).ok && write_program_header(
+        out,
+        64,
+        PT_INTERP,
+        PF_R,
+        344,
+        IMAGE_BASE + 344,
+        IMAGE_BASE + 344,
+        path_size,
+        path_size,
+        1
+    ).ok && write_program_header(out, 120, PT_LOAD, PF_R, 0, IMAGE_BASE, IMAGE_BASE, plan.text, plan.text, 65536).ok && write_program_header(
+        out,
+        176,
+        PT_LOAD,
+        PF_R | PF_X,
+        plan.text,
+        text_address,
+        text_address,
+        code_size,
+        code_size,
+        65536
+    ).ok && write_program_header(out, 232, PT_LOAD, PF_R | PF_W, plan.got, data_address, data_address, data_size, data_size, 65536).ok && write_program_header(
+        out,
+        288,
+        PT_DYNAMIC,
+        PF_R | PF_W,
+        plan.dynamic,
+        dynamic_address,
+        dynamic_address,
+        dynamic_size,
+        dynamic_size,
+        8
+    ).ok;
+    headers_ok && plan.objects <= 32766 && write_elf64_shdr(out, plan.headers +| 64, 1, 1, 2, IMAGE_BASE +| 344, 344, path_size, 0, 0, 1, 0) && write_elf64_shdr(
+        out,
+        plan.headers +| 128,
+        9,
+        3,
+        2,
+        IMAGE_BASE +| plan.dynstr,
+        plan.dynstr,
+        plan.strings,
+        0,
+        0,
+        1,
+        0
+    ) && write_elf64_shdr(out, plan.headers +| 192, 17, 11, 2, IMAGE_BASE +| plan.dynsym, plan.dynsym, (plan.symbols +| 1) *| 24, 2, 1, 8, 24)
+        && write_elf64_shdr(out, plan.headers +| 256, 25, 5, 2, IMAGE_BASE +| plan.hash, plan.hash, (plan.symbols +| 4) *| 4, 3, 0, 4, 4) && write_elf64_shdr(
+        out,
+        plan.headers +| 320,
+        31,
+        0x6fffffff,
+        2,
+        IMAGE_BASE +| plan.versym,
+        plan.versym,
+        (plan.symbols +| 1) *| 2,
+        3,
+        0,
+        2,
+        2
+    ) && write_elf64_shdr(
+        out,
+        plan.headers +| 384,
+        44,
+        0x6ffffffe,
+        2,
+        IMAGE_BASE +| plan.verneed,
+        plan.verneed,
+        (plan.objects +| plan.versions) *| 16,
+        2,
+        plan.objects as u32,
+        4,
+        0
+    ) && write_elf64_shdr(out, plan.headers +| 448, 59, 4, 66, IMAGE_BASE +| plan.rela, plan.rela, plan.symbols *| 24, 3, 10, 8, 24) && write_elf64_shdr(
+        out,
+        plan.headers +| 512,
+        69,
+        1,
+        6,
+        IMAGE_BASE +| plan.text,
+        plan.text,
+        text_size,
+        0,
+        0,
+        16,
+        0
+    ) && write_elf64_shdr(out, plan.headers +| 576, 64, 1, 6, IMAGE_BASE +| plan.plt, plan.plt, plan.symbols *| 16, 0, 0, 16, 16) && write_elf64_shdr(
+        out,
+        plan.headers +| 640,
+        80,
+        1,
+        3,
+        IMAGE_BASE +| plan.got,
+        plan.got,
+        (plan.symbols +| 3) *| 8,
+        0,
+        0,
+        8,
+        8
+    ) && write_elf64_shdr(out, plan.headers +| 704, 89, 6, 3, IMAGE_BASE +| plan.dynamic, plan.dynamic, dynamic_size, 2, 0, 8, 16) && write_elf64_shdr(
+        out,
+        plan.headers +| 768,
+        98,
+        3,
+        0,
+        0,
+        plan.shstr,
+        names_size,
+        0,
+        0,
+        1,
+        0
+    )
+}
+
+machine emit_planned_imports(
+    out: @mutable [u8],
+    arch: u8,
+    text: @[u8],
+    entry: u64,
+    path: @[u8],
+    entries: @[|publication|::ExternalImportEntry],
+    names: @[u8],
+    sites: @[|imports_and_thunks|::SlotCallSite],
+    slots: @mutable [ImportSlot]
+) -> StaticEmitResult {
+    // NUL-delimited section names, in section index order.
+    let section_names: [u8; 108] = [
+        0, 46, 105, 110, 116, 101, 114, 112, 0, 46, 100, 121, 110, 115, 116, 114, 0, 46, 100, 121, 110, 115, 121, 109, 0, 46, 104, 97, 115, 104, 0, 46, 103,
+        110, 117, 46, 118, 101, 114, 115, 105, 111, 110, 0, 46, 103, 110, 117, 46, 118, 101, 114, 115, 105, 111, 110, 95, 114, 0, 46, 114, 101, 108, 97, 46,
+        112, 108, 116, 0, 46, 116, 101, 120, 116, 0, 46, 112, 108, 116, 0, 46, 103, 111, 116, 46, 112, 108, 116, 0, 46, 100, 121, 110, 97, 109, 105, 99, 0, 46,
+        115, 104, 115, 116, 114, 116, 97, 98, 0
+    ];
+    mutable plan: DynamicLayout = DynamicLayout { strings: 1, .. };
+    let planned: bool8 = slots.length == entries.length && mark_calls(slots, entries, sites, 0) && plan_imports(slots, entries, names, @mutable plan, 0);
+    layout_dynamic_image(@mutable plan, text.length, section_names.length);
+    let text_end: u64 = plan.text +| text.length;
+    let address: u64 = IMAGE_BASE +| plan.text +| entry;
+    let status: u8 = match {
+        !planned || path.length == 0 || path.length >= 40 || !elf_entry_instruction_valid(arch, text, entry) -> ELF_ERR_INVALID_ENTRY,
+        plan.total > out.length -> ELF_ERR_BUFFER_TOO_SMALL,
+        plan.symbols >= 0xffffffffu64 || plan.total > 0xffffffffu64 || plan.text > out.length || text_end > plan.total || plan.text > text_end || text_end > plan.plt || plan.plt > plan.got || plan.got > plan.total ->
+            ELF_ERR_OVERFLOW,
+        _ -> {
+            zero_range(out, 0, plan.text);
+            zero_range(out, text_end, plan.total);
+            let headers: bool8 = write_dynamic_headers(out, arch, @plan, address, text.length, path.length +| 1, section_names.length);
+            let payload: bool8 = |codec_bytes|::write_bytes(out, 344, path).ok && |codec_bytes|::write_bytes(out, plan.shstr, @section_names[..]).ok
+                && |codec_bytes|::write_bytes(out, plan.text, text).ok && |codec_bytes|::write_u64(out, plan.got, IMAGE_BASE +| plan.dynamic).ok
+                && |codec_bytes|::write_u32(out, plan.hash, 1).ok && |codec_bytes|::write_u32(out, plan.hash +| 4, (plan.symbols + 1) as u32).ok;
+            let tables: bool8 = write_imports(out, arch, @plan, @slots[..], entries, names, 0, 0) && write_dynamic_tags(out, @plan);
+            let linked: bool8 = patch_plt_calls(@mutable out[plan.text..text_end], arch, @plan, @slots[..], sites, 0, 0);
+            match headers && payload && tables && linked && |obj_verify|::verify_elf64_image(@out[..plan.total], plan.total).ok {
+                true -> ELF_OK,
+                false -> ELF_ERR_VERIFY_FAILED
+            }
+        }
+    };
+    StaticEmitResult {
+        status: status,
+        total_bytes: plan.total,
+        entry_address: address,
+        sections: ElfSections {
+            ok: status == ELF_OK,
+            text_offset: plan.text,
+            text_address: IMAGE_BASE +| plan.text,
+            data_offset: plan.got,
+            data_address: IMAGE_BASE +| plan.got,
+            data_memory_size: plan.shstr -% plan.got,
+            page_size: 65536,
+            total_file_size: plan.total,
+            ..
+        }
     }
+}
+
+public machine emit_dynamic_elf_executable(
+    out: @mutable [u8],
+    arch: u8,
+    profile: u8,
+    text: @[u8],
+    entry: u64,
+    entries: @[|publication|::ExternalImportEntry],
+    names: @[u8],
+    sites: @[|imports_and_thunks|::SlotCallSite]
+) -> StaticEmitResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let supported: bool8 = (profile == |target_profile|::PROFILE_LINUX_X64 && arch == |target_profile|::ARCH_X86_64) || (profile == |target_profile|::PROFILE_LINUX_ARM64
+        && arch == |target_profile|::ARCH_AARCH64);
+    let outcome: StaticEmitResult = match !supported || sites.length == 0 {
+        true -> StaticEmitResult { status: ELF_ERR_UNSUPPORTED_TARGET, .. },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<ImportSlot>(entries.length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> StaticEmitResult { status: ELF_ERR_OVERFLOW, .. },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as storage } -> {
+                    mutable slots: |dynamic_buffer|::DynamicBuffer<ImportSlot> = move storage;
+                    let path: @[u8] = |target_profile|::declared_elf_interpreter_default_path(profile);
+                    let emitted: StaticEmitResult = emit_planned_imports(
+                        out,
+                        arch,
+                        text,
+                        entry,
+                        path,
+                        entries,
+                        names,
+                        sites,
+                        |dynamic_buffer|::as_mut_slice::<ImportSlot>(@mutable slots)
+                    );
+                    |dynamic_buffer|::release::<ImportSlot>(move slots);
+                    emitted
+                }
+            }
+    };
+    outcome
 }
