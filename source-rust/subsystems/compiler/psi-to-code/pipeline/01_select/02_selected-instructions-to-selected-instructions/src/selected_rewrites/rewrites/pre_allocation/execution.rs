@@ -2,7 +2,7 @@
 // per-rule candidate attempts, enforcing `ProgressMeasure` descent, and reanalyzing changed functions.
 
 use crate::selected_rewrites::{
-    ForwardingIndex, StoredLoadForwardingError, forward_selected_stored_load,
+    ForwardingScratch, StoredLoadForwardingError, forward_selected_stored_load,
 };
 use selected_instruction_analyses::SelectedProgramView;
 
@@ -175,7 +175,7 @@ impl PreAllocationRuleAdmission {
 pub(crate) struct PreAllocationAdmissionContext<'environment> {
     pub(crate) environment: &'environment ValidatedTargetRegisterEnvironment,
     pub(crate) budget: OptimizationWorkBudget,
-    forwarding: Option<std::sync::Arc<ForwardingIndex>>,
+    forwarding: Option<Box<ForwardingScratch>>,
     effect_catalog: Option<std::sync::Arc<selected_instructions::PreparedMachineEffectCatalog>>,
 }
 
@@ -1068,6 +1068,7 @@ fn run_passes(
     // Complete each ordered sweep before revisiting earlier declines. Every
     // rewrite still advances the function revision, so we can stop only when
     // every surviving candidate has declined against its current body.
+    let mut spare_index = None;
     let mut cursor = 0;
     while let Some(position) = (cursor..frontier.pending.len())
         .chain(0..cursor)
@@ -1086,7 +1087,17 @@ fn run_passes(
         let admission = PRE_ALLOCATION_RULE_CATALOG[pending.family_index]
             .payload()
             .admission();
+        if context.forwarding.is_none() {
+            context.forwarding = spare_index.take();
+        }
         let attempt = (admission.attempt())(current, site, context)?;
+        if context
+            .forwarding
+            .as_ref()
+            .is_some_and(|index| !index.ready)
+        {
+            spare_index = context.forwarding.take();
+        }
         match attempt {
             CandidateAttempt::Clean {
                 declined,
@@ -1149,7 +1160,10 @@ fn run_passes(
                 }
                 previous_measure = current_measure;
                 // Row positions and register definitions belong to the previous revision.
-                context.forwarding = None;
+                if let Some(mut index) = context.forwarding.take() {
+                    index.ready = false;
+                    spare_index = Some(index);
+                }
                 frontier.committed(site, previous_body_count, step.transformation.transformed())?;
                 // Resume at the same key, including any instruction that shifted
                 // into the removed slot. Earlier insertions wait for wraparound.

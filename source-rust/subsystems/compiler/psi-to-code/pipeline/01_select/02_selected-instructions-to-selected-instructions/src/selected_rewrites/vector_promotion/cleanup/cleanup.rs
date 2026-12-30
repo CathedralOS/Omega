@@ -49,7 +49,9 @@ use analysis::liveness::{
 pub(super) use analysis::provenance::*;
 #[cfg(test)]
 pub(super) use boolean_branches::fold_boolean_branches;
-pub(super) use boolean_branches::{BooleanBranchScratch, fold_boolean_branches_with_scratch};
+pub(super) use boolean_branches::{
+    BooleanBranchFacts, BooleanBranchScratch, fold_boolean_branches_with_scratch,
+};
 #[cfg(test)]
 pub(super) use dce::dce_and_copy_prop;
 pub(super) use dce::{DceInputs, DceScratch};

@@ -110,6 +110,8 @@ pub(crate) struct EdgeCopyRows<'a> {
 
 #[derive(Default)]
 pub(crate) struct CfgCleanupScratch {
+    /// Threading can only remove instructions and successor payloads.
+    pub(super) removed_body_or_bindings: bool,
     settlement_term_blocks: ScratchArena<(selected_instructions::SelectedBlockId, usize)>,
     block_param_pairs: ScratchArena<(u32, u32)>,
     bypasses: ScratchArena<(usize, usize)>,
@@ -642,6 +644,7 @@ pub(crate) fn thread_trivial_jump_blocks_with_scratch(
     function: &mut SelectedFunction,
     scratch: &mut CfgCleanupScratch,
 ) -> bool {
+    scratch.removed_body_or_bindings = false;
     if function.blocks.len() <= 1 {
         return false;
     }
@@ -824,6 +827,7 @@ pub(crate) fn thread_trivial_jump_blocks_with_scratch(
                 }
                 edge.block = target_block;
                 edge.source_target = target_source_block;
+                scratch.removed_body_or_bindings |= !edge.bindings.is_empty();
                 edge.bindings.clear();
                 step_changed = true;
             }
@@ -856,6 +860,14 @@ pub(crate) fn thread_trivial_jump_blocks_with_scratch(
                 let is_dead =
                     !reachable.contains(idx as u32) && !settlement_blocks.contains(block.id.0);
                 if is_dead {
+                    scratch.removed_body_or_bindings |= !block.instructions.is_empty()
+                        || terminator_successors(&block.terminator)
+                            .into_iter()
+                            .any(|edge| {
+                                !edge.bindings.is_empty()
+                                    || !edge.structural_bindings.is_empty()
+                                    || edge.structural_case.is_some()
+                            });
                     any_removed = true;
                     removed.insert(idx as u32);
                 }

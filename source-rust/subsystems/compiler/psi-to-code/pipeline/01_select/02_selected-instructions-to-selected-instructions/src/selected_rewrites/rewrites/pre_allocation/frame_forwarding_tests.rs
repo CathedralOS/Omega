@@ -424,3 +424,18 @@ fn refuses_gaps_overlaps_aliases_and_escaped_storage() {
         StackSlotReason::EscapedAddress(PlaceId::new(1).unwrap());
     assert!(forward(&environment, escaped).is_none());
 }
+
+#[test]
+fn intervening_call_blocks_private_frame_forwarding() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let mut function = frame_accesses(&environment, &[(8, 4), (12, 4)], (8, 8), false);
+    assert!(forward(&environment, function.clone()).is_some());
+    let mut call = caller_and_callee(&environment).caller.blocks[0].instructions[0].clone();
+    assert!(call.kind.is_call_or_barrier());
+    call.id = SelectedInstructionId(100);
+    let body = &mut function.blocks[0].instructions;
+    let load = body.pop().unwrap();
+    body.push(call);
+    body.push(load);
+    assert!(forward(&environment, function).is_none());
+}

@@ -500,6 +500,8 @@ pub(super) enum PromotionMode<'a> {
 
 #[derive(Default)]
 pub(super) struct PromoteScratch {
+    #[cfg(test)]
+    pub(super) repeat_cleanup: bool,
     slots: slot_analysis::SlotScratch,
     baseline: BaselineScratch,
     remap: ScratchRows<SelectedInstructionId, (bool, SelectedInstructionId)>,
@@ -564,6 +566,7 @@ fn collect_rewrite_facts(
     function: &SelectedFunction,
     scratch: &mut slot_analysis::MultiDefScratch,
     multi: &mut VregSet,
+    mut branches: Option<&mut cleanup::BooleanBranchFacts>,
 ) -> (u32, FunctionOptFlags) {
     let mut mask = 0;
     let mut flags = FunctionOptFlags::default();
@@ -576,6 +579,9 @@ fn collect_rewrite_facts(
             multi.insert(register);
         },
         |block, index, instruction| {
+            if let Some(facts) = branches.as_deref_mut() {
+                facts.observe(block, index, instruction);
+            }
             if index == block.instructions.len() {
                 mask |= branch_mask(block);
                 flags.observe_block(block, multi_block);
@@ -859,6 +865,10 @@ pub(super) fn promote_function(
     let target_arch = environment.target().architecture;
     let is_aarch64 = target_arch == target::Architecture::Aarch64;
     let is_x86_64 = target_arch == target::Architecture::X86_64;
+    #[cfg(test)]
+    let repeat_cleanup = scratch.repeat_cleanup;
+    #[cfg(not(test))]
+    let repeat_cleanup = false;
     let dce_scratch = &mut scratch.dce;
     let aegraph_scratch = &mut scratch.aegraph;
     let if_convert_scratch = &mut scratch.if_convert;
@@ -895,7 +905,13 @@ pub(super) fn promote_function(
             selected_value_ranges.as_deref(),
         )
     });
-    let (mut op_mask, flags) = collect_rewrite_facts(function, multi_def_scratch, multi_def_set);
+    let mut branches = cleanup::BooleanBranchFacts::default();
+    let (mut op_mask, flags) = collect_rewrite_facts(
+        function,
+        multi_def_scratch,
+        multi_def_set,
+        Some(&mut branches),
+    );
     let multi_block = flags.contains(FunctionOptFlags::HAS_MULTI_BLOCK);
     let possible_loop = flags.contains(FunctionOptFlags::HAS_BACKEDGE);
     let conditional = flags.contains(FunctionOptFlags::HAS_COND_BRANCH);
@@ -971,6 +987,7 @@ pub(super) fn promote_function(
             environment,
             |v| multi_def_vregs.contains(&v),
             boolean_branch_scratch,
+            (!mutated && !repeat_cleanup).then_some(branches),
         )
     {
         mutated = true;
@@ -980,6 +997,7 @@ pub(super) fn promote_function(
             multi_def_vregs.contains(&v)
         });
     mutated |= pre_ror;
+    let mut cfg_stable = false;
     if multi_block
         && conditional
         && (op_mask & OP_COND_BRANCH) != 0
@@ -1027,10 +1045,11 @@ pub(super) fn promote_function(
             reconcile_scratch,
         );
         compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
-        crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
-            function,
-            cfg_cleanup_scratch,
-        );
+        let threaded =
+            crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
+                function,
+                cfg_cleanup_scratch,
+            );
         let et_folded =
             crate::selected_rewrites::cfg_cleanup::fold_edge_transfer_chains_with_scratch(
                 function,
@@ -1048,13 +1067,18 @@ pub(super) fn promote_function(
                 cfg_cleanup_scratch,
             );
         }
-        cleanup::reconcile_memory_accesses_with_scratch(
-            function,
-            |_| None,
-            |_| false,
-            reconcile_scratch,
-        );
-        compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
+        // The first compaction already covers branch pruning. Only CFG
+        // edits can invalidate it or expose more contraction work.
+        cfg_stable = !(threaded || et_folded || merged_blocks);
+        if repeat_cleanup || !cfg_stable {
+            cleanup::reconcile_memory_accesses_with_scratch(
+                function,
+                |_| None,
+                |_| false,
+                reconcile_scratch,
+            );
+            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
+        }
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
     let pre_slot_analysis = if mutated && !function.local_storage_slots.is_empty() {
@@ -1295,6 +1319,7 @@ pub(super) fn promote_function(
             environment,
             |v| multi_def_vregs.contains(&v),
             boolean_branch_scratch,
+            None,
         );
     let mid_const = run_mid_scalar
         && (op_mask & OP_COND_BRANCH) != 0
@@ -1391,25 +1416,10 @@ pub(super) fn promote_function(
 
     // Contract empty EdgeTransfer/Jump blocks left by vector promotion and merge
     // single-predecessor jump chains, then run one final boolean/DCE cleanup.
-    let cfg_body_signature = |body: &SelectedFunction| -> (usize, usize) {
-        let mut inst_count = 0usize;
-        let mut edge_payload_count = 0usize;
-        for block in &body.blocks {
-            inst_count += block.instructions.len();
-            for successor in terminator_successors(&block.terminator) {
-                edge_payload_count += successor.bindings.len()
-                    + successor.structural_bindings.len()
-                    + usize::from(successor.structural_case.is_some());
-            }
-        }
-        (inst_count, edge_payload_count)
-    };
-    let body_sig_before = if multi_block && blocks_before > 1 {
-        cfg_body_signature(function)
-    } else {
-        (0, 0)
-    };
-    let (threaded, et_folded, merged_blocks, threaded_after) = if multi_block && blocks_before > 1 {
+    let contract_cfg = multi_block
+        && blocks_before > 1
+        && (repeat_cleanup || !cfg_stable || dirty_since_renumber || has_mem_delete);
+    let (threaded, et_folded, merged_blocks, threaded_after) = if contract_cfg {
         let copy_i64_row = environment
             .constraint(keys.copy_i64)
             .ok_or(StructuralRewriteError::MissingConstraint(keys.copy_i64))?;
@@ -1478,7 +1488,7 @@ pub(super) fn promote_function(
         // Redirecting edges over empty trivial jump blocks without concatenating
         // bodies, folding edge transfers, or pruning instructions/bindings cannot
         // expose new intra-block folds, DCE, split-store, or rotate opportunities.
-        if !et_folded && !merged_blocks && cfg_body_signature(function) == body_sig_before {
+        if !et_folded && !merged_blocks && !cfg_cleanup_scratch.removed_body_or_bindings {
             cleanup::reconcile_memory_accesses_with_scratch(
                 function,
                 |_| None,
@@ -1498,6 +1508,7 @@ pub(super) fn promote_function(
                     environment,
                     |v| multi_def_vregs.contains(&v),
                     boolean_branch_scratch,
+                    None,
                 );
             let inner_dce1 = dce_scratch.run(
                 function,
@@ -1518,6 +1529,7 @@ pub(super) fn promote_function(
                     environment,
                     |v| multi_def_vregs.contains(&v),
                     boolean_branch_scratch,
+                    None,
                 );
             let inner_const2 = (op_mask & OP_COND_BRANCH) != 0
                 && cleanup::fold_constant_branches_with_scratch(
@@ -1559,7 +1571,8 @@ pub(super) fn promote_function(
                 || threaded_inner
                 || function.blocks.len() != blocks_before_merge;
             if inner_mutated {
-                (op_mask, _) = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
+                (op_mask, _) =
+                    collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
             } else if mutated {
                 op_mask = scan_function_op_mask(function);
             }
@@ -1596,7 +1609,7 @@ pub(super) fn promote_function(
                     multi_def_vregs.contains(&v)
                 });
             if post_merge_split || post_merge_ror {
-                dce_scratch.run(
+                let deleted = dce_scratch.run(
                     function,
                     cleanup::DceInputs {
                         slot_sizes,
@@ -1608,7 +1621,7 @@ pub(super) fn promote_function(
                     &multi_def_vregs.membership(),
                     &folded_ext_load_ids.membership(),
                 );
-                if post_merge_split {
+                if post_merge_split && (repeat_cleanup || deleted) {
                     dce_scratch.run(
                         function,
                         cleanup::DceInputs {
@@ -1858,7 +1871,8 @@ pub(super) fn promote_function(
 
     if !cfg_is_acyclic {
         if !multi_def_fresh {
-            (op_mask, _) = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
+            (op_mask, _) =
+                collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
             multi_def_fresh = true;
         }
         if initial_has_probe {
@@ -1928,7 +1942,7 @@ pub(super) fn promote_function(
     // dead address producers.
     let mut op_mask_fresh = false;
     if !multi_def_fresh {
-        (op_mask, _) = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
+        (op_mask, _) = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
         op_mask_fresh = true;
     }
     let folded_address = (op_mask & OP_ADDR_OR_MEM) != 0
@@ -2040,7 +2054,7 @@ pub(super) fn promote_function(
         false
     };
     if aeg_changed {
-        (op_mask, _) = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
+        (op_mask, _) = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
     }
     let has_width_fold_candidate =
         (op_mask & OP_WIDTH_EXT_OR_MASK) != 0 || (fold_rotates && (op_mask & OP_BITWISE_OR) != 0);

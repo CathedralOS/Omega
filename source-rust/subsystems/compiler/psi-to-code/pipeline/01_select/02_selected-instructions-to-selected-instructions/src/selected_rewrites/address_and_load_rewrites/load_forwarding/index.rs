@@ -5,6 +5,7 @@ use super::work::ForwardingWork;
 use crate::selected_rewrites::rewrites::block_edges::block_instructions;
 use crate::selected_rewrites::rewrites::condition_state::materialized_literal;
 use crate::selected_rewrites::successors::terminator_successors;
+use crate::selected_rewrites::vector_promotion::ScratchArena;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     InlinedCalleeRecord, SelectedCasePayloadTransport, SelectedFunction, SelectedInstructionId,
@@ -17,6 +18,9 @@ use semantic_vocabulary::{OperationId, ValueId};
 /// that revision's access table, including duplicate and out-of-order records.
 #[derive(Default)]
 pub(crate) struct ForwardingIndex {
+    definitions: ScratchArena<Option<Option<u64>>>,
+    predecessor_cursor: ScratchArena<usize>,
+    edges: ScratchArena<(usize, usize)>,
     pub(super) frames: super::frame::FrameIndex,
     rows_by_instruction: Vec<(SelectedInstructionId, usize)>, // Sorted `(instruction_id, memory_access_index)` pairs.
     predecessor_offsets: Vec<usize>, // CSR row pointers (`block_count + 1` entries) into `predecessor_blocks`.
@@ -72,6 +76,7 @@ impl ForwardingIndex {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn build(
         function: &SelectedFunction,
         inlined_callees: &[InlinedCalleeRecord],
@@ -79,6 +84,23 @@ impl ForwardingIndex {
         work: &mut ForwardingWork,
     ) -> Result<Self, StoredLoadForwardingError> {
         let mut index = Self::default();
+        index.rebuild(function, inlined_callees, specialized_clones, work)?;
+        Ok(index)
+    }
+
+    pub(super) fn rebuild(
+        &mut self,
+        function: &SelectedFunction,
+        inlined_callees: &[InlinedCalleeRecord],
+        specialized_clones: &[SpecializedCalleeRecord],
+        work: &mut ForwardingWork,
+    ) -> Result<(), StoredLoadForwardingError> {
+        let index = self;
+        index.rows_by_instruction.clear();
+        index.constants.clear();
+        index.inlined_call_operations.clear();
+        index.predecessor_offsets.clear();
+        index.predecessor_blocks.clear();
         if !inlined_callees.is_empty() {
             work.scan(specialized_clones.len())?;
             let origin_machine = specialized_clones
@@ -131,17 +153,20 @@ impl ForwardingIndex {
 
         // A constant index must have one instruction-result carrier, one
         // literal producer and no incoming transport defining that register.
-        let mut definitions = if indexed {
+        let definitions = if indexed {
             work.scan(function.virtual_registers.len())?;
-            vec![None; function.virtual_registers.len()]
+            index
+                .definitions
+                .filled(function.virtual_registers.len(), None)
         } else {
-            Vec::new()
+            &mut [][..]
         };
         let block_count = function.blocks.len();
         work.scan(block_count)?;
-        let mut last_predecessor = vec![usize::MAX; block_count];
-        let mut predecessor_offsets = vec![0usize; block_count + 1];
-        let mut dedup_edges: Vec<(usize, usize)> = Vec::new();
+        let last_predecessor = index.predecessor_cursor.filled(block_count, usize::MAX);
+        let predecessor_offsets = &mut index.predecessor_offsets;
+        predecessor_offsets.resize(block_count + 1, 0);
+        let dedup_edges = index.edges.reset();
         for (block_index, block) in function.blocks.iter().enumerate() {
             if indexed {
                 work.scan(block.instructions.len())?;
@@ -205,15 +230,15 @@ impl ForwardingIndex {
             for target_index in 0..block_count {
                 predecessor_offsets[target_index + 1] += predecessor_offsets[target_index];
             }
-            let mut predecessor_blocks = vec![0usize; dedup_edges.len()];
-            let mut predecessor_write = predecessor_offsets[..block_count].to_vec();
-            for &(target, source_block) in &dedup_edges {
+            let predecessor_blocks = &mut index.predecessor_blocks;
+            predecessor_blocks.resize(dedup_edges.len(), 0);
+            let predecessor_write = last_predecessor;
+            predecessor_write.copy_from_slice(&predecessor_offsets[..block_count]);
+            for &(target, source_block) in dedup_edges.iter() {
                 let slot = predecessor_write[target];
                 predecessor_blocks[slot] = source_block;
                 predecessor_write[target] = slot + 1;
             }
-            index.predecessor_offsets = predecessor_offsets;
-            index.predecessor_blocks = predecessor_blocks;
         }
         if indexed {
             work.scan(function.virtual_registers.len())?;
@@ -254,8 +279,9 @@ impl ForwardingIndex {
                 });
             work.scan(comparisons)?;
         }
-        index.frames = super::frame::FrameIndex::build(function, &index, work)?;
-        Ok(index)
+        let frames = std::mem::take(&mut index.frames);
+        index.frames = super::frame::FrameIndex::build(frames, function, index, work)?;
+        Ok(())
     }
 }
 

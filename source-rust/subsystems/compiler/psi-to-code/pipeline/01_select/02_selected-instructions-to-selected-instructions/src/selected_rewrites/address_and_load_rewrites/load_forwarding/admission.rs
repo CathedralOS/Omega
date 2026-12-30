@@ -3,6 +3,7 @@
 // lowering for an individual load candidate.
 use super::{ForwardingIndex, work::ForwardingWork};
 use crate::selected_rewrites::successors::terminator_successors;
+use crate::selected_rewrites::vector_promotion::ScratchArena;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -24,6 +25,24 @@ use crate::selected_rewrites::rewrites::place_storage::{
     structural_place_declarations,
 };
 use crate::selected_rewrites::rewrites::window_hazards::{UnrosteredReach, unrostered_reach};
+
+/// Only the index survives between candidates. Reset the walk columns on
+/// entry, including after early alias, budget and barrier refusals.
+#[derive(Default)]
+pub(crate) struct ForwardingScratch {
+    pub(crate) ready: bool,
+    index: ForwardingIndex,
+    visited: ScratchArena<bool>,
+    resolved: ScratchArena<Option<VirtualRegisterId>>,
+    merged: ScratchArena<Option<VirtualRegisterId>>,
+    open: ScratchArena<bool>,
+    conflicted: ScratchArena<bool>,
+    walked: ScratchArena<usize>,
+    between: ScratchArena<(usize, usize, usize)>,
+    pending: ScratchArena<(usize, usize)>,
+    deferred_index: ScratchArena<usize>,
+    stack: ScratchArena<usize>,
+}
 
 pub(super) struct Admission {
     pub load_access: usize,
@@ -73,7 +92,7 @@ pub(super) fn admit(
     load_index: usize,
     environment: &ValidatedTargetRegisterEnvironment,
     work: &mut ForwardingWork,
-    cached_index: &mut Option<std::sync::Arc<ForwardingIndex>>,
+    cached_index: &mut Option<Box<ForwardingScratch>>,
 ) -> Result<Admission, StoredLoadForwardingError> {
     work.scan(1)?;
     let (plan, function) = crate::selected_rewrites::rewrites::plan_function(
@@ -94,15 +113,17 @@ pub(super) fn admit(
         return Err(StoredLoadForwardingError::UnsupportedInstruction);
     }
     let load = forwarded_load.id;
-    let index = match cached_index {
-        Some(index) => index,
-        None => cached_index.insert(std::sync::Arc::new(ForwardingIndex::build(
+    let scratch = cached_index.get_or_insert_with(Box::default);
+    let index = &mut scratch.index;
+    if !scratch.ready {
+        index.rebuild(
             function,
             plan.contracts.inlined_callees(),
             plan.contracts.specialized_clones(),
             work,
-        )?)),
-    };
+        )?;
+        scratch.ready = true;
+    }
     work.scan(1)?;
     let positions = index.rows_for(load);
     if positions.is_empty() {
@@ -235,13 +256,14 @@ pub(super) fn admit(
     }
     work.scan(function.blocks.len())?;
     let structural_places = structural_place_declarations(function);
-    let mut visited = vec![false; function.blocks.len()];
-    let mut resolved = vec![None; function.blocks.len()];
+    let visited = scratch.visited.filled(function.blocks.len(), false);
+    let resolved = scratch.resolved.filled(function.blocks.len(), None);
     let mut deferred = Vec::new();
-    let mut walked = Vec::new();
-    let mut between = Vec::new();
+    let walked = scratch.walked.reset();
+    let between = scratch.between.reset();
     let mut crossed = Vec::new();
-    let mut pending = vec![(block_index, load_index)];
+    let pending = scratch.pending.reset();
+    pending.push((block_index, load_index));
     while let Some((cursor, cursor_end)) = pending.pop() {
         work.scan(1)?;
         if visited[cursor] {
@@ -339,7 +361,7 @@ pub(super) fn admit(
         }
         deferred.push((cursor, incoming));
     }
-    let mut merged = vec![None; function.blocks.len()];
+    let merged = scratch.merged.filled(function.blocks.len(), None);
 
     loop {
         if resolved[block_index].is_some() {
@@ -366,12 +388,12 @@ pub(super) fn admit(
             break;
         }
     }
-    let mut open = vec![false; function.blocks.len()];
+    let open = scratch.open.filled(function.blocks.len(), false);
     work.scan(deferred.len())?;
     for (block, _) in &deferred {
         open[*block] = resolved[*block].is_none();
     }
-    let mut conflicted = vec![false; function.blocks.len()];
+    let conflicted = scratch.conflicted.filled(function.blocks.len(), false);
     loop {
         let mut progressed = false;
         for (block, predecessors) in &deferred {
@@ -397,7 +419,7 @@ pub(super) fn admit(
                     }
                     merged[*block] = None;
                 } else if let Some(parameter) =
-                    merged_parameter(*block, predecessors, &resolved, function, work)?
+                    merged_parameter(*block, predecessors, resolved, function, work)?
                 {
                     if resolved[*block] != Some(parameter) {
                         resolved[*block] = Some(parameter);
@@ -448,24 +470,24 @@ pub(super) fn admit(
     }
     let value = resolved[block_index].ok_or(StoredLoadForwardingError::UnsupportedPair)?;
     let head_looped = {
-        let mut deferred_index = vec![usize::MAX; function.blocks.len()];
+        let deferred_index = scratch
+            .deferred_index
+            .filled(function.blocks.len(), usize::MAX);
         work.scan(deferred.len())?;
         for (entry_index, (block, _)) in deferred.iter().enumerate() {
             deferred_index[*block] = entry_index;
         }
-        let mut seen = vec![false; function.blocks.len()];
-        let mut stack: Vec<usize> = match deferred_index[block_index] {
-            usize::MAX => Vec::new(),
-            entry_index => {
-                let predecessors = &deferred[entry_index].1;
-                work.scan(predecessors.len())?;
+        let seen = scratch.visited.filled(function.blocks.len(), false);
+        let stack = scratch.stack.reset();
+        if let Some((_, predecessors)) = deferred.get(deferred_index[block_index]) {
+            work.scan(predecessors.len())?;
+            stack.extend(
                 predecessors
                     .iter()
                     .copied()
-                    .filter(|predecessor| deferred_index[*predecessor] != usize::MAX)
-                    .collect()
-            }
-        };
+                    .filter(|predecessor| deferred_index[*predecessor] != usize::MAX),
+            );
+        }
         let mut loops = false;
         while let Some(block) = stack.pop() {
             work.scan(1)?;
@@ -549,14 +571,14 @@ pub(super) fn admit(
             output,
         )?;
     }
-    for (walked_block, start, end) in &between {
+    for (walked_block, start, end) in between.iter() {
         for instruction in &function.blocks[*walked_block].instructions[*start..*end] {
             work.scan(1)?;
             work.scan(instruction.operands.len())?;
             registers_untouched(instruction, resolved[*walked_block], output)?;
         }
     }
-    for walked_block in &walked {
+    for walked_block in walked.iter() {
         if *walked_block != block_index || head_looped {
             let terminator = terminator_instruction(&function.blocks[*walked_block].terminator);
             work.scan(terminator.operands.len())?;

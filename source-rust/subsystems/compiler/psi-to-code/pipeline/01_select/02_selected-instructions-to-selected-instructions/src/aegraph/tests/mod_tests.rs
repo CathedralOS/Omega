@@ -2091,3 +2091,76 @@ fn pre_check_skips_irreducible_single_node_and_preserves_reducible_and_multi_nod
     selected_instructions::verify_selected_function_invariants(&multi_node).unwrap();
     assert_eq!(multi_node.blocks[0].instructions.len(), 1);
 }
+
+#[cfg(not(feature = "dag-bytes"))]
+#[test]
+fn independent_live_roots_skip_but_shared_inputs_and_dead_roots_enter() {
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let add = environment.constraint(keys.add_i64).unwrap();
+        let compare = environment.constraint(keys.compare_i64).unwrap();
+        let materialize = environment.constraint(keys.materialize_i64).unwrap();
+        let literal = |id, value| {
+            instruction(
+                id,
+                Kind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(value),
+                },
+                materialize,
+                [4 + id],
+            )
+        };
+        for (first, second, actionable) in [
+            (literal(0, 3), literal(1, 5), false),
+            (literal(0, 3), literal(1, 3), true),
+            (
+                instruction(0, Kind::WrappingAddI64, add, [0, 1, 4]),
+                instruction(1, Kind::WrappingAddI64, add, [2, 3, 5]),
+                false,
+            ),
+            (
+                instruction(0, Kind::WrappingAddI64, add, [0, 1, 4]),
+                instruction(1, Kind::WrappingAddI64, add, [1, 0, 5]),
+                true,
+            ),
+        ] {
+            let body = vec![
+                first,
+                second,
+                instruction(2, Kind::CompareI64, compare, [4, 5]),
+            ];
+            let (mut function, environment, keys, class) =
+                build_single_block_fn(target, 4, 2, body, VirtualRegisterId(5));
+            let model = TargetCostModel::for_target(target);
+            let machine = selected_instruction_analyses::FunctionMachineContext::baseline(
+                &function,
+                &environment,
+            );
+            let rows = EmitRows::resolve(&environment, &keys, model.arch).unwrap();
+            assert_eq!(
+                body::has_actionable_aegraph_region(
+                    &function, model.arch, &machine, &model, &rows, false
+                ),
+                actionable
+            );
+            let changed =
+                optimize_function_aegraph(&mut function, &environment, &keys, class, None);
+            if !actionable {
+                assert!(!changed);
+                function.blocks[0].instructions.pop();
+                assert!(body::has_actionable_aegraph_region(
+                    &function, model.arch, &machine, &model, &rows, false
+                ));
+                assert!(optimize_function_aegraph(
+                    &mut function,
+                    &environment,
+                    &keys,
+                    class,
+                    None
+                ));
+                assert_eq!(function.blocks[0].instructions.len(), 1);
+            }
+        }
+    }
+}

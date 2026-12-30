@@ -23,6 +23,41 @@ fn is_scalar_compare(kind: &SelectedInstructionKind) -> bool {
     )
 }
 
+/// Collected alongside definition counts before the first promotion.
+#[derive(Default)]
+pub(in crate::selected_rewrites::vector_promotion) struct BooleanBranchFacts {
+    candidate: bool,
+    conditional: bool,
+}
+
+impl BooleanBranchFacts {
+    pub(in crate::selected_rewrites::vector_promotion) fn observe(
+        &mut self,
+        block: &SelectedBlock,
+        index: usize,
+        instruction: &SelectedInstruction,
+    ) {
+        if index == block.instructions.len() {
+            if matches!(
+                block.terminator,
+                SelectedTerminator::ConditionalBranch { .. }
+            ) {
+                self.conditional = true;
+                self.candidate |= instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64;
+            }
+        } else if !self.candidate {
+            self.candidate = is_materialize_boolean(&instruction.kind)
+                || (is_scalar_compare(&instruction.kind)
+                    && block
+                        .instructions
+                        .get(index + 1)
+                        .unwrap_or_else(|| terminator_instruction(&block.terminator))
+                        .implicit_uses
+                        .is_empty());
+        }
+    }
+}
+
 #[derive(Default)]
 pub(in crate::selected_rewrites::vector_promotion) struct BooleanBranchScratch {
     flags: crate::selected_rewrites::vector_promotion::strength_reduce::FlagLivenessScratch,
@@ -45,7 +80,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches(
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
     let mut scratch = BooleanBranchScratch::default();
-    fold_boolean_branches_with_scratch(function, environment, is_multi_def, &mut scratch)
+    fold_boolean_branches_with_scratch(function, environment, is_multi_def, &mut scratch, None)
 }
 
 pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with_scratch(
@@ -53,45 +88,26 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
     environment: &ValidatedTargetRegisterEnvironment,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     scratch: &mut BooleanBranchScratch,
+    initial: Option<BooleanBranchFacts>,
 ) -> bool {
-    let mut has_mat_bool = false;
-    let mut has_branch_if_nz = false;
-    let mut has_cond_branch = false;
-    let mut has_potential_dead_cmp = false;
-    for block in &function.blocks {
-        if matches!(
-            block.terminator,
-            SelectedTerminator::ConditionalBranch { .. }
-        ) {
-            has_cond_branch = true;
-            if let SelectedTerminator::ConditionalBranch { instruction, .. } = &block.terminator
-                && instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64
-            {
-                has_branch_if_nz = true;
+    let facts = initial.unwrap_or_else(|| {
+        let mut facts = BooleanBranchFacts::default();
+        for block in &function.blocks {
+            for (index, instruction) in block.instructions.iter().enumerate() {
+                facts.observe(block, index, instruction);
             }
+            facts.observe(
+                block,
+                block.instructions.len(),
+                terminator_instruction(&block.terminator),
+            );
         }
-        let term_reads_flags = !terminator_instruction(&block.terminator)
-            .implicit_uses
-            .is_empty();
-        let inst_count = block.instructions.len();
-        for (inst_index, inst) in block.instructions.iter().enumerate() {
-            if is_materialize_boolean(&inst.kind) {
-                has_mat_bool = true;
-            } else if is_scalar_compare(&inst.kind) {
-                let feeds_next = if inst_index + 1 < inst_count {
-                    !block.instructions[inst_index + 1].implicit_uses.is_empty()
-                } else {
-                    term_reads_flags
-                };
-                if !feeds_next {
-                    has_potential_dead_cmp = true;
-                }
-            }
-        }
-    }
-    if !has_mat_bool && !has_potential_dead_cmp && !(has_branch_if_nz && has_cond_branch) {
+        facts
+    });
+    if !facts.candidate {
         return false;
     }
+    let has_cond_branch = facts.conditional;
 
     let settled_blocks = &mut scratch.settled_blocks;
     let has_settlements = collect_settled_blocks_into(function, settled_blocks);

@@ -17,40 +17,111 @@ use selected_instructions::{
     VirtualRegisterId, VirtualRegisterOrigin, compaction::successor_registers,
     terminator_successors,
 };
-use std::collections::BTreeMap;
 
 /// Only structural homes with an explicit non-escaping allocation reason.
 /// A frame address can survive folding, but it must only be used as the base
 /// of direct memory accesses. Unknown derivations and edge transports escape.
 #[derive(Default)]
 pub(super) struct FrameIndex {
-    slots: BTreeMap<LocalStorageSlotId, u32>,
-    bases: BTreeMap<VirtualRegisterId, LocalStorageSlotId>,
+    epoch: u32,
+    slots: Box<[Option<Home>]>,
+    bases: Box<[Option<(u32, LocalStorageSlotId)>]>,
+    live: usize,
+    has_bases: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Home {
+    epoch: u32,
+    slot: LocalStorageSlotId,
+    bytes: Option<u32>,
 }
 
 impl FrameIndex {
+    fn reset(&mut self) {
+        self.live = 0;
+        self.has_bases = false;
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.slots.fill(None);
+            self.bases.fill(None);
+        }
+    }
+
+    // Place and producer are sparse source IDs. Keep at least half the flat
+    // table vacant and compare both IDs, including after a home escapes.
+    fn position(&self, slot: LocalStorageSlotId) -> Option<usize> {
+        let LocalStorageSlotId::Structural { operation, place } = slot else {
+            return None;
+        };
+        let mask = self.slots.len().checked_sub(1)?;
+        let key = operation.get().wrapping_mul(0x9e3779b97f4a7c15) ^ place.get().rotate_left(32);
+        let mut position = ((key ^ (key >> 32)) as usize) & mask;
+        while let Some(home) = self.slots[position] {
+            if home.epoch != self.epoch || home.slot == slot {
+                break;
+            }
+            position = (position + 1) & mask;
+        }
+        Some(position)
+    }
+
+    fn bytes(&self, slot: LocalStorageSlotId) -> Option<u32> {
+        let home = self.slots[self.position(slot)?]?;
+        (home.epoch == self.epoch).then_some(home.bytes).flatten()
+    }
+
+    fn escape(&mut self, slot: LocalStorageSlotId) {
+        if let Some(position) = self.position(slot)
+            && let Some(home) = &mut self.slots[position]
+            && home.epoch == self.epoch
+            && home.bytes.take().is_some()
+        {
+            self.live -= 1;
+        }
+    }
+
+    fn base(&self, register: VirtualRegisterId) -> Option<LocalStorageSlotId> {
+        let (epoch, slot) = (*self.bases.get(register.0 as usize)?)?;
+        (epoch == self.epoch).then_some(slot)
+    }
+
     pub(super) fn build(
+        mut frames: Self,
         function: &SelectedFunction,
         index: &ForwardingIndex,
         work: &mut ForwardingWork,
     ) -> Result<Self, Error> {
-        let mut frames = Self::default();
+        frames.reset();
         work.scan(function.local_storage_slots.len())?;
         for slot in &function.local_storage_slots {
             if let LocalStorageSlotId::Structural { place, .. } = slot.id
                 && slot.reason == StackSlotReason::NonRegisterAggregate(place)
             {
-                frames.slots.insert(slot.id, slot.byte_size);
+                if frames.slots.len() < function.local_storage_slots.len() * 2 {
+                    frames.slots =
+                        vec![None; (function.local_storage_slots.len() * 2).next_power_of_two()]
+                            .into_boxed_slice();
+                }
+                let position = frames.position(slot.id).ok_or(Error::SourceMismatch)?;
+                frames.live += usize::from(
+                    frames.slots[position].is_none_or(|home| home.epoch != frames.epoch),
+                );
+                frames.slots[position] = Some(Home {
+                    epoch: frames.epoch,
+                    slot: slot.id,
+                    bytes: Some(slot.byte_size),
+                });
             }
         }
-        if frames.slots.is_empty() {
+        if frames.live == 0 {
             return Ok(frames);
         }
         let mut addresses = 0usize;
         work.scan(function.memory_accesses.len())?;
         for row in &function.memory_accesses {
             if let Role::AddressLocal { slot } = row.role
-                && frames.slots.contains_key(&slot)
+                && frames.bytes(slot).is_some()
             {
                 addresses += 1;
             }
@@ -60,7 +131,7 @@ impl FrameIndex {
             if let Some(InstructionSlotRef::DedicatedLocal { slot, .. }) =
                 instruction.kind.slot_ref()
             {
-                frames.slots.remove(&slot);
+                frames.escape(slot);
             }
             let Kind::FrameAddress {
                 slot: Local(slot),
@@ -69,7 +140,7 @@ impl FrameIndex {
             else {
                 continue;
             };
-            if !frames.slots.contains_key(&slot) {
+            if frames.bytes(slot).is_none() {
                 continue;
             }
             let rows = index.rows_for(instruction.id);
@@ -82,15 +153,15 @@ impl FrameIndex {
                 {
                     addresses = addresses.checked_sub(1).ok_or(Error::SourceMismatch)?;
                 } else {
-                    frames.slots.remove(&slot);
+                    frames.escape(slot);
                     continue;
                 }
             } else if !rows.is_empty() {
-                frames.slots.remove(&slot);
+                frames.escape(slot);
                 continue;
             }
             let [base] = instruction.operands.as_slice() else {
-                frames.slots.remove(&slot);
+                frames.escape(slot);
                 continue;
             };
             if byte_offset != 0
@@ -103,26 +174,34 @@ impl FrameIndex {
                             || register.origin.origin_instruction() != Some(instruction.id)
                     })
             {
-                frames.slots.remove(&slot);
+                frames.escape(slot);
                 continue;
             }
-            if let Some(previous) = frames.bases.insert(base.virtual_register, slot) {
-                frames.slots.remove(&previous);
-                frames.slots.remove(&slot);
+            if frames.bases.len() < function.virtual_registers.len() {
+                frames.bases = vec![None; function.virtual_registers.len().next_power_of_two()]
+                    .into_boxed_slice();
+            }
+            let previous = frames.base(base.virtual_register);
+            frames.bases[base.virtual_register.0 as usize] = Some((frames.epoch, slot));
+            frames.has_bases = true;
+            if let Some(previous) = previous {
+                frames.escape(previous);
+                frames.escape(slot);
             }
         }
         // An unaccounted address row can denote a transport outside the body.
         if addresses != 0 {
-            return Ok(Self::default());
+            frames.reset();
+            return Ok(frames);
         }
         for block in &function.blocks {
-            if !frames.bases.is_empty() {
+            if frames.has_bases {
                 for instruction in
                     crate::selected_rewrites::rewrites::block_edges::block_instructions(block)
                 {
                     work.scan(1 + instruction.operands.len())?;
                     for operand in &instruction.operands {
-                        let Some(&slot) = frames.bases.get(&operand.virtual_register) else {
+                        let Some(slot) = frames.base(operand.virtual_register) else {
                             continue;
                         };
                         let defines_base = operand.access == Def
@@ -132,7 +211,7 @@ impl FrameIndex {
                             && operand.operand == 0
                             && instruction.kind.pointer_access().is_some();
                         if !defines_base && !direct_use {
-                            frames.slots.remove(&slot);
+                            frames.escape(slot);
                         }
                     }
                 }
@@ -140,8 +219,8 @@ impl FrameIndex {
             for edge in terminator_successors(&block.terminator) {
                 work.scan(1 + edge_surface(edge))?;
                 successor_registers(edge, |_, register| {
-                    if let Some(slot) = frames.bases.get(&register) {
-                        frames.slots.remove(slot);
+                    if let Some(slot) = frames.base(register) {
+                        frames.escape(slot);
                     }
                 });
                 for binding in &edge.structural_bindings {
@@ -154,13 +233,13 @@ impl FrameIndex {
                         ..
                     } = binding.transport
                     {
-                        frames.slots.remove(&slot);
+                        frames.escape(slot);
                     }
                 }
                 if let Some(case) = &edge.structural_case
                     && let SelectedCaseDispatchSource::Local { slot } = case.source
                 {
-                    frames.slots.remove(&slot);
+                    frames.escape(slot);
                 }
             }
         }
@@ -168,7 +247,7 @@ impl FrameIndex {
     }
 
     pub(super) fn local(&self, instruction: &SelectedInstruction) -> Option<LocalStorageSlotId> {
-        if self.slots.is_empty() {
+        if self.live == 0 {
             return None;
         }
         let slot = if let Some(InstructionSlotRef::Frame(frame)) = instruction.kind.slot_ref() {
@@ -176,11 +255,9 @@ impl FrameIndex {
             slot
         } else {
             instruction.kind.pointer_access()?;
-            *self
-                .bases
-                .get(&instruction.operands.first()?.virtual_register)?
+            self.base(instruction.operands.first()?.virtual_register)?
         };
-        self.slots.contains_key(&slot).then_some(slot)
+        self.bytes(slot).map(|_| slot)
     }
 }
 
@@ -222,7 +299,7 @@ impl FrameLoad<'_> {
             || index.frames.local(instruction) != Some(self.slot)
             || Some(row.place) != self.slot.structural_place()
             || index.is_inlined_origin(row.origin)
-            || row.byte_offset.checked_add(row.byte_count)? > index.frames.slots[&self.slot]
+            || row.byte_offset.checked_add(row.byte_count)? > index.frames.bytes(self.slot)?
         {
             return None;
         }
@@ -415,4 +492,48 @@ impl FrameLoad<'_> {
         }
         Ok(None)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn colliding_homes_escape_independently_and_expire_with_their_bases() {
+    use crate::selected_rewrites::test_support::caller_and_callee;
+    use optimization_core::OptimizationWorkBudget;
+    use selected_instructions::SelectedLocalStorageSlot;
+    use semantic_vocabulary::{OperationId, PlaceId};
+    let environment = register_environment::baseline_target_register_environment(
+        target::NativeTarget::linux_x64(),
+    )
+    .unwrap();
+    let mut function = caller_and_callee(&environment).caller;
+    let operation = OperationId::new(7).unwrap();
+    let home = |id| {
+        let place = PlaceId::new(id).unwrap();
+        SelectedLocalStorageSlot {
+            id: LocalStorageSlotId::Structural { operation, place },
+            byte_size: 8,
+            alignment: 8,
+            reason: StackSlotReason::NonRegisterAggregate(place),
+        }
+    };
+    function.local_storage_slots = vec![home(1), home(5)];
+    let first = home(1).id;
+    let second = home(5).id;
+    let mut work =
+        ForwardingWork::new(OptimizationWorkBudget::new(1, 1, 64_000_000, 1, 1).unwrap());
+    let mut index = ForwardingIndex::default();
+    index.rebuild(&function, &[], &[], &mut work).unwrap();
+    assert_eq!(index.frames.bytes(first), Some(8));
+    index.frames.escape(first);
+    assert_eq!(index.frames.bytes(first), None);
+    assert_eq!(index.frames.bytes(second), Some(8));
+    index.frames.bases = Box::new([Some((index.frames.epoch, second))]);
+    function.local_storage_slots = vec![home(1)];
+    index.rebuild(&function, &[], &[], &mut work).unwrap();
+    assert_eq!(index.frames.bytes(first), Some(8));
+    assert_eq!(index.frames.bytes(second), None);
+    assert_eq!(index.frames.base(VirtualRegisterId(0)), None);
+    index.frames.epoch = u32::MAX;
+    index.frames.reset();
+    assert_eq!(index.frames.bytes(first), None);
 }

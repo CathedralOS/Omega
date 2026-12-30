@@ -170,7 +170,7 @@ pub(crate) use selected_instruction_analyses::rewriting::*;
 pub(crate) use selected_instruction_analyses::sealed;
 
 pub(crate) use load_forwarding::{
-    ForwardingIndex, StoredLoadForwardingError, ValidatedStoredLoadForwarding,
+    ForwardingScratch, StoredLoadForwardingError, ValidatedStoredLoadForwarding,
     forward_selected_stored_load,
 };
 
