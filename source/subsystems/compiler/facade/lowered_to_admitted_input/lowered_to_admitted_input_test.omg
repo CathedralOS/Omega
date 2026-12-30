@@ -768,6 +768,57 @@ public machine test_structs_sums_arrays_slices_borrows_and_core_resident(
     |lowered_ir|::lowered_program_release(move prog);
 }
 
+// The explicit tail terminator and a directly returned call both transfer
+// control to the current body. Adding a single operation after the same
+// call must keep a real invocation and return its computed result.
+machine verify_self_transfer(
+    explicit_tail: bool8,
+    add_after_call: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_ir|::LoweredProgram = create_seeded_program();
+    let parameter: u32 = |lowered_ir|::append_local(@mutable program, 1u32, |lowered_types|::TYPE_U64, true, false);
+    let entry: u32 = |lowered_ir|::append_block(@mutable program);
+    let value: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_PARAM, |lowered_types|::TYPE_U64, parameter, 0u32, 0u64);
+    let arguments_start: u32 = program.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable program, value));
+    match explicit_tail {
+        true -> |lowered_ir|::set_block_terminator(@mutable program, entry, |lowered_ir|::TERM_TAIL_CALL, 101u32, arguments_start, 1u32, 0u32),
+        false -> {
+            let call: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_CALL, |lowered_types|::TYPE_U64, 101u32, arguments_start, 1u64);
+            let returned: u32 = match add_after_call {
+                true -> |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_ADD, |lowered_types|::TYPE_U64, call, value, 1u64),
+                false -> call
+            };
+            |lowered_ir|::set_block_terminator(@mutable program, entry, |lowered_ir|::TERM_RETURN, returned, 0u32, 0u32, 0u32);
+        }
+    };
+    _ = |lowered_ir|::append_machine(
+        @mutable program,
+        |lowered_ir|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 101u32,
+            param_count: 1u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: entry,
+            block_count: 1u32,
+            local_count: 1u32,
+            ..
+        }
+    );
+    mutable tables: |bridge|::AdmittedInputTables = create_tables();
+    require_ok(|bridge|::lower_program_to_admitted(@program, 1u64, |target_profile|::PROFILE_LINUX_X64, @mutable tables) == |bridge|::BRIDGE_OK);
+    let calls: u64 = count_ops_of_kind(@tables, |abstract_ir|::ADMIT_OP_CALL_MACHINE);
+    match add_after_call {
+        true -> require_ok(calls == 1u64 && tables.program.bindings.count == 0u64),
+        false -> require_ok(calls == 0u64 && tables.program.bindings.count == 2u64)
+    };
+    |bridge|::admitted_input_tables_release(move tables);
+    |lowered_ir|::lowered_program_release(move program);
+}
+
 // ============================================================================
 // Test 3: Multi-block CFG (TERM_BRANCH, TERM_JUMP, OP_BLOCK_PARAM ScalarBindings),
 // internal OP_CALL, TERM_TAIL_CALL, boundary provider selection, NativeBinding
@@ -780,6 +831,9 @@ public machine test_cfg_calls_boundaries_native_bindings_and_process_exit(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
+    verify_self_transfer(false, false);
+    verify_self_transfer(true, false);
+    verify_self_transfer(false, true);
     mutable prog: |lowered_ir|::LoweredProgram = create_seeded_program();
     // Configure primitives (`process_exit` = sym 500), provider boundary (sym 501 -> machine 2),
     // and hosted DLL native binding (sym 502 -> libc.so.6 / custom_probe).
