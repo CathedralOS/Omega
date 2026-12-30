@@ -774,8 +774,9 @@ machine buffered_plan_reuse(
     )
 }
 
-machine build_section6_rev4_modular_ledger(
+public machine build_section6_rev4_modular_ledger(
     enc: @mutable |digest_encoder|::DomainDigestEncoder,
+    preceding_bytes: @[u8],
     semantic: @[u8],
     out_payload: @mutable [u8]
 ) -> u64
@@ -815,10 +816,9 @@ machine build_section6_rev4_modular_ledger(
             payload_len: raw_len
         }
     ];
-    let empty_prefix: [u8; 0] = [];
     let empty_companion: [u8; 0] = [];
     let res: |ledger|::LedgerEncodeResult = small_encode_modular(
-        @empty_prefix[..],
+        preceding_bytes,
         module,
         digest_tag(1u8),
         digest_tag(2u8),
@@ -861,7 +861,7 @@ public machine test_streamed_publication_evidence_and_ledger_parity()
 
     // Build valid Section 6 PSIALN\0\0 rev 4 modular columnar ledger.
     mutable ledger_payload: [u8; 2048];
-    let ledger_len: u64 = build_section6_rev4_modular_ledger(@mutable enc, @semantic[..], @mutable ledger_payload[..]);
+    let ledger_len: u64 = build_section6_rev4_modular_ledger(@mutable enc, "", @semantic[..], @mutable ledger_payload[..]);
     mutable ledger_frame: [u8; 2200];
     let ledger_frame_len: u64 = write_section_frame(
         @mutable enc,
