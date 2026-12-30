@@ -896,26 +896,40 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     }
     machine record_demanded(index: i32) {
         transition self.demand.types[index] {
-            1 -> record_visibility(index)
+            1 -> record_needs_check(index)
+            _ -> record(index + 1)
+        }
+    }
+    // Skip generic templates and private non-erased records before loading
+    // their declaring unit so interface checking avoids redundant re-parses.
+    machine record_needs_check(index: i32) {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::GenericTemplate -> record(index + 1)
+            _ -> record_template_check(index)
+        }
+    }
+    machine record_template_check(index: i32) {
+        transition self.record_templates[index] {
+            OmegaRecordTemplate::GenericData -> record(index + 1)
+            _ -> record_staged_visibility(index)
+        }
+    }
+    machine record_staged_visibility(index: i32) {
+        transition (self.construction.active == 1) && (self.construction.types[index].is_public == 0) {
+            true -> record_staged_erased(index)
+            _ -> record_visibility(index)
+        }
+    }
+    machine record_staged_erased(index: i32) {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::Erased -> record_visibility(index)
             _ -> record(index + 1)
         }
     }
     machine record_visibility(index: i32) {
         transition self.select_construction_unit(source, self.construction.types[index].unit) {
-            1 -> loaded_record(index)
+            1 -> public_or_private(index)
             _ -> 0
-        }
-    }
-    machine loaded_record(index: i32) {
-        transition self.data_layouts[index] {
-            OmegaDataLayoutStatus::GenericTemplate -> record(index + 1)
-            _ -> generic_or_concrete_record(index)
-        }
-    }
-    machine generic_or_concrete_record(index: i32) {
-        transition self.record_templates[index] {
-            OmegaRecordTemplate::GenericData -> record(index + 1)
-            _ -> public_or_private(index)
         }
     }
     machine public_or_private(index: i32) {
@@ -1036,8 +1050,9 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
         }
     }
     machine machine_demanded(index: i32) {
-        transition self.demand.machines[index] {
-            1 -> machine_visibility(index)
+        transition (self.demand.machines[index] == 1) && (self.mono_tmpl_of_machine[index] == 0) &&
+            ((self.construction.active == 0) || (self.construction.machines[index].is_public == 1)) {
+            true -> machine_visibility(index)
             _ -> machine_item(index + 1)
         }
     }

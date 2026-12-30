@@ -26,6 +26,20 @@ data OmegaDeclarationDemand {
     queue: [OmegaDemandedDeclaration; 139264];
     head: i32;
     tail: i32;
+    // Cache-aware per-unit worklists for staged multi-unit demand discovery.
+    // Draining all queued declarations in the active unit (machines before
+    // non-machines) and prioritizing units still resident in the CLOCK cache
+    // avoids redundant full-file re-parses when demanded units exceed 128.
+    next_in_unit: [i32; 139264];
+    unit_machine_head: [i32; 16384];
+    unit_machine_tail: [i32; 16384];
+    unit_other_head: [i32; 16384];
+    unit_other_tail: [i32; 16384];
+    unit_queued: [i32; 16384];
+    unit_next: [i32; 16384];
+    unit_list_head: i32;
+    unit_list_tail: i32;
+    active_unit: i32;
     expr_stack: [i32; 2048];
     expr_top: i32;
     type_stack: [i32; 512];
@@ -128,6 +142,104 @@ machine OmegaScalarCompiler::unit_has_demanded_machines(@mutable self, unit: i32
     }
 }
 
+// Append one demanded declaration to the shared queue and, in staged multi-unit
+// construction, link it into its owning unit's machine or non-machine worklist.
+machine OmegaScalarCompiler::demand_enqueue(
+    @mutable self,
+    item: OmegaDemandedDeclaration,
+    unit: i32,
+    is_machine: i32
+) {
+    let slot: i32 = self.demand.tail;
+    self.demand.queue[slot] = item;
+    self.demand.tail = slot + 1;
+    transition (self.construction.active == 1) && (unit >= 0) && (unit < 16384) {
+        true -> link_unit(slot)
+        _ -> {}
+    }
+    machine link_unit(slot: i32) {
+        self.demand.next_in_unit[slot] = -1;
+        transition is_machine {
+            1 -> append_machine(slot)
+            _ -> append_other(slot)
+        }
+    }
+    machine append_machine(slot: i32) {
+        let prev: i32 = self.demand.unit_machine_tail[unit];
+        self.demand.unit_machine_tail[unit] = slot;
+        transition prev < 0 {
+            true -> set_machine_head(slot)
+            _ -> chain_machine(prev, slot)
+        }
+    }
+    machine set_machine_head(slot: i32) {
+        self.demand.unit_machine_head[unit] = slot;
+        transition true { true -> schedule_unit() }
+    }
+    machine chain_machine(prev: i32, slot: i32) {
+        self.demand.next_in_unit[prev] = slot;
+        transition true { true -> schedule_unit() }
+    }
+    machine append_other(slot: i32) {
+        let prev: i32 = self.demand.unit_other_tail[unit];
+        self.demand.unit_other_tail[unit] = slot;
+        transition prev < 0 {
+            true -> set_other_head(slot)
+            _ -> chain_other(prev, slot)
+        }
+    }
+    machine set_other_head(slot: i32) {
+        self.demand.unit_other_head[unit] = slot;
+        transition true { true -> schedule_unit() }
+    }
+    machine chain_other(prev: i32, slot: i32) {
+        self.demand.next_in_unit[prev] = slot;
+        transition true { true -> schedule_unit() }
+    }
+    machine schedule_unit() {
+        transition (unit != self.demand.active_unit) && (self.demand.unit_queued[unit] == 0) {
+            true -> choose_priority()
+            _ -> {}
+        }
+    }
+    machine choose_priority() {
+        self.demand.unit_queued[unit] = 1;
+        let syntax_slot: i32 = self.construction.units[unit].syntax_slot;
+        transition (syntax_slot >= 0) && (syntax_slot < self.construction.syntax.count) &&
+            (self.construction.syntax.cache_state[syntax_slot] != 0) {
+            true -> push_front()
+            _ -> push_back()
+        }
+    }
+    machine push_front() {
+        let head: i32 = self.demand.unit_list_head;
+        self.demand.unit_next[unit] = head;
+        self.demand.unit_list_head = unit;
+        transition head < 0 {
+            true -> set_tail_front()
+            _ -> {}
+        }
+    }
+    machine set_tail_front() {
+        self.demand.unit_list_tail = unit;
+    }
+    machine push_back() {
+        let tail: i32 = self.demand.unit_list_tail;
+        self.demand.unit_next[unit] = -1;
+        self.demand.unit_list_tail = unit;
+        transition tail < 0 {
+            true -> set_head_back()
+            _ -> chain_back(tail)
+        }
+    }
+    machine set_head_back() {
+        self.demand.unit_list_head = unit;
+    }
+    machine chain_back(tail: i32) {
+        self.demand.unit_next[tail] = unit;
+    }
+}
+
 machine OmegaScalarCompiler::demand_machine(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.parser.machine_count) &&
         (self.demand.machines[index] == 0) {
@@ -136,8 +248,11 @@ machine OmegaScalarCompiler::demand_machine(@mutable self, index: i32) {
     }
     machine add() {
         self.demand.machines[index] = 1;
-        self.demand.queue[self.demand.tail] = OmegaDemandedDeclaration::Machine(index);
-        self.demand.tail = self.demand.tail + 1;
+        self.demand_enqueue(
+            OmegaDemandedDeclaration::Machine(index),
+            self.declaration_unit(OmegaDeclarationKind::Machine, index),
+            1
+        );
         self.adjust_pending_bodies(index, 1);
     }
 }
@@ -169,8 +284,11 @@ machine OmegaScalarCompiler::demand_data(@mutable self, index: i32) {
     }
     machine add() {
         self.demand.types[index] = 1;
-        self.demand.queue[self.demand.tail] = OmegaDemandedDeclaration::Data(index);
-        self.demand.tail = self.demand.tail + 1;
+        self.demand_enqueue(
+            OmegaDemandedDeclaration::Data(index),
+            self.declaration_unit(OmegaDeclarationKind::Data, index),
+            0
+        );
     }
 }
 
@@ -182,8 +300,11 @@ machine OmegaScalarCompiler::demand_const(@mutable self, index: i32) {
     }
     machine add() {
         self.demand.consts[index] = 1;
-        self.demand.queue[self.demand.tail] = OmegaDemandedDeclaration::Const(index);
-        self.demand.tail = self.demand.tail + 1;
+        self.demand_enqueue(
+            OmegaDemandedDeclaration::Const(index),
+            self.declaration_unit(OmegaDeclarationKind::Const, index),
+            0
+        );
     }
 }
 
@@ -195,8 +316,11 @@ machine OmegaScalarCompiler::demand_domain(@mutable self, index: i32) {
     }
     machine add() {
         self.demand.domains[index] = 1;
-        self.demand.queue[self.demand.tail] = OmegaDemandedDeclaration::Domain(index);
-        self.demand.tail = self.demand.tail + 1;
+        self.demand_enqueue(
+            OmegaDemandedDeclaration::Domain(index),
+            self.declaration_unit(OmegaDeclarationKind::Domain, index),
+            0
+        );
     }
 }
 
@@ -208,8 +332,11 @@ machine OmegaScalarCompiler::demand_alias(@mutable self, index: i32) {
     }
     machine add() {
         self.demand.aliases[index] = 1;
-        self.demand.queue[self.demand.tail] = OmegaDemandedDeclaration::Alias(index);
-        self.demand.tail = self.demand.tail + 1;
+        self.demand_enqueue(
+            OmegaDemandedDeclaration::Alias(index),
+            self.declaration_unit(OmegaDeclarationKind::Alias, index),
+            0
+        );
     }
 }
 
@@ -872,9 +999,30 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     self.demand.owner = -1;
     self.demand.head = 0;
     self.demand.tail = 0;
+    self.demand.unit_list_head = -1;
+    self.demand.unit_list_tail = -1;
+    self.demand.active_unit = -1;
     self.demand.expr_top = 0;
     self.demand.type_top = 0;
-    transition true { true -> clear_machines(0) }
+    transition self.construction.active {
+        1 -> clear_units(0)
+        _ -> clear_machines(0)
+    }
+    machine clear_units(unit: i32) {
+        transition (unit < self.parser.sources.unit_count) && (unit < 16384) {
+            true -> zero_unit(unit)
+            _ -> clear_machines(0)
+        }
+    }
+    machine zero_unit(unit: i32) {
+        self.demand.unit_machine_head[unit] = -1;
+        self.demand.unit_machine_tail[unit] = -1;
+        self.demand.unit_other_head[unit] = -1;
+        self.demand.unit_other_tail[unit] = -1;
+        self.demand.unit_queued[unit] = 0;
+        self.demand.unit_next[unit] = -1;
+        transition true { true -> clear_units(unit + 1) }
+    }
     machine clear_machines(index: i32) {
         transition index < self.parser.machine_count {
             true -> zero_machine(index)
@@ -1033,13 +1181,92 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     }
     machine pop() {
         self.demand.owner = -1;
+        transition self.construction.active {
+            1 -> pop_staged()
+            _ -> pop_pooled()
+        }
+    }
+    machine pop_pooled() {
         transition self.demand.head < self.demand.tail {
-            true -> dispatch(self.demand.queue[self.demand.head])
+            true -> dispatch_pooled(self.demand.queue[self.demand.head])
             _ -> 1
         }
     }
-    machine dispatch(item: OmegaDemandedDeclaration) {
+    machine dispatch_pooled(item: OmegaDemandedDeclaration) {
         self.demand.head = self.demand.head + 1;
+        transition true { true -> dispatch_item(item) }
+    }
+    machine pop_staged() {
+        transition self.demand.active_unit >= 0 {
+            true -> pop_active(self.demand.active_unit)
+            _ -> pop_next_unit()
+        }
+    }
+    machine pop_active(unit: i32) {
+        let machine_slot: i32 = self.demand.unit_machine_head[unit];
+        transition machine_slot >= 0 {
+            true -> take_machine(unit, machine_slot)
+            _ -> check_other(unit)
+        }
+    }
+    machine take_machine(unit: i32, slot: i32) {
+        let next_slot: i32 = self.demand.next_in_unit[slot];
+        self.demand.unit_machine_head[unit] = next_slot;
+        transition next_slot < 0 {
+            true -> clear_machine_tail(unit, slot)
+            _ -> dispatch_item(self.demand.queue[slot])
+        }
+    }
+    machine clear_machine_tail(unit: i32, slot: i32) {
+        self.demand.unit_machine_tail[unit] = -1;
+        transition true { true -> dispatch_item(self.demand.queue[slot]) }
+    }
+    machine check_other(unit: i32) {
+        let other_slot: i32 = self.demand.unit_other_head[unit];
+        transition other_slot >= 0 {
+            true -> take_other(unit, other_slot)
+            _ -> finish_active_unit()
+        }
+    }
+    machine take_other(unit: i32, slot: i32) {
+        let next_slot: i32 = self.demand.next_in_unit[slot];
+        self.demand.unit_other_head[unit] = next_slot;
+        transition next_slot < 0 {
+            true -> clear_other_tail(unit, slot)
+            _ -> dispatch_item(self.demand.queue[slot])
+        }
+    }
+    machine clear_other_tail(unit: i32, slot: i32) {
+        self.demand.unit_other_tail[unit] = -1;
+        transition true { true -> dispatch_item(self.demand.queue[slot]) }
+    }
+    machine finish_active_unit() {
+        self.demand.active_unit = -1;
+        transition true { true -> pop_next_unit() }
+    }
+    machine pop_next_unit() {
+        let next_unit: i32 = self.demand.unit_list_head;
+        transition next_unit >= 0 {
+            true -> take_unit(next_unit)
+            _ -> 1
+        }
+    }
+    machine take_unit(unit: i32) {
+        let after: i32 = self.demand.unit_next[unit];
+        self.demand.unit_list_head = after;
+        self.demand.unit_next[unit] = -1;
+        self.demand.unit_queued[unit] = 0;
+        self.demand.active_unit = unit;
+        transition after < 0 {
+            true -> clear_unit_tail(unit)
+            _ -> pop_active(unit)
+        }
+    }
+    machine clear_unit_tail(unit: i32) {
+        self.demand.unit_list_tail = -1;
+        transition true { true -> pop_active(unit) }
+    }
+    machine dispatch_item(item: OmegaDemandedDeclaration) {
         transition item {
             OmegaDemandedDeclaration::Machine{index} -> load_machine(index)
             OmegaDemandedDeclaration::Data{index} -> load_data(index)
