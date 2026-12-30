@@ -67,19 +67,8 @@ machine test_static_tables(
     let composition_matched: bool8 = (|source_packages_composition|::permits("source/subsystems/compiler/psi", "source/subsystems/compiler/psi/verify") == |source_packages_composition|::GRANT_PERMITTED)
         && (|source_packages_composition|::permits("source/subsystems/compiler/psi/artifact/codec", "source/subsystems/compiler/psi/artifact/wire") == |source_packages_composition|::GRANT_DENIED)
         && (|source_packages_composition|::permits("source/subsystems/compiler/psi/artifact/codec", "source/subsystems/compiler/psi/artifact/wire/child") == |source_packages_composition|::GRANT_PERMITTED)
-        && (|source_packages_composition|::permits(
-        "source/subsystems/interpreter/memory/memory-providers",
-        "source/subsystems/interpreter/memory/memory-materialization"
-    ) == |source_packages_composition|::GRANT_PERMITTED) && (|source_packages_composition|::permits(
-        "source/subsystems/interpreter/memory/memory-providers",
-        "source/subsystems/interpreter/memory/memory-materialization/child"
-    ) == |source_packages_composition|::GRANT_DENIED) && (|source_packages_composition|::permits(
-        "source/subsystems/interpreter/memory/memory-providers",
-        "source/subsystems/compiler/psi-to-code"
-    ) == |source_packages_composition|::GRANT_DENIED) && (|source_packages_composition|::permits(
-        "source/subsystems/interpreter/memory/memory-providers/child",
-        "source/subsystems/interpreter/memory/memory-materialization"
-    ) == |source_packages_composition|::GRANT_UNLISTED);
+        && (|source_packages_composition|::permits("source/subsystems/interpreter", "source/subsystems/interpreter/memory/memory-extents") == |source_packages_composition|::GRANT_PERMITTED)
+        && (|source_packages_composition|::permits("source/subsystems/interpreter", "source/subsystems/compiler/psi-to-code") == |source_packages_composition|::GRANT_DENIED);
     let contracts_matched: bool8 = |source_packages_contracts|::permits(
         "source/subsystems/interpreter",
         "source/subsystems/compiler/psi/semantics/work",

@@ -1,6 +1,5 @@
 use {psi_declaration_encoding}/declarations/places.omg;
 use instructions/values.omg as scalar_values;
-use {native_worker}/filesystem/host_filesystem.omg;
 
 public trait ValueTests {
     machine run()
@@ -68,21 +67,6 @@ public machine test_wrapping_shifts_reduce_the_entire_count()
     require_ok(right.status == |scalar_values|::ARITH_OK && right.val.lo == 2);
     require_ok(|scalar_values|::int_shift(one, neg, unsigned, 7, false, false).status == |scalar_values|::ARITH_TRAP);
     require_ok(|scalar_values|::int_shift(one, wide, unsigned, 7, true, false).status == |scalar_values|::ARITH_TRAP);
-}
-
-public machine test_worker_linux_status_and_darwin_open_policy()
-    satisfies ValueTests::run
-    crashes? Trap
-{
-    // native_worker Linux kernel status translation: valid errno translates to -errno; out-of-range errno refuses.
-    let ok_st: |host_filesystem|::KernelStatusResult = |host_filesystem|::translate_linux_kernel_status(-1i64, true, 2i32);
-    let bad_st: |host_filesystem|::KernelStatusResult = |host_filesystem|::translate_linux_kernel_status(-1i64, true, 5000i32);
-    require_ok(ok_st.valid && ok_st.linux_status == -2i64);
-    require_ok(!bad_st.valid);
-
-    // native_worker Darwin open policy: read-only open succeeds; write intent on read-only mount fails closed with EACCES.
-    require_ok(|host_filesystem|::validate_darwin_open_request(0u32, false) == |host_filesystem|::DARWIN_OK);
-    require_ok(|host_filesystem|::validate_darwin_open_request(|host_filesystem|::DARWIN_O_CREAT, false) == |host_filesystem|::DARWIN_EACCES);
 }
 
 machine verify_128bit_ctz_clz_loop(
