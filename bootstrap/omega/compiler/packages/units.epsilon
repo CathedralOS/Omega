@@ -75,6 +75,12 @@ data OmegaRetainedFile {
     case EvictedParsed;
 }
 
+data OmegaReloadPhase {
+    case Ordinary;
+    case Layout;
+    case Interface;
+}
+
 // The source directory maps captured ordinals to this dense prefix of retained
 // syntax. Every Product descriptor can be demanded. Skipped dependency
 // files need only their descriptors. Keep at most 128 full parser trees.
@@ -84,7 +90,7 @@ data OmegaRetainedFile {
 data OmegaConstructionSyntax {
     entries: [OmegaRetainedFile; 16384];
     indexed_bodies: [OmegaRelativeSpan; 65536];
-    checking_data: i32;
+    reload_phase: OmegaReloadPhase;
     count: i32;
     cache_slots: [i32; 128];
     cache_state: [i32; 16384];
@@ -277,7 +283,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
 machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
     self.release_unit_syntax();
     self.construction.syntax.indexed_bodies = self.construction.empty_parser.indexed_bodies;
-    self.construction.syntax.checking_data = 0;
+    self.construction.syntax.reload_phase = OmegaReloadPhase::Ordinary;
     self.construction.pooled_expressions = 0;
     self.construction.pooled_members = 0;
     self.construction.pooled_inline_count = 0;
@@ -797,12 +803,24 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
             OmegaRetainedFile::Vacant -> missing()
         }
     }
-    // A demand walk may already have expanded this file. Constants and
-    // data layout need its declarations only. Subject units always retain
-    // the full grammar, including syntax that cannot be deferred.
+    // Layout precedes signature binding. Interface checks run afterwards,
+    // when labels and copy binders already use the expanded state ordinals.
     machine evicted_body() {
-        transition (self.construction.syntax.checking_data == 1) && (need_bodies == 0) &&
-            (self.is_subject_unit(unit) == 0) {
+        transition self.construction.syntax.reload_phase {
+            OmegaReloadPhase::Ordinary -> expand_deferred()
+            OmegaReloadPhase::Layout -> header_candidate()
+            OmegaReloadPhase::Interface -> interface_range(self.construction.units[unit])
+        }
+    }
+    machine interface_range(first: OmegaConstructionUnit) {
+        transition (first.state_count == first.state_base) &&
+            (first.state_len == self.construction.units[unit + 1].state_count - first.state_count) {
+            true -> header_candidate()
+            _ -> expand_deferred()
+        }
+    }
+    machine header_candidate() {
+        transition (need_bodies == 0) && (self.is_subject_unit(unit) == 0) {
             true -> reparse_deferred()
             _ -> expand_deferred()
         }

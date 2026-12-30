@@ -1,6 +1,5 @@
-; A compiled console retains its sealed input and cursor alongside immutable
-; singleton ropes. For long binary output, share one leaf per distinct byte.
-; Each table level consumes two more bits of the checked byte.
+; Each level of an immutable output table consumes two bits of a checked
+; byte or byte pair. The console also retains its sealed input and cursor.
 (def epsilon_output_alphabet ((base Int) (stride Int)) EpsilonCompiledAlphabet
   (if (eq stride 1)
     (ByteLeaves (bytes_single base) (bytes_single (+ base 1))
@@ -23,6 +22,41 @@
           (if (lt digit 2) (if digit second first) (if (eq digit 2) third fourth))
           (% value stride) (/ stride 4))))))
 
+; Each high byte shares the same 256 possible suffixes. Construct the
+; table only after a stream has reached the number of possible pairs.
+(def epsilon_output_prefix ((prefix Bytes) (suffixes EpsilonCompiledAlphabet))
+  EpsilonCompiledAlphabet
+  (match suffixes
+    ((ByteLeaves first second third fourth)
+      (ByteLeaves (bytes_concat prefix first) (bytes_concat prefix second)
+        (bytes_concat prefix third) (bytes_concat prefix fourth)))
+    ((ByteBranches first second third fourth)
+      (ByteBranches
+        (epsilon_output_prefix prefix first) (epsilon_output_prefix prefix second)
+        (epsilon_output_prefix prefix third) (epsilon_output_prefix prefix fourth)))))
+
+(def epsilon_output_pairs ((prefixes EpsilonCompiledAlphabet) (alphabet EpsilonCompiledAlphabet))
+  EpsilonCompiledAlphabet
+  (match prefixes
+    ((ByteLeaves first second third fourth)
+      (ByteBranches
+        (epsilon_output_prefix first alphabet) (epsilon_output_prefix second alphabet)
+        (epsilon_output_prefix third alphabet) (epsilon_output_prefix fourth alphabet)))
+    ((ByteBranches first second third fourth)
+      (ByteBranches
+        (epsilon_output_pairs first alphabet) (epsilon_output_pairs second alphabet)
+        (epsilon_output_pairs third alphabet) (epsilon_output_pairs fourth alphabet)))))
+
+; Always return the complete output. An exit or trap can observe even an
+; unmatched byte. The store remembers its preceding prefix for one append.
+(def epsilon_output_start_pair ((value Int) (output Bytes) (next Int)
+  (roots EpsilonRuntimeRoots) (input Bytes) (cursor Int)
+  (alphabet EpsilonCompiledAlphabet) (pairs EpsilonCompiledAlphabet)) EpsilonEvaluatorOutcome
+  (EpsilonEvaluatorResultless
+    (EpsilonRuntimeStoreState next roots
+      (EpsilonCompiledConsole input cursor (LastByte alphabet pairs output value)))
+    (bytes_concat output (epsilon_output_leaf alphabet value 64))))
+
 (def epsilon_append_byte ((value Int) (store EpsilonRuntimeStore)
   (output Bytes)) EpsilonEvaluatorOutcome
   (match store
@@ -33,13 +67,30 @@
             (EpsilonEvaluatorResultless store (bytes_concat output (bytes_single value)))
             (epsilon_append_byte value
               (EpsilonRuntimeStoreState next roots
-                (EpsilonCompiledConsole input cursor (epsilon_output_alphabet 0 64))) output)))
-        ((EpsilonCompiledConsole input cursor alphabet)
-          (EpsilonEvaluatorResultless store
-            (bytes_concat output (epsilon_output_leaf alphabet value 64))))))))
+                (EpsilonCompiledConsole input cursor (SharedBytes (epsilon_output_alphabet 0 64)))) output)))
+        ((EpsilonCompiledConsole input cursor sharing)
+          (match sharing
+            ((SharedBytes alphabet)
+              (if (lt (bytes_length output) 65536)
+                (EpsilonEvaluatorResultless store
+                  (bytes_concat output (epsilon_output_leaf alphabet value 64)))
+                (epsilon_output_start_pair value output next roots input cursor alphabet
+                  (epsilon_output_pairs alphabet alphabet))))
+            ((SharedPairs alphabet pairs)
+              (epsilon_output_start_pair value output next roots input cursor alphabet pairs))
+            ((LastByte alphabet pairs prefix previous)
+              ; A line write appends at least a newline outside this helper.
+              ; Its bytes must stay ahead of the next singleton.
+              (if (eq (bytes_length output) (+ (bytes_length prefix) 1))
+                (EpsilonEvaluatorResultless
+                  (EpsilonRuntimeStoreState next roots
+                    (EpsilonCompiledConsole input cursor (SharedPairs alphabet pairs)))
+                  (bytes_concat prefix
+                    (epsilon_output_leaf pairs (+ (* previous 256) value) 16384)))
+                (epsilon_output_start_pair value output next roots input cursor alphabet pairs)))))))))
 
-; Advancing the cursor preserves the alphabet. Views snapshot the original
-; input and current offset, independent of later reads and output sharing.
+; Advancing the cursor preserves the output tables and any unmatched byte.
+; Views snapshot the original input and current offset.
 (def epsilon_evaluator_read_input ((store EpsilonRuntimeStore)
   (output Bytes)) EpsilonEvaluatorOutcome
   (match store
@@ -48,9 +99,9 @@
         ((EpsilonRuntimeConsoleInputAt input cursor)
           (epsilon_compiled_read_at input cursor store output next roots
             (EpsilonRuntimeConsoleInputAt input (+ cursor 1))))
-        ((EpsilonCompiledConsole input cursor alphabet)
+        ((EpsilonCompiledConsole input cursor sharing)
           (epsilon_compiled_read_at input cursor store output next roots
-            (EpsilonCompiledConsole input (+ cursor 1) alphabet)))))))
+            (EpsilonCompiledConsole input (+ cursor 1) sharing)))))))
 
 (def epsilon_compiled_read_at ((input Bytes) (cursor Int)
   (store EpsilonRuntimeStore) (output Bytes) (next Int) (roots EpsilonRuntimeRoots)
@@ -67,7 +118,7 @@
       (match console
         ((EpsilonRuntimeConsoleInputAt input cursor)
           (epsilon_compiled_input_view input cursor store output))
-        ((EpsilonCompiledConsole input cursor alphabet)
+        ((EpsilonCompiledConsole input cursor sharing)
           (epsilon_compiled_input_view input cursor store output))))))
 
 (def epsilon_compiled_input_view ((input Bytes) (cursor Int)

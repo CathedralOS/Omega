@@ -24,3 +24,6 @@ checking constants and data layouts, an evicted dependency can reload
 its original header range. The loader checks the row count for the range
 it selected. [Machine signature checking](../compilation/compile_units.epsilon)
 requests full syntax so its labels always refer to expanded states.
+Public interface checks can then reload headers for a dependency whose
+state range stayed unchanged. When a body added nested states, interface
+checks load the full file to preserve signature and entry label identities.

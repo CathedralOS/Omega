@@ -103,9 +103,14 @@
   (ByteBranches EpsilonCompiledAlphabet EpsilonCompiledAlphabet
     EpsilonCompiledAlphabet EpsilonCompiledAlphabet))
 
+(data EpsilonCompiledOutput
+  (SharedBytes EpsilonCompiledAlphabet)
+  (SharedPairs EpsilonCompiledAlphabet EpsilonCompiledAlphabet)
+  (LastByte EpsilonCompiledAlphabet EpsilonCompiledAlphabet Bytes Int))
+
 (data EpsilonRuntimeConsoleInput
   (EpsilonRuntimeConsoleInputAt Bytes Int)
-  (EpsilonCompiledConsole Bytes Int EpsilonCompiledAlphabet))
+  (EpsilonCompiledConsole Bytes Int EpsilonCompiledOutput))
 
 (data EpsilonRuntimeRootCheckpoints
   (NoEpsilonRuntimeRootCheckpoints)
