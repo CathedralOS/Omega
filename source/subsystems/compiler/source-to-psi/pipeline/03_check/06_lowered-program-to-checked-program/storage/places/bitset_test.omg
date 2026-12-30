@@ -1,0 +1,215 @@
+// Positive and negative twin tests for `bitset.omg`:
+// - `InlineBitset` dynamic spill across 0..64 fast path and `>= 64` (`64`, `65`, `200`, `513`, `1025`)
+// - `union_with`, `intersect_with`, `iter_ones`, `exact_singleton`, and O(dirty) `clear_dirty`
+// - `CrossedSet` bounds-checked fail-closed `is_uncrossed` and bool materialization (`> 64`)
+// - `VariantBitset` inline + `> 64` variant `all_variants`, `exclude_variant`, `join_with`, `intersect_with`, `exact_variant`.
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use bitset.omg;
+
+public trait BitsetTests {
+    machine run()
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+    reaches none
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_inline_bitset_dynamic_spill_union_intersect_and_iter_ones()
+    satisfies BitsetTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |bitset|::inline_bitset_create() {
+        |bitset|::InlineBitsetCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |bitset|::InlineBitsetCreateOutcome::Ok { bitset as initial_left } -> {
+            mutable left: |bitset|::InlineBitset = move initial_left;
+            assert_true(|bitset|::inline_bitset_dyn_is_empty(@left));
+
+            // Inline fast path (0..64): zero spill allocation.
+            let insert_zero: |bitset|::InlineBitsetUpdate = |bitset|::inline_bitset_dyn_insert(@mutable left, 0u64);
+            assert_true(insert_zero.ok && insert_zero.changed_or_prev);
+            let insert_zero_again: |bitset|::InlineBitsetUpdate = |bitset|::inline_bitset_dyn_insert(@mutable left, 0u64);
+            assert_true(insert_zero_again.ok && !insert_zero_again.changed_or_prev);
+            assert_true(|bitset|::inline_bitset_dyn_insert(@mutable left, 63u64).ok);
+            assert_true(!left.spill_dirty && left.spill.length == 0u64);
+            assert_true(|bitset|::inline_bitset_dyn_contains(@left, 0u64));
+            assert_true(|bitset|::inline_bitset_dyn_contains(@left, 63u64));
+            assert_true(!|bitset|::inline_bitset_dyn_contains(@left, 64u64));
+
+            // Transparent dynamic spill across exact boundary (64, 65) and far indices (200, 513).
+            assert_true(|bitset|::inline_bitset_dyn_insert(@mutable left, 64u64).ok);
+            assert_true(|bitset|::inline_bitset_dyn_insert(@mutable left, 65u64).ok);
+            assert_true(|bitset|::inline_bitset_dyn_insert(@mutable left, 200u64).ok);
+            assert_true(|bitset|::inline_bitset_dyn_insert(@mutable left, 513u64).ok);
+            assert_true(left.spill_dirty);
+            assert_true(|bitset|::inline_bitset_dyn_remove(@mutable left, 63u64));
+            assert_true(!|bitset|::inline_bitset_dyn_remove(@mutable left, 63u64));
+            assert_true(|bitset|::inline_bitset_dyn_remove(@mutable left, 200u64));
+
+            // Collect ascending set bits via `iter_ones`: expect [0, 64, 65, 513].
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |bitset|::inline_bitset_release(move left);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as initial_bits } -> {
+                    mutable collected: |dynamic_buffer|::DynamicBuffer<u64> = move initial_bits;
+                    let collected_ok: bool8 = |bitset|::inline_bitset_dyn_collect_ones(@left, @mutable collected);
+                    let slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@collected);
+                    let sequence_ok: bool8 = collected_ok && slice.length == 4u64 && slice[0u64] == 0u64 && slice[1u64] == 64u64 && slice[2u64] == 65u64
+                        && slice[3u64] == 513u64;
+                    |dynamic_buffer|::release::<u64>(move collected);
+                    match sequence_ok {
+                        true -> {},
+                        false -> {
+                            |bitset|::inline_bitset_release(move left);
+                            crash Trap;
+                        }
+                    };
+                }
+            };
+
+            // Union & intersect across inline and spilled words.
+            match |bitset|::inline_bitset_create() {
+                |bitset|::InlineBitsetCreateOutcome::Failed -> {
+                    |bitset|::inline_bitset_release(move left);
+                    crash Trap;
+                },
+                |bitset|::InlineBitsetCreateOutcome::Ok { bitset as initial_right } -> {
+                    mutable right: |bitset|::InlineBitset = move initial_right;
+                    let right_ok: bool8 = |bitset|::inline_bitset_dyn_insert(@mutable right, 513u64).ok && |bitset|::inline_bitset_dyn_insert(
+                        @mutable right,
+                        1025u64
+                    ).ok;
+                    let union_res: |bitset|::InlineBitsetUpdate = |bitset|::inline_bitset_dyn_union_with(@mutable left, @right);
+                    let after_union: bool8 = right_ok && union_res.ok && union_res.changed_or_prev && |bitset|::inline_bitset_dyn_contains(@left, 1025u64)
+                        && |bitset|::inline_bitset_dyn_contains(@left, 64u64);
+                    |bitset|::inline_bitset_dyn_intersect_with(@mutable left, @right);
+                    let after_intersect: bool8 = |bitset|::inline_bitset_dyn_contains(@left, 513u64) && |bitset|::inline_bitset_dyn_contains(@left, 1025u64)
+                        && !|bitset|::inline_bitset_dyn_contains(@left, 0u64) && !|bitset|::inline_bitset_dyn_contains(@left, 64u64);
+                    let not_singleton: |bitset|::InlineBitsetSingleton = |bitset|::inline_bitset_dyn_exact_singleton(@left);
+                    let removed_high: bool8 = |bitset|::inline_bitset_dyn_remove(@mutable left, 1025u64);
+                    let singleton: |bitset|::InlineBitsetSingleton = |bitset|::inline_bitset_dyn_exact_singleton(@left);
+
+                    // O(dirty) clear resets all bits while retaining backing buffer.
+                    |bitset|::inline_bitset_dyn_clear_dirty(@mutable left);
+                    let cleared_ok: bool8 = !left.spill_dirty && |bitset|::inline_bitset_dyn_is_empty(@left) && !|bitset|::inline_bitset_dyn_contains(
+                        @left,
+                        513u64
+                    );
+                    |bitset|::inline_bitset_release(move right);
+                    |bitset|::inline_bitset_release(move left);
+                    assert_true(after_union && after_intersect && !not_singleton.found && removed_high && singleton.found && singleton.bit_index == 513u64
+                        && cleared_ok);
+                }
+            };
+        }
+    };
+}
+
+public machine test_crossed_set_bounds_fail_closed_and_materialization()
+    satisfies BitsetTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |bitset|::crossed_set_create(130u64) {
+        |bitset|::CrossedSetCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |bitset|::CrossedSetCreateOutcome::Ok { crossed as initial_crossed } -> {
+            mutable crossed: |bitset|::CrossedSet = move initial_crossed;
+            // In-range uncrossed succeeds; out-of-range (>= 130) fails closed.
+            let bounds_initial: bool8 = |bitset|::crossed_set_is_uncrossed(@crossed, 0u64) && |bitset|::crossed_set_is_uncrossed(@crossed, 129u64)
+                && !|bitset|::crossed_set_is_uncrossed(@crossed, 130u64) && !|bitset|::crossed_set_mark_crossed(@mutable crossed, 130u64);
+            let marked_ok: bool8 = |bitset|::crossed_set_mark_crossed(@mutable crossed, 2u64) && |bitset|::crossed_set_mark_crossed(@mutable crossed, 64u64)
+                && |bitset|::crossed_set_mark_crossed(@mutable crossed, 129u64);
+            let query_ok: bool8 = |bitset|::crossed_set_is_crossed(@crossed, 64u64) && !|bitset|::crossed_set_is_uncrossed(@crossed, 64u64) && |bitset|::crossed_set_is_uncrossed(
+                @crossed,
+                63u64
+            );
+
+            let mat_ok: bool8 = match |dynamic_buffer|::allocate::<bool8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as initial_bools } -> {
+                    mutable bools: |dynamic_buffer|::DynamicBuffer<bool8> = move initial_bools;
+                    let ok: bool8 = |bitset|::crossed_set_materialize_bools(@crossed, @mutable bools);
+                    let slice: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@bools);
+                    let matched: bool8 = ok && slice.length == 130u64 && slice[2u64] && slice[64u64] && slice[129u64] && !slice[0u64] && !slice[63u64]
+                        && !slice[65u64];
+                    |dynamic_buffer|::release::<bool8>(move bools);
+                    matched
+                }
+            };
+
+            |bitset|::crossed_set_reset(@mutable crossed, 10u64);
+            let reset_ok: bool8 = |bitset|::crossed_set_is_uncrossed(@crossed, 2u64) && !|bitset|::crossed_set_is_uncrossed(@crossed, 10u64) && !|bitset|::crossed_set_is_crossed(
+                @crossed,
+                64u64
+            );
+            |bitset|::crossed_set_release(move crossed);
+            assert_true(bounds_initial && marked_ok && query_ok && mat_ok && reset_ok);
+        }
+    };
+}
+
+public machine test_variant_bitset_inline_and_spill_variants()
+    satisfies BitsetTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    // 80-variant sum (> 64 boundary): excludes/intersects cleanly to exact singleton 72.
+    match |bitset|::variant_bitset_all_variants(80u64) {
+        |bitset|::VariantBitsetCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |bitset|::VariantBitsetCreateOutcome::Ok { variants as initial_big } -> {
+            mutable big: |bitset|::VariantBitset = move initial_big;
+            let seeded_ok: bool8 = |bitset|::variant_bitset_contains(@big, 0u64) && |bitset|::variant_bitset_contains(@big, 63u64) && |bitset|::variant_bitset_contains(
+                @big,
+                64u64
+            ) && |bitset|::variant_bitset_contains(@big, 79u64) && !|bitset|::variant_bitset_contains(@big, 80u64) && !|bitset|::variant_bitset_exact_variant(@big).found;
+
+            match |bitset|::variant_bitset_empty() {
+                |bitset|::VariantBitsetCreateOutcome::Failed -> {
+                    |bitset|::variant_bitset_release(move big);
+                    crash Trap;
+                },
+                |bitset|::VariantBitsetCreateOutcome::Ok { variants as initial_narrow } -> {
+                    mutable narrow: |bitset|::VariantBitset = move initial_narrow;
+                    let ins_ok: bool8 = |bitset|::variant_bitset_insert_variant(@mutable narrow, 72u64);
+                    |bitset|::variant_bitset_intersect_with(@mutable big, @narrow);
+                    let exact: |bitset|::InlineBitsetSingleton = |bitset|::variant_bitset_exact_variant(@big);
+                    let excl_ok: bool8 = |bitset|::variant_bitset_exclude_variant(@mutable big, 72u64);
+                    let empty_after: bool8 = |bitset|::variant_bitset_is_empty(@big) && !|bitset|::variant_bitset_exact_variant(@big).found;
+
+                    // Join across inline + spill restores both bits.
+                    let join_seed: bool8 = |bitset|::variant_bitset_insert_variant(@mutable big, 3u64);
+                    let join_ok: bool8 = |bitset|::variant_bitset_join_with(@mutable big, @narrow);
+                    let both_present: bool8 = |bitset|::variant_bitset_contains(@big, 3u64) && |bitset|::variant_bitset_contains(@big, 72u64)
+                        && !|bitset|::variant_bitset_exact_variant(@big).found;
+                    |bitset|::variant_bitset_release(move narrow);
+                    |bitset|::variant_bitset_release(move big);
+                    assert_true(seeded_ok && ins_ok && exact.found && exact.bit_index == 72u64 && excl_ok && empty_after && join_seed && join_ok
+                        && both_present);
+                }
+            };
+        }
+    };
+}

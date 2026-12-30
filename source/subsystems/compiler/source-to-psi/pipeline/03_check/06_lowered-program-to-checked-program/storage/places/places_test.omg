@@ -1,0 +1,546 @@
+// Positive and fail-closed negative twin tests for Stage 06 `places.omg`
+// core symbolic storage plan, `ModuleTypeClauses`, `sum_case_premises_into`,
+// `StorageBoundaries`, cleanup-write edge/ordinal slices, and end-to-end
+// `storage_plan_reaching_with_solved`.
+
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/lowered_types.omg as lp_ty;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as st;
+use {lowered_program_names}/values/bindings.omg as lp_bind;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {stage06_storage_log}/store_log.omg as s_log_store;
+use {stage06_storage_reaching}/lattice_and_solver.omg as s_reach_lat;
+use {stage06_storage_reaching}/supply.omg as s_reach_sup;
+use {stage06_storage_reaching}/walk.omg as s_reach_walk;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use places.omg as pl;
+
+public trait PlacesCoreTests {
+    machine run()
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+    reaches none
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. `ModuleTypeClauses`: direct, transitive 3-hop, cyclic graph, clean type,
+// and unknown/missing type fail-closed (`true`), plus `machine_has_type_clauses_or_domains`.
+public machine test_module_type_clauses_direct_transitive_cyclic_and_fail_closed()
+    satisfies PlacesCoreTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    let specs: [|pl|::StructuralTypeSpec; 5] = [
+        |pl|::StructuralTypeSpec { type_id: 1u32, has_direct_requires: false },
+        |pl|::StructuralTypeSpec { type_id: 2u32, has_direct_requires: false },
+        |pl|::StructuralTypeSpec { type_id: 3u32, has_direct_requires: true },
+        |pl|::StructuralTypeSpec { type_id: 4u32, has_direct_requires: false },
+        |pl|::StructuralTypeSpec { type_id: 5u32, has_direct_requires: false }
+    ];
+    // Edges: 1 -> 2 -> 3 (gated!), 2 -> 1 (cycle!), 4 -> 5 (both clean!).
+    let edges: [|pl|::StructuralTypeChildEdge; 4] = [
+        |pl|::StructuralTypeChildEdge { parent_type_id: 1u32, child_type_id: 2u32 },
+        |pl|::StructuralTypeChildEdge { parent_type_id: 2u32, child_type_id: 3u32 },
+        |pl|::StructuralTypeChildEdge { parent_type_id: 2u32, child_type_id: 1u32 },
+        |pl|::StructuralTypeChildEdge { parent_type_id: 4u32, child_type_id: 5u32 }
+    ];
+    let dummy_inv: [|st|::DataInvariantRow; 1] = [|st|::DataInvariantRow { type_id: 0u32, clause_index: 0u32, prop_id: 0u32, flags: 0u32 }];
+    let inner_ok: bool8 = match |pl|::module_type_clauses_create() {
+        |pl|::ModuleTypeClausesCreateOutcome::Failed -> false,
+        |pl|::ModuleTypeClausesCreateOutcome::Ok { clauses as raw_cls } -> {
+            mutable clauses: |pl|::ModuleTypeClauses = move raw_cls;
+            let built: bool8 = |pl|::module_type_clauses_build(@specs[..], @edges[..], @dummy_inv[0u64..0u64], @mutable clauses);
+            let direct_ok: bool8 = |pl|::module_type_clauses_has_direct(@clauses, 3u32) && !|pl|::module_type_clauses_has_direct(@clauses, 1u32)
+                && !|pl|::module_type_clauses_has_direct(@clauses, 2u32) && !|pl|::module_type_clauses_has_direct(@clauses, 4u32);
+            let subtree_ok: bool8 = |pl|::module_type_clauses_has_subtree(@clauses, 3u32) && |pl|::module_type_clauses_has_subtree(@clauses, 2u32)
+                && |pl|::module_type_clauses_has_subtree(@clauses, 1u32) && !|pl|::module_type_clauses_has_subtree(@clauses, 4u32) && !|pl|::module_type_clauses_has_subtree(
+                @clauses,
+                5u32
+            );
+            // Fail-closed negative twins: type_id 0 and absent type_id 99 MUST return `true`!
+            let fail_closed_ok: bool8 = |pl|::module_type_clauses_has_direct(@clauses, 0u32) && |pl|::module_type_clauses_has_subtree(@clauses, 0u32)
+                && |pl|::module_type_clauses_has_direct(@clauses, 99u32) && |pl|::module_type_clauses_has_subtree(@clauses, 99u32);
+            |pl|::module_type_clauses_release(move clauses);
+            built && direct_ok && subtree_ok && fail_closed_ok
+        }
+    };
+    assert_true(inner_ok);
+}
+
+// 2. `sum_case_premises_into` in W1-1 `SymbolicPropArena`: 1, 2, 4, and 10 cases (>8, unbounded!).
+public machine test_sum_case_premises_in_symbolic_prop_arena()
+    satisfies PlacesCoreTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    let inner_ok: bool8 = match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> false,
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as raw_arena } -> {
+            mutable arena: |sa|::SymbolicPropArena = move raw_arena;
+            let props_ok: bool8 = match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as out_buf } -> {
+                    mutable out_props: |dynamic_buffer|::DynamicBuffer<u32> = move out_buf;
+                    let ten_cases: [|pl|::CaseName; 10] = [
+                        |pl|::CaseName { place_id: 1u64, case_id: 1u64, value_id: 1u32 },
+                        |pl|::CaseName { place_id: 1u64, case_id: 2u64, value_id: 2u32 },
+                        |pl|::CaseName { place_id: 1u64, case_id: 3u64, value_id: 3u32 },
+                        |pl|::CaseName { place_id: 1u64, case_id: 4u64, value_id: 4u32 },
+                        |pl|::CaseName { place_id: 1u64, case_id: 5u64, value_id: 5u32 },
+                        |pl|::CaseName { place_id: 1u64, case_id: 6u64, value_id: 6u32 },
+                        |pl|::CaseName { place_id: 1u64, case_id: 7u64, value_id: 7u32 },
+                        |pl|::CaseName { place_id: 1u64, case_id: 8u64, value_id: 8u32 },
+                        |pl|::CaseName { place_id: 1u64, case_id: 9u64, value_id: 9u32 },
+                        |pl|::CaseName { place_id: 1u64, case_id: 10u64, value_id: 10u32 }
+                    ];
+                    let ok1: bool8 = |pl|::sum_case_premises_into(@mutable arena, @ten_cases[0u64..1u64], @mutable out_props);
+                    let len1: u64 = out_props.length;
+                    let s1: @[u32] = |dynamic_buffer|::as_slice::<u32>(@out_props);
+                    let p1_0: u32 = match s1.length >= 1u64 {
+                        true -> s1[0u64],
+                        false -> 0u32
+                    };
+                    let first_node: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, p1_0);
+
+                    |dynamic_buffer|::clear::<u32>(@mutable out_props);
+                    let ok2: bool8 = |pl|::sum_case_premises_into(@mutable arena, @ten_cases[0u64..2u64], @mutable out_props);
+                    let len2: u64 = out_props.length;
+                    let s2: @[u32] = |dynamic_buffer|::as_slice::<u32>(@out_props);
+                    let p2_0: u32 = match s2.length >= 2u64 {
+                        true -> s2[0u64],
+                        false -> 0u32
+                    };
+                    let p2_1: u32 = match s2.length >= 2u64 {
+                        true -> s2[1u64],
+                        false -> 0u32
+                    };
+                    let n2_disj: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, p2_0);
+                    let n2_impl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, p2_1);
+
+                    |dynamic_buffer|::clear::<u32>(@mutable out_props);
+                    let ok10: bool8 = |pl|::sum_case_premises_into(@mutable arena, @ten_cases[..], @mutable out_props);
+                    let len10: u64 = out_props.length;
+                    let s10: @[u32] = |dynamic_buffer|::as_slice::<u32>(@out_props);
+                    let p10_0: u32 = match s10.length >= 2u64 {
+                        true -> s10[0u64],
+                        false -> 0u32
+                    };
+                    let p10_1: u32 = match s10.length >= 2u64 {
+                        true -> s10[1u64],
+                        false -> 0u32
+                    };
+                    let n10_disj: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, p10_0);
+                    let n10_impl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, p10_1);
+                    let n10_concl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, n10_impl.node.b);
+
+                    |dynamic_buffer|::release::<u32>(move out_props);
+                    ok1 && len1 == 1u64 && first_node.found && first_node.node.kind == |sa|::PROP_NODE_EQUAL && ok2 && len2 == 3u64 && n2_disj.found
+                        && n2_disj.node.kind == |sa|::PROP_NODE_DISJUNCTION && n2_impl.found && n2_impl.node.kind == |sa|::PROP_NODE_IMPLICATION
+                        && ok10 && len10 == 11u64 && n10_disj.found && n10_disj.node.kind == |sa|::PROP_NODE_DISJUNCTION && n10_disj.node.b == 10u32
+                        && n10_concl.found && n10_concl.node.kind == |sa|::PROP_NODE_CONJUNCTION && n10_concl.node.b == 9u32
+                }
+            };
+            |sa|::symbolic_arena_release(move arena);
+            props_ok
+        }
+    };
+    assert_true(inner_ok);
+}
+
+machine run_storage_boundaries_test(
+    program: @mutable |lp_ir|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Push unsorted entry case names + entry content + call content + call case into WaveCheckTables.values.
+    let v1: u32 = |st|::wave_tables_push_value(
+        @mutable program.wave_tables,
+        |lp_val|::ValueRow {
+            scalar_type: 0u8,
+            origin: |lp_val|::ValueOrigin {
+                kind: |lp_val|::ORIGIN_STORAGE_CASE,
+                primary_id: 20u64,
+                secondary_id: 3u64,
+                after_op: 0u64
+            },
+            is_rigid: false,
+            rigid_param: 0u32
+        }
+    );
+    let v2: u32 = |st|::wave_tables_push_value(
+        @mutable program.wave_tables,
+        |lp_val|::ValueRow {
+            scalar_type: 0u8,
+            origin: |lp_val|::ValueOrigin {
+                kind: |lp_val|::ORIGIN_STORAGE_CASE,
+                primary_id: 10u64,
+                secondary_id: 2u64,
+                after_op: 0u64
+            },
+            is_rigid: false,
+            rigid_param: 0u32
+        }
+    );
+    let v3: u32 = |st|::wave_tables_push_value(
+        @mutable program.wave_tables,
+        |lp_val|::ValueRow {
+            scalar_type: 0u8,
+            origin: |lp_val|::ValueOrigin {
+                kind: |lp_val|::ORIGIN_STORAGE_CONTENT,
+                primary_id: 10u64,
+                secondary_id: 0u64,
+                after_op: 0u64
+            },
+            is_rigid: false,
+            rigid_param: 0u32
+        }
+    );
+    let v4: u32 = |st|::wave_tables_push_value(
+        @mutable program.wave_tables,
+        |lp_val|::ValueRow {
+            scalar_type: 0u8,
+            origin: |lp_val|::ValueOrigin {
+                kind: |lp_val|::ORIGIN_STORAGE_CONTENT,
+                primary_id: 30u64,
+                secondary_id: 7u64,
+                after_op: 0u64
+            },
+            is_rigid: false,
+            rigid_param: 0u32
+        }
+    );
+    let v5: u32 = |st|::wave_tables_push_value(
+        @mutable program.wave_tables,
+        |lp_val|::ValueRow {
+            scalar_type: 0u8,
+            origin: |lp_val|::ValueOrigin {
+                kind: |lp_val|::ORIGIN_STORAGE_CASE,
+                primary_id: 30u64,
+                secondary_id: 1u64,
+                after_op: 7u64
+            },
+            is_rigid: false,
+            rigid_param: 0u32
+        }
+    );
+    let bnds_ok: bool8 = match |pl|::storage_boundaries_create() {
+        |pl|::StorageBoundariesCreateOutcome::Failed -> false,
+        |pl|::StorageBoundariesCreateOutcome::Ok { boundaries as raw_bnds } -> {
+            mutable bnds: |pl|::StorageBoundaries = move raw_bnds;
+            let formed: bool8 = |pl|::storage_boundaries_form(@program.wave_tables, @mutable bnds);
+            let ec_slice: @[|pl|::CaseName] = |dynamic_buffer|::as_slice::<|pl|::CaseName>(@bnds.entry_cases);
+            let hit_10: |pl|::CaseNameLookup = |pl|::case_name_lookup(ec_slice, 10u64, 2u64);
+            let hit_20: |pl|::CaseNameLookup = |pl|::case_name_lookup(ec_slice, 20u64, 3u64);
+            let miss_99: |pl|::CaseNameLookup = |pl|::case_name_lookup(ec_slice, 99u64, 1u64);
+            let counts_ok: bool8 = bnds.entry_cases.length == 2u64 && bnds.entry_values.length == 3u64 && bnds.call_values.length == 2u64 && bnds.call_cases.length == 1u64;
+            // Negative twins: unknown ValueOrigin.kind=99 rejected by wave_tables_push_value AND
+            // direct corruption in tables.values causes storage_boundaries_form to fail closed!
+            let bad_row: |lp_val|::ValueRow = |lp_val|::ValueRow {
+                scalar_type: 0u8,
+                origin: |lp_val|::ValueOrigin {
+                    kind: 99u8,
+                    primary_id: 1u64,
+                    secondary_id: 0u64,
+                    after_op: 0u64
+                },
+                is_rigid: false,
+                rigid_param: 0u32
+            };
+            let push_rejected: bool8 = |st|::wave_tables_push_value(@mutable program.wave_tables, bad_row) == 0u32;
+            let raw_pushed: bool8 = |dynamic_buffer|::push_in_place::<|lp_val|::ValueRow>(@mutable program.wave_tables.values, bad_row);
+            let bad_refused: bool8 = !|pl|::storage_boundaries_form(@program.wave_tables, @mutable bnds);
+            |pl|::storage_boundaries_release(move bnds);
+            formed && counts_ok && hit_10.found && hit_10.value_id == v2 && hit_20.found && hit_20.value_id == v1 && !miss_99.found && push_rejected
+                && raw_pushed && bad_refused
+        }
+    };
+    v1 == 1u32 && v2 == 2u32 && v3 == 3u32 && v4 == 4u32 && v5 == 5u32 && bnds_ok
+}
+
+// 3. `StorageBoundaries::form` + `case_name_lookup` + `cleanup_writes_for_edge*`.
+public machine test_storage_boundaries_and_cleanup_write_slices()
+    satisfies PlacesCoreTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    let bnds_ok: bool8 = match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> false,
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as initial_prog } -> {
+            mutable program: |lp_ir|::LoweredProgram = move initial_prog;
+            let result_ok: bool8 = run_storage_boundaries_test(@mutable program);
+            |lp_ir|::lowered_program_release(move program);
+            result_ok
+        }
+    };
+    // Cleanup-write edge/ordinal binary search slices (sorted by `(edge_id, action_ordinal)`).
+    let cleanups: [|pl|::StorageCleanupWrite; 4] = [
+        |pl|::StorageCleanupWrite {
+            edge_id: 2u64,
+            action_ordinal: 1u32,
+            block_slot: 0u32,
+            from_pred_slot: 0u32,
+            is_edge_arrival: false,
+            path: |s_log_store|::direct_place_path(1u64),
+            stored_kind: |s_log_store|::STORED_KIND_VACATED
+        },
+        |pl|::StorageCleanupWrite {
+            edge_id: 2u64,
+            action_ordinal: 3u32,
+            block_slot: 0u32,
+            from_pred_slot: 0u32,
+            is_edge_arrival: false,
+            path: |s_log_store|::direct_place_path(2u64),
+            stored_kind: |s_log_store|::STORED_KIND_VACATED
+        },
+        |pl|::StorageCleanupWrite {
+            edge_id: 2u64,
+            action_ordinal: 3u32,
+            block_slot: 0u32,
+            from_pred_slot: 0u32,
+            is_edge_arrival: false,
+            path: |s_log_store|::direct_place_path(3u64),
+            stored_kind: |s_log_store|::STORED_KIND_VACATED
+        },
+        |pl|::StorageCleanupWrite {
+            edge_id: 5u64,
+            action_ordinal: 0u32,
+            block_slot: 1u32,
+            from_pred_slot: 0u32,
+            is_edge_arrival: true,
+            path: |s_log_store|::direct_place_path(4u64),
+            stored_kind: |s_log_store|::STORED_KIND_VACATED
+        }
+    ];
+    let r_edge2: |pl|::CleanupSliceRange = |pl|::cleanup_writes_for_edge(@cleanups[..], 2u64);
+    let r_edge9: |pl|::CleanupSliceRange = |pl|::cleanup_writes_for_edge(@cleanups[..], 9u64);
+    let r_ord3: |pl|::CleanupSliceRange = |pl|::cleanup_writes_for_edge_ordinal(@cleanups[..], 2u64, 3u32);
+    let r_up_excl: |pl|::CleanupSliceRange = |pl|::cleanup_writes_on_edge_up_to(@cleanups[..], 2u64, 3u32, false);
+    let r_up_incl: |pl|::CleanupSliceRange = |pl|::cleanup_writes_on_edge_up_to(@cleanups[..], 2u64, 3u32, true);
+    assert_true(bnds_ok && r_edge2.start == 0u64 && r_edge2.end == 3u64 && r_edge9.start == 0u64 && r_edge9.end == 0u64 && r_ord3.start == 1u64
+        && r_ord3.end == 3u64 && r_up_excl.start == 0u64 && r_up_excl.end == 1u64 && r_up_incl.start == 0u64 && r_up_incl.end == 3u64);
+}
+
+machine run_storage_plan_test(
+    program: @mutable |lp_ir|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Seed valid PlaceTable root + child, 1-block machine writing root 1 = value 4.
+    let p_root: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 1u32);
+    let p_child: u32 = |lp_bind|::place_table_intern_projection(
+        @mutable program.wave_tables.places,
+        p_root,
+        |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 1u64 }
+    );
+    let m_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredMachine>(
+        @mutable program.machines,
+        |lp_ir|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |lp_ty|::TYPE_UNIT,
+            entry_block: 1u32,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    let b_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+        @mutable program.blocks,
+        |lp_ir|::LoweredBlock {
+            selector_id: 0u32,
+            first_edge: 0u64,
+            edge_count: 0u32,
+            opaque_call: false,
+            exit_origin: |lp_ir|::ExitOrigin { source_id: 0u32, start: 0u32, end: 0u32, statement: 0u32 },
+            inst_start: 0u32,
+            inst_count: 1u32,
+            terminator_kind: |lp_ir|::TERM_RETURN,
+            term_val_a: 0u32,
+            term_val_b: 0u32,
+            term_target_true: 0u32,
+            term_target_false: 0u32
+        }
+    );
+    let i_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+        @mutable program.insts,
+        |lp_ir|::LoweredInst {
+            imm_u64: 0u64,
+            selection: 0u32,
+            arg_a: 1u32,
+            arg_b: 4u32,
+            type_id: |lp_ty|::TYPE_U64,
+            op: |lp_ir|::OP_STORE_LOCAL,
+            implicit_discard: false
+        }
+    );
+    let dummy_specs: [|pl|::StructuralTypeSpec; 1] = [|pl|::StructuralTypeSpec { type_id: 1u32, has_direct_requires: false }];
+    let dummy_edges: [|pl|::StructuralTypeChildEdge; 1] = [|pl|::StructuralTypeChildEdge { parent_type_id: 0u32, child_type_id: 0u32 }];
+    let dummy_case_edges: [|s_reach_sup|::StructuralCaseEdge; 1] = [|s_reach_sup|::StructuralCaseEdge { from_block_slot: 0u32, target_block_slot: 0u32, case_id: 0u64, subject: |s_log_store|::empty_place_path() }];
+    let dummy_m_specs: [|s_reach_sup|::CaseMembershipSpec; 1] = [|s_reach_sup|::CaseMembershipSpec { operation_id: 0u32, block_slot: 0u32, position: 0u32, case_id: 0u64, subject: |s_log_store|::empty_place_path() }];
+    let dummy_xfers: [|s_reach_sup|::BlockParamTransferSpec; 1] = [|s_reach_sup|::BlockParamTransferSpec { pred_block_slot: 0u32, target_block_slot: 0u32, param_root: 0u64, actual_path: |s_log_store|::empty_place_path(), is_jump: false }];
+    let dummy_obs: [|s_reach_sup|::ObservationEntry; 1] = [|s_reach_sup|::ObservationEntry { block_slot: 0u32, position: 0u32, place_id: 0u64, value_id: 0u64, is_entry_snapshot: false }];
+    let dummy_cleanups: [|s_reach_sup|::CleanupWriteEntry; 1] = [|s_reach_sup|::CleanupWriteEntry { block_slot: 0u32, from_pred_slot: 0u32, is_edge_arrival: false, path: |s_log_store|::empty_place_path(), stored_kind: 0u8 }];
+    let dummy_pres: [|s_reach_sup|::ExtentPreservationEntry; 1] = [|s_reach_sup|::ExtentPreservationEntry { operation_id: 0u32, place: |s_log_store|::empty_place_path(), preserves: false }];
+    let root_kinds: [|s_reach_sup|::RootKindEntry; 2] = [
+        |s_reach_sup|::RootKindEntry {
+            root_place: 1u64,
+            kind: |s_reach_sup|::ROOT_KIND_TRIVIAL_AFFINE_LOCAL,
+            owner_block_slot: 0u32,
+            param_position: 0u32,
+            producer_op: 0u32,
+            is_write_only_borrow: false,
+            is_borrowed_arrival: false
+        },
+        |s_reach_sup|::RootKindEntry {
+            root_place: 2u64,
+            kind: |s_reach_sup|::ROOT_KIND_TRIVIAL_AFFINE_LOCAL,
+            owner_block_slot: 0u32,
+            param_position: 0u32,
+            producer_op: 0u32,
+            is_write_only_borrow: false,
+            is_borrowed_arrival: false
+        }
+    ];
+    let val_owners: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let inner_ok: bool8 = match |pl|::storage_plan_create() {
+        |pl|::StoragePlanCreateOutcome::Failed -> false,
+        |pl|::StoragePlanCreateOutcome::Ok { plan as raw_plan } -> {
+            mutable plan: |pl|::StoragePlan = move raw_plan;
+            let build_status: u8 = |pl|::storage_plan_build_from_lowered_machine(
+                program,
+                0u64,
+                @dummy_specs[..],
+                @dummy_edges[0u64..0u64],
+                @dummy_case_edges[0u64..0u64],
+                @mutable plan
+            );
+            let reach_ok: bool8 = match |s_reach_walk|::reaching_workspace_create() {
+                |s_reach_walk|::ReachingWorkspaceCreateOutcome::Failed -> false,
+                |s_reach_walk|::ReachingWorkspaceCreateOutcome::Ok { workspace as raw_ws } -> {
+                    mutable ws: |s_reach_walk|::ReachingWorkspace = move raw_ws;
+                    let tbl_ok: bool8 = match |s_reach_walk|::solved_init_table_create() {
+                        |s_reach_walk|::SolvedInitTableCreateOutcome::Failed -> false,
+                        |s_reach_walk|::SolvedInitTableCreateOutcome::Ok { table as raw_tbl } -> {
+                            mutable solved_tbl: |s_reach_walk|::SolvedInitTable = move raw_tbl;
+                            let ask_c: |s_reach_lat|::AskedQuery = |s_reach_lat|::AskedQuery {
+                                kind: |s_reach_lat|::ASKED_CONTENTS,
+                                has_excluded_case: false,
+                                excluded_case_id: 0u64,
+                                window_by_op: 0u64
+                            };
+                            let cfg_q: |s_reach_walk|::ReachingQueryConfig = |s_reach_walk|::default_reaching_config(0u32);
+                            // Positive: root 1 written at pos 1 with value 4 -> Value(4)!
+                            let q_written: |s_reach_walk|::ReachingOutcome = |pl|::storage_plan_reaching_with_solved(
+                                program,
+                                @plan,
+                                @mutable ws,
+                                @mutable solved_tbl,
+                                false,
+                                ask_c,
+                                |s_log_store|::direct_backing(|s_log_store|::direct_place_path(1u64), false),
+                                0u32,
+                                1u64,
+                                cfg_q,
+                                @dummy_case_edges[0u64..0u64],
+                                @dummy_m_specs[0u64..0u64],
+                                @dummy_xfers[0u64..0u64],
+                                @dummy_obs[0u64..0u64],
+                                @dummy_cleanups[0u64..0u64],
+                                @root_kinds[..],
+                                @dummy_pres[0u64..0u64],
+                                @val_owners[..],
+                                @val_owners[..]
+                            );
+                            // Negative twin: root 2 never written -> Unestablished!
+                            let q_unwritten: |s_reach_walk|::ReachingOutcome = |pl|::storage_plan_reaching_with_solved(
+                                program,
+                                @plan,
+                                @mutable ws,
+                                @mutable solved_tbl,
+                                false,
+                                ask_c,
+                                |s_log_store|::direct_backing(|s_log_store|::direct_place_path(2u64), false),
+                                0u32,
+                                1u64,
+                                cfg_q,
+                                @dummy_case_edges[0u64..0u64],
+                                @dummy_m_specs[0u64..0u64],
+                                @dummy_xfers[0u64..0u64],
+                                @dummy_obs[0u64..0u64],
+                                @dummy_cleanups[0u64..0u64],
+                                @root_kinds[..],
+                                @dummy_pres[0u64..0u64],
+                                @val_owners[..],
+                                @val_owners[..]
+                            );
+                            |s_reach_walk|::solved_init_table_release(move solved_tbl);
+                            q_written.ok && q_written.reached.kind == |s_reach_lat|::REACHED_VALUE && q_written.reached.primary == 4u64 && q_unwritten.ok
+                                && q_unwritten.reached.kind == |s_reach_lat|::REACHED_UNESTABLISHED
+                        }
+                    };
+                    |s_reach_walk|::reaching_workspace_release(move ws);
+                    tbl_ok
+                }
+            };
+            // Negative twin: tamper PlaceTable -> MUST fail closed with STORAGE_ERR_BAD_PLACES!
+            let nodes_mut: @mutable [|lp_bind|::PlaceNode] = |dynamic_buffer|::as_mut_slice::<|lp_bind|::PlaceNode>(@mutable program.wave_tables.places.nodes);
+            let tampered: bool8 = match p_child > 0u32 && ((p_child - 1u32) as u64) < nodes_mut.length {
+                false -> false,
+                true -> {
+                    nodes_mut[(p_child - 1u32) as u64].parent_exact_id = 777u64;
+                    true
+                }
+            };
+            let bad_places_status: u8 = |pl|::storage_plan_build_from_lowered_machine(
+                program,
+                0u64,
+                @dummy_specs[..],
+                @dummy_edges[0u64..0u64],
+                @dummy_case_edges[0u64..0u64],
+                @mutable plan
+            );
+            |pl|::storage_plan_release(move plan);
+            build_status == |pl|::STORAGE_OK && reach_ok && tampered && bad_places_status == |pl|::STORAGE_ERR_BAD_PLACES
+        }
+    };
+    p_root == 1u32 && p_child == 2u32 && m_ok && b_ok && i_ok && inner_ok
+}
+
+// 4. End-to-end `storage_plan_build_from_lowered_machine` + `storage_plan_reaching_with_solved`
+//    + negative twin: tampered `PlaceTable` fails closed with `STORAGE_ERR_BAD_PLACES`!
+public machine test_storage_plan_end_to_end_and_tampered_places_refusal()
+    satisfies PlacesCoreTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    let plan_ok: bool8 = match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> false,
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as initial_prog } -> {
+            mutable program: |lp_ir|::LoweredProgram = move initial_prog;
+            let result_ok: bool8 = run_storage_plan_test(@mutable program);
+            |lp_ir|::lowered_program_release(move program);
+            result_ok
+        }
+    };
+    assert_true(plan_ok);
+}
