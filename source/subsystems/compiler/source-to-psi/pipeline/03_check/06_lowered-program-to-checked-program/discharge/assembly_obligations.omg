@@ -15,6 +15,14 @@
 use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use {compiler_foundation}/language-core/machine/register_operations.omg as reg_ops;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use knowledge_index_symbolic.omg as kis;
 
 // --- AssemblyInstructionCheck tags (1:1 with Rust `AssemblyInstructionCheck`) ---
 
@@ -1062,4 +1070,551 @@ public machine check_packed_op_cpu_guard(
             }
     };
     outcome
+}
+
+// ---------------------------------------------------------------------------
+// Zero-copy `SymbolicPropArena` + `WaveCheckTables` symbolic adapters (W2-7B-1).
+// Mirrors `source-rust/.../discharge/assembly_obligations.rs` 1:1.
+// ---------------------------------------------------------------------------
+
+const SYM_CANONICAL_HIGH_MASK: u64 = 0xffff800000000000u64;
+const SYM_FX_ALIGNMENT_MASK: u64 = 15u64;
+const SYM_RFLAGS_RESERVED_ONE_BIT: u64 = 2u64;
+const SYM_RFLAGS_UPPER_ZERO_MASK: u64 = 0xffffffff00000000u64;
+const SYM_RFLAGS_DISALLOWED_LOW_MASK: u64 = 0x00000000ffdaf128u64;
+const SYM_SELECTOR_RPL_MASK: u64 = 3u64;
+
+public data AsmCr3FactsSymbolic [copy] {
+    ok: bool8;
+    alignment_prop_id: u32;
+    canonical_prop_id: u32;
+}
+
+public data AsmGoalSymbolic [copy] {
+    ok: bool8;
+    prop_id: u32;
+    refusal_code: u8;
+}
+
+public data AsmCpuBatchOutcome [copy] {
+    ok: bool8;
+    checked_count: u64;
+    failed_index: u64;
+    verdict: CpuGuardVerdict;
+}
+
+// Translates a `lowered-program` `ObligationRow.aux_tag` (`lp_obl::ASM_*`, 0..=10)
+// into an `ASM_CHECK_*` tag (`1..=11`); fails closed to `0u8` on unknown tags.
+public machine asm_check_tag_from_obligation(
+    obl_aux_tag: u8
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match obl_aux_tag == |lp_obl|::ASM_CR3_ROOT_ADDRESS {
+        true -> ASM_CHECK_CR3_ROOT_ADDRESS,
+        false ->
+            match obl_aux_tag == |lp_obl|::ASM_IRET_CANONICAL_RIP {
+                true -> ASM_CHECK_IRET_CANONICAL_RIP,
+                false ->
+                    match obl_aux_tag == |lp_obl|::ASM_IRET_CANONICAL_RSP {
+                        true -> ASM_CHECK_IRET_CANONICAL_RSP,
+                        false ->
+                            match obl_aux_tag == |lp_obl|::ASM_IRET_SELECTORS {
+                                true -> ASM_CHECK_IRET_SELECTORS,
+                                false ->
+                                    match obl_aux_tag == |lp_obl|::ASM_TRAP_SAFE_RFLAGS {
+                                        true -> ASM_CHECK_TRAP_SAFE_RFLAGS,
+                                        false ->
+                                            match obl_aux_tag == |lp_obl|::ASM_SYSRET_CANONICAL_USER_RIP {
+                                                true -> ASM_CHECK_SYSRET_CANONICAL_USER_RIP,
+                                                false ->
+                                                    match obl_aux_tag == |lp_obl|::ASM_SYSRET_CANONICAL_USER_RSP {
+                                                        true -> ASM_CHECK_SYSRET_CANONICAL_USER_RSP,
+                                                        false ->
+                                                            match obl_aux_tag == |lp_obl|::ASM_SYSRET_STAR_CONFIGURATION {
+                                                                true -> ASM_CHECK_SYSRET_STAR_CONFIGURATION,
+                                                                false ->
+                                                                    match obl_aux_tag == |lp_obl|::ASM_SYSRET_LSTAR_CONFIGURATION {
+                                                                        true -> ASM_CHECK_SYSRET_LSTAR_CONFIGURATION,
+                                                                        false ->
+                                                                            match obl_aux_tag == |lp_obl|::ASM_MSR_SEALED_ENTRY_INDEX {
+                                                                                true -> ASM_CHECK_MSR_SEALED_ENTRY_INDEX,
+                                                                                false ->
+                                                                                    match obl_aux_tag == |lp_obl|::ASM_FX_STATE_BUFFER_ALIGNMENT {
+                                                                                        true -> ASM_CHECK_FX_STATE_BUFFER_ALIGNMENT,
+                                                                                        false -> 0u8
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine asm_bit_and_eq_symbolic(
+    arena: @mutable |sa|::SymbolicPropArena,
+    term_id: u32,
+    u64_int_type_id: u32,
+    mask: u64,
+    expected: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mask_term: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, u64_int_type_id, mask, false);
+    let expected_term: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, u64_int_type_id, expected, false);
+    let masked: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_INTEGER_BITWISE_AND, term_id, mask_term, u64_int_type_id);
+    |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, masked, expected_term)
+}
+
+machine asm_canonical_address_symbolic(
+    arena: @mutable |sa|::SymbolicPropArena,
+    term_id: u32,
+    u64_int_type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let low_prop: u32 = asm_bit_and_eq_symbolic(arena, term_id, u64_int_type_id, SYM_CANONICAL_HIGH_MASK, 0u64);
+    let high_prop: u32 = asm_bit_and_eq_symbolic(arena, term_id, u64_int_type_id, SYM_CANONICAL_HIGH_MASK, SYM_CANONICAL_HIGH_MASK);
+    let arms: [u32; 2] = [low_prop, high_prop];
+    |sa|::symbolic_arena_intern_disjunction(arena, @arms[..])
+}
+
+// Interns the two CR3 read facts (`(result & 0xFFF) == 0` and canonical/physical bound).
+public machine asm_cr3_read_facts_symbolic(
+    arena: @mutable |sa|::SymbolicPropArena,
+    result_value_id: u32,
+    u64_scalar_type_id: u32,
+    u64_int_type_id: u32
+) -> AsmCr3FactsSymbolic
+    reaches |virtual_memory|::OsPageMemory
+{
+    let value_term: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, result_value_id, u64_scalar_type_id);
+    let outcome: AsmCr3FactsSymbolic = match value_term == |sa|::SYMBOLIC_NONE {
+        true -> AsmCr3FactsSymbolic { ok: false, alignment_prop_id: 0u32, canonical_prop_id: 0u32 },
+        false -> {
+            let align_prop: u32 = asm_bit_and_eq_symbolic(arena, value_term, u64_int_type_id, |reg_ops|::X86_CR3_PAGE_ALIGNMENT_MASK, 0u64);
+            let max_phys_term: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, u64_int_type_id, |reg_ops|::X86_CR3_MAX_PHYSICAL_ADDRESS, false);
+            let bound_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, value_term, max_phys_term);
+            match align_prop != |sa|::SYMBOLIC_NONE && bound_prop != |sa|::SYMBOLIC_NONE {
+                true -> AsmCr3FactsSymbolic {
+                        ok: true,
+                        alignment_prop_id: align_prop,
+                        canonical_prop_id: bound_prop
+                    },
+                false -> AsmCr3FactsSymbolic { ok: false, alignment_prop_id: 0u32, canonical_prop_id: 0u32 }
+            }
+        }
+    };
+    outcome
+}
+
+// Builds the canonical `SymbolicPropArena` goal proposition for all 13
+// `ASM_CHECK_*` architectural checks (mirrors `assembly_obligations.rs::goal`).
+// Fails closed on unknown check kind or zero/invalid operand IDs.
+public machine asm_goal_symbolic(
+    arena: @mutable |sa|::SymbolicPropArena,
+    check_kind: u8,
+    primary_value_id: u32,
+    secondary_value_id: u32,
+    third_value_id: u32,
+    fourth_value_id: u32,
+    u64_scalar_type_id: u32,
+    u64_int_type_id: u32
+) -> AsmGoalSymbolic
+    reaches |virtual_memory|::OsPageMemory
+{
+    let primary_term: u32 = match primary_value_id == 0u32 {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> |sa|::symbolic_arena_intern_scalar_value(arena, primary_value_id, u64_scalar_type_id)
+    };
+    let outcome: AsmGoalSymbolic = match primary_term == |sa|::SYMBOLIC_NONE {
+        true -> AsmGoalSymbolic {
+                ok: false,
+                prop_id: 0u32,
+                refusal_code: ASM_OBL_ERR_VALUE_UNKNOWN
+            },
+        false ->
+            match check_kind == ASM_CHECK_CR3_ROOT_ADDRESS {
+                true -> {
+                    let align_prop: u32 = asm_bit_and_eq_symbolic(arena, primary_term, u64_int_type_id, |reg_ops|::X86_CR3_PAGE_ALIGNMENT_MASK, 0u64);
+                    let max_phys_term: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, u64_int_type_id, |reg_ops|::X86_CR3_MAX_PHYSICAL_ADDRESS, false);
+                    let bound_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, primary_term, max_phys_term);
+                    let parts: [u32; 2] = [align_prop, bound_prop];
+                    let goal: u32 = |sa|::symbolic_arena_intern_conjunction(arena, @parts[..]);
+                    AsmGoalSymbolic {
+                        ok: goal != |sa|::SYMBOLIC_NONE,
+                        prop_id: goal,
+                        refusal_code: ASM_OBL_OK
+                    }
+                },
+                false ->
+                    match check_kind == ASM_CHECK_FX_STATE_BUFFER_ALIGNMENT {
+                        true -> {
+                            let align_prop: u32 = asm_bit_and_eq_symbolic(arena, primary_term, u64_int_type_id, SYM_FX_ALIGNMENT_MASK, 0u64);
+                            AsmGoalSymbolic {
+                                ok: align_prop != |sa|::SYMBOLIC_NONE,
+                                prop_id: align_prop,
+                                refusal_code: ASM_OBL_OK
+                            }
+                        },
+                        false ->
+                            match check_kind == ASM_CHECK_IRET_CANONICAL_RIP || check_kind == ASM_CHECK_IRET_CANONICAL_RSP || check_kind == ASM_CHECK_SYSRET_LSTAR_CONFIGURATION
+                                    || check_kind == ASM_CHECK_MSR_CANONICAL_ADDRESS {
+                                true -> {
+                                    let goal: u32 = asm_canonical_address_symbolic(arena, primary_term, u64_int_type_id);
+                                    AsmGoalSymbolic {
+                                        ok: goal != |sa|::SYMBOLIC_NONE,
+                                        prop_id: goal,
+                                        refusal_code: ASM_OBL_OK
+                                    }
+                                },
+                                false ->
+                                    match check_kind == ASM_CHECK_SYSRET_CANONICAL_USER_RIP || check_kind == ASM_CHECK_SYSRET_CANONICAL_USER_RSP {
+                                        true -> {
+                                            let goal: u32 = asm_bit_and_eq_symbolic(arena, primary_term, u64_int_type_id, SYM_CANONICAL_HIGH_MASK, 0u64);
+                                            AsmGoalSymbolic {
+                                                ok: goal != |sa|::SYMBOLIC_NONE,
+                                                prop_id: goal,
+                                                refusal_code: ASM_OBL_OK
+                                            }
+                                        },
+                                        false ->
+                                            match check_kind == ASM_CHECK_TRAP_SAFE_RFLAGS {
+                                                true -> {
+                                                    let reserved_ok: u32 = asm_bit_and_eq_symbolic(
+                                                        arena,
+                                                        primary_term,
+                                                        u64_int_type_id,
+                                                        SYM_RFLAGS_RESERVED_ONE_BIT,
+                                                        SYM_RFLAGS_RESERVED_ONE_BIT
+                                                    );
+                                                    let high_clear: u32 = asm_bit_and_eq_symbolic(
+                                                        arena,
+                                                        primary_term,
+                                                        u64_int_type_id,
+                                                        SYM_RFLAGS_UPPER_ZERO_MASK,
+                                                        0u64
+                                                    );
+                                                    let disallowed_clear: u32 = asm_bit_and_eq_symbolic(
+                                                        arena,
+                                                        primary_term,
+                                                        u64_int_type_id,
+                                                        SYM_RFLAGS_DISALLOWED_LOW_MASK,
+                                                        0u64
+                                                    );
+                                                    let parts: [u32; 3] = [reserved_ok, high_clear, disallowed_clear];
+                                                    let goal: u32 = |sa|::symbolic_arena_intern_conjunction(arena, @parts[..]);
+                                                    AsmGoalSymbolic {
+                                                        ok: goal != |sa|::SYMBOLIC_NONE,
+                                                        prop_id: goal,
+                                                        refusal_code: ASM_OBL_OK
+                                                    }
+                                                },
+                                                false ->
+                                                    match check_kind == ASM_CHECK_IRET_SELECTORS {
+                                                        true -> {
+                                                            let cs_term: u32 = match secondary_value_id == 0u32 {
+                                                                true -> |sa|::SYMBOLIC_NONE,
+                                                                false -> |sa|::symbolic_arena_intern_scalar_value(arena, secondary_value_id, u64_scalar_type_id)
+                                                            };
+                                                            let ss_term: u32 = match fourth_value_id == 0u32 {
+                                                                true -> |sa|::SYMBOLIC_NONE,
+                                                                false -> |sa|::symbolic_arena_intern_scalar_value(arena, fourth_value_id, u64_scalar_type_id)
+                                                            };
+                                                            match cs_term == |sa|::SYMBOLIC_NONE || ss_term == |sa|::SYMBOLIC_NONE || third_value_id == 0u32 {
+                                                                true -> AsmGoalSymbolic {
+                                                                        ok: false,
+                                                                        prop_id: 0u32,
+                                                                        refusal_code: ASM_OBL_ERR_VALUE_UNKNOWN
+                                                                    },
+                                                                false -> {
+                                                                    let cs_rpl: u32 = asm_bit_and_eq_symbolic(
+                                                                        arena,
+                                                                        cs_term,
+                                                                        u64_int_type_id,
+                                                                        SYM_SELECTOR_RPL_MASK,
+                                                                        3u64
+                                                                    );
+                                                                    let ss_rpl: u32 = asm_bit_and_eq_symbolic(
+                                                                        arena,
+                                                                        ss_term,
+                                                                        u64_int_type_id,
+                                                                        SYM_SELECTOR_RPL_MASK,
+                                                                        3u64
+                                                                    );
+                                                                    let parts: [u32; 2] = [cs_rpl, ss_rpl];
+                                                                    let goal: u32 = |sa|::symbolic_arena_intern_conjunction(arena, @parts[..]);
+                                                                    AsmGoalSymbolic {
+                                                                        ok: goal != |sa|::SYMBOLIC_NONE,
+                                                                        prop_id: goal,
+                                                                        refusal_code: ASM_OBL_OK
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match check_kind == ASM_CHECK_SYSRET_STAR_CONFIGURATION {
+                                                                true -> {
+                                                                    let low_zero: u32 = asm_bit_and_eq_symbolic(
+                                                                        arena,
+                                                                        primary_term,
+                                                                        u64_int_type_id,
+                                                                        4294967295u64,
+                                                                        0u64
+                                                                    );
+                                                                    let kernel_rpl_zero: u32 = asm_bit_and_eq_symbolic(
+                                                                        arena,
+                                                                        primary_term,
+                                                                        u64_int_type_id,
+                                                                        12884901888u64,
+                                                                        0u64
+                                                                    );
+                                                                    let user_rpl_three: u32 = asm_bit_and_eq_symbolic(
+                                                                        arena,
+                                                                        primary_term,
+                                                                        u64_int_type_id,
+                                                                        844424930131968u64,
+                                                                        844424930131968u64
+                                                                    );
+                                                                    let parts: [u32; 3] = [low_zero, kernel_rpl_zero, user_rpl_three];
+                                                                    let goal: u32 = |sa|::symbolic_arena_intern_conjunction(arena, @parts[..]);
+                                                                    AsmGoalSymbolic {
+                                                                        ok: goal != |sa|::SYMBOLIC_NONE,
+                                                                        prop_id: goal,
+                                                                        refusal_code: ASM_OBL_OK
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    match check_kind == ASM_CHECK_MSR_SEALED_ENTRY_INDEX {
+                                                                        true -> {
+                                                                            let star_lit: u32 = |sa|::symbolic_arena_intern_scalar_int(
+                                                                                arena,
+                                                                                u64_int_type_id,
+                                                                                X86_MSR_IA32_STAR as u64,
+                                                                                false
+                                                                            );
+                                                                            let lstar_lit: u32 = |sa|::symbolic_arena_intern_scalar_int(
+                                                                                arena,
+                                                                                u64_int_type_id,
+                                                                                X86_MSR_IA32_LSTAR as u64,
+                                                                                false
+                                                                            );
+                                                                            let fmask_lit: u32 = |sa|::symbolic_arena_intern_scalar_int(
+                                                                                arena,
+                                                                                u64_int_type_id,
+                                                                                X86_MSR_IA32_FMASK as u64,
+                                                                                false
+                                                                            );
+                                                                            let eq_star: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                                arena,
+                                                                                |sa|::PROP_NODE_EQUAL,
+                                                                                primary_term,
+                                                                                star_lit
+                                                                            );
+                                                                            let eq_lstar: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                                arena,
+                                                                                |sa|::PROP_NODE_EQUAL,
+                                                                                primary_term,
+                                                                                lstar_lit
+                                                                            );
+                                                                            let eq_fmask: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                                arena,
+                                                                                |sa|::PROP_NODE_EQUAL,
+                                                                                primary_term,
+                                                                                fmask_lit
+                                                                            );
+                                                                            let arms: [u32; 3] = [eq_star, eq_lstar, eq_fmask];
+                                                                            let goal: u32 = |sa|::symbolic_arena_intern_disjunction(arena, @arms[..]);
+                                                                            AsmGoalSymbolic {
+                                                                                ok: goal != |sa|::SYMBOLIC_NONE,
+                                                                                prop_id: goal,
+                                                                                refusal_code: ASM_OBL_OK
+                                                                            }
+                                                                        },
+                                                                        false ->
+                                                                            match check_kind == ASM_CHECK_MSR_FMASK {
+                                                                                true -> {
+                                                                                    let high_clear: u32 = asm_bit_and_eq_symbolic(
+                                                                                        arena,
+                                                                                        primary_term,
+                                                                                        u64_int_type_id,
+                                                                                        SYM_RFLAGS_UPPER_ZERO_MASK,
+                                                                                        0u64
+                                                                                    );
+                                                                                    AsmGoalSymbolic {
+                                                                                        ok: high_clear != |sa|::SYMBOLIC_NONE,
+                                                                                        prop_id: high_clear,
+                                                                                        refusal_code: ASM_OBL_OK
+                                                                                    }
+                                                                                },
+                                                                                false ->
+                                                                                    AsmGoalSymbolic {
+                                                                                        ok: false,
+                                                                                        prop_id: 0u32,
+                                                                                        refusal_code: ASM_OBL_ERR_UNKNOWN_CHECK
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// Collects all dominating, non-invalidated `PROP_NODE_CPU_SUPPORTS` feature bits
+// available at `operation_id` directly from `WaveCheckTables.knowledge` and `SymbolicPropArena`.
+public machine asm_collect_proven_cpu_bits_symbolic(
+    tables: @|sym_tables|::WaveCheckTables,
+    graph: @|kis|::SymbolicGraphDom,
+    architecture: u8,
+    operation_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let op_point: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+        kind: |lp_obl|::PT_AFTER_OPERATION,
+        primary_id: operation_id as u64,
+        action_ordinal: 0u32
+    };
+    let located: |kis|::LocatedPoint = |kis|::graph_locate_point(graph, op_point);
+    let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@tables.knowledge.rows);
+    collect_cpu_bits_loop(tables, graph, architecture, rows, op_point, located, 0u64, 0u32)
+
+    machine feature_ordinal_to_mask(
+        target_arch: u8,
+        feature_ordinal: u32
+    ) -> u32
+        reaches none
+    {
+        let mask: u32 = match target_arch == |cpu_features|::CPU_ARCH_X86_64 {
+            true ->
+                match (feature_ordinal as u64) < |cpu_features|::X86_FEATURE_COUNT {
+                    true -> |cpu_features|::x86_feature_bit(feature_ordinal as u8),
+                    false -> 0u32
+                },
+            false ->
+                match target_arch == |cpu_features|::CPU_ARCH_AARCH64 {
+                    true ->
+                        match (feature_ordinal as u64) < |cpu_features|::AARCH64_FEATURE_COUNT {
+                            true -> |cpu_features|::aarch64_feature_bit(feature_ordinal as u8),
+                            false -> 0u32
+                        },
+                    false -> 0u32
+                }
+        };
+        mask
+    }
+
+    machine collect_cpu_bits_loop(
+        wave_tables: @|sym_tables|::WaveCheckTables,
+        dom_graph: @|kis|::SymbolicGraphDom,
+        target_arch: u8,
+        knowledge_rows: @[|lp_val|::KnowledgeRow],
+        target_point: |lp_obl|::ProgramPoint,
+        target_located: |kis|::LocatedPoint,
+        entry_index: u64,
+        proven_bits: u32
+    ) -> u32
+        requires entry_index <= knowledge_rows.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by knowledge_rows.length - entry_index
+    {
+        let outcome: u32 = match entry_index < knowledge_rows.length {
+            false -> proven_bits,
+            true -> {
+                let row: |lp_val|::KnowledgeRow = knowledge_rows[entry_index];
+                let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@wave_tables.body_props, row.proposition);
+                let next_bits: u32 = match prop_lookup.found && prop_lookup.node.kind == |sa|::PROP_NODE_CPU_SUPPORTS && |kis|::graph_dominates_point(
+                        dom_graph,
+                        row.available_from,
+                        target_point
+                    ) {
+                    false -> proven_bits,
+                    true -> {
+                        let invalidated: bool8 = match target_located.found {
+                            true -> |kis|::graph_vector_control_write_between(dom_graph, row.available_from, target_located.block_slot, target_located.position),
+                            false -> false
+                        };
+                        let feature_bit: u32 = feature_ordinal_to_mask(target_arch, prop_lookup.node.a);
+                        let effective_bit: u32 = invalidate_cpu_supports_after_vector_control_write(feature_bit, invalidated);
+                        proven_bits | effective_bit
+                    }
+                };
+                collect_cpu_bits_loop(wave_tables, dom_graph, target_arch, knowledge_rows, target_point, target_located, entry_index + 1u64, next_bits)
+            }
+        };
+        outcome
+    }
+}
+
+// Verifies every `CpuObligationRow` recorded in `WaveCheckTables.auxiliary.cpu_obligations`
+// directly against dominating `PROP_NODE_CPU_SUPPORTS` knowledge and vector-control invalidation.
+public machine asm_check_cpu_obligations_symbolic(
+    tables: @|sym_tables|::WaveCheckTables,
+    graph: @|kis|::SymbolicGraphDom,
+    policies: |cpu_features|::TargetCpuFeaturePolicies,
+    trap_covered: bool8
+) -> AsmCpuBatchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let obligations: @[|sym_tables|::CpuObligationRow] = |dynamic_buffer|::as_slice::<|sym_tables|::CpuObligationRow>(@tables.auxiliary.cpu_obligations);
+    check_cpu_rows_loop(tables, graph, obligations, policies, trap_covered, 0u64)
+
+    machine check_cpu_rows_loop(
+        wave_tables: @|sym_tables|::WaveCheckTables,
+        dom_graph: @|kis|::SymbolicGraphDom,
+        cpu_rows: @[|sym_tables|::CpuObligationRow],
+        target_policies: |cpu_features|::TargetCpuFeaturePolicies,
+        has_trap_cover: bool8,
+        entry_index: u64
+    ) -> AsmCpuBatchOutcome
+        requires entry_index <= cpu_rows.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by cpu_rows.length - entry_index
+    {
+        let outcome: AsmCpuBatchOutcome = match entry_index < cpu_rows.length {
+            false ->
+                AsmCpuBatchOutcome {
+                    ok: true,
+                    checked_count: cpu_rows.length,
+                    failed_index: 0u64,
+                    verdict: CpuGuardVerdict {
+                        status: CPU_GUARD_OK,
+                        required_bits: 0u32,
+                        missing_bits: 0u32,
+                        disabled_bits: 0u32
+                    }
+                },
+            true -> {
+                let row: |sym_tables|::CpuObligationRow = cpu_rows[entry_index];
+                let proven_bits: u32 = asm_collect_proven_cpu_bits_symbolic(wave_tables, dom_graph, target_policies.architecture, row.operation_id);
+                let primitive_id: u16 = match row.feature_id <= 65535u32 {
+                    true -> row.feature_id as u16,
+                    false -> 65535u16
+                };
+                let verdict: CpuGuardVerdict = check_packed_op_cpu_guard(primitive_id, target_policies, proven_bits, has_trap_cover);
+                match verdict.status == CPU_GUARD_OK || verdict.status == CPU_GUARD_OK_VIA_TRAP {
+                    true -> check_cpu_rows_loop(wave_tables, dom_graph, cpu_rows, target_policies, has_trap_cover, entry_index + 1u64),
+                    false -> AsmCpuBatchOutcome {
+                            ok: false,
+                            checked_count: entry_index,
+                            failed_index: entry_index,
+                            verdict: verdict
+                        }
+                }
+            }
+        };
+        outcome
+    }
 }

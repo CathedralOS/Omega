@@ -2,6 +2,19 @@ use goals.omg;
 use knowledge_index.omg as knowledge;
 use substitution.omg as bindings;
 use verification.omg;
+use {compiler_foundation}/numerics/integer_carrier.omg as int_carrier;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {stage06_proof_prove}/prover.omg;
+use {stage06_proof_prove}/trail_batch.omg as tb;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use knowledge_index_direct.omg as kid;
+use knowledge_index_symbolic.omg as kis;
+use verification_symbolic.omg as v_sym;
 use {stage06_proof_search}/translation.omg as graph;
 use {stage06_proof_search}/fact_tables.omg as tables;
 
@@ -419,4 +432,599 @@ public machine test_proof_dag_value_equality_transport_translation_and_pass2_gra
         @mutable memo[..]
     );
     expect(!bad_graft.ok);
+}
+
+// ---------------------------------------------------------------------------
+// Symbolic verification positive + fail-closed negative twins (W2-7B-1).
+// ---------------------------------------------------------------------------
+
+machine assert_sym_verify(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public trait SymbolicVerificationTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine make_test_value_row(
+    is_rigid: bool8
+) -> |lp_val|::ValueRow
+    reaches none
+{
+    |lp_val|::ValueRow {
+        scalar_type: |scalars|::SCALAR_TYPE_INTEGER,
+        origin: |lp_val|::ValueOrigin {
+            kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+            primary_id: 0u64,
+            secondary_id: 0u64,
+            after_op: 0u64
+        },
+        is_rigid: is_rigid,
+        rigid_param: 0u32
+    }
+}
+
+machine make_test_knowledge_row(
+    prop_id: u32,
+    available_from: |lp_obl|::ProgramPoint
+) -> |lp_val|::KnowledgeRow
+    reaches none
+{
+    |lp_val|::KnowledgeRow {
+        proposition: prop_id,
+        available_from: available_from,
+        justification: |lp_val|::Justification {
+            kind: |lp_val|::JUST_BRANCH_CONDITION,
+            primary_id: 1u64,
+            clause_or_selected: 0u64,
+            holds: true
+        },
+        premise_start: 0u32,
+        premise_len: 0u32
+    }
+}
+
+machine test_concrete_and_hypotheses()
+    satisfies SymbolicVerificationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> assert_sym_verify(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } ->
+            match |kis|::symbolic_graph_dom_create() {
+                |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+                    |sym_tables|::wave_check_tables_release(move tables_init);
+                    assert_sym_verify(false);
+                },
+                |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as graph_init } ->
+                    match |v_sym|::symbolic_hypotheses_create() {
+                        |v_sym|::SymbolicHypothesesCreateOutcome::Failed -> {
+                            |kis|::symbolic_graph_dom_release(move graph_init);
+                            |sym_tables|::wave_check_tables_release(move tables_init);
+                            assert_sym_verify(false);
+                        },
+                        |v_sym|::SymbolicHypothesesCreateOutcome::Ok { hypotheses as hyps_init } ->
+                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |v_sym|::symbolic_hypotheses_release(move hyps_init);
+                                    |kis|::symbolic_graph_dom_release(move graph_init);
+                                    |sym_tables|::wave_check_tables_release(move tables_init);
+                                    assert_sym_verify(false);
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as queue_init } -> {
+                                    mutable tables: |sym_tables|::WaveCheckTables = move tables_init;
+                                    mutable graph: |kis|::SymbolicGraphDom = move graph_init;
+                                    mutable hyps: |v_sym|::SymbolicHypotheses = move hyps_init;
+                                    mutable queue: |dynamic_buffer|::DynamicBuffer<u64> = move queue_init;
+
+                                    // Block slot 0; op 1 at pos 0, op 2 (vector control write) at pos 1, op 3 at pos 2.
+                                    assert_sym_verify(|kis|::symbolic_graph_dom_push_block(@mutable graph, 0u32, 0u32, |kis|::SYM_NO_IDOM, false) == 1u32);
+                                    assert_sym_verify(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 0u32) == 1u32);
+                                    assert_sym_verify(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 1u32) == 2u32);
+                                    assert_sym_verify(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 2u32) == 3u32);
+                                    assert_sym_verify(|kis|::symbolic_graph_dom_push_vector_write(@mutable graph, 0u32, 1u32));
+
+                                    // Value 1: concrete; Value 2: rigid!
+                                    let v1_id: u32 = |sym_tables|::wave_tables_push_value(@mutable tables, make_test_value_row(false));
+                                    let v2_id: u32 = |sym_tables|::wave_tables_push_value(@mutable tables, make_test_value_row(true));
+                                    let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                                        @mutable tables.body_props,
+                                        |sa|::ScalarTypeRow {
+                                            kind: |scalars|::SCALAR_TYPE_INTEGER,
+                                            int_carrier: |scalars|::INT_CARRIER_FIXED,
+                                            int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                            float_format: 0u8,
+                                            int_bits: 64u16,
+                                            callable_contract_id: 0u64
+                                        }
+                                    );
+                                    let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                                        @mutable tables.body_props,
+                                        |sa|::IntTypeRow {
+                                            carrier: |scalars|::INT_CARRIER_FIXED,
+                                            sign: |int_carrier|::SIGN_UNSIGNED,
+                                            bits: 64u16
+                                        }
+                                    );
+                                    let t1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v1_id, u64_sty);
+                                    let t2: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v2_id, u64_sty);
+                                    let lit5: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, u64_ity, 5u64, false);
+
+                                    let concrete_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_LESS_THAN,
+                                        t1,
+                                        lit5
+                                    );
+                                    let rigid_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_LESS_THAN,
+                                        t2,
+                                        lit5
+                                    );
+                                    let cpu_prop: u32 = |sa|::symbolic_arena_intern_cpu_supports(@mutable tables.body_props, 2u32);
+
+                                    // Positive twin: concrete passes; rigid & foreign fail closed!
+                                    assert_sym_verify(|v_sym|::check_concrete_proposition_symbolic(@tables.body_props, @tables, concrete_prop, @mutable queue) == |v_sym|::VERIFY_OK);
+                                    assert_sym_verify(|v_sym|::check_concrete_proposition_symbolic(@tables.body_props, @tables, rigid_prop, @mutable queue) == |v_sym|::VERIFY_ERR_RIGID_VALUE);
+                                    assert_sym_verify(|v_sym|::check_concrete_proposition_symbolic(@tables.body_props, @tables, 9999u32, @mutable queue) == |v_sym|::VERIFY_ERR_FOREIGN_IDENTITY);
+
+                                    // Record concrete_prop and cpu_prop at op 1 (before vector control write at pos 1).
+                                    let pt_op1: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                        kind: |lp_obl|::PT_AFTER_OPERATION,
+                                        primary_id: 1u64,
+                                        action_ordinal: 0u32
+                                    };
+                                    let pt_op3: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                        kind: |lp_obl|::PT_AFTER_OPERATION,
+                                        primary_id: 3u64,
+                                        action_ordinal: 0u32
+                                    };
+                                    assert_sym_verify(|dynamic_buffer|::push_in_place::<|lp_val|::KnowledgeRow>(
+                                        @mutable tables.knowledge.rows,
+                                        make_test_knowledge_row(concrete_prop, pt_op1)
+                                    ));
+                                    assert_sym_verify(|dynamic_buffer|::push_in_place::<|lp_val|::KnowledgeRow>(
+                                        @mutable tables.knowledge.rows,
+                                        make_test_knowledge_row(cpu_prop, pt_op1)
+                                    ));
+
+                                    // At op 3, vector-control write at pos 1 filters out cpu_prop, leaving only concrete_prop!
+                                    let col_ok: u8 = |v_sym|::collect_dominating_hypotheses_symbolic(
+                                        @graph,
+                                        @mutable tables,
+                                        pt_op3,
+                                        concrete_prop,
+                                        @mutable hyps,
+                                        @mutable queue
+                                    );
+                                    assert_sym_verify(col_ok == |v_sym|::VERIFY_OK);
+                                    assert_sym_verify(hyps.assumptions.length == 1u64);
+
+                                    // Negative twin: adding rigid_prop at op 1 causes collect_dominating_hypotheses_symbolic to refuse!
+                                    assert_sym_verify(|dynamic_buffer|::push_in_place::<|lp_val|::KnowledgeRow>(
+                                        @mutable tables.knowledge.rows,
+                                        make_test_knowledge_row(rigid_prop, pt_op1)
+                                    ));
+                                    let col_rigid: u8 = |v_sym|::collect_dominating_hypotheses_symbolic(
+                                        @graph,
+                                        @mutable tables,
+                                        pt_op3,
+                                        concrete_prop,
+                                        @mutable hyps,
+                                        @mutable queue
+                                    );
+                                    assert_sym_verify(col_rigid == |v_sym|::VERIFY_ERR_RIGID_VALUE);
+
+                                    |dynamic_buffer|::release::<u64>(move queue);
+                                    |v_sym|::symbolic_hypotheses_release(move hyps);
+                                    |kis|::symbolic_graph_dom_release(move graph);
+                                    |sym_tables|::wave_check_tables_release(move tables);
+                                }
+                            }
+                    }
+            }
+    };
+}
+
+machine test_compact_and_interner()
+    satisfies SymbolicVerificationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> assert_sym_verify(false),
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } ->
+            match |kid|::direct_proof_arena_create() {
+                |kid|::DirectProofArenaCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena_init);
+                    assert_sym_verify(false);
+                },
+                |kid|::DirectProofArenaCreateOutcome::Ok { arena as proof_init } ->
+                    match |v_sym|::symbolic_hypotheses_create() {
+                        |v_sym|::SymbolicHypothesesCreateOutcome::Failed -> {
+                            |kid|::direct_proof_arena_release(move proof_init);
+                            |sa|::symbolic_arena_release(move arena_init);
+                            assert_sym_verify(false);
+                        },
+                        |v_sym|::SymbolicHypothesesCreateOutcome::Ok { hypotheses as hyps_init } ->
+                            match |v_sym|::compact_scratch_create() {
+                                |v_sym|::CompactScratchCreateOutcome::Failed -> {
+                                    |v_sym|::symbolic_hypotheses_release(move hyps_init);
+                                    |kid|::direct_proof_arena_release(move proof_init);
+                                    |sa|::symbolic_arena_release(move arena_init);
+                                    assert_sym_verify(false);
+                                },
+                                |v_sym|::CompactScratchCreateOutcome::Ok { scratch as comp_init } ->
+                                    match |v_sym|::chunk_proof_interner_create() {
+                                        |v_sym|::ChunkProofInternerCreateOutcome::Failed -> {
+                                            |v_sym|::compact_scratch_release(move comp_init);
+                                            |v_sym|::symbolic_hypotheses_release(move hyps_init);
+                                            |kid|::direct_proof_arena_release(move proof_init);
+                                            |sa|::symbolic_arena_release(move arena_init);
+                                            assert_sym_verify(false);
+                                        },
+                                        |v_sym|::ChunkProofInternerCreateOutcome::Ok { interner as intern_init } -> {
+                                            mutable prop_arena: |sa|::SymbolicPropArena = move arena_init;
+                                            mutable proof_arena: |kid|::DirectProofArena = move proof_init;
+                                            mutable hyps: |v_sym|::SymbolicHypotheses = move hyps_init;
+                                            mutable comp: |v_sym|::CompactScratch = move comp_init;
+                                            mutable interner: |v_sym|::ChunkProofInterner = move intern_init;
+
+                                            let p_unused: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 1u64);
+                                            let p_used_a: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 2u64);
+                                            let p_used_b: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 3u64);
+                                            let conj_parts: [u32; 2] = [p_used_a, p_used_b];
+                                            let goal: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable prop_arena, @conj_parts[..]);
+
+                                            assert_sym_verify(|dynamic_buffer|::push_in_place::<u32>(@mutable hyps.assumption_rows, 10u32));
+                                            assert_sym_verify(|dynamic_buffer|::push_in_place::<u32>(@mutable hyps.assumptions, p_unused));
+                                            assert_sym_verify(|dynamic_buffer|::push_in_place::<u32>(@mutable hyps.assumption_rows, 20u32));
+                                            assert_sym_verify(|dynamic_buffer|::push_in_place::<u32>(@mutable hyps.assumptions, p_used_a));
+                                            assert_sym_verify(|dynamic_buffer|::push_in_place::<u32>(@mutable hyps.axiom_rows, 30u32));
+                                            assert_sym_verify(|dynamic_buffer|::push_in_place::<u32>(@mutable hyps.axioms, p_unused));
+                                            assert_sym_verify(|dynamic_buffer|::push_in_place::<u32>(@mutable hyps.axiom_rows, 40u32));
+                                            assert_sym_verify(|dynamic_buffer|::push_in_place::<u32>(@mutable hyps.axioms, p_used_b));
+
+                                            let root: u32 = |kid|::try_direct_proof(
+                                                @mutable prop_arena,
+                                                @mutable proof_arena,
+                                                goal,
+                                                |dynamic_buffer|::as_slice::<u32>(@hyps.assumptions),
+                                                |dynamic_buffer|::as_slice::<u32>(@hyps.axioms)
+                                            );
+                                            assert_sym_verify(root != |kid|::DIRECT_PROOF_NONE);
+                                            assert_sym_verify(|v_sym|::compact_direct_proof_and_premises(
+                                                @mutable proof_arena,
+                                                root,
+                                                @mutable hyps,
+                                                @mutable comp
+                                            ));
+                                            let kept_a: @[u32] = |dynamic_buffer|::as_slice::<u32>(@hyps.assumptions);
+                                            let kept_x: @[u32] = |dynamic_buffer|::as_slice::<u32>(@hyps.axioms);
+                                            assert_sym_verify(kept_a.length == 1u64 && kept_x.length == 1u64);
+                                            assert_sym_verify(kept_a[0u64] == p_used_a && kept_x[0u64] == p_used_b);
+
+                                            // ChunkProofInterner hash-cons deduplication test.
+                                            let empty_c: [u32; 0] = [];
+                                            let node_a: |kid|::DirectProofNode = |kid|::DirectProofNode {
+                                                conclusion_prop_id: p_used_a,
+                                                rule_kind: |kid|::DIRECT_RULE_ASSUMPTION,
+                                                arg0: 0u32,
+                                                arg1: 0u32
+                                            };
+                                            let node_b: |kid|::DirectProofNode = |kid|::DirectProofNode {
+                                                conclusion_prop_id: p_used_b,
+                                                rule_kind: |kid|::DIRECT_RULE_SEMANTIC_AXIOM,
+                                                arg0: 0u32,
+                                                arg1: 0u32
+                                            };
+                                            let id1: u32 = |v_sym|::chunk_proof_interner_intern_node(@mutable interner, node_a, @empty_c[..]);
+                                            let id2: u32 = |v_sym|::chunk_proof_interner_intern_node(@mutable interner, node_a, @empty_c[..]);
+                                            let id3: u32 = |v_sym|::chunk_proof_interner_intern_node(@mutable interner, node_b, @empty_c[..]);
+                                            assert_sym_verify(id1 != |kid|::DIRECT_PROOF_NONE && id1 == id2 && id3 != id1);
+
+                                            |v_sym|::chunk_proof_interner_release(move interner);
+                                            |v_sym|::compact_scratch_release(move comp);
+                                            |v_sym|::symbolic_hypotheses_release(move hyps);
+                                            |kid|::direct_proof_arena_release(move proof_arena);
+                                            |sa|::symbolic_arena_release(move prop_arena);
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+}
+
+machine test_kernel_and_tamper()
+    satisfies SymbolicVerificationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> assert_sym_verify(false),
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } ->
+            match |kid|::direct_proof_arena_create() {
+                |kid|::DirectProofArenaCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena_init);
+                    assert_sym_verify(false);
+                },
+                |kid|::DirectProofArenaCreateOutcome::Ok { arena as proof_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |kid|::direct_proof_arena_release(move proof_init);
+                            |sa|::symbolic_arena_release(move arena_init);
+                            assert_sym_verify(false);
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as queue_init } -> {
+                            mutable prop_arena: |sa|::SymbolicPropArena = move arena_init;
+                            mutable proof_arena: |kid|::DirectProofArena = move proof_init;
+                            mutable queue: |dynamic_buffer|::DynamicBuffer<u32> = move queue_init;
+
+                            let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                                @mutable prop_arena,
+                                |sa|::ScalarTypeRow {
+                                    kind: |scalars|::SCALAR_TYPE_INTEGER,
+                                    int_carrier: |scalars|::INT_CARRIER_FIXED,
+                                    int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                    float_format: 0u8,
+                                    int_bits: 64u16,
+                                    callable_contract_id: 0u64
+                                }
+                            );
+                            let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                                @mutable prop_arena,
+                                |sa|::IntTypeRow {
+                                    carrier: |scalars|::INT_CARRIER_FIXED,
+                                    sign: |int_carrier|::SIGN_UNSIGNED,
+                                    bits: 64u16
+                                }
+                            );
+                            let vx: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable prop_arena, 1u32, u64_sty);
+                            let lit0: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u64_ity, 0u64, false);
+                            let lit1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u64_ity, 1u64, false);
+                            let lit10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u64_ity, 10u64, false);
+                            let empty_p: [u32; 0] = [];
+
+                            // Positive twin: `0 <= x` (u64 carrier bound) proved by try_direct_proof & verified by kernel!
+                            let valid_bound: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_LESS_OR_EQUAL, lit0, vx);
+                            let valid_root: u32 = |kid|::try_direct_proof(@mutable prop_arena, @mutable proof_arena, valid_bound, @empty_p[..], @empty_p[..]);
+                            assert_sym_verify(valid_root != |kid|::DIRECT_PROOF_NONE);
+                            let v_ok: |v_sym|::VerifyOutcome = |v_sym|::verify_direct_proof_kernel(
+                                @prop_arena,
+                                @proof_arena,
+                                valid_bound,
+                                @empty_p[..],
+                                @empty_p[..],
+                                valid_root,
+                                @mutable queue
+                            );
+                            assert_sym_verify(v_ok.status == |v_sym|::VERIFY_OK);
+
+                            // Negative twin 1: forged `DIRECT_RULE_PRIMITIVE_INT_CARRIER_BOUND` claiming `1 <= x` MUST FAIL CLOSED!
+                            let bogus_bound: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_LESS_OR_EQUAL, lit1, vx);
+                            assert_sym_verify(|dynamic_buffer|::push_in_place::<|kid|::DirectProofNode>(
+                                @mutable proof_arena.nodes,
+                                |kid|::DirectProofNode {
+                                    conclusion_prop_id: bogus_bound,
+                                    rule_kind: |kid|::DIRECT_RULE_PRIMITIVE_INT_CARRIER_BOUND,
+                                    arg0: 0u32,
+                                    arg1: 0u32
+                                }
+                            ));
+                            assert_sym_verify(proof_arena.nodes.length <= 1000u64);
+                            let forged_bound_id: u32 = proof_arena.nodes.length as u32;
+                            assert_sym_verify(|v_sym|::verify_direct_proof_kernel(
+                                @prop_arena,
+                                @proof_arena,
+                                bogus_bound,
+                                @empty_p[..],
+                                @empty_p[..],
+                                forged_bound_id,
+                                @mutable queue
+                            ).status == |v_sym|::VERIFY_ERR_KERNEL_REFUSED);
+
+                            // Negative twin 2: forged `DIRECT_RULE_PRIMITIVE_CLOSED_INT_REL` claiming `10 < 1` MUST FAIL CLOSED!
+                            let bogus_cmp: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_LESS_THAN, lit10, lit1);
+                            assert_sym_verify(|dynamic_buffer|::push_in_place::<|kid|::DirectProofNode>(
+                                @mutable proof_arena.nodes,
+                                |kid|::DirectProofNode {
+                                    conclusion_prop_id: bogus_cmp,
+                                    rule_kind: |kid|::DIRECT_RULE_PRIMITIVE_CLOSED_INT_REL,
+                                    arg0: 0u32,
+                                    arg1: 0u32
+                                }
+                            ));
+                            assert_sym_verify(proof_arena.nodes.length <= 1000u64);
+                            let forged_cmp_id: u32 = proof_arena.nodes.length as u32;
+                            assert_sym_verify(|v_sym|::verify_direct_proof_kernel(
+                                @prop_arena,
+                                @proof_arena,
+                                bogus_cmp,
+                                @empty_p[..],
+                                @empty_p[..],
+                                forged_cmp_id,
+                                @mutable queue
+                            ).status == |v_sym|::VERIFY_ERR_KERNEL_REFUSED);
+
+                            // Negative twin 3: out-of-bounds assumption index & unknown rule tag `99u8` MUST FAIL CLOSED!
+                            assert_sym_verify(|dynamic_buffer|::push_in_place::<|kid|::DirectProofNode>(
+                                @mutable proof_arena.nodes,
+                                |kid|::DirectProofNode {
+                                    conclusion_prop_id: bogus_bound,
+                                    rule_kind: |kid|::DIRECT_RULE_ASSUMPTION,
+                                    arg0: 5u32,
+                                    arg1: 0u32
+                                }
+                            ));
+                            assert_sym_verify(proof_arena.nodes.length <= 1000u64);
+                            let oob_id: u32 = proof_arena.nodes.length as u32;
+                            assert_sym_verify(|v_sym|::verify_direct_proof_kernel(
+                                @prop_arena,
+                                @proof_arena,
+                                bogus_bound,
+                                @empty_p[..],
+                                @empty_p[..],
+                                oob_id,
+                                @mutable queue
+                            ).status == |v_sym|::VERIFY_ERR_KERNEL_REFUSED);
+
+                            assert_sym_verify(|dynamic_buffer|::push_in_place::<|kid|::DirectProofNode>(
+                                @mutable proof_arena.nodes,
+                                |kid|::DirectProofNode {
+                                    conclusion_prop_id: valid_bound,
+                                    rule_kind: 99u8,
+                                    arg0: 0u32,
+                                    arg1: 0u32
+                                }
+                            ));
+                            assert_sym_verify(proof_arena.nodes.length <= 1000u64);
+                            let bad_rule_id: u32 = proof_arena.nodes.length as u32;
+                            assert_sym_verify(|v_sym|::verify_direct_proof_kernel(
+                                @prop_arena,
+                                @proof_arena,
+                                valid_bound,
+                                @empty_p[..],
+                                @empty_p[..],
+                                bad_rule_id,
+                                @mutable queue
+                            ).status == |v_sym|::VERIFY_ERR_KERNEL_REFUSED);
+
+                            |dynamic_buffer|::release::<u32>(move queue);
+                            |kid|::direct_proof_arena_release(move proof_arena);
+                            |sa|::symbolic_arena_release(move prop_arena);
+                        }
+                    }
+            }
+    };
+}
+
+machine test_trail_alpha_and_derive()
+    satisfies SymbolicVerificationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |prover|::prover_pool_create() {
+        |prover|::ProverScratchPoolCreateOutcome::Failed -> assert_sym_verify(false),
+        |prover|::ProverScratchPoolCreateOutcome::Ok { pool as pool_init } ->
+            match |v_sym|::batch_verify_scratch_create() {
+                |v_sym|::BatchVerifyScratchCreateOutcome::Failed -> {
+                    |prover|::prover_pool_release(move pool_init);
+                    assert_sym_verify(false);
+                },
+                |v_sym|::BatchVerifyScratchCreateOutcome::Ok { scratch as scratch_init } ->
+                    match |sa|::symbolic_arena_create() {
+                        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                            |v_sym|::batch_verify_scratch_release(move scratch_init);
+                            |prover|::prover_pool_release(move pool_init);
+                            assert_sym_verify(false);
+                        },
+                        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+                            mutable pool: |prover|::ProverScratchPool = move pool_init;
+                            mutable scratch: |v_sym|::BatchVerifyScratch = move scratch_init;
+                            mutable prop_arena: |sa|::SymbolicPropArena = move arena_init;
+
+                            let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                                @mutable prop_arena,
+                                |sa|::ScalarTypeRow {
+                                    kind: |scalars|::SCALAR_TYPE_INTEGER,
+                                    int_carrier: |scalars|::INT_CARRIER_FIXED,
+                                    int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                    float_format: 0u8,
+                                    int_bits: 64u16,
+                                    callable_contract_id: 0u64
+                                }
+                            );
+                            let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                                @mutable prop_arena,
+                                |sa|::IntTypeRow {
+                                    carrier: |scalars|::INT_CARRIER_FIXED,
+                                    sign: |int_carrier|::SIGN_UNSIGNED,
+                                    bits: 64u16
+                                }
+                            );
+                            let v1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable prop_arena, 1u32, u64_sty);
+                            let v2: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable prop_arena, 2u32, u64_sty);
+                            let lit7: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u64_ity, 7u64, false);
+
+                            // Alpha remap positive + foreign negative twin.
+                            let rel1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_LESS_THAN, v1, lit7);
+                            let rel2_expected: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_LESS_THAN, v2, lit7);
+                            let imp1: u32 = |sa|::symbolic_arena_intern_implication(@mutable prop_arena, rel1, rel1);
+                            let imp2_expected: u32 = |sa|::symbolic_arena_intern_implication(@mutable prop_arena, rel2_expected, rel2_expected);
+                            let remaps: [|v_sym|::ValueRemapPair; 1] = [|v_sym|::ValueRemapPair { old_value_id: 1u32, new_value_id: 2u32 }];
+                            let mapped: |v_sym|::AlphaRemapOutcome = |v_sym|::alpha_remap_scalar_prop_symbolic(
+                                @mutable prop_arena,
+                                imp1,
+                                @remaps[..],
+                                @mutable scratch.verify_queue
+                            );
+                            assert_sym_verify(mapped.status == |v_sym|::VERIFY_OK && mapped.prop_id == imp2_expected);
+                            let bad_map: |v_sym|::AlphaRemapOutcome = |v_sym|::alpha_remap_scalar_prop_symbolic(
+                                @mutable prop_arena,
+                                8888u32,
+                                @remaps[..],
+                                @mutable scratch.verify_queue
+                            );
+                            assert_sym_verify(bad_map.status == |v_sym|::VERIFY_ERR_FOREIGN_IDENTITY);
+
+                            // Online TrailBatch positive + tampered token negative twin.
+                            let truth: u32 = |sa|::symbolic_arena_intern_truth(@mutable prop_arena);
+                            assert_sym_verify(|prover|::prover_begin_machine(@mutable pool, 4u64, 16u64, 16u64));
+                            assert_sym_verify(|tb|::trail_batch_record_single_step(@mutable pool.batch, 0u32, truth, |tb|::TRAIL_RULE_TRUTH, 0u32, 0u32, 1u8));
+                            assert_sym_verify(|v_sym|::verify_trail_batch_online(@prop_arena, @mutable pool.batch).status == |v_sym|::VERIFY_OK);
+
+                            // Tamper the TrailStepToken rule to claim `TRAIL_RULE_TRUTH` proves `v1 < 7` -> MUST FAIL CLOSED!
+                            |tb|::trail_batch_clear(@mutable pool.batch);
+                            assert_sym_verify(|tb|::trail_batch_record_single_step(@mutable pool.batch, 0u32, rel1, |tb|::TRAIL_RULE_TRUTH, 0u32, 0u32, 1u8));
+                            assert_sym_verify(|v_sym|::verify_trail_batch_online(@prop_arena, @mutable pool.batch).status == |v_sym|::VERIFY_ERR_TAMPERED_TRAIL);
+
+                            // derive_contract_obligation_symbolic positive (closed reflexive eq) + negative (unproved open rel & invalid decl).
+                            let refl_eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_EQUAL, v1, v1);
+                            let good_decls: [|v_sym|::ContractFormalDecl; 1] = [|v_sym|::ContractFormalDecl { value_id: 1u32, scalar_type_id: u64_sty }];
+                            let bad_decls: [|v_sym|::ContractFormalDecl; 1] = [|v_sym|::ContractFormalDecl { value_id: 0u32, scalar_type_id: u64_sty }];
+                            assert_sym_verify(|v_sym|::derive_contract_obligation_symbolic(
+                                @mutable prop_arena,
+                                refl_eq,
+                                @good_decls[..],
+                                @mutable pool,
+                                @mutable scratch
+                            ).status == |v_sym|::VERIFY_OK);
+                            assert_sym_verify(|v_sym|::derive_contract_obligation_symbolic(
+                                @mutable prop_arena,
+                                rel1,
+                                @good_decls[..],
+                                @mutable pool,
+                                @mutable scratch
+                            ).status == |v_sym|::VERIFY_ERR_UNPROVED);
+                            assert_sym_verify(|v_sym|::derive_contract_obligation_symbolic(
+                                @mutable prop_arena,
+                                refl_eq,
+                                @bad_decls[..],
+                                @mutable pool,
+                                @mutable scratch
+                            ).status == |v_sym|::VERIFY_ERR_FOREIGN_IDENTITY);
+
+                            |sa|::symbolic_arena_release(move prop_arena);
+                            |v_sym|::batch_verify_scratch_release(move scratch);
+                            |prover|::prover_pool_release(move pool);
+                        }
+                    }
+            }
+    };
 }
