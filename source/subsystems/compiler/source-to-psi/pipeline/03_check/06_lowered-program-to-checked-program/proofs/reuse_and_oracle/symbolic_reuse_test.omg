@@ -44,14 +44,21 @@ public machine test_symbolic_arena_and_wave_tables_reuse_adapters()
             mutable wave: |stbl|::WaveCheckTables = move w_in;
 
             // 1. Intern scalar terms and proposition in `wave.body_props` (`SymbolicPropArena`):
-            let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(@mutable wave.body_props, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable wave.body_props,
+                |sa|::IntTypeRow {
+                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
             let u64_sc: u32 = |sa|::symbolic_arena_intern_scalar_type(
                 @mutable wave.body_props,
                 |sa|::ScalarTypeRow {
-                    kind: 1u8,
-                    int_carrier: 0u8,
-                    int_sign: 0u8,
-                    float_format: 0u8,
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
                     int_bits: 64u16,
                     callable_contract_id: 0u64
                 }
@@ -89,10 +96,45 @@ public machine test_symbolic_arena_and_wave_tables_reuse_adapters()
             require_true(!pl_bad.ok);
 
             // 2. Push ValueRow, KnowledgeRow, ObligationRow into `wave` and project zero-copy:
+            // Verify boolean literal `flags`, float comparison `flags`, and carrier/sign decoding:
+            let b_true: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable wave.body_props, true);
+            let b_false: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable wave.body_props, false);
+            let eq_bool: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable wave.body_props, |sa|::PROP_NODE_EQUAL, b_true, b_false);
+            let pl_bool: |adapter|::ReusePropLowerResult = |adapter|::symbolic_lower_prop_to_reuse(
+                @wave.body_props,
+                eq_bool,
+                @mutable wl[..],
+                @mutable sc_nodes[..],
+                0u64,
+                @mutable pr_nodes[..],
+                0u64
+            );
+            require_true(pl_bool.ok && pl_bool.next_scalar_count == 2u64 && sc_nodes[0u64].boolean_value && !sc_nodes[1u64].boolean_value);
+
+            let f64_lit: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(@mutable wave.body_props, |lp_val|::IEEE_FMT_BINARY64, 4607182418800017408u64);
+            let prop_f64: u32 = |sa|::symbolic_arena_intern_float_scalars_cmp(
+                @mutable wave.body_props,
+                |st|::FLOAT_CMP_EQUAL,
+                |lp_val|::IEEE_FMT_BINARY64 as u16,
+                f64_lit,
+                f64_lit
+            );
+            let pl_f64: |adapter|::ReusePropLowerResult = |adapter|::symbolic_lower_prop_to_reuse(
+                @wave.body_props,
+                prop_f64,
+                @mutable wl[..],
+                @mutable sc_nodes[..],
+                0u64,
+                @mutable pr_nodes[..],
+                0u64
+            );
+            require_true(pl_f64.ok && pr_nodes[0u64].kind == |m|::PROP_SCALAR_IEEE_FLOAT_COMPARISON && pr_nodes[0u64].float_format == |m|::FLOAT_FORMAT_BINARY64);
+
+            // 2. Push ValueRow, KnowledgeRow, ObligationRow into `wave` and project zero-copy:
             let v_idx: u32 = |stbl|::wave_tables_push_value(
                 @mutable wave,
                 |lp_val|::ValueRow {
-                    scalar_type: 1u8,
+                    scalar_type: |lp_val|::SCALAR_TYPE_INTEGER,
                     origin: |lp_val|::ValueOrigin {
                         kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
                         primary_id: 0u64,

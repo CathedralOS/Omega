@@ -4,6 +4,7 @@
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/values.omg as lp_val;
 use known_bits.omg;
 use ranges.omg;
 
@@ -50,7 +51,8 @@ machine int_type_width_128(
     reaches none
 {
     let lookup: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, int_type_id);
-    let outcome: u32 = match lookup.found && lookup.row.bits >= 1u16 && lookup.row.bits <= 128u16 {
+    let valid_carrier: bool8 = lookup.row.carrier == |lp_val|::INT_CARRIER_FIXED || (lookup.row.carrier == |lp_val|::INT_CARRIER_ADDRESS && lookup.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED);
+    let outcome: u32 = match lookup.found && valid_carrier && lookup.row.bits >= 1u16 && lookup.row.bits <= 128u16 {
         true -> lookup.row.bits as u32,
         false -> 0u32
     };
@@ -67,13 +69,10 @@ machine scalar_type_width_128(
     let outcome: u32 = match lookup.found {
         false -> 0u32,
         true ->
-            match lookup.row.kind {
-                0u8 -> 8u32,
-                1u8 ->
-                    match lookup.row.int_bits >= 1u16 && lookup.row.int_bits <= 128u16 {
-                        true -> lookup.row.int_bits as u32,
-                        false -> 0u32
-                    },
+            match {
+                lookup.row.kind == |lp_val|::SCALAR_TYPE_BOOLEAN -> 8u32,
+                lookup.row.kind == |lp_val|::SCALAR_TYPE_INTEGER && (lookup.row.int_carrier == |lp_val|::INT_CARRIER_FIXED || (lookup.row.int_carrier == |lp_val|::INT_CARRIER_ADDRESS && lookup.row.int_sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED)) && lookup.row.int_bits >= 1u16 && lookup.row.int_bits <= 128u16 ->
+                    lookup.row.int_bits as u32,
                 _ -> 0u32
             }
     };
@@ -375,9 +374,11 @@ machine bit_lower_step(
                                                                 row: |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 0u16 }
                                                             }
                                                     };
-                                                    match vt.row.sign != 0u8 {
-                                                        true -> |known_bits|::TERM_SHR_ARITH,
-                                                        false -> |known_bits|::TERM_SHR_LOGICAL
+                                                    match {
+                                                        !vt.found -> BIT_TERM_KIND_INVALID,
+                                                        vt.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED -> |known_bits|::TERM_SHR_ARITH,
+                                                        vt.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED -> |known_bits|::TERM_SHR_LOGICAL,
+                                                        _ -> BIT_TERM_KIND_INVALID
                                                     }
                                                 },
                                                 _ -> BIT_TERM_KIND_INVALID
@@ -522,18 +523,10 @@ public machine symbolic_boolean_input_equality(
                                 }
                             }
                     };
-                    let l_is_in: bool8 = l_lk.node.kind == |st|::SCALAR_KIND_VALUE && l_ty.found && l_ty.row.kind == 0u8 && find_u32_slot(
-                        scalar_input_ids,
-                        0u64,
-                        scalar_input_count,
-                        l_lk.node.a
-                    ) < scalar_input_count;
-                    let r_is_in: bool8 = r_lk.node.kind == |st|::SCALAR_KIND_VALUE && r_ty.found && r_ty.row.kind == 0u8 && find_u32_slot(
-                        scalar_input_ids,
-                        0u64,
-                        scalar_input_count,
-                        r_lk.node.a
-                    ) < scalar_input_count;
+                    let l_is_in: bool8 = l_lk.node.kind == |st|::SCALAR_KIND_VALUE && l_ty.found && l_ty.row.kind == |lp_val|::SCALAR_TYPE_BOOLEAN
+                        && find_u32_slot(scalar_input_ids, 0u64, scalar_input_count, l_lk.node.a) < scalar_input_count;
+                    let r_is_in: bool8 = r_lk.node.kind == |st|::SCALAR_KIND_VALUE && r_ty.found && r_ty.row.kind == |lp_val|::SCALAR_TYPE_BOOLEAN
+                        && find_u32_slot(scalar_input_ids, 0u64, scalar_input_count, r_lk.node.a) < scalar_input_count;
                     |known_bits|::boolean_input_equality(
                         l_is_in,
                         l_lk.node.a,

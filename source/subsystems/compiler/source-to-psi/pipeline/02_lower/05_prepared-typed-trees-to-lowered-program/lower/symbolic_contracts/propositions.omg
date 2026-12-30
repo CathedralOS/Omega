@@ -12,6 +12,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_side;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_side;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -706,9 +707,10 @@ machine lower_comparison_proposition(
                     }
                 },
                 is_float_cmp -> {
-                    let format_u8: u8 = match |sc|::float_format_for_type(@typed.pool, left_type) {
-                        0u8 -> |sc|::float_format_for_type(@typed.pool, right_type),
-                        known -> known
+                    let left_fmt: u8 = |sc|::float_format_for_type(@typed.pool, left_type);
+                    let format_u8: u8 = match left_fmt == |lp_val|::IEEE_FMT_NONE {
+                        true -> |sc|::float_format_for_type(@typed.pool, right_type),
+                        false -> left_fmt
                     };
                     let ls: |terms|::ScalarLowerResult = |terms|::lower_scalar_term(tables, resolved, typed, prepared, scope, scratch, arena, bin_expr.left);
                     let rs: |terms|::ScalarLowerResult = match ls.ok {
@@ -720,7 +722,7 @@ machine lower_comparison_proposition(
                                 type_id: 0u32
                             }
                     };
-                    match !ls.ok || !rs.ok || format_u8 == 0u8 {
+                    match !ls.ok || !rs.ok || format_u8 == |lp_val|::IEEE_FMT_NONE {
                         true -> prop_err(rs.error_kind),
                         false -> {
                             let pid: u32 = match bin_expr.operator {

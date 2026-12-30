@@ -45,21 +45,27 @@ public data WaveProjectResult [copy] {
     count: u64;
 }
 
-public machine symbolic_map_int_type_to_reuse(
-    arena: @|sa|::SymbolicPropArena,
-    int_type_id: u32
+machine map_int_row_to_reuse(
+    carrier_tag: u8,
+    sign_tag: u8,
+    bits: u16
 ) -> |m|::ScalarTypeLookup
     reaches none
 {
-    let lk: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, int_type_id);
-    let outcome: |m|::ScalarTypeLookup = match !lk.found {
-        true -> |m|::ScalarTypeLookup { present: false, scalar_type: |te|::scalar_type_boolean() },
+    let sign_ok: bool8 = sign_tag == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED || sign_tag == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED;
+    let carrier_ok: bool8 = (carrier_tag == |lp_val|::INT_CARRIER_FIXED || (carrier_tag == |lp_val|::INT_CARRIER_ADDRESS && sign_tag == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED))
+        && bits > 0u16;
+    let outcome: |m|::ScalarTypeLookup = match !sign_ok || !carrier_ok {
+        true -> |m|::ScalarTypeLookup {
+                present: false,
+                scalar_type: |te|::scalar_type_boolean_bits(|m|::BOOLEAN_BYTE_WIDTH)
+            },
         false -> {
-            let sign: u8 = match lk.row.sign != 0u8 {
+            let sign: u8 = match sign_tag == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED {
                 true -> |m|::INT_SIGN_SIGNED,
                 false -> |m|::INT_SIGN_UNSIGNED
             };
-            let carrier: u8 = match lk.row.carrier == 1u8 {
+            let carrier: u8 = match carrier_tag == |lp_val|::INT_CARRIER_ADDRESS {
                 true -> |m|::INT_CARRIER_ADDRESS,
                 false -> |m|::INT_CARRIER_FIXED
             };
@@ -70,13 +76,30 @@ public machine symbolic_map_int_type_to_reuse(
                     integer_sign: sign,
                     integer_carrier: carrier,
                     width_kind: |m|::INT_WIDTH_FIXED,
-                    fixed_bits: lk.row.bits as u64,
+                    fixed_bits: bits as u64,
                     width_owner_machine_id: 0u64,
                     width_parameter_value_id: 0u64,
                     float_format: |m|::FLOAT_FORMAT_BINARY32
                 }
             }
         }
+    };
+    outcome
+}
+
+public machine symbolic_map_int_type_to_reuse(
+    arena: @|sa|::SymbolicPropArena,
+    int_type_id: u32
+) -> |m|::ScalarTypeLookup
+    reaches none
+{
+    let lk: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, int_type_id);
+    let outcome: |m|::ScalarTypeLookup = match lk.found {
+        false -> |m|::ScalarTypeLookup {
+                present: false,
+                scalar_type: |te|::scalar_type_boolean_bits(|m|::BOOLEAN_BYTE_WIDTH)
+            },
+        true -> map_int_row_to_reuse(lk.row.carrier, lk.row.sign, lk.row.bits)
     };
     outcome
 }
@@ -89,44 +112,44 @@ public machine symbolic_map_scalar_type_to_reuse(
 {
     let lk: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, scalar_type_id);
     let outcome: |m|::ScalarTypeLookup = match !lk.found {
-        true -> |m|::ScalarTypeLookup { present: false, scalar_type: |te|::scalar_type_boolean() },
+        true -> |m|::ScalarTypeLookup {
+                present: false,
+                scalar_type: |te|::scalar_type_boolean_bits(|m|::BOOLEAN_BYTE_WIDTH)
+            },
         false ->
             match {
-                lk.row.kind == 0u8 -> |m|::ScalarTypeLookup { present: true, scalar_type: |te|::scalar_type_boolean() },
-                lk.row.kind == 1u8 -> {
-                    let sign: u8 = match lk.row.int_sign != 0u8 {
-                        true -> |m|::INT_SIGN_SIGNED,
-                        false -> |m|::INT_SIGN_UNSIGNED
-                    };
-                    let carrier: u8 = match lk.row.int_carrier == 1u8 {
-                        true -> |m|::INT_CARRIER_ADDRESS,
-                        false -> |m|::INT_CARRIER_FIXED
+                lk.row.kind == |lp_val|::SCALAR_TYPE_BOOLEAN -> {
+                    let bool_bits: u64 = match lk.row.int_bits > 0u16 {
+                        true -> lk.row.int_bits as u64,
+                        false -> |m|::BOOLEAN_BYTE_WIDTH
                     };
                     |m|::ScalarTypeLookup {
                         present: true,
-                        scalar_type: |m|::ScalarTypeDesc {
-                            kind: |m|::SCALAR_KIND_INTEGER,
-                            integer_sign: sign,
-                            integer_carrier: carrier,
-                            width_kind: |m|::INT_WIDTH_FIXED,
-                            fixed_bits: lk.row.int_bits as u64,
-                            width_owner_machine_id: 0u64,
-                            width_parameter_value_id: 0u64,
-                            float_format: |m|::FLOAT_FORMAT_BINARY32
-                        }
+                        scalar_type: |te|::scalar_type_boolean_bits(bool_bits)
                     }
                 },
-                lk.row.kind == 2u8 -> {
-                    let fmt: u8 = match lk.row.float_format == 0u8 {
-                        true -> |m|::FLOAT_FORMAT_BINARY32,
-                        false -> |m|::FLOAT_FORMAT_BINARY64
-                    };
-                    |m|::ScalarTypeLookup {
-                        present: true,
-                        scalar_type: |te|::scalar_type_ieee_float(fmt)
+                lk.row.kind == |lp_val|::SCALAR_TYPE_INTEGER -> map_int_row_to_reuse(lk.row.int_carrier, lk.row.int_sign, lk.row.int_bits),
+                lk.row.kind == |lp_val|::SCALAR_TYPE_IEEE_FLOAT ->
+                    match {
+                        lk.row.float_format == |lp_val|::IEEE_FMT_BINARY32 ->
+                            |m|::ScalarTypeLookup {
+                                present: true,
+                                scalar_type: |te|::scalar_type_ieee_float(|m|::FLOAT_FORMAT_BINARY32)
+                            },
+                        lk.row.float_format == |lp_val|::IEEE_FMT_BINARY64 ->
+                            |m|::ScalarTypeLookup {
+                                present: true,
+                                scalar_type: |te|::scalar_type_ieee_float(|m|::FLOAT_FORMAT_BINARY64)
+                            },
+                        _ -> |m|::ScalarTypeLookup {
+                                present: false,
+                                scalar_type: |te|::scalar_type_boolean_bits(|m|::BOOLEAN_BYTE_WIDTH)
+                            }
+                    },
+                _ -> |m|::ScalarTypeLookup {
+                        present: false,
+                        scalar_type: |te|::scalar_type_boolean_bits(|m|::BOOLEAN_BYTE_WIDTH)
                     }
-                },
-                _ -> |m|::ScalarTypeLookup { present: false, scalar_type: |te|::scalar_type_boolean() }
             }
     };
     outcome
@@ -195,9 +218,9 @@ machine lower_reuse_scalar_step(
                                                     out_nodes[node_count] = |m|::ScalarTermNode {
                                                         kind: |m|::SCALAR_TERM_BOOLEAN,
                                                         value_id: 0u64,
-                                                        scalar_type: |te|::scalar_type_boolean(),
+                                                        scalar_type: |te|::scalar_type_boolean_bits(|m|::BOOLEAN_BYTE_WIDTH),
                                                         integer_value: z_lit,
-                                                        boolean_value: slk.node.a != 0u32,
+                                                        boolean_value: slk.node.flags != 0u16,
                                                         float_format: 0u8,
                                                         float_bits: 0u64,
                                                         left_term: 0u64,
@@ -242,10 +265,11 @@ machine lower_reuse_scalar_step(
                                                 true -> fail,
                                                 false -> {
                                                     let fl: |sa|::FloatLitLookup = |sa|::symbolic_arena_get_float_lit(arena, cold.row.primary_id);
-                                                    match !fl.found {
+                                                    let fl_valid: bool8 = fl.found && (fl.row.format == |lp_val|::IEEE_FMT_BINARY32 || fl.row.format == |lp_val|::IEEE_FMT_BINARY64);
+                                                    match !fl_valid {
                                                         true -> fail,
                                                         false -> {
-                                                            let fmt: u8 = match fl.row.format == 0u8 {
+                                                            let fmt: u8 = match fl.row.format == |lp_val|::IEEE_FMT_BINARY32 {
                                                                 true -> |m|::FLOAT_FORMAT_BINARY32,
                                                                 false -> |m|::FLOAT_FORMAT_BINARY64
                                                             };
@@ -383,7 +407,7 @@ public machine symbolic_lower_prop_to_reuse(
                         right_index: 0u64,
                         float_cmp_kind: 0u8,
                         float_format: 0u8,
-                        target_scalar_type: |te|::scalar_type_boolean(),
+                        target_scalar_type: |te|::scalar_type_boolean_bits(|m|::BOOLEAN_BYTE_WIDTH),
                         operation_identity: 0u64,
                         is_float_meaning: false,
                         child_start: 0u64,
@@ -413,33 +437,42 @@ public machine symbolic_lower_prop_to_reuse(
                                         next_prop_count: prop_count
                                     },
                                 false -> {
-                                    let pk: u8 = match {
-                                        p_lk.node.kind == |sa|::PROP_NODE_EQUAL -> |m|::PROP_EQUAL,
-                                        p_lk.node.kind == |sa|::PROP_NODE_LESS_THAN -> |m|::PROP_LESS_THAN,
-                                        p_lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> |m|::PROP_LESS_OR_EQUAL,
-                                        _ -> |m|::PROP_SCALAR_IEEE_FLOAT_COMPARISON
-                                    };
-                                    out_props[prop_count] = |m|::PropositionNode {
-                                        kind: pk,
-                                        left_index: lr.root_idx,
-                                        right_index: rr.root_idx,
-                                        float_cmp_kind: p_lk.node.sub_kind,
-                                        float_format: match p_lk.node.aux == 0u32 {
-                                            true -> |m|::FLOAT_FORMAT_BINARY32,
-                                            false -> |m|::FLOAT_FORMAT_BINARY64
-                                        },
-                                        target_scalar_type: |te|::scalar_type_boolean(),
-                                        operation_identity: 0u64,
-                                        is_float_meaning: false,
-                                        child_start: 0u64,
-                                        child_count: 0u64
-                                    };
-                                    ReusePropLowerResult {
-                                        ok: true,
-                                        prop_idx: prop_count,
-                                        next_scalar_count: rr.next_count,
-                                        next_math_count: 0u64,
-                                        next_prop_count: prop_count + 1u64
+                                    let is_float_prop: bool8 = p_lk.node.kind == |sa|::PROP_NODE_FLOAT_SCALARS;
+                                    let float_fmt_ok: bool8 = !is_float_prop || p_lk.node.flags == (|lp_val|::IEEE_FMT_BINARY32 as u16) || p_lk.node.flags == (|lp_val|::IEEE_FMT_BINARY64 as u16);
+                                    match !float_fmt_ok {
+                                        true -> fail,
+                                        false -> {
+                                            let pk: u8 = match {
+                                                p_lk.node.kind == |sa|::PROP_NODE_EQUAL -> |m|::PROP_EQUAL,
+                                                p_lk.node.kind == |sa|::PROP_NODE_LESS_THAN -> |m|::PROP_LESS_THAN,
+                                                p_lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> |m|::PROP_LESS_OR_EQUAL,
+                                                _ -> |m|::PROP_SCALAR_IEEE_FLOAT_COMPARISON
+                                            };
+                                            let mapped_fmt: u8 = match {
+                                                !is_float_prop -> 0u8,
+                                                p_lk.node.flags == (|lp_val|::IEEE_FMT_BINARY32 as u16) -> |m|::FLOAT_FORMAT_BINARY32,
+                                                _ -> |m|::FLOAT_FORMAT_BINARY64
+                                            };
+                                            out_props[prop_count] = |m|::PropositionNode {
+                                                kind: pk,
+                                                left_index: lr.root_idx,
+                                                right_index: rr.root_idx,
+                                                float_cmp_kind: p_lk.node.sub_kind,
+                                                float_format: mapped_fmt,
+                                                target_scalar_type: |te|::scalar_type_boolean_bits(|m|::BOOLEAN_BYTE_WIDTH),
+                                                operation_identity: 0u64,
+                                                is_float_meaning: false,
+                                                child_start: 0u64,
+                                                child_count: 0u64
+                                            };
+                                            ReusePropLowerResult {
+                                                ok: true,
+                                                prop_idx: prop_count,
+                                                next_scalar_count: rr.next_count,
+                                                next_math_count: 0u64,
+                                                next_prop_count: prop_count + 1u64
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -476,9 +509,11 @@ machine project_wave_values_loop(
                 v.origin.kind == |lp_val|::ORIGIN_STORAGE_CONTENT || v.origin.kind == |lp_val|::ORIGIN_STORAGE_CASE -> |m|::VALUE_ORIGIN_STORAGE_OBSERVATION,
                 _ -> |m|::VALUE_ORIGIN_OTHER
             };
-            let stype: |m|::ScalarTypeDesc = match v.scalar_type == 0u8 {
-                true -> |te|::scalar_type_boolean(),
-                false -> |te|::scalar_type_fixed_integer(|m|::INT_SIGN_UNSIGNED, 64u64)
+            let stype: |m|::ScalarTypeDesc = match {
+                v.scalar_type == |lp_val|::SCALAR_TYPE_BOOLEAN -> |te|::scalar_type_boolean_bits(|m|::BOOLEAN_BYTE_WIDTH),
+                v.scalar_type == |lp_val|::SCALAR_TYPE_INTEGER -> |te|::scalar_type_fixed_integer(|m|::INT_SIGN_UNSIGNED, 64u64),
+                v.scalar_type == |lp_val|::SCALAR_TYPE_IEEE_FLOAT -> |te|::scalar_type_ieee_float(|m|::FLOAT_FORMAT_BINARY64),
+                _ -> |te|::scalar_type_boolean_bits(|m|::BOOLEAN_BYTE_WIDTH)
             };
             out_rows[index] = |m|::ValueTableRow {
                 value_id: start + index,

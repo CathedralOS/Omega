@@ -169,7 +169,7 @@ public machine test_minted_complete_machine_and_tampered_safety_twins()
             require_ok(|sym_tables|::wave_tables_push_value(
                 @mutable tables,
                 |lp_val|::ValueRow {
-                    scalar_type: 1u8,
+                    scalar_type: |lp_val|::SCALAR_TYPE_INTEGER,
                     origin: |lp_val|::ValueOrigin {
                         kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
                         primary_id: 0u64,
@@ -183,7 +183,7 @@ public machine test_minted_complete_machine_and_tampered_safety_twins()
             require_ok(|sym_tables|::wave_tables_push_value(
                 @mutable tables,
                 |lp_val|::ValueRow {
-                    scalar_type: 1u8,
+                    scalar_type: |lp_val|::SCALAR_TYPE_INTEGER,
                     origin: |lp_val|::ValueOrigin {
                         kind: |lp_val|::ORIGIN_OPERATION,
                         primary_id: 1u64,
@@ -1017,7 +1017,7 @@ public machine test_minted_asm_unknown_op_and_undeclared_value_twins()
             require_ok(|sym_tables|::wave_tables_push_value(
                 @mutable tables,
                 |lp_val|::ValueRow {
-                    scalar_type: 1u8,
+                    scalar_type: |lp_val|::SCALAR_TYPE_INTEGER,
                     origin: |lp_val|::ValueOrigin {
                         kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
                         primary_id: 3u64,

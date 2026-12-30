@@ -8,6 +8,7 @@
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use symbolic_checking.omg as sym_check;
@@ -45,14 +46,21 @@ public machine test_form_clauses_out_of_order_and_zero_divisor_twins()
         },
         |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
             mutable arena: |sa|::SymbolicPropArena = move arena_init;
-            let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(@mutable arena, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |sa|::IntTypeRow {
+                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
             let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
                 @mutable arena,
                 |sa|::ScalarTypeRow {
-                    kind: 1u8,
-                    int_carrier: 0u8,
-                    int_sign: 0u8,
-                    float_format: 0u8,
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
                     int_bits: 64u16,
                     callable_contract_id: 0u64
                 }
@@ -154,14 +162,21 @@ public machine test_implication_rollback_and_write_only_access_twins()
         },
         |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
             mutable arena: |sa|::SymbolicPropArena = move arena_init;
-            let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(@mutable arena, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |sa|::IntTypeRow {
+                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
             let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
                 @mutable arena,
                 |sa|::ScalarTypeRow {
-                    kind: 1u8,
-                    int_carrier: 0u8,
-                    int_sign: 0u8,
-                    float_format: 0u8,
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
                     int_bits: 64u16,
                     callable_contract_id: 0u64
                 }
@@ -249,14 +264,21 @@ public machine test_prepare_contract_checking_catalog_twins()
         },
         |sym_tables|::SymbolicCatalogCreateOutcome::Ok { catalog as catalog_init } -> {
             mutable catalog: |sym_tables|::SymbolicCatalog = move catalog_init;
-            let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(@mutable catalog.contract_props, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable catalog.contract_props,
+                |sa|::IntTypeRow {
+                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
             let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
                 @mutable catalog.contract_props,
                 |sa|::ScalarTypeRow {
-                    kind: 1u8,
-                    int_carrier: 0u8,
-                    int_sign: 0u8,
-                    float_format: 0u8,
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
                     int_bits: 64u16,
                     callable_contract_id: 0u64
                 }
