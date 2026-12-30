@@ -215,7 +215,16 @@ machine emit_projection(
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || (|typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE && |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_WRITE_ONLY)) && !|place_uses|::writable_record_root(program, |lowered_ir|::insts_at(program, root), place, workspace, arenas) ->
                     invalid,
                 aggregate || (write && !bytes && path.segments[0].tag == |declaration|::SEG_FIXED_INDEX) ->
-                    |place_updates|::emit_replacement(typed, program, slot, place, @path, state, workspace, arenas),
+                    match write && !bytes && root_place.access == |declaration|::ACCESS_MUTABLE_BORROW && |place_updates|::has_open_vacancy(
+                            @workspace.input,
+                            state.first_op,
+                            place,
+                            @path,
+                            0u64
+                        ) {
+                        true -> |place_updates|::emit_vacant_store(program, slot, place, @path, 0u64, state, workspace, arenas),
+                        false -> |place_updates|::emit_replacement(typed, program, slot, place, @path, state, workspace, arenas)
+                    },
                 !write && !membership && !bytes && |canonical_publish|::has_index_selector(@path.segments[..], path.count) -> {
                     let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: scalar };
                     match {
@@ -990,7 +999,9 @@ machine owned_operation_result(
         count == 0 || count > input.struct_op_results.length -> false,
         _ -> {
             let result: |canonical_publish|::PublishedStructOpResult = input.struct_op_results[count - 1];
-            result.place_id == place.id && result.structural_type == place.storage && result.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED
+            let valid_multiplicity: bool8 = result.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED || (producer.op == |lowered_ir|::OP_DEREF
+                && (result.multiplicity == |declaration|::MULTIPLICITY_AFFINE || result.multiplicity == |declaration|::MULTIPLICITY_LINEAR));
+            result.place_id == place.id && result.structural_type == place.storage && valid_multiplicity
         }
     };
     outcome
@@ -1155,7 +1166,7 @@ machine emit_place(
                 @mutable workspace.input
             );
             match moved.id == 0 {
-                true -> invalid,
+                true -> |place_uses|::move_mutable_ref_field(typed, program, slot, state, workspace, arenas),
                 false -> {
                     |arenas_mod|::set_value_places(arenas, slot, moved);
                     |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)
@@ -1216,9 +1227,15 @@ machine emit_place(
                         !reference && source.access != |declaration|::ACCESS_OWNED -> invalid,
                         instruction.op == |lowered_ir|::OP_DEREF -> {
                             let readable_deref: bool8 = source.access == |declaration|::ACCESS_SHARED_BORROW || source.access == |declaration|::ACCESS_MUTABLE_BORROW;
-                            match !reference || !readable_deref || instruction.type_id != record || workspace.input.structural_types[storage_slot].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED {
-                                true -> invalid,
-                                false -> |place_uses|::capture_field(record, |declaration|::ACCESS_OWNED, slot, source.id, @empty, state, workspace, arenas)
+                            let target_row: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[storage_slot];
+                            let movable_multiplicity: bool8 = target_row.multiplicity == |declaration|::MULTIPLICITY_AFFINE || target_row.multiplicity == |declaration|::MULTIPLICITY_LINEAR;
+                            match {
+                                !reference || instruction.type_id != record || target_row.id != source.storage -> invalid,
+                                target_row.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED && readable_deref ->
+                                    |place_uses|::capture_field(record, |declaration|::ACCESS_OWNED, slot, source.id, @empty, state, workspace, arenas),
+                                movable_multiplicity && source.access == |declaration|::ACCESS_MUTABLE_BORROW && !|place_uses|::next_inst_borrows(program, slot) ->
+                                    |place_uses|::move_field(record, slot, source.id, @empty, 0u64, state, workspace, arenas),
+                                _ -> invalid
                             }
                         },
                         !compatible_qualification_cast(typed, original, instruction.type_id as u32) -> invalid,
@@ -1455,22 +1472,30 @@ machine emit_place(
                 instruction.op == |lowered_ir|::OP_STORE_LOCAL && |projection|::owned_call_type(@typed.pool, instruction.type_id as u32) && |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_REFERENCE -> {
                     let destination: |projection|::Place = local_home;
                     let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id as u32));
+                    let root: u64 = |projection|::projected_root(@workspace.input, destination, @mutable empty);
+                    let vacant: bool8 = access == |declaration|::ACCESS_MUTABLE_BORROW && root != 0u64 && |place_updates|::has_open_vacancy(
+                        @workspace.input,
+                        state.first_op,
+                        root,
+                        @empty,
+                        0u64
+                    );
                     match {
-                        (!local.is_param && destination.seg_count == 0) || instruction.imm_u64 != 0 || instruction.selection != 0 || right == 0 || right > slot ->
+                        (!local.is_param && destination.seg_count == 0 && !vacant) || instruction.imm_u64 != 0 || instruction.selection != 0 || right == 0 || right > slot ->
                             invalid,
                         access != |declaration|::ACCESS_WRITE_ONLY_BORROW && access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
                         destination.storage == 0 || destination.storage > workspace.input.structural_type_count || destination.storage > workspace.input.structural_types.length ->
                             invalid,
                         workspace.input.structural_types[destination.storage - 1].id != destination.storage -> invalid,
-                        workspace.input.structural_types[destination.storage - 1].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED && (local.is_param || !discardable_projected_record(workspace.input.structural_types[destination.storage - 1])) ->
+                        !vacant && workspace.input.structural_types[destination.storage - 1].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED && (local.is_param || !discardable_projected_record(workspace.input.structural_types[destination.storage - 1])) ->
                             invalid,
                         destination.access != access || |typed_table|::type_data_a(@typed.pool, local.type_id as u32) != instruction.type_id -> invalid,
                         |arenas_mod|::value_places_at(arenas, right - 1).access != |declaration|::ACCESS_OWNED || |arenas_mod|::value_places_at(arenas, right - 1).storage != destination.storage ->
                             invalid,
+                        vacant -> |place_updates|::emit_vacant_store(program, slot, root, @empty, 0u64, state, workspace, arenas),
                         _ -> {
                             // Reuse the evaluated path, including the checked selector.
                             // emit_replacement appends the operand with its evidence.
-                            let root: u64 = |projection|::projected_root(@workspace.input, destination, @mutable empty);
                             |place_updates|::emit_replacement(typed, program, slot, root, @empty, state, workspace, arenas)
                         }
                     }
@@ -1531,7 +1556,7 @@ machine emit_place(
                 },
                 // Zeroed storage is already a local place even when no
                 // borrow follows. The store below checks its producer.
-                !local.is_param && local.is_mutable && !|projection|::nominal(@typed.pool, local.type_id as u32) && |typed_table|::type_kind(@typed.pool, local.type_id as u32) != |typed_table|::TY_KIND_REFERENCE && !(|typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_ARRAY && (local.defaulted || |arenas_mod|::last_storage_use_at(arenas, left - 1) != 0)) ->
+                !local.is_param && local.is_mutable && !|projection|::nominal(@typed.pool, local.type_id as u32) && |typed_table|::type_kind(@typed.pool, local.type_id as u32) != |typed_table|::TY_KIND_REFERENCE && !(|typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_ARRAY && (local.defaulted || |arenas_mod|::last_storage_use_at(arenas, left - 1) != 0 || local_home.id != 0u64 || (instruction.op == |lowered_ir|::OP_STORE_LOCAL && right == slot && right > 0u64 && |lowered_ir|::insts_at(program, right - 1u64).op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL))) ->
                     invalid,
                 instruction.op == |lowered_ir|::OP_STORE_LOCAL -> {
                     match {
@@ -1540,8 +1565,9 @@ machine emit_place(
                             let source: u64 = right - 1;
                             let original: |projection|::Place = |arenas_mod|::value_places_at(arenas, source);
                             let record: bool8 = |projection|::nominal(@typed.pool, local.type_id as u32);
-                            let affine_array: bool8 = |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_ARRAY
-                                && original.storage > 0 && original.storage <= workspace.input.structural_types.length && workspace.input.structural_types[original.storage - 1].multiplicity == |declaration|::MULTIPLICITY_AFFINE;
+                            let fixed_array: bool8 = |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_ARRAY;
+                            let affine_array: bool8 = fixed_array && original.storage > 0 && original.storage <= workspace.input.structural_types.length
+                                && workspace.input.structural_types[original.storage - 1].multiplicity == |declaration|::MULTIPLICITY_AFFINE;
                             let reference_local: bool8 = |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_REFERENCE;
                             let producer: u8 = |lowered_ir|::insts_at(program, source).op;
                             let from_local: bool8 = (record || affine_array) && producer == |lowered_ir|::OP_LOAD_LOCAL;
@@ -1555,7 +1581,11 @@ machine emit_place(
                                         || (producer == |lowered_ir|::OP_CAST && |lowered_ir|::insts_at(program, source).imm_u64 == 0u64) || (right > block
                                         && owned_operation_result(|lowered_ir|::insts_at(program, source), original, @workspace.input, @arenas.storage_types))),
                                 local.defaulted -> right == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
-                                affine_array -> right == slot && (producer == |lowered_ir|::OP_ARRAY_INIT || producer == |lowered_ir|::OP_LOAD_LOCAL),
+                                affine_array ->
+                                    right == slot && (producer == |lowered_ir|::OP_ARRAY_INIT || producer == |lowered_ir|::OP_LOAD_LOCAL || (producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
+                                        && |place_updates|::can_zero_fixed_array(typed, program, local.type_id as u32, 8u64))),
+                                fixed_array && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
+                                    right == slot && |place_updates|::can_zero_fixed_array(typed, program, local.type_id as u32, 8u64),
                                 _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
                             };
                             // A local names an existing home. Capture its value before
@@ -1611,7 +1641,7 @@ machine emit_place(
                                         }
                                     }
                                 },
-                                !record || !local.is_mutable || home.access != |declaration|::ACCESS_OWNED || place.access != |declaration|::ACCESS_OWNED ->
+                                (!record && !(fixed_array && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL && home.storage > 0u64 && home.storage <= workspace.input.structural_types.length && workspace.input.structural_types[home.storage - 1u64].multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED)) || !local.is_mutable || home.access != |declaration|::ACCESS_OWNED || place.access != |declaration|::ACCESS_OWNED ->
                                     invalid,
                                 home.storage == 0 || home.storage != place.storage -> invalid,
                                 _ -> {
