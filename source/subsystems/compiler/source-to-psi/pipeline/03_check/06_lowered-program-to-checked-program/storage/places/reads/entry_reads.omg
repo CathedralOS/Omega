@@ -31,6 +31,7 @@ public data Source [copy] {
     original: u64;
     written: bool8;
     supplied_written: bool8;
+    projected_exact: u32;
 }
 
 public machine no_source(
@@ -44,7 +45,25 @@ public machine no_source(
         rebased_contents: |entry_cells|::ENTRY_CONTENTS_ANY,
         original: 0u64,
         written: false,
-        supplied_written: false
+        supplied_written: false,
+        projected_exact: 0u32
+    }
+}
+
+machine has_runtime_index(
+    places: @|places|::PlaceTable,
+    exact: u32
+) -> bool8
+    terminates by exact
+{
+    let found: |places|::PlaceLookup = |places|::place_table_get(places, exact);
+    let parent: u32 = |locations|::parent_of(places, exact);
+    transition {
+        !found.found -> false,
+        found.node.origin_kind == |places|::PLACE_ORIGIN_ROOT -> false,
+        found.node.segment.kind == |places|::SEG_RUNTIME_INDEX -> true,
+        parent != 0u32 && parent < exact -> has_runtime_index(places, parent),
+        _ -> false
     }
 }
 
@@ -157,32 +176,103 @@ public machine entry_source(
     reaches |virtual_memory|::OsPageMemory
 {
     let root: u64 = site.prefix.place.root_place;
-    let direct: |solver|::ReachingOutcome = whole_root(graph, wave, plan, journal, pool, root, site.before);
-    let supplied: u64 = match direct.ok && direct.reached.kind == |reach|::REACHED_INPUT && direct.reached.primary != root {
-        true -> direct.reached.primary,
-        false -> 0u64
-    };
-    let moved: |solver|::ReachingOutcome = match supplied != 0u64 {
-        true -> whole_root(graph, wave, plan, journal, pool, supplied, site.before),
-        false -> direct
-    };
-    let original: u64 = match supplied != 0u64 {
-        true -> whole_view_source(graph, plan, supplied, site.before, plan.whole_views.length),
-        false -> 0u64
-    };
-    let valid: bool8 = direct.ok && moved.ok && root != 0u64 && direct.reached.kind <= |reach|::REACHED_CLOSED && moved.reached.kind <= |reach|::REACHED_CLOSED
-        && (supplied == 0u64 || original != 0u64);
     let rows: @[|log|::LoggedStore] = |db|::as_slice::<|log|::LoggedStore>(@journal.rows);
-    Source {
-        valid: valid,
-        root: root,
-        contents: mode(direct, root),
-        supplied: supplied,
-        rebased_contents: mode(moved, supplied),
-        original: original,
-        written: root_written(journal, rows, root, 0u64),
-        supplied_written: root_written(journal, rows, supplied, 0u64)
-    }
+    let outcome: Source = match site.indexed {
+        true -> {
+            let direct: |solver|::ReachingOutcome = whole_root(graph, wave, plan, journal, pool, root, site.before);
+            let direct_projection: u32 = match direct.ok && direct.reached.kind == |reach|::REACHED_INPUT_PROJECTION {
+                true -> {
+                    let origin_exact: u32 = |terms|::handle(direct.reached.primary);
+                    let from_root: u32 = |locations|::root(@wave.places, root);
+                    match origin_exact != 0u32 && from_root != 0u32 {
+                        true -> |locations|::rebase(@wave.places, site.exact, from_root, origin_exact),
+                        false -> 0u32
+                    }
+                },
+                false -> 0u32
+            };
+            let direct_projection_loc: |locations|::Location = match direct_projection != 0u32 {
+                true -> |locations|::describe(@wave.places, direct_projection),
+                false -> |locations|::Location { root: 0u64, depth: 0u64, exact: 0u32 }
+            };
+            let supplied: u64 = match {
+                direct.ok && direct.reached.kind == |reach|::REACHED_INPUT && direct.reached.primary != root -> direct.reached.primary,
+                direct_projection_loc.exact != 0u32 -> direct_projection_loc.root,
+                _ -> 0u64
+            };
+            let projected_exact: u32 = match direct_projection_loc.exact != 0u32 {
+                true -> direct_projection,
+                false -> 0u32
+            };
+            let moved: |solver|::ReachingOutcome = match supplied != 0u64 {
+                true -> whole_root(graph, wave, plan, journal, pool, supplied, site.before),
+                false -> direct
+            };
+            let original: u64 = match supplied != 0u64 {
+                true -> whole_view_source(graph, plan, supplied, site.before, plan.whole_views.length),
+                false -> 0u64
+            };
+            let valid: bool8 = direct.ok && moved.ok && root != 0u64 && direct.reached.kind <= |reach|::REACHED_CLOSED && moved.reached.kind <= |reach|::REACHED_CLOSED
+                && (supplied == 0u64 || original != 0u64);
+            Source {
+                valid: valid,
+                root: root,
+                contents: mode(direct, root),
+                supplied: supplied,
+                rebased_contents: mode(moved, supplied),
+                original: original,
+                written: root_written(journal, rows, root, 0u64),
+                supplied_written: root_written(journal, rows, supplied, 0u64),
+                projected_exact: projected_exact
+            }
+        },
+        false -> {
+            // A field read of a local copy of an indexed input element carries the
+            // runtime index on the copied source rather than on `site.exact`. Trace
+            // `site.prefix` with `OBS_WHOLE_INPUT` so any write to the field or its
+            // source invalidates identity while disjoint sibling writes stay sound.
+            let leaf_trace: |solver|::ReachingOutcome = |trace|::snapshot(
+                graph,
+                wave,
+                journal,
+                @plan.provenance,
+                pool,
+                site.prefix,
+                site.before,
+                |reach|::ASKED_CONTENTS,
+                |reach|::OBS_WHOLE_INPUT
+            );
+            let origin_exact: u32 = match leaf_trace.ok && leaf_trace.reached.kind == |reach|::REACHED_INPUT_PROJECTION {
+                true -> |terms|::handle(leaf_trace.reached.primary),
+                false -> 0u32
+            };
+            let origin_loc: |locations|::Location = match origin_exact != 0u32 {
+                true -> |locations|::describe(@wave.places, origin_exact),
+                false -> |locations|::Location { root: 0u64, depth: 0u64, exact: 0u32 }
+            };
+            let origin_indexed: bool8 = origin_loc.exact != 0u32 && origin_loc.root != 0u64 && has_runtime_index(@wave.places, origin_exact);
+            match origin_indexed {
+                false -> no_source(leaf_trace.ok && leaf_trace.reached.kind <= |reach|::REACHED_CLOSED),
+                true -> {
+                    let moved: |solver|::ReachingOutcome = whole_root(graph, wave, plan, journal, pool, origin_loc.root, site.before);
+                    let original: u64 = whole_view_source(graph, plan, origin_loc.root, site.before, plan.whole_views.length);
+                    let valid: bool8 = root != 0u64 && moved.ok && moved.reached.kind <= |reach|::REACHED_CLOSED && original != 0u64;
+                    Source {
+                        valid: valid,
+                        root: root,
+                        contents: |entry_cells|::ENTRY_CONTENTS_ANY,
+                        supplied: origin_loc.root,
+                        rebased_contents: mode(moved, origin_loc.root),
+                        original: original,
+                        written: root_written(journal, rows, root, 0u64),
+                        supplied_written: root_written(journal, rows, origin_loc.root, 0u64),
+                        projected_exact: origin_exact
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 machine dominance(
@@ -235,6 +325,7 @@ machine observed(
     exact: u32,
     root: u64,
     written: bool8,
+    whole_root_watch: bool8,
     workspace: @mutable |work|::Workspace
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
@@ -242,8 +333,14 @@ machine observed(
     let slot: u64 = |flow|::slot(plan.cfg, site.before.block_id);
     let owner: |layout|::Root = |layout|::root_at(plan.schema.roots, root);
     let storage: |held|::Storage = |held|::Storage { places: @wave.places, facts: plan.facts };
-    mutable watched: |log|::BackingSpan = site.prefix;
-    watched.place.root_place = root;
+    let watched: |log|::BackingSpan = match whole_root_watch {
+        true -> |log|::direct_backing(|log|::direct_place_path(root), false),
+        false -> {
+            mutable rebased_watch: |log|::BackingSpan = site.prefix;
+            rebased_watch.place.root_place = root;
+            rebased_watch
+        }
+    };
     |db|::clear::<|entry_cells|::WriteDominanceRow>(@mutable workspace.writes);
     let single: bool8 = slot < plan.cfg.block_count && slot / 64u64 < plan.cfg.in_cycle_words.length && !|supply|::reaching_cfg_in_cycle(plan.cfg, slot);
     let ready: bool8 = exact != 0u32 && single && (owner.access != |layout|::ACCESS_OWNED || !written) && dominance(
@@ -319,20 +416,26 @@ public machine input_term(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let direct: u32 = match site.valid && !site.provider && !site.representation && source.valid && source.root == site.prefix.place.root_place {
+    let direct: u32 = match site.indexed && site.valid && !site.provider && !site.representation && source.valid && source.root == site.prefix.place.root_place {
         true -> from_input(wave, plan, site.exact, site.scalar, source.contents, source.written, workspace),
         false -> 0u32
     };
-    let entry: u32 = match direct == 0u32 && observe_entry {
-        true -> observed(wave, plan, journal, site, site.exact, source.root, source.written, workspace),
+    let entry: u32 = match site.indexed && direct == 0u32 && observe_entry {
+        true -> observed(wave, plan, journal, site, site.exact, source.root, source.written, false, workspace),
         false -> direct
     };
-    let supplied: u32 = rebased(@wave.places, site.exact, source.root, source.supplied);
+    let supplied: u32 = match source.projected_exact != 0u32 {
+        true -> source.projected_exact,
+        false -> rebased(@wave.places, site.exact, source.root, source.supplied)
+    };
     let moved: u32 = match entry == 0u32 && supplied != 0u32 {
         true -> from_input(wave, plan, supplied, site.scalar, source.rebased_contents, source.supplied_written, workspace),
         false -> entry
     };
-    let original: u32 = rebased(@wave.places, site.exact, source.root, source.original);
+    let original: u32 = match source.projected_exact != 0u32 {
+        true -> rebased(@wave.places, source.projected_exact, source.supplied, source.original),
+        false -> rebased(@wave.places, site.exact, source.root, source.original)
+    };
     let written: bool8 = source.original != 0u64 && original != 0u32 && moved == 0u32 && observe_entry && root_written(
         journal,
         |db|::as_slice::<|log|::LoggedStore>(@journal.rows),
@@ -341,7 +444,8 @@ public machine input_term(
     );
     transition {
         !site.valid || site.provider || site.representation || !source.valid || source.root == 0u64 || source.root != site.prefix.place.root_place -> 0u32,
-        moved == 0u32 && observe_entry && original != 0u32 -> observed(wave, plan, journal, site, original, source.original, written, workspace),
+        moved == 0u32 && observe_entry && original != 0u32 ->
+            observed(wave, plan, journal, site, original, source.original, written, source.projected_exact != 0u32, workspace),
         _ -> moved
     }
 }
@@ -356,7 +460,7 @@ public machine entry_input_read_equation(
 ) -> |equations|::Equation
     reaches |virtual_memory|::OsPageMemory
 {
-    let term: u32 = match site.indexed && source.valid && source.root != 0u64 {
+    let term: u32 = match (site.indexed || source.projected_exact != 0u32) && source.valid && source.root != 0u64 {
         true -> input_term(wave, plan, journal, site, source, true, workspace),
         false -> 0u32
     };

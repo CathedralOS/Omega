@@ -109,7 +109,8 @@ machine make_formed_loan_node(
         parent_obligation: parent_obligation,
         selected_start: 0u64,
         selected_count: 0u64,
-        co_live_mask: co_live_mask
+        co_live_mask: co_live_mask,
+        recurring_sibling_mask: 0u64
     }
 }
 

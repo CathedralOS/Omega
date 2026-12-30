@@ -35,6 +35,10 @@ public data FormedLoanNode [copy] {
     // Conservative govern-same-use bitmask: bit `i` set means this loan can
     // govern the same joined execution as loan index `i`.
     co_live_mask: u64;
+    // Symmetric recurring view-reborrow sibling bitmask (Choice A in `loans.md`):
+    // bit `i` set on BOTH `a` and `i` marks mutually exclusive recurring siblings
+    // sharing lender and access on the same recursive carrier.
+    recurring_sibling_mask: u64;
 }
 
 public data DfsFrame [copy] {
@@ -134,16 +138,39 @@ public machine lookup_loan_parent(
     outcome
 }
 
+public machine nodes_are_recurring_siblings(
+    left: FormedLoanNode,
+    left_index: u64,
+    right: FormedLoanNode,
+    right_index: u64
+) -> bool8 {
+    let valid_indices: bool8 = left_index < 64u64 && right_index < 64u64 && left_index != right_index;
+    let same_lineage: bool8 = left.lender_kind == right.lender_kind && left.parent_obligation == right.parent_obligation && left.selected_start == right.selected_start
+        && left.selected_count == right.selected_count && left.access == right.access;
+    let symmetric_bits: bool8 = match valid_indices {
+        true -> ((left.recurring_sibling_mask & (1u64 << right_index)) != 0u64) && ((right.recurring_sibling_mask & (1u64 << left_index)) != 0u64),
+        false -> false
+    };
+    valid_indices && same_lineage && symmetric_bits
+}
+
 machine can_govern_same_use(
     choice: FormedLoanNode,
+    choice_index: u64,
+    target: FormedLoanNode,
     target_idx: u64
 ) -> bool8 {
-    let outcome: bool8 = match target_idx < 64u64 {
-        true -> {
-            let bit: u64 = 1u64 << target_idx;
-            (choice.co_live_mask & bit) != 0u64
-        },
-        false -> true
+    let siblings: bool8 = nodes_are_recurring_siblings(choice, choice_index, target, target_idx);
+    let outcome: bool8 = match siblings {
+        true -> false,
+        false ->
+            match target_idx < 64u64 {
+                true -> {
+                    let bit: u64 = 1u64 << target_idx;
+                    (choice.co_live_mask & bit) != 0u64
+                },
+                false -> true
+            }
     };
     outcome
 }
@@ -329,7 +356,13 @@ machine ancestry_step_edge(
                 false -> ancestry_step_stop(ANC_ERR_MISSING_PARENT),
                 true -> {
                     let choice: FormedLoanNode = formed[pslot];
-                    let skip_irrelevant: bool8 = node.lender_kind != |conf|::LENDER_LOAN && !any_mode && !can_govern_same_use(choice, target_idx);
+                    let target_node_valid: bool8 = target_idx < formed_count;
+                    let skip_irrelevant: bool8 = node.lender_kind != |conf|::LENDER_LOAN && !any_mode && target_node_valid && !can_govern_same_use(
+                        choice,
+                        pslot,
+                        formed[target_idx],
+                        target_idx
+                    );
                     let st: u64 = visited[pslot];
                     match {
                         skip_irrelevant -> ancestry_step_continue(depth),
@@ -581,6 +614,113 @@ machine check_release_children_step(
         }
     };
     selected_outcome
+}
+
+// Checks whether `child_idx` is a mutually verified recurring sibling of
+// `target_idx`, or descends from a mutually verified recurring sibling of
+// `target_idx` (`ancestry.rs::descends_from_recurring_sibling`).
+public machine check_descends_from_recurring_sibling(
+    child_idx: u64,
+    target_idx: u64,
+    formed: @[FormedLoanNode],
+    formed_count: u64,
+    selected_parents: @[u64],
+    by_obligation: @[u64],
+    visited: @mutable [u64],
+    stack: @mutable [DfsFrame]
+) -> u64
+    requires formed_count <= formed.length
+    requires formed_count <= visited.length
+    requires child_idx < formed_count
+    requires target_idx < formed_count
+    requires stack.length >= 1u64
+{
+    let child_node: FormedLoanNode = formed[child_idx];
+    let target_node: FormedLoanNode = formed[target_idx];
+    let direct_sibling: bool8 = nodes_are_recurring_siblings(child_node, child_idx, target_node, target_idx);
+    transition {
+        direct_sibling -> ANC_OK_TRUE,
+        target_node.recurring_sibling_mask == 0u64 -> ANC_OK_FALSE,
+        _ -> scan_siblings(child_idx, target_idx, target_node, 0u64, formed, formed_count, selected_parents, by_obligation, visited, stack)
+    }
+
+    machine scan_siblings(
+        child_slot: u64,
+        target_slot: u64,
+        target_node: FormedLoanNode,
+        candidate_slot: u64,
+        formed: @[FormedLoanNode],
+        formed_count: u64,
+        selected_parents: @[u64],
+        by_obligation: @[u64],
+        visited: @mutable [u64],
+        stack: @mutable [DfsFrame]
+    ) -> u64
+        requires formed_count <= formed.length
+        requires formed_count <= visited.length
+        requires child_slot < formed_count
+        requires target_slot < formed_count
+        requires candidate_slot <= formed_count
+        requires stack.length >= 1u64
+        terminates by formed_count - candidate_slot
+    {
+        let outcome: u64 = match candidate_slot >= formed_count {
+            true -> ANC_OK_FALSE,
+            false -> {
+                let candidate_node: FormedLoanNode = formed[candidate_slot];
+                let is_sibling: bool8 = nodes_are_recurring_siblings(candidate_node, candidate_slot, target_node, target_slot);
+                match is_sibling {
+                    false ->
+                        scan_siblings(
+                            child_slot,
+                            target_slot,
+                            target_node,
+                            candidate_slot + 1u64,
+                            formed,
+                            formed_count,
+                            selected_parents,
+                            by_obligation,
+                            visited,
+                            stack
+                        ),
+                    true ->
+                        match child_slot == candidate_slot {
+                            true -> ANC_OK_TRUE,
+                            false -> {
+                                let descent: u64 = check_loan_ancestry(
+                                    child_slot,
+                                    candidate_slot,
+                                    false,
+                                    formed,
+                                    formed_count,
+                                    selected_parents,
+                                    by_obligation,
+                                    visited,
+                                    stack
+                                );
+                                match descent == ANC_OK_FALSE {
+                                    false -> descent,
+                                    true ->
+                                        scan_siblings(
+                                            child_slot,
+                                            target_slot,
+                                            target_node,
+                                            candidate_slot + 1u64,
+                                            formed,
+                                            formed_count,
+                                            selected_parents,
+                                            by_obligation,
+                                            visited,
+                                            stack
+                                        )
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 public machine check_release_before_children(

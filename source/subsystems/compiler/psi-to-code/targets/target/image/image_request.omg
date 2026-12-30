@@ -18,9 +18,157 @@ public const IMAGE_META_ERR_MISSING_GUI_IDENTIFIER: u8 = 3u8;
 public const IMAGE_META_ERR_INVALID_REQUEST: u8 = 4u8;
 public const IMAGE_META_ERR_MISSING_IOS_IDENTIFIER: u8 = 5u8;
 
+// Canonical WebAssembly `Build::export_provider` naming status codes.
+public const WASM_PROVIDER_EXPORT_OK: u8 = 0u8;
+public const WASM_PROVIDER_EXPORT_ERR_EMPTY_REQUIREMENT: u8 = 1u8;
+public const WASM_PROVIDER_EXPORT_ERR_EMPTY_MEMBER: u8 = 2u8;
+public const WASM_PROVIDER_EXPORT_ERR_INVALID_PACKAGE: u8 = 3u8;
+public const WASM_PROVIDER_EXPORT_ERR_BUFFER_TOO_SMALL: u8 = 4u8;
+
+public data WasmProviderExportNameResult [copy] {
+    status: u8;
+    written_length: u64;
+}
+
 public data ImageMetadataSettlement [copy] {
     error: u8;
     adopted_authored_identifier: bool8;
+}
+
+// Formats the canonical zero-hash WebAssembly core export name for a
+// `Build::export_provider` operation per `component_publication.md`:
+// - `<package>::<requirement_application>::<member>` when `has_package_name`
+// - `<requirement_application>::<member>` otherwise
+// Rejects empty requirement/member segments, empty package names, and package
+// names containing `"::"`.
+data AppendOutcome [copy] {
+    ok: bool8;
+    next_offset: u64;
+}
+
+public machine wasm_provider_export_name(
+    has_package_name: bool8,
+    package_name: @[u8],
+    requirement_application: @[u8],
+    member: @[u8],
+    output: @mutable [u8]
+) -> WasmProviderExportNameResult {
+    let package_valid: bool8 = !has_package_name || (package_name.length > 0u64 && !contains_double_colon(package_name, 0u64));
+    let outcome: WasmProviderExportNameResult = match {
+        requirement_application.length == 0u64 -> WasmProviderExportNameResult {
+                status: WASM_PROVIDER_EXPORT_ERR_EMPTY_REQUIREMENT,
+                written_length: 0u64
+            },
+        member.length == 0u64 -> WasmProviderExportNameResult {
+                status: WASM_PROVIDER_EXPORT_ERR_EMPTY_MEMBER,
+                written_length: 0u64
+            },
+        !package_valid -> WasmProviderExportNameResult {
+                status: WASM_PROVIDER_EXPORT_ERR_INVALID_PACKAGE,
+                written_length: 0u64
+            },
+        _ -> {
+            let after_package: AppendOutcome = match has_package_name {
+                false -> AppendOutcome { ok: true, next_offset: 0u64 },
+                true -> {
+                    let pkg_step: AppendOutcome = append_slice(output, 0u64, package_name);
+                    match pkg_step.ok {
+                        false -> pkg_step,
+                        true -> append_double_colon(output, pkg_step.next_offset)
+                    }
+                }
+            };
+            let after_requirement: AppendOutcome = match after_package.ok {
+                false -> after_package,
+                true -> {
+                    let req_step: AppendOutcome = append_slice(output, after_package.next_offset, requirement_application);
+                    match req_step.ok {
+                        false -> req_step,
+                        true -> append_double_colon(output, req_step.next_offset)
+                    }
+                }
+            };
+            let after_member: AppendOutcome = match after_requirement.ok {
+                false -> after_requirement,
+                true -> append_slice(output, after_requirement.next_offset, member)
+            };
+            match after_member.ok {
+                false -> WasmProviderExportNameResult {
+                        status: WASM_PROVIDER_EXPORT_ERR_BUFFER_TOO_SMALL,
+                        written_length: 0u64
+                    },
+                true -> WasmProviderExportNameResult {
+                        status: WASM_PROVIDER_EXPORT_OK,
+                        written_length: after_member.next_offset
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine contains_double_colon(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+    {
+        transition {
+            bytes.length < 2u64 || byte_index >= bytes.length - 1u64 -> false,
+            bytes[byte_index] == 58u8 && bytes[byte_index + 1u64] == 58u8 -> true,
+            _ -> contains_double_colon(bytes, byte_index + 1u64)
+        }
+    }
+
+    machine append_slice(
+        destination: @mutable [u8],
+        offset: u64,
+        source: @[u8]
+    ) -> AppendOutcome {
+        let outcome: AppendOutcome = match offset <= destination.length && source.length <= destination.length - offset {
+            false -> AppendOutcome { ok: false, next_offset: 0u64 },
+            true -> {
+                copy_slice(destination, offset, source, 0u64);
+                AppendOutcome { ok: true, next_offset: offset + source.length }
+            }
+        };
+        outcome
+    }
+
+    machine append_double_colon(
+        destination: @mutable [u8],
+        offset: u64
+    ) -> AppendOutcome {
+        let outcome: AppendOutcome = match offset <= destination.length && destination.length - offset >= 2u64 {
+            false -> AppendOutcome { ok: false, next_offset: 0u64 },
+            true -> {
+                destination[offset] = 58u8;
+                destination[offset + 1u64] = 58u8;
+                AppendOutcome { ok: true, next_offset: offset + 2u64 }
+            }
+        };
+        outcome
+    }
+
+    machine copy_slice(
+        destination: @mutable [u8],
+        base_offset: u64,
+        source: @[u8],
+        source_index: u64
+    )
+        requires base_offset <= destination.length
+        requires source.length <= destination.length - base_offset
+        requires source_index <= source.length
+        terminates by source.length - source_index
+    {
+        match source_index < source.length {
+            false -> {},
+            true -> {
+                destination[base_offset + source_index] = source[source_index];
+                copy_slice(destination, base_offset, source, source_index + 1u64);
+            }
+        };
+    }
 }
 
 // Validates agreement between an image emission request and application metadata

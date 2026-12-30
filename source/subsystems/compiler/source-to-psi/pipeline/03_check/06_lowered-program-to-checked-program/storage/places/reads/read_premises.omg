@@ -105,7 +105,7 @@ machine examine(
         true -> |arrivals|::established_arrival_with_snapshot(wave, @inputs, plan, journal, pool, site, snapshot, 0u64),
         false -> |arrivals|::none_arrived()
     };
-    let source: |entry|::Source = match query && site.indexed && !site.representation && kind <= |shapes|::READ_BYTE {
+    let source: |entry|::Source = match query && !site.representation && kind <= |shapes|::READ_BYTE {
         true -> |entry|::entry_source(@graph, wave, plan, journal, pool, site),
         false -> |entry|::no_source(true)
     };
@@ -186,7 +186,15 @@ public machine read_equation_and_premises(
         out
     )) && |arrivals|::scalar_domain_read_premises(@program.symbolic_catalog, @mutable program.wave_tables, plan, read, evidence.site, scratch, out)
         && |arrivals|::premises_with_snapshot(@program.symbolic_catalog, @mutable program.wave_tables, plan, evidence.site, evidence.arrival, scratch, out)
-        && (evidence.source.root == 0u64 || |array_cases|::fixed_array_runtime_index_cases(program, plan, journal, pool, evidence.site, evidence.source, out));
+        && (!evidence.site.indexed || evidence.source.root == 0u64 || |array_cases|::fixed_array_runtime_index_cases(
+        program,
+        plan,
+        journal,
+        pool,
+        evidence.site,
+        evidence.source,
+        out
+    ));
     let valid: bool8 = |decl|::finish(out, mark, available);
     let proposition: u32 = match valid {
         true -> answer.proposition,

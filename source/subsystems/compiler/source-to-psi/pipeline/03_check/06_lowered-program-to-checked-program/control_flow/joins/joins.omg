@@ -1457,6 +1457,202 @@ public machine try_recurrence_bounds(
     outcome
 }
 
+// Mirrors `recurrence_and_arguments.rs::mentions_result_integer_term` +
+// `collect_ordered_input_bounds`: walks `ensures_prop_id` in positive polarity
+// ONLY (`Conjunction`, `Disjunction`, `Implication` conclusion only) and
+// proposes candidate non-strict recurrence bounds (`input_term <= header_param_term`
+// and/or `header_param_term <= input_term`) when `input_term` is compared
+// against either a scalar result value (`result_value_id`) or an integer
+// projection of a structural result (`result_root_place`: `INTEGER_FIELD`,
+// `VIEW_EXTENT`, `STRUCTURAL_READ`, casts, or exact integer arithmetic).
+public machine propose_recurrence_bounds_from_ensures(
+    arena: @mutable |sa|::SymbolicPropArena,
+    ensures_prop_id: u32,
+    input_term: u32,
+    header_param_term: u32,
+    result_value_id: u32,
+    result_root_place: u64,
+    existing_pred: u32,
+    atom_budget: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let flags: u8 = scan_positive_ensures(@$arena, ensures_prop_id, input_term, result_value_id, result_root_place, 64u64);
+    let with_lower: u32 = match (flags & 1u8) != 0u8 {
+        true -> try_recurrence_bounds(arena, header_param_term, input_term, true, existing_pred, atom_budget),
+        false -> existing_pred
+    };
+    let outcome: u32 = match (flags & 2u8) != 0u8 {
+        true -> try_recurrence_bounds(arena, header_param_term, input_term, false, with_lower, atom_budget),
+        false -> with_lower
+    };
+    outcome
+
+    machine term_mentions_result(
+        arena: @|sa|::SymbolicPropArena,
+        term_id: u32,
+        result_value_id: u32,
+        result_root_place: u64,
+        depth: u64
+    ) -> bool8
+        reaches none
+        terminates by depth
+    {
+        let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+        let outcome: bool8 = match !lookup.found {
+            true -> false,
+            false -> {
+                let node: |sa|::ScalarTermNode = lookup.node;
+                match {
+                    node.kind == |st|::SCALAR_KIND_VALUE -> result_value_id != 0u32 && node.a == result_value_id,
+                    node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || node.kind == |st|::SCALAR_KIND_VIEW_EXTENT || node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
+                        let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+                        result_root_place != 0u64 && cold.found && cold.row.primary_id == result_root_place
+                    },
+                    depth == 0u64 -> false,
+                    node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST ->
+                        term_mentions_result(arena, node.a, result_value_id, result_root_place, depth - 1u64),
+                    node.kind == |st|::SCALAR_KIND_EXACT_ADD || node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || node.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY || node.kind == |st|::SCALAR_KIND_EXACT_DIVIDE || node.kind == |st|::SCALAR_KIND_EXACT_REMAINDER || node.kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT || node.kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT ->
+                        term_mentions_result(arena, node.a, result_value_id, result_root_place, depth - 1u64) || term_mentions_result(
+                            arena,
+                            node.b,
+                            result_value_id,
+                            result_root_place,
+                            depth - 1u64
+                        ),
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_member_list(
+        arena: @|sa|::SymbolicPropArena,
+        parent_node: |sa|::PropositionNode,
+        member_offset: u32,
+        input_term: u32,
+        result_value_id: u32,
+        result_root_place: u64,
+        depth: u64,
+        acc_flags: u8
+    ) -> u8
+        reaches none
+        requires member_offset <= parent_node.b
+        terminates by depth
+    {
+        let outcome: u8 = match member_offset >= parent_node.b || depth == 0u64 || acc_flags == 3u8 {
+            true -> acc_flags,
+            false -> {
+                let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, parent_node, member_offset);
+                let member_flags: u8 = match member.found {
+                    true -> scan_positive_ensures(arena, member.handle, input_term, result_value_id, result_root_place, depth - 1u64),
+                    false -> 0u8
+                };
+                scan_member_list(
+                    arena,
+                    parent_node,
+                    member_offset + 1u32,
+                    input_term,
+                    result_value_id,
+                    result_root_place,
+                    depth - 1u64,
+                    acc_flags | member_flags
+                )
+            }
+        };
+        outcome
+    }
+
+    // Returns 2-bit mask: bit 0 = lower bound (`input <= param`), bit 1 = upper bound (`param <= input`).
+    machine scan_positive_ensures(
+        arena: @|sa|::SymbolicPropArena,
+        prop_id: u32,
+        input_term: u32,
+        result_value_id: u32,
+        result_root_place: u64,
+        depth: u64
+    ) -> u8
+        reaches none
+        terminates by depth
+    {
+        let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+        let outcome: u8 = match !lookup.found {
+            true -> 0u8,
+            false -> {
+                let node: |sa|::PropositionNode = lookup.node;
+                match {
+                    node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || node.kind == |sa|::PROP_NODE_LESS_THAN -> {
+                        let lower_hit: u8 = match node.a == input_term && term_mentions_result(arena, node.b, result_value_id, result_root_place, 16u64) {
+                            true -> 1u8,
+                            false -> 0u8
+                        };
+                        let upper_hit: u8 = match node.b == input_term && term_mentions_result(arena, node.a, result_value_id, result_root_place, 16u64) {
+                            true -> 2u8,
+                            false -> 0u8
+                        };
+                        lower_hit | upper_hit
+                    },
+                    depth == 0u64 -> 0u8,
+                    node.kind == |sa|::PROP_NODE_IMPLICATION ->
+                        // Positive polarity ONLY: walk conclusion (`node.b`), never antecedent (`node.a`).
+                        scan_positive_ensures(arena, node.b, input_term, result_value_id, result_root_place, depth - 1u64),
+                    node.kind == |sa|::PROP_NODE_CONJUNCTION || node.kind == |sa|::PROP_NODE_DISJUNCTION ->
+                        scan_member_list(arena, node, 0u32, input_term, result_value_id, result_root_place, depth - 1u64, 0u8),
+                    _ -> 0u8
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors `checking.rs::weaken_recurrence_trial`: preserves `pre_trial_pred`
+// untouched while filtering ONLY `trial_bounds` through `filter_provable_conjuncts_step`
+// so unproved sibling bounds are dropped without losing forwarded view extents
+// or other surviving trial conjuncts.
+public machine weaken_recurrence_trial(
+    arena: @mutable |sa|::SymbolicPropArena,
+    pre_trial_pred: u32,
+    trial_bounds: @[u32],
+    substs: @[ParamSubstitutionRow],
+    premises: @[u32],
+    arm_hint: EdgeArmHintLookup
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_init } -> {
+            mutable kept_buf: |dynamic_buffer|::DynamicBuffer<u32> = move kept_init;
+            let status: u8 = filter_provable_conjuncts_step(arena, trial_bounds, substs, premises, arm_hint, 0u64, @mutable kept_buf, false);
+            let combined: u32 = match status == 2u8 {
+                true -> |sa|::SYMBOLIC_NONE,
+                false -> {
+                    let kept_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@kept_buf);
+                    let truth_id: u32 = |sa|::symbolic_arena_intern_truth(arena);
+                    match kept_slice.length == 0u64 {
+                        true -> pre_trial_pred,
+                        false -> {
+                            let surviving_trial: u32 = join_intern_conjunction(arena, kept_slice);
+                            match pre_trial_pred == |sa|::SYMBOLIC_NONE || pre_trial_pred == truth_id {
+                                true -> surviving_trial,
+                                false -> {
+                                    let pair: [u32; 2] = [pre_trial_pred, surviving_trial];
+                                    join_intern_conjunction(arena, @pair[..])
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            |dynamic_buffer|::release::<u32>(move kept_buf);
+            combined
+        }
+    };
+    outcome
+}
+
 // ---------------------------------------------------------------------------
 // Simultaneous parameter substitution (`arrival_goal` from `inference/arrival_goals.rs`).
 // ---------------------------------------------------------------------------

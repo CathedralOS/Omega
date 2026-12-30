@@ -108,6 +108,16 @@ public machine tgt_evaluated_syscall_identity_digest(
     |foreign_locator|::evaluated_syscall_identity_digest(enc, target, number)
 }
 
+public machine tgt_wasm_provider_export_name(
+    has_package_name: bool8,
+    package_name: @[u8],
+    requirement_application: @[u8],
+    member: @[u8],
+    output: @mutable [u8]
+) -> |image_request|::WasmProviderExportNameResult {
+    |image_request|::wasm_provider_export_name(has_package_name, package_name, requirement_application, member, output)
+}
+
 public machine tgt_settle_application_metadata(
     request_kind: u8,
     requested_subsystem: u16,
