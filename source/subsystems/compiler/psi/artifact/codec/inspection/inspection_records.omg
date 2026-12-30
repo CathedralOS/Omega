@@ -222,7 +222,7 @@ public machine read_with_slices_and_page_in_slices(
     pool_handles: @mutable [u32],
     pool_spans: @mutable [|oracle|::ByteSpan]
 ) -> InspectionRecords {
-    let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(bytes, budget);
+    let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within_with_core(bytes, budget, read_core);
     let at: |envelope|::EnvelopeSlices = envelope.slices;
     let outcome: InspectionRecords = match {
         |envelope|::envelope_is_resource_refusal(envelope.status) -> InspectionRecords::ResourceLimit,
