@@ -3095,6 +3095,7 @@ machine scalar_float(
         false -> {
             let binary: bool8 = |machine_forms|::float_op_is_binary(sub_operation);
             match {
+                operation.source_third_preg != |bound|::PHYS_REG_NONE || operation.source_third_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
                 !binary && (operation.source_right_preg != |bound|::PHYS_REG_NONE || operation.source_right_spill_slot != |bound|::SPILL_SLOT_NONE) -> false,
                 !|frame|::read_home(table, output_bytes, function, operation.source_left_preg, operation.source_left_spill_slot, 6u8) -> false,
                 binary && !|frame|::read_home(table, output_bytes, function, operation.source_right_preg, operation.source_right_spill_slot, 7u8) -> false,

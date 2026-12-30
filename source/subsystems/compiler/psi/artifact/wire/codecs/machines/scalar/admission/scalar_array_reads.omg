@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/tags.omg;
 use codecs/layout/place_set.omg as sets;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/structural/structural_operation_encode.omg as structural;
@@ -127,8 +128,10 @@ machine storage_arguments(
             // An address first taken on one arm must still name the
             // same frame after the join. Plan storage at the definition.
             let member_array: bool8 = |inputs|::projected_array(input);
-            match (member_array || (input.array_extent == 0 && |inputs|::writable(input.access))) && slot < block_rows.length && block_rows[slot].id != body.entry_block
-                    && input.place >(body.layout.parameters.span.count as u64) && input.place <= definitions.storage.length {
+            let by_address_record: bool8 = input.array_extent == 0 && input.view_element == 0 && (input.reference || input.element_fields != 0
+                || |inputs|::writable(input.access) || (input.access == |tags|::ACCESS_SHARED_BORROW && (input.observes_address || input.count > 8)));
+            match (member_array || by_address_record) && slot < block_rows.length && block_rows[slot].id != body.entry_block && input.place >(body.layout.parameters.span.count as u64)
+                    && input.place <= definitions.storage.length {
                 true -> {
                     definitions.storage[input.place - 1] = true;
                 },

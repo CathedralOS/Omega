@@ -1198,13 +1198,18 @@ machine lower_block_operations_loop(
                         has_obligation && !retain_operation_fact(input, admitted_types, admitted_bindings, admitted_arguments, admitted_evidence_index, admitted_evidence_rows, admitted_functions, admitted_blocks, admitted_operations, machine_id, operation_cursor, output_facts, @mutable state.fact_count) ->
                             fail_state(state, |abstract_ir|::ADMIT_REFUSAL_OBLIGATION, operation_cursor),
                         _ -> {
-                            let record_status: u32 = record_defined_value_type(
-                                track_value_types,
-                                type_header,
-                                type_slots,
-                                admitted_operations[operation_cursor].result_value_id,
-                                admitted_operations[operation_cursor].result_scalar_type
-                            );
+                            let skip_unit_record_call: bool8 = admitted_operations[operation_cursor].result_field_count > 0u32 && admitted_operations[operation_cursor].result_scalar_type == |abstract_ir|::SCALAR_TYPE_UNIT;
+                            let record_status: u32 = match skip_unit_record_call {
+                                true -> |abstract_ir|::ADMIT_OK,
+                                false ->
+                                    record_defined_value_type(
+                                        track_value_types,
+                                        type_header,
+                                        type_slots,
+                                        admitted_operations[operation_cursor].result_value_id,
+                                        admitted_operations[operation_cursor].result_scalar_type
+                                    )
+                            };
                             match record_status != |abstract_ir|::ADMIT_OK {
                                 true -> fail_state(state, record_status, operation_cursor),
                                 false ->
@@ -1911,19 +1916,26 @@ machine check_scalar_float_with_type_table(
     type_slots: @[|direct_probe|::DirectProbeSlotU64U32]
 ) -> bool8 {
     let has_right: bool8 = source_op.right_value_id != 0u64;
+    let has_third: bool8 = source_op.third_value_id != 0u64;
     let outcome: bool8 = match !track_value_types {
-        true -> |float_admit|::admit_scalar_float_op(source_op.immediate_magnitude, source_op.result_scalar_type, has_right),
+        true -> |float_admit|::admit_scalar_float_op_arity(source_op.immediate_magnitude, source_op.result_scalar_type, has_right, has_third),
         false -> {
             let left_lookup: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(type_header, type_slots, source_op.left_value_id);
             let right_lookup: |direct_probe|::DirectProbeLookupU32 = match has_right {
                 true -> |direct_probe|::direct_probe_u64_u32_get(type_header, type_slots, source_op.right_value_id),
                 false -> |direct_probe|::DirectProbeLookupU32 { found: false, value: 0u32 }
             };
+            let third_lookup: |direct_probe|::DirectProbeLookupU32 = match has_third {
+                true -> |direct_probe|::direct_probe_u64_u32_get(type_header, type_slots, source_op.third_value_id),
+                false -> |direct_probe|::DirectProbeLookupU32 { found: false, value: 0u32 }
+            };
             let left_val: u32 = left_lookup.value;
             let right_val: u32 = right_lookup.value;
+            let third_val: u32 = third_lookup.value;
             let left_ok: bool8 = !left_lookup.found || (left_val >= 1u32 && left_val <= 256u32);
             let right_ok: bool8 = !right_lookup.found || (right_val >= 1u32 && right_val <= 256u32);
-            match left_ok && right_ok {
+            let third_ok: bool8 = !third_lookup.found || (third_val >= 1u32 && third_val <= 256u32);
+            match left_ok && right_ok && third_ok {
                 false -> false,
                 true -> {
                     let left_type: u8 = match left_lookup.found && left_val >= 1u32 && left_val <= 256u32 {
@@ -1934,14 +1946,21 @@ machine check_scalar_float_with_type_table(
                         true -> (right_val - 1u32) as u8,
                         false -> 0u8
                     };
+                    let third_type: u8 = match third_lookup.found && third_val >= 1u32 && third_val <= 256u32 {
+                        true -> (third_val - 1u32) as u8,
+                        false -> 0u8
+                    };
                     |float_admit|::admit_scalar_float_op_with_operands(
                         source_op.immediate_magnitude,
                         source_op.result_scalar_type,
                         has_right,
+                        has_third,
                         left_lookup.found,
                         left_type,
                         right_lookup.found,
-                        right_type
+                        right_type,
+                        third_lookup.found,
+                        third_type
                     )
                 }
             }

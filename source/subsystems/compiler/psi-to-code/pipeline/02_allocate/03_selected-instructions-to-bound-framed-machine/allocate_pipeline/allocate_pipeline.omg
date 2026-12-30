@@ -5555,8 +5555,9 @@ machine linear_scan_last_uses(
             let left: u64 = instruction.source_left_vreg as u64;
             let right: u64 = instruction.source_right_vreg as u64;
             let destination: u64 = instruction.destination_vreg as u64;
-            let ok_metadata: bool8 = is_single_block_linear_op(instruction.opcode) && instruction.high_result_vreg == 0u16 && instruction.result_storage_bytes == 0u16
-                && instruction.local_storage_bytes == 0u16 && instruction.trapping_index == 0u16 && instruction.arguments.count == 0u16 && instruction.register_class == |selected_ir|::SEL_REG_CLASS_GPR64;
+            let ok_metadata: bool8 = is_single_block_linear_op(instruction.opcode) && instruction.source_third_vreg == 0u16 && instruction.high_result_vreg == 0u16
+                && instruction.result_storage_bytes == 0u16 && instruction.local_storage_bytes == 0u16 && instruction.trapping_index == 0u16 && instruction.arguments.count == 0u16
+                && instruction.register_class == |selected_ir|::SEL_REG_CLASS_GPR64;
             let vreg_limit: u64 = last_use.length;
             let ok_virtual_registers: bool8 = left < vreg_limit && right < vreg_limit && destination < vreg_limit && (left == 0u64 || defined_check[left])
                 && (right == 0u64 || defined_check[right]) && (destination == 0u64 || !defined_check[destination]);
@@ -5940,8 +5941,9 @@ machine linear_scan_multiblock_insts(
             let left: u64 = instruction.source_left_vreg as u64;
             let right: u64 = instruction.source_right_vreg as u64;
             let destination: u64 = instruction.destination_vreg as u64;
-            let ok_metadata: bool8 = is_single_block_linear_op(instruction.opcode) && instruction.high_result_vreg == 0u16 && instruction.result_storage_bytes == 0u16
-                && instruction.local_storage_bytes == 0u16 && instruction.trapping_index == 0u16 && instruction.arguments.count == 0u16 && instruction.register_class == |selected_ir|::SEL_REG_CLASS_GPR64;
+            let ok_metadata: bool8 = is_single_block_linear_op(instruction.opcode) && instruction.source_third_vreg == 0u16 && instruction.high_result_vreg == 0u16
+                && instruction.result_storage_bytes == 0u16 && instruction.local_storage_bytes == 0u16 && instruction.trapping_index == 0u16 && instruction.arguments.count == 0u16
+                && instruction.register_class == |selected_ir|::SEL_REG_CLASS_GPR64;
             let vreg_limit: u64 = last_use.length;
             let ok_virtual_registers: bool8 = left < vreg_limit && right < vreg_limit && destination < vreg_limit && (left == 0u64 || defined_check[left])
                 && (right == 0u64 || defined_check[right]) && (destination == 0u64 || !defined_check[destination]);

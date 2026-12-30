@@ -230,30 +230,25 @@ machine checked_entry(
 machine expected_float_operand_type(
     sub_op: u8
 ) -> u8 {
-    let outcome: u8 = match sub_op <= |abstract_ir|::FLOAT_OP_CMP_GE_F64 {
-        true ->
-            match (sub_op & 1u8) != 0u8 {
-                true -> |abstract_ir|::SCALAR_TYPE_F64,
-                false -> |abstract_ir|::SCALAR_TYPE_F32
-            },
-        false ->
-            match sub_op == |abstract_ir|::FLOAT_OP_FROM_I32_F32 || sub_op == |abstract_ir|::FLOAT_OP_FROM_I32_F64 {
-                true -> |abstract_ir|::SCALAR_TYPE_I32,
-                false ->
-                    match sub_op == |abstract_ir|::FLOAT_OP_FROM_I64_F32 || sub_op == |abstract_ir|::FLOAT_OP_FROM_I64_F64 {
-                        true -> |abstract_ir|::SCALAR_TYPE_I64,
-                        false ->
-                            match sub_op == |abstract_ir|::FLOAT_OP_TO_I32_SAT_F32 || sub_op == |abstract_ir|::FLOAT_OP_TO_I64_SAT_F32 || sub_op == |abstract_ir|::FLOAT_OP_F32_TO_F64 {
-                                true -> |abstract_ir|::SCALAR_TYPE_F32,
-                                false ->
-                                    match sub_op == |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 || sub_op == |abstract_ir|::FLOAT_OP_TO_I64_SAT_F64
-                                            || sub_op == |abstract_ir|::FLOAT_OP_F64_TO_F32 {
-                                        true -> |abstract_ir|::SCALAR_TYPE_F64,
-                                        false -> |abstract_ir|::SCALAR_TYPE_INVALID
-                                    }
-                            }
-                    }
-            }
+    let float_operand: u8 = match (sub_op & 1u8) != 0u8 {
+        true -> |abstract_ir|::SCALAR_TYPE_F64,
+        false -> |abstract_ir|::SCALAR_TYPE_F32
+    };
+    let outcome: u8 = match {
+        sub_op >= |abstract_ir|::FLOAT_OP_COUNT -> |abstract_ir|::SCALAR_TYPE_INVALID,
+        sub_op <= |abstract_ir|::FLOAT_OP_CMP_GE_F64 -> float_operand,
+        sub_op <= |abstract_ir|::FLOAT_OP_FROM_I32_F64 -> |abstract_ir|::SCALAR_TYPE_I32,
+        sub_op <= |abstract_ir|::FLOAT_OP_FROM_I64_F64 -> |abstract_ir|::SCALAR_TYPE_I64,
+        sub_op <= |abstract_ir|::FLOAT_OP_TO_I64_SAT_F64 -> float_operand,
+        sub_op == |abstract_ir|::FLOAT_OP_F32_TO_F64 -> |abstract_ir|::SCALAR_TYPE_F32,
+        sub_op == |abstract_ir|::FLOAT_OP_F64_TO_F32 -> |abstract_ir|::SCALAR_TYPE_F64,
+        sub_op <= |abstract_ir|::FLOAT_OP_FROM_I8_F64 -> |abstract_ir|::SCALAR_TYPE_I8,
+        sub_op <= |abstract_ir|::FLOAT_OP_FROM_I16_F64 -> |abstract_ir|::SCALAR_TYPE_I16,
+        sub_op <= |abstract_ir|::FLOAT_OP_FROM_U8_F64 -> |abstract_ir|::SCALAR_TYPE_U8,
+        sub_op <= |abstract_ir|::FLOAT_OP_FROM_U16_F64 -> |abstract_ir|::SCALAR_TYPE_U16,
+        sub_op <= |abstract_ir|::FLOAT_OP_FROM_U32_F64 -> |abstract_ir|::SCALAR_TYPE_U32,
+        sub_op <= |abstract_ir|::FLOAT_OP_FROM_U64_F64 -> |abstract_ir|::SCALAR_TYPE_U64,
+        _ -> float_operand
     };
     outcome
 }

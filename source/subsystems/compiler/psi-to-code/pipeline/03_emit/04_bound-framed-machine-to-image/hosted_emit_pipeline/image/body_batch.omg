@@ -750,7 +750,8 @@ machine resolve_operands(
     flags_dead: bool8
 ) -> Operands {
     let is_vec: bool8 = instruction.register_class == |forms|::REG_CLASS_VEC128;
-    let is_three_gpr: bool8 = instruction.opcode == |forms|::OP_ATOMIC_CAS || |bound|::is_core_resident_memory_opcode(instruction.opcode);
+    let is_three_gpr_float: bool8 = instruction.opcode == |forms|::OP_SCALAR_FLOAT && |forms|::float_op_is_ternary(instruction.auxiliary_kind);
+    let is_three_gpr: bool8 = instruction.opcode == |forms|::OP_ATOMIC_CAS || is_three_gpr_float || |bound|::is_core_resident_memory_opcode(instruction.opcode);
     let left_is_gpr: bool8 = !is_three_gpr && (!is_vec || instruction.opcode == |forms|::OP_LOAD_MEM || instruction.opcode == |forms|::OP_STORE_MEM);
     let right_is_gpr: bool8 = !is_three_gpr && !is_vec;
     let dst_is_gpr: bool8 = !is_three_gpr && !is_vec;
@@ -904,9 +905,10 @@ public machine encode_tile(
                     operands.destination,
                     instruction.destination_spill_slot
                 ));
+                let is_three_gpr_float: bool8 = instruction.opcode == |forms|::OP_SCALAR_FLOAT && |forms|::float_op_is_ternary(instruction.auxiliary_kind);
                 let deferred_ext: bool8 = instruction.register_class == |forms|::REG_CLASS_VEC128 || instruction.opcode == |forms|::OP_CPU_SUPPORTS
                     || |forms|::is_atomic_opcode(instruction.opcode) || |forms|::is_packed_simd_opcode(instruction.opcode) || |bound|::is_core_resident_memory_opcode(instruction.opcode)
-                    || instruction.source_third_spill_slot != |bound|::SPILL_SLOT_NONE;
+                    || is_three_gpr_float || instruction.source_third_spill_slot != |bound|::SPILL_SLOT_NONE;
                 let queued: bool8 = match {
                     !transfers -> false,
                     deferred_ext -> deferred(@mutable tile.rows, index),

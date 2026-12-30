@@ -896,8 +896,10 @@ public machine block_has_extended_ops(
         true -> false,
         false -> {
             let row: @|bound_ir|::BoundInstructionEntry = @instructions[start + offset];
+            let is_three_gpr_float: bool8 = row.opcode == |machine_forms|::OP_SCALAR_FLOAT && |machine_forms|::float_op_is_ternary(row.auxiliary_kind);
             let is_ext: bool8 = row.register_class == |machine_forms|::REG_CLASS_VEC128 || row.opcode == |machine_forms|::OP_CPU_SUPPORTS || |machine_forms|::is_atomic_opcode(row.opcode)
-                || |machine_forms|::is_packed_simd_opcode(row.opcode) || |bound_ir|::is_core_resident_memory_opcode(row.opcode) || row.source_third_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
+                || |machine_forms|::is_packed_simd_opcode(row.opcode) || |bound_ir|::is_core_resident_memory_opcode(row.opcode) || is_three_gpr_float
+                || row.source_third_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
             match is_ext {
                 true -> true,
                 false -> block_has_extended_ops(instructions, start, offset + 1u64, count)
@@ -1198,7 +1200,8 @@ machine encode_block_insts(
                     let row: |batch|::Encoding = block_scratch.tile.rows[slot];
                     let is_vec_inst: bool8 = instruction.register_class == |machine_forms|::REG_CLASS_VEC128;
                     let is_atomic_cas: bool8 = instruction.opcode == |machine_forms|::OP_ATOMIC_CAS;
-                    let is_three_gpr_op: bool8 = is_atomic_cas || |bound_ir|::is_core_resident_memory_opcode(instruction.opcode);
+                    let is_three_gpr_float: bool8 = instruction.opcode == |machine_forms|::OP_SCALAR_FLOAT && |machine_forms|::float_op_is_ternary(instruction.auxiliary_kind);
+                    let is_three_gpr_op: bool8 = is_atomic_cas || is_three_gpr_float || |bound_ir|::is_core_resident_memory_opcode(instruction.opcode);
                     let is_x86_win64: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && (profile == |target_profile_mod|::PROFILE_WINDOWS_X64
                         || profile == |target_profile_mod|::PROFILE_UEFI_X64);
                     let vec_s0: u8 = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
@@ -1239,7 +1242,8 @@ machine encode_block_insts(
                     let cas_reload_left: bool8 = is_three_gpr_op && instruction.source_left_preg == |bound_ir|::PHYS_REG_NONE && instruction.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
                     let cas_reload_right: bool8 = is_three_gpr_op && instruction.source_right_preg == |bound_ir|::PHYS_REG_NONE && instruction.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
                     let cas_reload_third: bool8 = is_three_gpr_op && instruction.source_third_preg == |bound_ir|::PHYS_REG_NONE && instruction.source_third_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
-                    let cas_store_dst: bool8 = is_atomic_cas && instruction.destination_preg == |bound_ir|::PHYS_REG_NONE && instruction.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
+                    let cas_store_dst: bool8 = (is_atomic_cas || is_three_gpr_float) && instruction.destination_preg == |bound_ir|::PHYS_REG_NONE
+                        && instruction.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
                     let vec_slots_ok: bool8 = (!vec_reload_left || (instruction.source_left_spill_slot as u64) <= vec_spill_slot_count) && (!vec_reload_right
                         || (instruction.source_right_spill_slot as u64) <= vec_spill_slot_count) && (!vec_reload_third || (instruction.source_third_spill_slot as u64) <= vec_spill_slot_count)
                         && (!vec_store_dst || (instruction.destination_spill_slot as u64) <= vec_spill_slot_count);

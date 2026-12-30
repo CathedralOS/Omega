@@ -1686,7 +1686,7 @@ machine emit_scalar_float_op(
     site: u64
 ) -> bool8 {
     let has_right: bool8 = op.right_value_id != 0u64;
-    let valid: bool8 = |ir|::valid_scalar_float_op(op.immediate_magnitude, op.result_scalar_type, has_right) && op.register_class == |ir|::REG_CLASS_GPR64
+    let valid: bool8 = |ir|::valid_scalar_float_op(op.immediate_magnitude, op.result_scalar_type, has_right) && op.third_value_id == 0u64 && op.register_class == |ir|::REG_CLASS_GPR64
         && !op.has_immediate && op.result_value_id != 0u64;
     transition !valid {
         true -> fail_invalid_float(state, site),

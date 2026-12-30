@@ -2765,3 +2765,122 @@ public machine test_core_resident_memory_ops_select_and_fail_closed(
     bufs.ab_operations[4u64].third_value_id = 99u64;
     |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
 }
+
+// Multi-field returned records containing f32/f64 fields (both <=16B register-packed
+// and >16B indirect hidden-pointer returns) and ternary ADMIT_OP_SCALAR_FLOAT select
+// cleanly on x86-64 and AArch64 while failing closed on invalid field/operand shapes.
+public machine test_float_record_results_and_ternary_float_twins(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let no_inline: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: 0u128 };
+    // 1. Register-packed (<=16B) [f32, f64] record return from callee (fn 2) to caller (fn 1).
+    let float_pair_types: [u8; 2] = [
+        |abstract_program|::SCALAR_TYPE_F32,
+        |abstract_program|::SCALAR_TYPE_F64
+    ];
+    mutable float_pair_rows: [|record_results|::Field; 2];
+    let float_pair_layout: |record_results|::Layout = |record_results|::layout(@mutable float_pair_rows[..], @float_pair_types[..]);
+    |test_support|::require_true(float_pair_layout.count == 2u64 && float_pair_layout.low_count == 1u64 && float_pair_layout.bytes == 16u64 && float_pair_rows[0u64].offset == 0u16
+        && float_pair_rows[0u64].scalar_type == |abstract_program|::SCALAR_TYPE_U32 && float_pair_rows[1u64].offset == 8u16 && float_pair_rows[1u64].scalar_type == |abstract_program|::SCALAR_TYPE_U64);
+
+    let float_triple_types: [u8; 3] = [
+        |abstract_program|::SCALAR_TYPE_F64,
+        |abstract_program|::SCALAR_TYPE_F32,
+        |abstract_program|::SCALAR_TYPE_F64
+    ];
+    mutable float_triple_rows: [|record_results|::Field; 3];
+    let float_triple_layout: |record_results|::Layout = |record_results|::layout(@mutable float_triple_rows[..], @float_triple_types[..]);
+    |test_support|::require_true(float_triple_layout.count == 3u64 && float_triple_layout.bytes == 24u64 && float_triple_rows[0u64].offset == 0u16
+        && float_triple_rows[1u64].offset == 8u16 && float_triple_rows[2u64].offset == 16u16);
+
+    reset_admitted_program(bufs, |abstract_program|::TARGET_ARCH_X86_64, 2u64, 2u64, 3u64, 4u64);
+    bufs.abstract_program.scalar_types.count = 2u64;
+    bufs.abstract_program.entry = |test_support|::published_entry(4u8);
+    bufs.ab_types[0u64] = |abstract_program|::SCALAR_TYPE_F32;
+    bufs.ab_types[1u64] = |abstract_program|::SCALAR_TYPE_F64;
+    seed_chain_function(bufs, 0u64, 1u64, 1u32, 0u32, 0u32, 0u32, 1u32);
+    seed_chain_function(bufs, 1u64, 2u64, 2u32, 0u32, 0u32, 1u32, 2u32);
+    bufs.ab_functions[0u64].signature.result_kind = 1u8;
+    bufs.ab_functions[0u64].signature.result_scalar_type = |abstract_program|::SCALAR_TYPE_F64;
+    bufs.ab_functions[1u64].signature.result_structural_type = 1u64;
+    bufs.ab_functions[1u64].signature.result_fields = |abstract_program|::scalar_type_span(0u32, 2u32);
+    bufs.ab_arguments[0u64] = 1u32;
+    bufs.ab_arguments[1u64] = 2u32;
+    bufs.ab_operations[0u64] = |test_support|::call_machine_operation(1u64, 1u64, 2u32, |abstract_program|::SCALAR_TYPE_F64, 2u64, 0u32, 0u32);
+    bufs.ab_operations[1u64] = |test_support|::const_int_operation(2u64, 1u64, |abstract_program|::SCALAR_TYPE_F32, false, 0x3f80_0000u64);
+    bufs.ab_operations[2u64] = |test_support|::const_int_operation(3u64, 2u64, |abstract_program|::SCALAR_TYPE_F64, false, 0x4000_0000_0000_0000u64);
+    bufs.ab_terminators[0u64] = |test_support|::return_scalar(2u32);
+    bufs.ab_terminators[1u64] = |test_support|::return_fields(0u32, 2u32);
+    |test_support|::require_true(select_program(bufs, no_inline) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+    bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_AARCH64;
+    |test_support|::require_true(select_program(bufs, no_inline) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+
+    // 2. Indirect (>16B) [f64, f32, f64] (24 bytes) record return from callee (fn 2) to caller (fn 1).
+    reset_admitted_program(bufs, |abstract_program|::TARGET_ARCH_X86_64, 2u64, 2u64, 4u64, 4u64);
+    bufs.abstract_program.scalar_types.count = 3u64;
+    bufs.abstract_program.entry = |test_support|::published_entry(4u8);
+    bufs.ab_types[0u64] = |abstract_program|::SCALAR_TYPE_F64;
+    bufs.ab_types[1u64] = |abstract_program|::SCALAR_TYPE_F32;
+    bufs.ab_types[2u64] = |abstract_program|::SCALAR_TYPE_F64;
+    seed_chain_function(bufs, 0u64, 1u64, 1u32, 0u32, 0u32, 0u32, 1u32);
+    seed_chain_function(bufs, 1u64, 2u64, 2u32, 0u32, 0u32, 1u32, 3u32);
+    bufs.ab_functions[0u64].signature.result_kind = 1u8;
+    bufs.ab_functions[0u64].signature.result_scalar_type = |abstract_program|::SCALAR_TYPE_F64;
+    bufs.ab_functions[1u64].signature.result_structural_type = 1u64;
+    bufs.ab_functions[1u64].signature.result_fields = |abstract_program|::scalar_type_span(0u32, 3u32);
+    bufs.ab_arguments[0u64] = 1u32;
+    bufs.ab_arguments[1u64] = 2u32;
+    bufs.ab_arguments[2u64] = 3u32;
+    bufs.ab_operations[0u64] = |test_support|::call_machine_operation(1u64, 1u64, 3u32, |abstract_program|::SCALAR_TYPE_F64, 2u64, 0u32, 0u32);
+    bufs.ab_operations[1u64] = |test_support|::const_int_operation(2u64, 1u64, |abstract_program|::SCALAR_TYPE_F64, false, 0x3ff0_0000_0000_0000u64);
+    bufs.ab_operations[2u64] = |test_support|::const_int_operation(3u64, 2u64, |abstract_program|::SCALAR_TYPE_F32, false, 0x4000_0000u64);
+    bufs.ab_operations[3u64] = |test_support|::const_int_operation(4u64, 3u64, |abstract_program|::SCALAR_TYPE_F64, false, 0x4008_0000_0000_0000u64);
+    bufs.ab_terminators[0u64] = |test_support|::return_scalar(3u32);
+    bufs.ab_terminators[1u64] = |test_support|::return_fields(0u32, 3u32);
+    |test_support|::require_true(select_program(bufs, no_inline) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+    bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_AARCH64;
+    |test_support|::require_true(select_program(bufs, no_inline) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+
+    // Negative twin 1: unsupported SCALAR_TYPE_UNIT in returned record fields fails closed.
+    bufs.ab_types[1u64] = |abstract_program|::SCALAR_TYPE_UNIT;
+    |test_support|::require_true(select_program(bufs, no_inline) != |selected_program|::SELECT_OK);
+
+    // 3. Ternary ADMIT_OP_SCALAR_FLOAT (FMA_F64) selection + negative twins.
+    seed_shifted_add(bufs, |abstract_program|::TARGET_ARCH_X86_64);
+    set_single_block_operation_count(bufs, 4u32);
+    bufs.ab_functions[0u64].signature.result_kind = 1u8;
+    bufs.ab_functions[0u64].signature.result_scalar_type = |abstract_program|::SCALAR_TYPE_F64;
+    bufs.ab_operations[0u64] = |test_support|::const_int_operation(500u64, 1u64, |abstract_program|::SCALAR_TYPE_F64, false, 0x3ff0_0000_0000_0000u64);
+    bufs.ab_operations[1u64] = |test_support|::const_int_operation(501u64, 2u64, |abstract_program|::SCALAR_TYPE_F64, false, 0x4000_0000_0000_0000u64);
+    bufs.ab_operations[2u64] = |test_support|::const_int_operation(502u64, 3u64, |abstract_program|::SCALAR_TYPE_F64, false, 0x4008_0000_0000_0000u64);
+    bufs.ab_operations[3u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_SCALAR_FLOAT,
+        psi_operation: 503u64,
+        result_value_id: 4u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        third_value_id: 3u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_F64,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        immediate_magnitude: |abstract_program|::FLOAT_OP_FMA_F64 as u64,
+        ..
+    };
+    bufs.ab_terminators[0u64] = |test_support|::return_scalar(4u32);
+    |test_support|::require_true(select_program(bufs, no_inline) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+    |test_support|::require_true(bufs.si_instructions[3u64].opcode == |selected_program|::SEL_OP_SCALAR_FLOAT && bufs.si_instructions[3u64].source_left_vreg == 1u16
+        && bufs.si_instructions[3u64].source_right_vreg == 2u16 && bufs.si_instructions[3u64].source_third_vreg == 3u16 && bufs.si_instructions[3u64].auxiliary_kind == |abstract_program|::FLOAT_OP_FMA_F64);
+    bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_AARCH64;
+    |test_support|::require_true(select_program(bufs, no_inline) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+
+    // Negative twin 2: ternary float op with missing third_value_id fails closed.
+    bufs.ab_operations[3u64].third_value_id = 0u64;
+    |test_support|::require_true(select_program(bufs, no_inline) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+
+    // Negative twin 3: ternary float op with undefined third_value_id fails closed.
+    bufs.ab_operations[3u64].third_value_id = 99u64;
+    |test_support|::require_true(select_program(bufs, no_inline) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+}

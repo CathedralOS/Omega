@@ -50,7 +50,12 @@ public machine layout(
             },
             index >= rows.length -> false,
             _ -> {
-                let ty: u8 = fields[index];
+                let raw_type: u8 = fields[index];
+                let ty: u8 = match raw_type {
+                    |abstract_operation_program|::SCALAR_TYPE_F32 -> |abstract_operation_program|::SCALAR_TYPE_U32,
+                    |abstract_operation_program|::SCALAR_TYPE_F64 -> |abstract_operation_program|::SCALAR_TYPE_U64,
+                    _ -> raw_type
+                };
                 let width: u16 = match ty == |abstract_operation_program|::SCALAR_TYPE_BOOL {
                     true -> 1,
                     false -> |abstract_operation_program|::integer_bits(ty)

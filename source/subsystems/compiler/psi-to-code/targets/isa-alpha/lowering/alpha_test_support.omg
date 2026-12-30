@@ -176,6 +176,7 @@ machine instruction_auxiliary(
         destination_preg: destination_register,
         source_left_preg: source_left_register,
         source_right_preg: source_right_register,
+        source_third_preg: |bound|::PHYS_REG_NONE,
         ..
     }
 }
