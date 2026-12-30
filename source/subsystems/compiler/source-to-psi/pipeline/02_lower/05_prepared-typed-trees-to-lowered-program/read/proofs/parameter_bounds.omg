@@ -2823,35 +2823,7 @@ machine read_crash_const_int(
     spec_id: u32,
     slot: u64
 ) -> ConstIntValue {
-    let direct: ConstIntValue = match slot < prepared.expr_const.length {
-        true -> const_value_to_int(|prepared_syntax_side_table|::expr_const_get(prepared, slot)),
-        false -> ConstIntValue { valid: false, value: 0i128 }
-    };
-    let outcome: ConstIntValue = match direct.valid {
-        true -> direct,
-        false ->
-            match slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length && |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name {
-                false -> ConstIntValue { valid: false, value: 0i128 },
-                true -> {
-                    let sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
-                    let sym_id: u64 = sym as u64;
-                    match sym_id > 0u64 && sym_id <= resolved.symbol_kind.length {
-                        false -> ConstIntValue { valid: false, value: 0i128 },
-                        true -> {
-                            let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, sym_id - 1u64);
-                            match {
-                                kind == |resolved_syntax_side_table|::KIND_CONSTANT ->
-                                    const_value_to_int(|prepared_syntax_side_table|::get_sym_const(prepared, sym)),
-                                kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && spec_id != 0u32 ->
-                                    const_value_to_int(|instance_types|::name_constant(resolved, typed, prepared, spec_id, sym)),
-                                _ -> ConstIntValue { valid: false, value: 0i128 }
-                            }
-                        }
-                    }
-                }
-            }
-    };
-    outcome
+    const_value_to_int(eval_spec_const_for_spec(tables, resolved, typed, prepared, spec_id, slot, true))
 }
 
 machine crash_compare_code(
@@ -4586,9 +4558,263 @@ machine unwrap_const_cast_slot(
     outcome
 }
 
-// Resolve a specialized machine's bound const-generic parameter when it appears
-// directly as a bound operand in `requires` or `ensures`. Fails closed to
-// `CONST_NONE` for non-generic names, unspecialized machines, or foreign owners.
+data ConstChainRoot [copy] {
+    valid: bool8;
+    root_slot: u64;
+    depth: u64;
+}
+
+machine unwrap_const_block_slot(
+    tables: @|trees|::SyntaxTreeTables,
+    generation: u32,
+    slot: u64
+) -> u64
+    terminates by slot
+{
+    let outcome: u64 = match slot < tables.expressions.nodes.length && generation != 0u32 {
+        false -> slot,
+        true ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Block { value } -> {
+                    let tail_index: u64 = value.tail.arena_index as u64;
+                    match value.statements.count == 0u32 && value.tail.generation == generation && tail_index > 0u64 && tail_index <= slot {
+                        true -> unwrap_const_block_slot(tables, generation, tail_index - 1u64),
+                        false -> slot
+                    }
+                },
+                _ -> slot
+            }
+    };
+    outcome
+}
+
+machine peel_const_projection_chain(
+    tables: @|trees|::SyntaxTreeTables,
+    generation: u32,
+    slot: u64,
+    depth: u64
+) -> ConstChainRoot
+    terminates by slot
+{
+    let unwrapped: u64 = unwrap_const_block_slot(tables, generation, slot);
+    let outcome: ConstChainRoot = match unwrapped < tables.expressions.nodes.length {
+        false -> ConstChainRoot { valid: false, root_slot: 0u64, depth: 0u64 },
+        true ->
+            match |exprs|::expr_nodes_get(@tables.expressions, unwrapped) {
+                |exprs|::ExpressionNode::Indexed { expression } -> {
+                    let collection_index: u64 = expression.collection.arena_index as u64;
+                    match generation != 0u32 && expression.collection.generation == generation && expression.index.generation == generation && collection_index > 0u64
+                            && collection_index <= unwrapped && collection_index <= slot {
+                        true -> peel_const_projection_chain(tables, generation, collection_index - 1u64, depth +| 1u64),
+                        false -> ConstChainRoot { valid: false, root_slot: 0u64, depth: 0u64 }
+                    }
+                },
+                |exprs|::ExpressionNode::Member { slot as member_slot } ->
+                    match generation != 0u32 && (member_slot as u64) < tables.expressions.member_expressions.length {
+                        false -> ConstChainRoot { valid: false, root_slot: 0u64, depth: 0u64 },
+                        true -> {
+                            let member: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
+                            let receiver_index: u64 = member.receiver.arena_index as u64;
+                            match member.receiver.generation == generation && receiver_index > 0u64 && receiver_index <= unwrapped && receiver_index <= slot {
+                                true -> peel_const_projection_chain(tables, generation, receiver_index - 1u64, depth +| 1u64),
+                                false -> ConstChainRoot { valid: false, root_slot: 0u64, depth: 0u64 }
+                            }
+                        }
+                    },
+                _ -> ConstChainRoot { valid: true, root_slot: unwrapped, depth: depth }
+            }
+    };
+    outcome
+}
+
+machine const_projection_step_slot(
+    tables: @|trees|::SyntaxTreeTables,
+    generation: u32,
+    slot: u64,
+    steps_down: u64
+) -> u64
+    terminates by steps_down
+{
+    let unwrapped: u64 = unwrap_const_block_slot(tables, generation, slot);
+    let outcome: u64 = match steps_down == 0u64 {
+        true -> unwrapped,
+        false ->
+            match unwrapped < tables.expressions.nodes.length {
+                false -> unwrapped,
+                true ->
+                    match |exprs|::expr_nodes_get(@tables.expressions, unwrapped) {
+                        |exprs|::ExpressionNode::Indexed { expression } -> {
+                            let collection_index: u64 = expression.collection.arena_index as u64;
+                            match collection_index > 0u64 && collection_index <= unwrapped {
+                                true -> const_projection_step_slot(tables, generation, collection_index - 1u64, steps_down - 1u64),
+                                false -> unwrapped
+                            }
+                        },
+                        |exprs|::ExpressionNode::Member { slot as member_slot } -> {
+                            let member: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
+                            let receiver_index: u64 = member.receiver.arena_index as u64;
+                            match (member_slot as u64) < tables.expressions.member_expressions.length && receiver_index > 0u64 && receiver_index <= unwrapped {
+                                true -> const_projection_step_slot(tables, generation, receiver_index - 1u64, steps_down - 1u64),
+                                false -> unwrapped
+                            }
+                        },
+                        _ -> unwrapped
+                    }
+            }
+    };
+    outcome
+}
+
+machine normalize_const_index(
+    value: |prepared_syntax_side_table|::ConstValue
+) -> |prepared_syntax_side_table|::ConstValue {
+    transition {
+        value.kind == |prepared_syntax_side_table|::CONST_UINT -> value,
+        value.kind == |prepared_syntax_side_table|::CONST_INT && value.i64_val >= 0i64 -> |prepared_syntax_side_table|::const_uint(value.i64_val as u64),
+        value.kind == |prepared_syntax_side_table|::CONST_INTEGER128 && value.i64_val == 0i64 -> |prepared_syntax_side_table|::const_uint(value.u64_val),
+        _ -> |prepared_syntax_side_table|::const_none()
+    }
+}
+
+machine resolve_const_leaf_for_spec(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    spec_id: u32,
+    slot: u64,
+    allow_named_const: bool8
+) -> |prepared_syntax_side_table|::ConstValue {
+    let direct: |prepared_syntax_side_table|::ConstValue = match slot < prepared.expr_const.length {
+        true -> |prepared_syntax_side_table|::expr_const_get(prepared, slot),
+        false -> |prepared_syntax_side_table|::const_none()
+    };
+    let outcome: |prepared_syntax_side_table|::ConstValue = match direct.kind != |prepared_syntax_side_table|::CONST_NONE {
+        true -> direct,
+        false ->
+            match slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length && |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name {
+                false -> |prepared_syntax_side_table|::const_none(),
+                true -> {
+                    let sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
+                    let sym_id: u64 = sym as u64;
+                    match sym_id > 0u64 && sym_id <= resolved.symbol_kind.length {
+                        false -> |prepared_syntax_side_table|::const_none(),
+                        true -> {
+                            let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, sym_id - 1u64);
+                            match {
+                                kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && spec_id != 0u32 ->
+                                    |instance_types|::name_constant(resolved, typed, prepared, spec_id, sym),
+                                allow_named_const && kind == |resolved_syntax_side_table|::KIND_CONSTANT ->
+                                    |prepared_syntax_side_table|::get_sym_const(prepared, sym),
+                                _ -> |prepared_syntax_side_table|::const_none()
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine apply_const_projection_chain(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    spec_id: u32,
+    generation: u32,
+    top_slot: u64,
+    remaining: u64,
+    current_value: |prepared_syntax_side_table|::ConstValue,
+    allow_named_const: bool8
+) -> |prepared_syntax_side_table|::ConstValue
+    terminates by remaining
+{
+    let outcome: |prepared_syntax_side_table|::ConstValue = match {
+        current_value.kind == |prepared_syntax_side_table|::CONST_NONE -> |prepared_syntax_side_table|::const_none(),
+        remaining == 0u64 -> current_value,
+        _ -> {
+            let step_slot: u64 = const_projection_step_slot(tables, generation, top_slot, remaining - 1u64);
+            let next_value: |prepared_syntax_side_table|::ConstValue = match step_slot < tables.expressions.nodes.length {
+                false -> |prepared_syntax_side_table|::const_none(),
+                true ->
+                    match |exprs|::expr_nodes_get(@tables.expressions, step_slot) {
+                        |exprs|::ExpressionNode::Indexed { expression } -> {
+                            let idx_index: u64 = expression.index.arena_index as u64;
+                            match generation != 0u32 && expression.index.generation == generation && idx_index > 0u64 && idx_index <= tables.expressions.nodes.length {
+                                false -> |prepared_syntax_side_table|::const_none(),
+                                true -> {
+                                    let idx_slot: u64 = unwrap_const_block_slot(tables, generation, idx_index - 1u64);
+                                    let idx_const: |prepared_syntax_side_table|::ConstValue = normalize_const_index(resolve_const_leaf_for_spec(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        spec_id,
+                                        idx_slot,
+                                        allow_named_const
+                                    ));
+                                    |prepared_syntax_side_table|::array_element(prepared, current_value, idx_const)
+                                }
+                            }
+                        },
+                        |exprs|::ExpressionNode::Member { .. } ->
+                            match step_slot < typed.member_fields.length {
+                                false -> |prepared_syntax_side_table|::const_none(),
+                                true -> {
+                                    let field_sym: u32 = |typed_syntax_side_table|::member_fields_get(typed, step_slot);
+                                    let field_id: u64 = field_sym as u64;
+                                    match current_value.record_owner != 0u32 && field_id > 0u64 && field_id <= resolved.symbol_kind.length && field_id <= resolved.symbol_parent.length
+                                            && |resolved_syntax_side_table|::symbol_kind_get(resolved, field_id - 1u64) == |resolved_syntax_side_table|::KIND_FIELD
+                                            && |resolved_syntax_side_table|::symbol_parent_get(resolved, field_id - 1u64) == current_value.record_owner {
+                                        true -> |prepared_syntax_side_table|::const_field(prepared, current_value, field_sym),
+                                        false -> |prepared_syntax_side_table|::const_none()
+                                    }
+                                }
+                            },
+                        _ -> |prepared_syntax_side_table|::const_none()
+                    }
+            };
+            apply_const_projection_chain(tables, resolved, typed, prepared, spec_id, generation, top_slot, remaining - 1u64, next_value, allow_named_const)
+        }
+    };
+    outcome
+}
+
+machine eval_spec_const_for_spec(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    spec_id: u32,
+    slot: u64,
+    allow_named_const: bool8
+) -> |prepared_syntax_side_table|::ConstValue {
+    let generation: u32 = tables.text.sources[0].generation;
+    let chain: ConstChainRoot = peel_const_projection_chain(tables, generation, slot, 0u64);
+    let outcome: |prepared_syntax_side_table|::ConstValue = match chain.valid {
+        false -> |prepared_syntax_side_table|::const_none(),
+        true -> {
+            let root_value: |prepared_syntax_side_table|::ConstValue = resolve_const_leaf_for_spec(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                spec_id,
+                chain.root_slot,
+                allow_named_const
+            );
+            apply_const_projection_chain(tables, resolved, typed, prepared, spec_id, generation, slot, chain.depth, root_value, allow_named_const)
+        }
+    };
+    outcome
+}
+
+// Resolve a specialized machine's bound const-generic parameter â€” including
+// chained array-index (`Required[1]`) and record-field (`Required.minimum`)
+// projections â€” when it appears as a bound operand in `requires` or `ensures`.
+// Fails closed to `CONST_NONE` for unspecialized machines, stale handles,
+// invalid indices, mismatched field owners, or foreign owners.
 machine spec_const_value(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -4604,20 +4830,8 @@ machine spec_const_value(
                 false -> |prepared_syntax_side_table|::ConstValue { .. },
                 true -> {
                     let caller: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
-                    match caller.spec_id != 0u32 && slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length && |exprs|::expr_nodes_get(
-                            @tables.expressions,
-                            slot
-                        ) in |exprs|::ExpressionNode::Name {
-                        true -> {
-                            let sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
-                            match sym > 0u32 && (sym as u64) <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
-                                    resolved,
-                                    (sym - 1u32) as u64
-                                ) == |resolved_syntax_side_table|::KIND_GENERIC_PARAM {
-                                true -> |instance_types|::name_constant(resolved, typed, prepared, caller.spec_id, sym),
-                                false -> |prepared_syntax_side_table|::ConstValue { .. }
-                            }
-                        },
+                    match caller.spec_id != 0u32 {
+                        true -> eval_spec_const_for_spec(tables, resolved, typed, prepared, caller.spec_id, slot, true),
                         false -> |prepared_syntax_side_table|::ConstValue { .. }
                     }
                 }
@@ -4791,7 +5005,7 @@ machine eval_const_generic_int(
                 constant_value.kind == |prepared_syntax_side_table|::CONST_INT -> ConstGenInt { valid: true, value: constant_value.i64_val as i128 },
                 constant_value.kind == |prepared_syntax_side_table|::CONST_INTEGER128 && const_i128_fits(typed, slot, constant_value) ->
                     ConstGenInt { valid: true, value: decode_const_i128(constant_value) },
-                _ -> eval_spec_const_param(resolved, typed, prepared, caller, slot)
+                _ -> eval_spec_const_param(tables, resolved, typed, prepared, caller, slot)
             }
         }
     };
@@ -4799,25 +5013,29 @@ machine eval_const_generic_int(
 }
 
 machine eval_spec_const_param(
+    tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     caller: |lowered_program|::LoweredMachine,
     slot: u64
 ) -> ConstGenInt {
-    let outcome: ConstGenInt = match slot >= resolved.expr_syms.length {
-        true -> ConstGenInt { .. },
-        false -> {
-            let symbol_id: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
-            let constant_value: |prepared_syntax_side_table|::ConstValue = |instance_types|::name_constant(resolved, typed, prepared, caller.spec_id, symbol_id);
-            match {
-                constant_value.kind == |prepared_syntax_side_table|::CONST_UINT -> ConstGenInt { valid: true, value: constant_value.u64_val as i128 },
-                constant_value.kind == |prepared_syntax_side_table|::CONST_INT -> ConstGenInt { valid: true, value: constant_value.i64_val as i128 },
-                constant_value.kind == |prepared_syntax_side_table|::CONST_INTEGER128 && const_i128_fits(typed, slot, constant_value) ->
-                    ConstGenInt { valid: true, value: decode_const_i128(constant_value) },
-                _ -> ConstGenInt { .. }
-            }
-        }
+    let projected: |prepared_syntax_side_table|::ConstValue = match caller.spec_id != 0u32 && slot < tables.expressions.nodes.length {
+        true -> eval_spec_const_for_spec(tables, resolved, typed, prepared, caller.spec_id, slot, false),
+        false -> |prepared_syntax_side_table|::const_none()
+    };
+    let constant_value: |prepared_syntax_side_table|::ConstValue = match {
+        projected.kind != |prepared_syntax_side_table|::CONST_NONE -> projected,
+        slot < resolved.expr_syms.length && (slot >= tables.expressions.nodes.length || !(|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Indexed || |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Member)) ->
+            |instance_types|::name_constant(resolved, typed, prepared, caller.spec_id, |resolved_syntax_side_table|::expr_syms_get(resolved, slot)),
+        _ -> |prepared_syntax_side_table|::const_none()
+    };
+    let outcome: ConstGenInt = match {
+        constant_value.kind == |prepared_syntax_side_table|::CONST_UINT -> ConstGenInt { valid: true, value: constant_value.u64_val as i128 },
+        constant_value.kind == |prepared_syntax_side_table|::CONST_INT -> ConstGenInt { valid: true, value: constant_value.i64_val as i128 },
+        constant_value.kind == |prepared_syntax_side_table|::CONST_INTEGER128 && const_i128_fits(typed, slot, constant_value) ->
+            ConstGenInt { valid: true, value: decode_const_i128(constant_value) },
+        _ -> ConstGenInt { .. }
     };
     outcome
 }

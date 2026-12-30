@@ -6,6 +6,7 @@ use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {syntax_trees_text}/storage/string_pool.omg;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/expressions/values.omg as expressions;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -730,4 +731,514 @@ public machine test_policy_integer_bounds_unwrapping_and_fail_closed_twins()
     |trees|::syntax_tree_tables_release(move tables);
     |prepared_side_table|::prepared_syntax_side_table_release(move prepared);
     |support|::release_resolved_typed_program(move resolved, move typed, move program);
+}
+
+public machine test_spec_const_aggregate_projection_bounds_twins()
+    satisfies PostconditionTermTests::run
+    crashes? Trap
+{
+    // Mirrors `open_{array,record}_const_implementation` postcondition bounds:
+    //   `ensures result >= Required[1]`, `ensures result == Setting[1]`,
+    //   `ensures result >= Required.minimum`, `ensures result == Setting.minimum`,
+    //   nested `Outer.inner[1].minimum`, `Required[1] + 2`, dynamic `Required[Idx]`,
+    //   reversed `Required.minimum <= result`, plus fail-closed negative twins.
+    mutable tables: |trees|::SyntaxTreeTables = |support|::create_cleared_tables_with_members();
+    mutable clauses: |machines|::ClausePage = |support|::create_clauses();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable program: |lowered|::LoweredProgram = |support|::create_initialized_program();
+
+    let config_sym: u32 = |support|::declare_data(@mutable resolved, "Configuration", 0u32, 0u64, 13u64);
+    let min_field: u32 = |support|::declare_field(@mutable resolved, config_sym, "minimum", 0u32, 14u64, 21u64);
+    let outer_sym: u32 = |support|::declare_data(@mutable resolved, "Outer", 1u32, 22u64, 27u64);
+    let inner_field: u32 = |support|::declare_field(@mutable resolved, outer_sym, "inner", 0u32, 28u64, 33u64);
+    let foreign_data: u32 = |support|::declare_data(@mutable resolved, "Foreign", 2u32, 34u64, 41u64);
+    let foreign_field: u32 = |support|::declare_field(@mutable resolved, foreign_data, "other", 0u32, 42u64, 47u64);
+
+    // Owner machine `selected<const Arr: [u64; 2], const Cfg: Configuration, const Out: Outer, const Idx: u64>() -> u64`.
+    let owner_sym: u32 = |support|::declare_machine(@mutable resolved, "selected", 0u32, 48u64, 56u64);
+    let arr_param: u32 = |support|::declare_generic_parameter(@mutable resolved, owner_sym, "Required", 0u32, 57u64, 65u64);
+    let cfg_param: u32 = |support|::declare_generic_parameter(@mutable resolved, owner_sym, "Setting", 1u32, 66u64, 73u64);
+    let out_param: u32 = |support|::declare_generic_parameter(@mutable resolved, owner_sym, "OuterCfg", 2u32, 74u64, 82u64);
+    let idx_param: u32 = |support|::declare_generic_parameter(@mutable resolved, owner_sym, "Idx", 3u32, 83u64, 86u64);
+    |support|::require_ok(owner_sym > 0u32 && config_sym > 0u32 && min_field > 0u32 && outer_sym > 0u32 && inner_field > 0u32 && foreign_field > 0u32
+        && arr_param > 0u32 && cfg_param > 0u32 && out_param > 0u32 && idx_param > 0u32);
+    |symbols|::type_parameters_set(@mutable resolved, (owner_sym - 1u32) as u64, |support|::make_span(0u64, 4u64));
+
+    let config_ty: u32 = |support|::intern_data_type(@mutable typed, config_sym);
+    let outer_ty: u32 = |support|::intern_data_type(@mutable typed, outer_sym);
+    |support|::set_symbol_type(@mutable typed, config_sym, config_ty);
+    |support|::set_symbol_type(@mutable typed, outer_sym, outer_ty);
+    |support|::set_symbol_type(@mutable typed, min_field, |types|::TYPE_U64);
+    |support|::set_symbol_type(@mutable typed, foreign_field, |types|::TYPE_U64);
+    |support|::set_symbol_type(@mutable typed, arr_param, |types|::TYPE_U64);
+    |support|::set_symbol_type(@mutable typed, cfg_param, config_ty);
+    |support|::set_symbol_type(@mutable typed, out_param, outer_ty);
+    |support|::set_symbol_type(@mutable typed, idx_param, |types|::TYPE_U64);
+
+    // Populate `prepared.aggregate_operands`:
+    //   0..1: array [3u64, 7u64]                                    (arr_val)
+    //   2:    record Configuration { minimum: 7u64 }                (cfg_val)
+    //   3:    record Configuration { minimum: 19u64 }               (cfg_nested_val)
+    //   4..5: array [cfg_val, cfg_nested_val]                       (nested_arr_val)
+    //   6:    record Outer { inner: nested_arr_val }                (outer_val)
+    |support|::require_ok(|prepared_side_table|::ensure_aggregate_operands_len(@mutable prepared, 7u64));
+    |prepared_side_table|::aggregate_operands_set(
+        @mutable prepared,
+        0u64,
+        |prepared_side_table|::AggregateOperand { value: |prepared_side_table|::const_uint(3u64), .. }
+    );
+    |prepared_side_table|::aggregate_operands_set(
+        @mutable prepared,
+        1u64,
+        |prepared_side_table|::AggregateOperand { value: |prepared_side_table|::const_uint(7u64), .. }
+    );
+    |prepared_side_table|::aggregate_operands_set(
+        @mutable prepared,
+        2u64,
+        |prepared_side_table|::AggregateOperand {
+            field: min_field,
+            value: |prepared_side_table|::const_uint(7u64),
+            ..
+        }
+    );
+    |prepared_side_table|::aggregate_operands_set(
+        @mutable prepared,
+        3u64,
+        |prepared_side_table|::AggregateOperand {
+            field: min_field,
+            value: |prepared_side_table|::const_uint(19u64),
+            ..
+        }
+    );
+    let arr_val: |prepared_side_table|::ConstValue = |prepared_side_table|::const_row(0u32, 0u32, 0u32, 0u64, 2u32);
+    let cfg_val: |prepared_side_table|::ConstValue = |prepared_side_table|::const_row(0u32, 0u32, config_sym, 2u64, 1u32);
+    let cfg_nested_val: |prepared_side_table|::ConstValue = |prepared_side_table|::const_row(0u32, 0u32, config_sym, 3u64, 1u32);
+    |prepared_side_table|::aggregate_operands_set(@mutable prepared, 4u64, |prepared_side_table|::AggregateOperand { value: cfg_val,.. });
+    |prepared_side_table|::aggregate_operands_set(@mutable prepared, 5u64, |prepared_side_table|::AggregateOperand { value: cfg_nested_val,.. });
+    let nested_arr_val: |prepared_side_table|::ConstValue = |prepared_side_table|::const_row(0u32, 0u32, 0u32, 4u64, 2u32);
+    |prepared_side_table|::aggregate_operands_set(
+        @mutable prepared,
+        6u64,
+        |prepared_side_table|::AggregateOperand { field: inner_field, value: nested_arr_val, .. }
+    );
+    let outer_val: |prepared_side_table|::ConstValue = |prepared_side_table|::const_row(0u32, 0u32, outer_sym, 6u64, 1u32);
+    prepared.aggregate_operand_count = 7u64;
+
+    let spec_args: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let spec_structs: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let spec_consts: [|prepared_side_table|::ConstValue; 4] = [
+        arr_val,
+        cfg_val,
+        outer_val,
+        |prepared_side_table|::const_uint(1u64)
+    ];
+    let spec_id: u32 = |prepared_side_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_side_table|::MachineTemplate { symbol: owner_sym, provider: 0u32 },
+        0u32,
+        false,
+        901u64,
+        @spec_args[..],
+        @spec_structs[..],
+        @spec_consts[..]
+    );
+    |support|::require_ok(spec_id != |prepared_side_table|::SPEC_NONE);
+
+    // Expressions:
+    //   0: result (u64)
+    //   1: Name(arr_param)
+    //   2: Name(cfg_param)
+    //   3: Name(out_param)
+    //   4: Name(idx_param)
+    //   5: const 1u64
+    //   6: const 2u64
+    //   7: const -1i64
+    //   8: const 0u64
+    //   9: arr_param[1]                         (-> 7)
+    //  10: cfg_param.minimum                    (-> 7)
+    //  11: out_param.inner                      (-> nested_arr_val)
+    //  12: out_param.inner[1]                   (-> cfg_nested_val)
+    //  13: out_param.inner[1].minimum           (-> 19)
+    //  14: arr_param[1] + 2                     (-> 9)
+    //  15: arr_param[idx_param]                 (-> 7)
+    //  16: arr_param[2]                         (OOB negative)
+    //  17: arr_param[-1]                        (negative index)
+    //  18: cfg_param.foreign_field              (wrong owner field)
+    //  19: cfg_param[0]                         (record indexed as array)
+    //  20: arr_param.minimum                    (array accessed as record)
+    //  21: stale Indexed (gen=99 collection)
+    //  22: stale Member (gen=99 receiver)
+    //  23..36: Binary comparison expressions for each test case.
+    |support|::set_result_expression(@mutable tables, @mutable resolved, @mutable typed, 0u64, owner_sym, |types|::TYPE_U64);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 1u64, arr_param, |types|::TYPE_U64);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 2u64, cfg_param, config_ty);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 3u64, out_param, outer_ty);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 4u64, idx_param, |types|::TYPE_U64);
+    |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 5u64, 1u64);
+    |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 6u64, 2u64);
+    |support|::set_const_i64_expression(@mutable tables, @mutable typed, @mutable prepared, 7u64, -1i64);
+    |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 8u64, 0u64);
+
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        9u64,
+        |expressions|::ExpressionNode::Indexed {
+            expression: |expressions|::TableIndexedExpression {
+                collection: |support|::make_handle(1u64),
+                index: |support|::make_handle(5u64)
+            }
+        }
+    );
+    |types|::expr_types_set(@mutable typed, 9u64, |types|::TYPE_U64);
+
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 10u64, |support|::make_handle(2u64), min_field, |types|::TYPE_U64);
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 11u64, |support|::make_handle(3u64), inner_field, |types|::TYPE_U64);
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        12u64,
+        |expressions|::ExpressionNode::Indexed {
+            expression: |expressions|::TableIndexedExpression {
+                collection: |support|::make_handle(11u64),
+                index: |support|::make_handle(5u64)
+            }
+        }
+    );
+    |types|::expr_types_set(@mutable typed, 12u64, config_ty);
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 13u64, |support|::make_handle(12u64), min_field, |types|::TYPE_U64);
+
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        14u64,
+        |expressions|::BinaryOperator::Add,
+        |support|::make_handle(9u64),
+        |support|::make_handle(6u64),
+        |types|::TYPE_U64
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        15u64,
+        |expressions|::ExpressionNode::Indexed {
+            expression: |expressions|::TableIndexedExpression {
+                collection: |support|::make_handle(1u64),
+                index: |support|::make_handle(4u64)
+            }
+        }
+    );
+    |types|::expr_types_set(@mutable typed, 15u64, |types|::TYPE_U64);
+
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        16u64,
+        |expressions|::ExpressionNode::Indexed {
+            expression: |expressions|::TableIndexedExpression {
+                collection: |support|::make_handle(1u64),
+                index: |support|::make_handle(6u64)
+            }
+        }
+    );
+    |types|::expr_types_set(@mutable typed, 16u64, |types|::TYPE_U64);
+
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        17u64,
+        |expressions|::ExpressionNode::Indexed {
+            expression: |expressions|::TableIndexedExpression {
+                collection: |support|::make_handle(1u64),
+                index: |support|::make_handle(7u64)
+            }
+        }
+    );
+    |types|::expr_types_set(@mutable typed, 17u64, |types|::TYPE_U64);
+
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 18u64, |support|::make_handle(2u64), foreign_field, |types|::TYPE_U64);
+
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        19u64,
+        |expressions|::ExpressionNode::Indexed {
+            expression: |expressions|::TableIndexedExpression {
+                collection: |support|::make_handle(2u64),
+                index: |support|::make_handle(8u64)
+            }
+        }
+    );
+    |types|::expr_types_set(@mutable typed, 19u64, |types|::TYPE_U64);
+
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 20u64, |support|::make_handle(1u64), min_field, |types|::TYPE_U64);
+
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        21u64,
+        |expressions|::ExpressionNode::Indexed {
+            expression: |expressions|::TableIndexedExpression {
+                collection: |relocation|::PageHandle { arena_index: 2u32, generation: 99u32 },
+                index: |support|::make_handle(5u64)
+            }
+        }
+    );
+    |types|::expr_types_set(@mutable typed, 21u64, |types|::TYPE_U64);
+
+    |support|::set_member_field_expression(
+        @mutable tables,
+        @mutable typed,
+        22u64,
+        |relocation|::PageHandle { arena_index: 3u32, generation: 99u32 },
+        min_field,
+        |types|::TYPE_U64
+    );
+
+    // Positive comparisons (slots 23..30) and negative comparisons (slots 31..37):
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        23u64,
+        |expressions|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(9u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        24u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(0u64),
+        |support|::make_handle(9u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        25u64,
+        |expressions|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(10u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        26u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(0u64),
+        |support|::make_handle(10u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        27u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(0u64),
+        |support|::make_handle(13u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        28u64,
+        |expressions|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(14u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        29u64,
+        |expressions|::BinaryOperator::Equal,
+        |support|::make_handle(0u64),
+        |support|::make_handle(15u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        30u64,
+        |expressions|::BinaryOperator::LessOrEqual,
+        |support|::make_handle(10u64),
+        |support|::make_handle(0u64),
+        |types|::TYPE_BOOL
+    );
+
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        31u64,
+        |expressions|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(16u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        32u64,
+        |expressions|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(17u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        33u64,
+        |expressions|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(18u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        34u64,
+        |expressions|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(19u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        35u64,
+        |expressions|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(20u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        36u64,
+        |expressions|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(21u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        37u64,
+        |expressions|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(22u64),
+        |types|::TYPE_BOOL
+    );
+    tables.expressions.count = 38u64;
+
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 0u64, |support|::make_handle(23u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 1u64, |support|::make_handle(24u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 2u64, |support|::make_handle(25u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 3u64, |support|::make_handle(26u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 4u64, |support|::make_handle(27u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 5u64, |support|::make_handle(28u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 6u64, |support|::make_handle(29u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 7u64, |support|::make_handle(30u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 8u64, |support|::make_handle(31u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 9u64, |support|::make_handle(32u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 10u64, |support|::make_handle(33u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 11u64, |support|::make_handle(34u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 12u64, |support|::make_handle(35u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 13u64, |support|::make_handle(36u64), owner_sym);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 14u64, |support|::make_handle(37u64), owner_sym);
+    clauses.fact_count = 15u32;
+
+    // Register 16 lowered machines (0..14 specialized with `spec_id`, 15 unspecialized `spec_id == 0`).
+    |support|::set_lowered_machine(@mutable program, 0u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 1u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 2u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 3u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 4u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 5u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 6u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 7u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 8u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 9u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 10u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 11u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 12u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 13u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 14u64, owner_sym, spec_id, 0u32, 0u32, |types|::TYPE_U64);
+    |support|::set_lowered_machine(@mutable program, 15u64, owner_sym, 0u32, 0u32, 0u32, |types|::TYPE_U64);
+    program.machine_count = 16u32;
+
+    let u64_max: i128 = 18446744073709551615i128;
+
+    // Positive 1: `ensures result >= Required[1]` -> [7, u64::MAX]
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 1u64, 0u64, @mutable program);
+    |support|::require_ok(!|lowered|::residual_ensures_at(@program, 0u64) && range_matches(|lowered|::result_range_at(@program, 0u64), 7i128, u64_max));
+
+    // Positive 2: `ensures result == Setting[1]` -> [7, 7]
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 2u64, 1u64, @mutable program);
+    |support|::require_ok(!|lowered|::residual_ensures_at(@program, 1u64) && range_matches(|lowered|::result_range_at(@program, 1u64), 7i128, 7i128));
+
+    // Positive 3a: `ensures result >= Required.minimum` -> [7, u64::MAX]
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 3u64, 2u64, @mutable program);
+    |support|::require_ok(!|lowered|::residual_ensures_at(@program, 2u64) && range_matches(|lowered|::result_range_at(@program, 2u64), 7i128, u64_max));
+
+    // Positive 3b: `ensures result == Setting.minimum` -> [7, 7]
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 4u64, 3u64, @mutable program);
+    |support|::require_ok(!|lowered|::residual_ensures_at(@program, 3u64) && range_matches(|lowered|::result_range_at(@program, 3u64), 7i128, 7i128));
+
+    // Positive 4a: Nested `ensures result == OuterCfg.inner[1].minimum` -> [19, 19]
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 5u64, 4u64, @mutable program);
+    |support|::require_ok(!|lowered|::residual_ensures_at(@program, 4u64) && range_matches(|lowered|::result_range_at(@program, 4u64), 19i128, 19i128));
+
+    // Positive 4b: Arithmetic `ensures result >= Required[1] + 2` -> [9, u64::MAX]
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 6u64, 5u64, @mutable program);
+    |support|::require_ok(!|lowered|::residual_ensures_at(@program, 5u64) && range_matches(|lowered|::result_range_at(@program, 5u64), 9i128, u64_max));
+
+    // Positive 4c: Generic-const index `ensures result == Required[Idx]` -> [7, 7]
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 7u64, 6u64, @mutable program);
+    |support|::require_ok(!|lowered|::residual_ensures_at(@program, 6u64) && range_matches(|lowered|::result_range_at(@program, 6u64), 7i128, 7i128));
+
+    // Positive 4d: Reversed `ensures Required.minimum <= result` -> [7, u64::MAX]
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 8u64, 7u64, @mutable program);
+    |support|::require_ok(!|lowered|::residual_ensures_at(@program, 7u64) && range_matches(|lowered|::result_range_at(@program, 7u64), 7i128, u64_max));
+
+    // Negative 1: OOB index `Required[2]` stays residual.
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 9u64, 8u64, @mutable program);
+    |support|::require_ok(|lowered|::residual_ensures_at(@program, 8u64));
+
+    // Negative 2: Negative index `Required[-1]` stays residual.
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 10u64, 9u64, @mutable program);
+    |support|::require_ok(|lowered|::residual_ensures_at(@program, 9u64));
+
+    // Negative 3: Foreign field `Setting.other` stays residual.
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 11u64, 10u64, @mutable program);
+    |support|::require_ok(|lowered|::residual_ensures_at(@program, 10u64));
+
+    // Negative 4a: Indexing record `Setting[0]` stays residual.
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 12u64, 11u64, @mutable program);
+    |support|::require_ok(|lowered|::residual_ensures_at(@program, 11u64));
+
+    // Negative 4b: Field access on array `Required.minimum` stays residual.
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 13u64, 12u64, @mutable program);
+    |support|::require_ok(|lowered|::residual_ensures_at(@program, 12u64));
+
+    // Negative 5a & 5b: Stale handle generation on Indexed / Member stays residual.
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 14u64, 13u64, @mutable program);
+    |support|::require_ok(|lowered|::residual_ensures_at(@program, 13u64));
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 15u64, 14u64, @mutable program);
+    |support|::require_ok(|lowered|::residual_ensures_at(@program, 14u64));
+
+    // Negative 6: Unspecialized machine (`spec_id == 0`) with `Required[1]` stays residual.
+    |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 1u64, 15u64, @mutable program);
+    |support|::require_ok(|lowered|::residual_ensures_at(@program, 15u64));
+
+    |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
+
+    machine range_matches(
+        range: |lowered|::EntryRange,
+        expected_min: i128,
+        expected_max: i128
+    ) -> bool8 {
+        transition range {
+            |lowered|::EntryRange::Bounded { minimum, maximum } -> minimum == expected_min && maximum == expected_max,
+            _ -> false
+        }
+    }
 }

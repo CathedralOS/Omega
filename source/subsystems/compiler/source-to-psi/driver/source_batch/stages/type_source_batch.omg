@@ -1446,7 +1446,7 @@ machine type_signatures(
         {
             transition {
                 index == params.length -> true,
-                params[index].kind in |decl|::TypeParameterKind::Type || params[index].kind in |decl|::TypeParameterKind::Const ->
+                params[index].kind in |decl|::TypeParameterKind::Type || params[index].kind in |decl|::TypeParameterKind::Const || params[index].kind in |decl|::TypeParameterKind::Value ->
                     scan_supported_params(params, index + 1u64),
                 _ -> false
             }

@@ -8962,3 +8962,825 @@ public machine test_open_compound_const_implementation_twins()
 
     release_prepare_with_clauses(move tables, move clauses, move resolved, move typed, move prepared);
 }
+
+public machine test_value_parameter_boundary_contract_and_requirement_twins()
+    satisfies CallAndLayoutPrepareTests::run
+    crashes? Trap
+{
+    // Mirrors `selected_value_application/{local,invalid_local}/main.omg` plus open-caller
+    // closing and fail-closed soundness twins for `TypeParameterKind::Value` on boundary
+    // contracts and all-Value trait requirements.
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+    let clauses: |machines|::ClausePage = create_test_clauses();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+
+    let cell_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Cell", true, 0u32, 0u64, 4u64);
+    let choose_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "Choose", true, 0u32, 5u64, 11u64);
+    let choose_val_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, choose_sym, "Value", false, 0u32, 12u64, 17u64);
+    let choose_req_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, choose_sym, "choose", false, 0u32, 18u64, 24u64);
+    let req_left_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, choose_req_sym, "Left", false, 1u32, 25u64, 29u64);
+    let req_right_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, choose_req_sym, "Right", false, 2u32, 30u64, 35u64);
+
+    let other_trait_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "OtherTrait", true, 1u32, 36u64, 46u64);
+    let other_trait_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, other_trait_sym, "OtherVal", false, 3u32, 47u64, 55u64);
+
+    let second_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONFORMANCE, "Second", true, 0u32, 56u64, 62u64);
+    let second_val_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, second_sym, "Value", false, 4u32, 63u64, 68u64);
+    let second_choose_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, second_sym, "choose", false, 0u32, 69u64, 75u64);
+    let sec_left_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, second_choose_sym, "Left", false, 5u32, 76u64, 80u64);
+    let sec_right_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, second_choose_sym, "Right", false, 6u32, 81u64, 86u64);
+
+    let other_conf_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONFORMANCE, "OtherImpl", true, 1u32, 87u64, 96u64);
+    let other_conf_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, other_conf_sym, "Item", false, 7u32, 97u64, 101u64);
+
+    // Generic conformance `TaggedSecond<const Tag: u64> satisfies Choose<Cell>` (trait arg is always `Cell`).
+    let tagged_conf_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONFORMANCE, "TaggedSecond", true, 2u32, 275u64, 287u64);
+    let tagged_tag_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, tagged_conf_sym, "Tag", false, 19u32, 288u64, 291u64);
+
+    // Boundary trait `SelectedValue` with `selected<Index: u32, const Implementation: Choose<Cell>>`.
+    let btrait_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "SelectedValue", true, 2u32, 102u64, 115u64);
+    |resolved_table|::symbol_is_boundary_trait_set(@mutable resolved, symbol_slot(btrait_sym), true);
+    let bsel_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_STATE, btrait_sym, "selected", false, 0u32, 116u64, 124u64);
+    let bsel_index_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, bsel_sym, "Index", false, 8u32, 125u64, 130u64);
+    let bsel_impl_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, bsel_sym, "Implementation", false, 9u32, 131u64, 145u64);
+
+    // Boundary contract with pure Const int param `const_only<const Limit: u32>`.
+    let bconst_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_STATE, btrait_sym, "const_only", false, 1u32, 146u64, 156u64);
+    let bconst_limit_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, bconst_sym, "Limit", false, 10u32, 157u64, 162u64);
+
+    // Boundary contract with disjoint Value formal runs `<A: u32, const Implementation: Choose<Cell>, B: u32>`.
+    let bdisjoint_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_STATE, btrait_sym, "disjoint", false, 2u32, 163u64, 171u64);
+    let bdisj_a_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, bdisjoint_sym, "A", false, 11u32, 172u64, 173u64);
+    let bdisj_impl_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, bdisjoint_sym, "Impl", false, 12u32, 174u64, 178u64);
+    let bdisj_b_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, bdisjoint_sym, "B", false, 13u32, 179u64, 180u64);
+
+    // Boundary contract with unsupported TypeParameterKind::Type `<T>`.
+    let btype_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_STATE, btrait_sym, "with_type", false, 3u32, 181u64, 190u64);
+    let btype_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, btype_sym, "T", false, 14u32, 191u64, 192u64);
+
+    // Monomorphic caller `main` + locals (`index_local: u32`, `wide_local: u64`).
+    let main_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "main", true, 3u32, 193u64, 197u64);
+    let index_local: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_LOCAL, main_sym, "index", false, 0u32, 198u64, 203u64);
+    let wide_local: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_LOCAL, main_sym, "wide", false, 1u32, 204u64, 208u64);
+
+    // Open generic caller `forward<K: u32, Item>` + local `open_local: u32`.
+    let forward_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "forward", true, 4u32, 209u64, 216u64);
+    let fwd_k_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, forward_sym, "K", false, 15u32, 217u64, 218u64);
+    let fwd_item_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, forward_sym, "Item", false, 16u32, 219u64, 223u64);
+    let fwd_local: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_LOCAL, forward_sym, "open_idx", false, 0u32, 224u64, 232u64);
+
+    // Open generic caller `forward_tagged<K: u32, const Tag: u64>` + local `tag_idx: u32`.
+    let fwd_tagged_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "forward_tagged", true, 7u32, 292u64, 306u64);
+    let fwd_tk_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, fwd_tagged_sym, "K", false, 20u32, 307u64, 308u64);
+    let fwd_ttag_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, fwd_tagged_sym, "Tag", false, 21u32, 309u64, 312u64);
+    let fwd_tlocal: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_LOCAL, fwd_tagged_sym, "tag_idx", false, 0u32, 313u64, 320u64);
+
+    // Adapter body `adapter_selected<Index: u32, const Implementation: Choose<Cell>>` calling `Implementation::choose::<7u32, Index>()`.
+    let adapter_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "adapter_selected", true, 5u32, 233u64, 249u64);
+    let adp_index_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, adapter_sym, "Index", false, 17u32, 250u64, 255u64);
+    let adp_impl_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, adapter_sym, "Implementation", false, 18u32, 256u64, 270u64);
+
+    let u64_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_TYPE, "u64", true, 6u32, 271u64, 274u64);
+
+    require_ok(cell_sym > 0u32 && choose_sym > 0u32 && choose_req_sym > 0u32 && second_sym > 0u32 && second_choose_sym > 0u32 && other_trait_sym > 0u32
+        && other_conf_sym > 0u32 && btrait_sym > 0u32 && bsel_sym > 0u32 && bconst_sym > 0u32 && bdisjoint_sym > 0u32 && btype_sym > 0u32 && main_sym > 0u32
+        && forward_sym > 0u32 && adapter_sym > 0u32 && u64_sym > 0u32);
+
+    // Type parameter spans (0..18 in `tables.generics.types`).
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(choose_sym), make_span(0u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(choose_req_sym), make_span(1u64, 2u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(other_trait_sym), make_span(3u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(second_sym), make_span(4u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(second_choose_sym), make_span(5u64, 2u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(other_conf_sym), make_span(7u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(bsel_sym), make_span(8u64, 2u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(bconst_sym), make_span(10u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(bdisjoint_sym), make_span(11u64, 3u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(btype_sym), make_span(14u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(forward_sym), make_span(15u64, 2u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(adapter_sym), make_span(17u64, 2u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(tagged_conf_sym), make_span(19u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(fwd_tagged_sym), make_span(20u64, 2u64));
+
+    |declarations|::gen_types_set(@mutable tables.generics, 0u64, |declarations|::TypeParameter { kind: |declarations|::TypeParameterKind::Type,.. });
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        1u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        2u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(@mutable tables.generics, 3u64, |declarations|::TypeParameter { kind: |declarations|::TypeParameterKind::Type,.. });
+    |declarations|::gen_types_set(@mutable tables.generics, 4u64, |declarations|::TypeParameter { kind: |declarations|::TypeParameterKind::Type,.. });
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        5u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        6u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(@mutable tables.generics, 7u64, |declarations|::TypeParameter { kind: |declarations|::TypeParameterKind::Type,.. });
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        8u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        9u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        10u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        11u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        12u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        13u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(@mutable tables.generics, 14u64, |declarations|::TypeParameter { kind: |declarations|::TypeParameterKind::Type,.. });
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        15u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(@mutable tables.generics, 16u64, |declarations|::TypeParameter { kind: |declarations|::TypeParameterKind::Type,.. });
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        17u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        18u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        19u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        20u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        21u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    tables.generics.type_count = 22u32;
+
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(req_left_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(req_right_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(sec_left_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(sec_right_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(bsel_index_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(bdisj_a_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(bdisj_b_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(fwd_k_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(adp_index_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(fwd_tk_param), |resolved_table|::PARAMETER_VALUE);
+
+    // Conformance heads (`implementation_heads`).
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        symbol_slot(second_sym),
+        |resolved_table|::ImplementationHead { selected_trait: choose_sym, .. }
+    );
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        symbol_slot(other_conf_sym),
+        |resolved_table|::ImplementationHead { selected_trait: other_trait_sym, .. }
+    );
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        symbol_slot(tagged_conf_sym),
+        |resolved_table|::ImplementationHead { selected_trait: choose_sym, .. }
+    );
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        symbol_slot(bsel_impl_param),
+        |resolved_table|::ImplementationHead { selected_trait: choose_sym, .. }
+    );
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        symbol_slot(bdisj_impl_param),
+        |resolved_table|::ImplementationHead { selected_trait: choose_sym, .. }
+    );
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        symbol_slot(adp_impl_param),
+        |resolved_table|::ImplementationHead { selected_trait: choose_sym, .. }
+    );
+
+    // Types in `typed.pool`.
+    let cell_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, cell_sym, 0u32, 0u32);
+    let second_val_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, second_val_param, 0u32, 0u32);
+    let other_conf_val_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, other_conf_param, 0u32, 0u32);
+    let fwd_item_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, fwd_item_param, 0u32, 0u32);
+
+    let choose_cell_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, cell_ty));
+    let choose_cell_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, choose_sym, choose_cell_start, 1u32);
+    let choose_sec_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, second_val_ty));
+    let choose_sec_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, choose_sym, choose_sec_start, 1u32);
+    let other_conf_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, other_conf_val_ty));
+    let other_conf_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, other_trait_sym, other_conf_start, 1u32);
+    let machine_sig_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0u32, 0u32, |typed_table|::TYPE_UNIT);
+
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(cell_sym), cell_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(u64_sym), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(second_val_param), second_val_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(second_sym), choose_sec_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(other_conf_param), other_conf_val_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(other_conf_sym), other_conf_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(req_left_param), |typed_table|::TYPE_U32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(req_right_param), |typed_table|::TYPE_U32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(sec_left_param), |typed_table|::TYPE_U32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(sec_right_param), |typed_table|::TYPE_U32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(bsel_sym), machine_sig_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(bsel_index_param), |typed_table|::TYPE_U32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(bsel_impl_param), choose_cell_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(bconst_sym), machine_sig_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(bconst_limit_param), |typed_table|::TYPE_U32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(bdisjoint_sym), machine_sig_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(bdisj_a_param), |typed_table|::TYPE_U32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(bdisj_impl_param), choose_cell_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(bdisj_b_param), |typed_table|::TYPE_U32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(btype_sym), machine_sig_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(index_local), |typed_table|::TYPE_U32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(wide_local), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(fwd_k_param), |typed_table|::TYPE_U32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(fwd_item_param), fwd_item_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(fwd_local), |typed_table|::TYPE_U32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(adp_index_param), |typed_table|::TYPE_U32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(adp_impl_param), choose_cell_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(tagged_conf_sym), choose_cell_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(tagged_tag_param), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(fwd_tk_param), |typed_table|::TYPE_U32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(fwd_ttag_param), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(fwd_tlocal), |typed_table|::TYPE_U32);
+
+    // Static arguments table:
+    //   0: `Cell` (arg to `Second<Cell>` / `OtherImpl<Cell>`)
+    //   1: `u64` (arg to `Second<u64>`)
+    //   2: `Item` (open arg to `Second<Item>`)
+    //   3..4: `<index_local, Second<Cell>>`            (Positive 1: closed boundary contract)
+    //   5..6: `<K, Second<Item>>`                      (Positive 2a: open caller forwarding Value binder + open conformance)
+    //   7..8: `<fwd_local, Second<Item>>`              (Positive 2b: open caller forwarding local + open conformance)
+    //   9..10: `<7u32, adp_index_param>`               (Positive 3: requirement all-Value call)
+    //   11: `<index_local>`                            (Negative 1: local -> Const formal)
+    //   12: `<K>`                                      (Negative 2: caller Value binder -> Const formal)
+    //   13..14: `<wide_local, Second<Cell>>`           (Negative 3a: u64 local -> u32 Value formal)
+    //   15..16: `<7u64, adp_index_param>`              (Negative 3b: u64 literal -> u32 requirement Value formal)
+    //   17..19: `<index_local, Second<Cell>, index_local>` (Negative 4: disjoint Value formal runs)
+    //   20..21: `<index_local, OtherImpl<Cell>>`       (Negative 5a: wrong conformance trait)
+    //   22..23: `<index_local, Second<u64>>`           (Negative 5b: wrong conformance trait arg)
+    //   24..25: `<index_local, Second>`                (Negative 5c: unapplied generic conformance)
+    set_static_name_arg(@mutable tables.expressions, 0u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 0u64, cell_sym);
+    set_static_name_arg(@mutable tables.expressions, 1u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 1u64, u64_sym);
+    set_static_name_arg(@mutable tables.expressions, 2u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 2u64, fwd_item_param);
+
+    let app_cell: |expressions|::StaticSymbolApplication = |expressions|::StaticSymbolApplication { arguments: make_span(0u64, 1u64), .. };
+    let app_u64: |expressions|::StaticSymbolApplication = |expressions|::StaticSymbolApplication { arguments: make_span(1u64, 1u64), .. };
+    let app_item: |expressions|::StaticSymbolApplication = |expressions|::StaticSymbolApplication { arguments: make_span(2u64, 1u64), .. };
+    let applied_second_cell: |expressions|::StaticMachineArgument = |expressions|::StaticMachineArgument::Name {
+        path: make_span(0u64, 1u64),
+        application: app_cell
+    };
+    let applied_second_u64: |expressions|::StaticMachineArgument = |expressions|::StaticMachineArgument::Name {
+        path: make_span(0u64, 1u64),
+        application: app_u64
+    };
+    let applied_second_item: |expressions|::StaticMachineArgument = |expressions|::StaticMachineArgument::Name {
+        path: make_span(0u64, 1u64),
+        application: app_item
+    };
+
+    set_static_name_arg(@mutable tables.expressions, 3u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 3u64, index_local);
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 4u64, applied_second_cell);
+    |resolved_table|::static_syms_set(@mutable resolved, 4u64, second_sym);
+
+    set_static_name_arg(@mutable tables.expressions, 5u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 5u64, fwd_k_param);
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 6u64, applied_second_item);
+    |resolved_table|::static_syms_set(@mutable resolved, 6u64, second_sym);
+
+    set_static_name_arg(@mutable tables.expressions, 7u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 7u64, fwd_local);
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 8u64, applied_second_item);
+    |resolved_table|::static_syms_set(@mutable resolved, 8u64, second_sym);
+
+    let lit_7u32: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+        magnitude: 7u64,
+        has_landing: true,
+        landing: |numbers|::IntegerLanding {
+            landed_type: |numbers|::LandedIntegerType {
+                kind: |numbers|::LANDED_FIXED,
+                carrier: |carrier|::FixedInteger { sign: |carrier|::SIGN_UNSIGNED, width: 32u64 }
+            },
+            domain: |numeric|::ARITH_EXACT
+        },
+        radix: 10u8,
+        ..
+    };
+    let lit_7u64: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+        magnitude: 7u64,
+        has_landing: true,
+        landing: |numbers|::IntegerLanding {
+            landed_type: |numbers|::LandedIntegerType {
+                kind: |numbers|::LANDED_FIXED,
+                carrier: |carrier|::FixedInteger { sign: |carrier|::SIGN_UNSIGNED, width: 64u64 }
+            },
+            domain: |numeric|::ARITH_EXACT
+        },
+        radix: 10u8,
+        ..
+    };
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 9u64, |expressions|::StaticMachineArgument::ConstLiteral { value: lit_7u32,.. });
+    set_static_name_arg(@mutable tables.expressions, 10u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 10u64, adp_index_param);
+
+    set_static_name_arg(@mutable tables.expressions, 11u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 11u64, index_local);
+
+    set_static_name_arg(@mutable tables.expressions, 12u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 12u64, fwd_k_param);
+
+    set_static_name_arg(@mutable tables.expressions, 13u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 13u64, wide_local);
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 14u64, applied_second_cell);
+    |resolved_table|::static_syms_set(@mutable resolved, 14u64, second_sym);
+
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 15u64, |expressions|::StaticMachineArgument::ConstLiteral { value: lit_7u64,.. });
+    set_static_name_arg(@mutable tables.expressions, 16u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 16u64, adp_index_param);
+
+    set_static_name_arg(@mutable tables.expressions, 17u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 17u64, index_local);
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 18u64, applied_second_cell);
+    |resolved_table|::static_syms_set(@mutable resolved, 18u64, second_sym);
+    set_static_name_arg(@mutable tables.expressions, 19u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 19u64, index_local);
+
+    set_static_name_arg(@mutable tables.expressions, 20u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 20u64, index_local);
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 21u64, applied_second_cell);
+    |resolved_table|::static_syms_set(@mutable resolved, 21u64, other_conf_sym);
+
+    set_static_name_arg(@mutable tables.expressions, 22u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 22u64, index_local);
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 23u64, applied_second_u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 23u64, second_sym);
+
+    set_static_name_arg(@mutable tables.expressions, 24u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 24u64, index_local);
+    set_static_name_arg(@mutable tables.expressions, 25u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 25u64, second_sym);
+    //   26: `Tag` (open const arg to `TaggedSecond<Tag>`)
+    //   27..28: `<K, TaggedSecond<Tag>>`               (Positive 2a: open caller Value binder + open conformance)
+    //   29..30: `<fwd_tlocal, TaggedSecond<Tag>>`      (Positive 2b: open caller local + open conformance)
+    set_static_name_arg(@mutable tables.expressions, 26u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 26u64, fwd_ttag_param);
+    let app_tag: |expressions|::StaticSymbolApplication = |expressions|::StaticSymbolApplication { arguments: make_span(26u64, 1u64), .. };
+    let applied_tagged: |expressions|::StaticMachineArgument = |expressions|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), application: app_tag };
+    set_static_name_arg(@mutable tables.expressions, 27u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 27u64, fwd_tk_param);
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 28u64, applied_tagged);
+    |resolved_table|::static_syms_set(@mutable resolved, 28u64, tagged_conf_sym);
+    set_static_name_arg(@mutable tables.expressions, 29u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 29u64, fwd_tlocal);
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 30u64, applied_tagged);
+    |resolved_table|::static_syms_set(@mutable resolved, 30u64, tagged_conf_sym);
+    tables.expressions.static_count = 31u32;
+
+    // Expression slots:
+    //   0: call site under test
+    //   1: receiver name `Implementation` (for requirement call)
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 1u64, make_name_node());
+    |resolved_table|::expr_syms_set(@mutable resolved, 1u64, adp_impl_param);
+    tables.expressions.count = 2u64;
+
+    set_stmt_expr(@mutable tables.statements, 0u64, 0u64);
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, make_handle(0u64));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+
+    let body_decl: |machines|::Machine = make_body_machine(0u64, 1u64);
+    let bsel_req: |machines|::Machine = |machines|::Machine {
+        bodyless: true,
+        generics: |declarations|::GenericParameters { type_parameters: make_span(8u64, 2u64), .. },
+        ..
+    };
+    let bconst_req: |machines|::Machine = |machines|::Machine {
+        bodyless: true,
+        generics: |declarations|::GenericParameters { type_parameters: make_span(10u64, 1u64), .. },
+        ..
+    };
+    let bdisj_req: |machines|::Machine = |machines|::Machine {
+        bodyless: true,
+        generics: |declarations|::GenericParameters { type_parameters: make_span(11u64, 3u64), .. },
+        ..
+    };
+    let btype_req: |machines|::Machine = |machines|::Machine {
+        bodyless: true,
+        generics: |declarations|::GenericParameters { type_parameters: make_span(14u64, 1u64), .. },
+        ..
+    };
+    let sec_choose_decl: |machines|::Machine = |machines|::Machine {
+        generics: |declarations|::GenericParameters { type_parameters: make_span(5u64, 2u64), .. },
+        ..
+    };
+    let fwd_decl: |machines|::Machine = |machines|::Machine {
+        generics: |declarations|::GenericParameters { type_parameters: make_span(15u64, 2u64), .. },
+        statements: make_span(0u64, 1u64),
+        ..
+    };
+    let fwd_tagged_decl: |machines|::Machine = |machines|::Machine {
+        generics: |declarations|::GenericParameters { type_parameters: make_span(20u64, 2u64), .. },
+        statements: make_span(0u64, 1u64),
+        ..
+    };
+    let adp_decl: |machines|::Machine = |machines|::Machine {
+        generics: |declarations|::GenericParameters { type_parameters: make_span(17u64, 2u64), .. },
+        statements: make_span(0u64, 1u64),
+        ..
+    };
+
+    // Negative 6: `register_boundary_contract` rejects `TypeParameterKind::Type` (does NOT set flag).
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, btype_req, btype_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && !|prepared_table|::has_sym_flag_bits(@prepared, btype_sym, |prepared_table|::SYM_FLAG_BOUNDARY_CONTRACT));
+
+    // Positive 1: Closed `SelectedValue::selected::<index, Second<Cell>>()` binds BoundaryContract
+    // with `first_value == 3` (0-based), `value_count == 1`, and applied conformance `Second<Cell>`.
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, bsel_sym);
+    |typed_table|::expr_types_set(@mutable typed, 0u64, |typed_table|::TYPE_UNIT);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, bsel_sym);
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, machine_arguments: make_span(3u64, 2u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, bsel_req, bsel_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && |prepared_table|::has_sym_flag_bits(@prepared, bsel_sym, |prepared_table|::SYM_FLAG_BOUNDARY_CONTRACT)
+        && |prepared_table|::is_runtime_value_binder(@prepared, bsel_index_param) && !|prepared_table|::is_runtime_value_binder(@prepared, bsel_impl_param));
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, main_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.open_count == 0u32);
+    let closed_call_1: |prepared_table|::PreparedCall = |prepared_table|::calls_get(@prepared, 0u64);
+    require_ok(closed_call_1.first_value == 3u32 && closed_call_1.value_count == 1u32);
+    let bound_1: BoundaryContractMatch = require_call_boundary_contract(closed_call_1.target);
+    require_ok(bound_1.symbol == bsel_sym && bound_1.count == 2u32);
+    require_ok(
+        match |prepared_table|::open_arguments_get(@prepared, bound_1.first as u64) {
+            |prepared_table|::OpenArgument::Symbol { symbol } -> symbol == index_local,
+            _ -> false
+        }
+    );
+    let bound_1_conf_arg: u32 = match |prepared_table|::open_arguments_get(@prepared, (bound_1.first as u64) + 1u64) {
+        |prepared_table|::OpenArgument::Symbol { symbol } -> symbol,
+        _ -> 0u32
+    };
+    let bound_1_conf_spec: u32 = |prepared_table|::callback_spec(@prepared.specs, bound_1_conf_arg);
+    require_ok(bound_1_conf_spec != |prepared_table|::SPEC_NONE && |prepared_table|::spec_template_sym_get(@prepared.specs, symbol_slot(bound_1_conf_spec)) == second_sym);
+
+    // Positive 2a & 2b: Open caller `forward_tagged<K: u32, const Tag: u64>` calling
+    // `SelectedValue::selected::<K, TaggedSecond<Tag>>()` and `SelectedValue::selected::<fwd_tlocal, TaggedSecond<Tag>>()`
+    // defers OpenTarget::BoundaryContract with `first_value`/`value_count == 1` and closes cleanly to `TaggedSecond<5>`
+    // while preserving runtime `K` / `fwd_tlocal`.
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(27u64, 2u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, bsel_req, bsel_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, fwd_tagged_decl, fwd_tagged_sym, 7u32, @mutable prepared);
+    let fwd_t_args: [u32; 2] = [0u32, 0u32];
+    let fwd_t_structs: [u32; 2] = [0u32, 0u32];
+    let fwd_t_consts: [|prepared_table|::ConstValue; 2] = [
+        |prepared_table|::const_none(),
+        |prepared_table|::const_uint(5u64)
+    ];
+    let fwd_spec: u32 = |prepared_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: fwd_tagged_sym, provider: 0u32 },
+        7u32,
+        false,
+        701u64,
+        @fwd_t_args[..],
+        @fwd_t_structs[..],
+        @fwd_t_consts[..]
+    );
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, fwd_tagged_decl, fwd_tagged_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.open_count == 1u32);
+    let open_call_2a: |prepared_table|::PreparedCall = |prepared_table|::calls_get(@prepared, 0u64);
+    require_ok(open_call_2a.first_value == 27u32 && open_call_2a.value_count == 1u32);
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.closed_count == 1u32);
+    let closed_2a: BoundaryContractMatch = require_call_boundary_contract(|prepared_table|::closed_call_target(@prepared, fwd_spec, 0u64));
+    require_ok(closed_2a.symbol == bsel_sym && closed_2a.count == 2u32);
+    require_ok(
+        match |prepared_table|::open_arguments_get(@prepared, closed_2a.first as u64) {
+            |prepared_table|::OpenArgument::Symbol { symbol } -> symbol == fwd_tk_param,
+            _ -> false
+        }
+    );
+
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(29u64, 2u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, bsel_req, bsel_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, fwd_tagged_decl, fwd_tagged_sym, 7u32, @mutable prepared);
+    let fwd_spec_2b: u32 = |prepared_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: fwd_tagged_sym, provider: 0u32 },
+        7u32,
+        false,
+        702u64,
+        @fwd_t_args[..],
+        @fwd_t_structs[..],
+        @fwd_t_consts[..]
+    );
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, fwd_tagged_decl, fwd_tagged_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.open_count == 1u32);
+    let open_call_2b: |prepared_table|::PreparedCall = |prepared_table|::calls_get(@prepared, 0u64);
+    require_ok(open_call_2b.first_value == 29u32 && open_call_2b.value_count == 1u32);
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.closed_count == 1u32);
+    let closed_2b: BoundaryContractMatch = require_call_boundary_contract(|prepared_table|::closed_call_target(@prepared, fwd_spec_2b, 0u64));
+    require_ok(
+        match |prepared_table|::open_arguments_get(@prepared, closed_2b.first as u64) {
+            |prepared_table|::OpenArgument::Symbol { symbol } -> symbol == fwd_tlocal,
+            _ -> false
+        }
+    );
+
+    // Negative 5d: open caller `forward<K: u32, Item>` passing `Second<Item>` (`Choose<Item>`)
+    // to boundary contract requiring `Choose<Cell>` MUST fail closed (`Item != Cell`).
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, machine_arguments: make_span(5u64, 2u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, bsel_req, bsel_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, fwd_decl, forward_sym, 4u32, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, fwd_decl, forward_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    // Positive 3: `adapter_selected` calls `Implementation::choose::<7u32, Index>()` where
+    // `Choose::choose<Left: u32, Right: u32>` is an all-Value trait requirement -> forwards
+    // `first_value == 9`, `value_count == 2`, and closes to `Second::<Cell>::choose`.
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, choose_req_sym);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, choose_req_sym);
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            receiver: make_handle(1u64),
+            machine_arguments: make_span(9u64, 2u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, resolved.symbol_count as u64));
+    |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, second_choose_sym, 1u32);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, sec_choose_decl, second_choose_sym, 0u32, @mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, adp_decl, adapter_sym, 5u32, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && |prepared_table|::get_sym_generic_param_count(@prepared, second_choose_sym) == 2u32 && |prepared_table|::value_formals(
+        @prepared,
+        second_choose_sym
+    ) == 2u32 && |prepared_table|::get_sym_enclosing_generic_param_count(@prepared, second_choose_sym) == 1u32);
+    let second_cell_args: [u32; 1] = [cell_sym];
+    let second_cell_spec: u32 = |prepared_table|::register_parameterized_spec(@mutable prepared, second_sym, 0u32, false, 703u64, @second_cell_args[..]);
+    require_ok(second_cell_spec > 0u32);
+    let second_cell_cb: u32 = |prepared_table|::callback_argument(second_cell_spec);
+    let adp_actuals: [u32; 2] = [0u32, second_cell_cb];
+    let adp_spec: u32 = |prepared_table|::register_parameterized_spec(@mutable prepared, adapter_sym, 5u32, false, 704u64, @adp_actuals[..]);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, adp_decl, adapter_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.open_count == 1u32);
+    let req_call_3: |prepared_table|::PreparedCall = |prepared_table|::calls_get(@prepared, 0u64);
+    require_ok(req_call_3.first_value == 9u32 && req_call_3.value_count == 2u32);
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.closed_count == 1u32);
+    let closed_choose_spec: u32 = call_machine_spec_or_zero(|prepared_table|::closed_call_target(@prepared, adp_spec, 0u64));
+    require_ok(closed_choose_spec != |prepared_table|::SPEC_NONE && |prepared_table|::spec_template_sym_get(@prepared.specs, symbol_slot(closed_choose_spec)) == second_choose_sym
+        && |prepared_table|::spec_arg_count_get(@prepared.specs, symbol_slot(closed_choose_spec)) == 1u32);
+
+    // Negative 1: runtime local `index_local` passed to `const Limit: u32` formal fails closed.
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, bconst_sym);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, bconst_sym);
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(11u64, 1u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, bconst_req, bconst_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, main_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    // Negative 2: caller `Value` binder `K: u32` forwarded into `const Limit: u32` formal fails closed.
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(12u64, 1u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, bconst_req, bconst_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, fwd_decl, forward_sym, 4u32, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, fwd_decl, forward_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    // Negative 3a: wrong carrier `wide_local: u64` passed to `Index: u32` boundary Value formal fails closed.
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, bsel_sym);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, bsel_sym);
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(13u64, 2u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, bsel_req, bsel_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, main_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    // Negative 3b: wrong carrier `7u64` passed to `Choose::choose<Left: u32, Right: u32>` fails closed.
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, choose_req_sym);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, choose_req_sym);
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            receiver: make_handle(1u64),
+            machine_arguments: make_span(15u64, 2u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, adp_decl, adapter_sym, 5u32, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, adp_decl, adapter_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    // Negative 4: disjoint Value formal runs `<A: u32, const Impl: Choose<Cell>, B: u32>` fail closed.
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, bdisjoint_sym);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, bdisjoint_sym);
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(17u64, 3u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, bdisj_req, bdisjoint_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, main_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    // Negative 5a: wrong conformance trait `OtherImpl<Cell>` for `Choose<Cell>` fails closed.
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, bsel_sym);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, bsel_sym);
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(20u64, 2u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, bsel_req, bsel_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, main_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    // Negative 5b: wrong conformance trait arg `Second<u64>` for `Choose<Cell>` fails closed.
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(22u64, 2u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, bsel_req, bsel_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, main_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    // Negative 5c: unapplied generic conformance `Second` for `Choose<Cell>` fails closed.
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(24u64, 2u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, bsel_req, bsel_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, main_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    release_prepare_with_clauses(move tables, move clauses, move resolved, move typed, move prepared);
+}
