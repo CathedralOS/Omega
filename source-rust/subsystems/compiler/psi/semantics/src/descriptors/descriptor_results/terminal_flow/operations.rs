@@ -117,6 +117,7 @@ impl FlowAdapter<'_> {
                 let source = self.location(*source, path, None)?;
                 step.replace_value_inputs([source.clone()]);
                 step.definitions.push(source);
+                step.releases_reference = true;
             }
             OperationKind::ByteSequenceLength { source }
             | OperationKind::ElementViewLength { source } => {

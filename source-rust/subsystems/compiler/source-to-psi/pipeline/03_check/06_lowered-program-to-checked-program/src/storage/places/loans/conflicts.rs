@@ -628,6 +628,7 @@ impl<'a> super::super::Storage<'a> {
             relevant = true;
             if candidate.obligation != loan.obligation
                 && !self.descends(candidate, loan, formed, by_obligation)?
+                && !self.descends_from_recurring_sibling(candidate, loan, formed, by_obligation)?
             {
                 all_governed = false;
                 break;
@@ -856,6 +857,12 @@ impl<'a> super::super::Storage<'a> {
                                     loan,
                                     formed,
                                     post_loans.by_obligation,
+                                )?
+                                || self.descends_from_recurring_sibling(
+                                    candidate,
+                                    loan,
+                                    formed,
+                                    post_loans.by_obligation,
                                 )?)
                         {
                             return Ok(true);
@@ -906,7 +913,13 @@ impl<'a> super::super::Storage<'a> {
                         .is_some_and(|names| !names.is_empty())
                         && life.authorized.get(&at).is_some_and(&matches_descriptor)
                 }) && (candidate.obligation == loan.obligation
-                    || self.descends(candidate, loan, formed, post_loans.by_obligation)?)
+                    || self.descends(candidate, loan, formed, post_loans.by_obligation)?
+                    || self.descends_from_recurring_sibling(
+                        candidate,
+                        loan,
+                        formed,
+                        post_loans.by_obligation,
+                    )?)
                 {
                     return Ok(true);
                 }
@@ -977,6 +990,7 @@ impl<'a> super::super::Storage<'a> {
             relevant = true;
             if candidate.obligation != loan.obligation
                 && !self.descends(candidate, loan, formed, by_obligation)?
+                && !self.descends_from_recurring_sibling(candidate, loan, formed, by_obligation)?
             {
                 all_governed = false;
                 break;

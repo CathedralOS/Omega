@@ -1156,3 +1156,249 @@ fn compact_lifetime_preserves_view_reborrow_authority() {
     );
     assert!(compact_neg.authorized.is_empty());
 }
+
+#[test]
+fn mutually_exclusive_recurring_view_reborrows_hand_off_the_same_carrier() {
+    let source = root(1);
+    let result_first = root(2);
+    let result_second = root(3);
+    let mutable = terminal_psi::StructuralAccess::MutableBorrow;
+
+    let back_edge = |result_loc: &DescriptorLocation| {
+        let mut back = edge(0);
+        back.parameters.push(source.clone());
+        back.bindings.push(
+            DescriptorFlowBinding::new(result_loc.clone(), source.clone(), mutable, mutable)
+                .unwrap(),
+        );
+        back
+    };
+
+    // Header (0) branches to two mutually exclusive reborrow arms (1 and 2)
+    // that each narrow `source` and return their child into `source` at (0).
+    let base_steps = FlatIdMap::from([
+        (
+            position(0),
+            DescriptorFlowStep {
+                inputs: vec![(Some(source.clone()), None)],
+                successors: vec![edge(1), edge(2)],
+                ..Default::default()
+            },
+        ),
+        (
+            position(1),
+            DescriptorFlowStep {
+                definitions: vec![result_first.clone()],
+                inputs: vec![(Some(source.clone()), None)],
+                derivations: vec![(source.clone(), result_first.clone())],
+                view_reborrow: Some(mutable),
+                successors: vec![edge(3)],
+                ..Default::default()
+            },
+        ),
+        (
+            position(2),
+            DescriptorFlowStep {
+                definitions: vec![result_second.clone()],
+                inputs: vec![(Some(source.clone()), None)],
+                derivations: vec![(source.clone(), result_second.clone())],
+                view_reborrow: Some(mutable),
+                successors: vec![edge(4)],
+                ..Default::default()
+            },
+        ),
+        (
+            position(3),
+            DescriptorFlowStep {
+                inputs: vec![(Some(result_first.clone()), None)],
+                successors: vec![back_edge(&result_first)],
+                ..Default::default()
+            },
+        ),
+        (
+            position(4),
+            DescriptorFlowStep {
+                inputs: vec![(Some(result_second.clone()), None)],
+                successors: vec![back_edge(&result_second)],
+                ..Default::default()
+            },
+        ),
+    ]);
+
+    let first_life = descriptor_location_lifetime(&base_steps, position(1), &result_first);
+    let second_life = descriptor_location_lifetime(&base_steps, position(2), &result_second);
+    assert!(first_life.live.contains(&position(1)));
+    assert!(first_life.reborrows_previous());
+    assert!(first_life.is_recurring_sibling(position(2)));
+    assert!(first_life.authorizes_after_formation(position(1), &source));
+    assert!(first_life.authorized[&position(3)].contains(&result_first));
+    assert!(second_life.live.contains(&position(2)));
+    assert!(second_life.reborrows_previous());
+    assert!(second_life.is_recurring_sibling(position(1)));
+    assert!(second_life.authorizes_after_formation(position(2), &source));
+    assert!(second_life.authorized[&position(4)].contains(&result_second));
+
+    // Compact indexed lifetime also preserves recurring sibling authority.
+    let predecessors = FlowPredecessors::new(&base_steps);
+    let compact_first = descriptor_location_lifetime_compact_indexed(
+        &base_steps,
+        &predecessors,
+        None,
+        position(1),
+        &result_first,
+        false,
+        |_, _| false,
+    );
+    let compact_auth = compact_first
+        .authorized
+        .to_btree_map(predecessors.positions());
+    assert!(compact_auth[&position(3)].contains(&result_first));
+
+    // Negative 1: post-formation use of `source` in arm 2 invalidates both arms.
+    let mut post_use = base_steps.clone();
+    post_use
+        .get_mut(&position(4))
+        .unwrap()
+        .inputs
+        .push((Some(source.clone()), None));
+    assert!(
+        !descriptor_location_lifetime(&post_use, position(1), &result_first).reborrows_previous()
+    );
+    assert!(
+        !descriptor_location_lifetime(&post_use, position(2), &result_second).reborrows_previous()
+    );
+
+    // Negative 2: mixing a distinct external carrier into `source` on arm 2.
+    let other_source = root(5);
+    let mut mixed_lender = base_steps.clone();
+    mixed_lender.insert(
+        position(2),
+        DescriptorFlowStep {
+            definitions: vec![result_second.clone()],
+            inputs: vec![(Some(other_source.clone()), None)],
+            derivations: vec![(other_source.clone(), result_second.clone())],
+            view_reborrow: Some(mutable),
+            successors: vec![edge(4)],
+            ..Default::default()
+        },
+    );
+    assert!(
+        !descriptor_location_lifetime(&mixed_lender, position(1), &result_first)
+            .reborrows_previous()
+    );
+
+    // Negative 3: keeping a second live copy of `source` in a second loop parameter.
+    let saved_copy = root(6);
+    let mut second_copy = base_steps.clone();
+    second_copy
+        .get_mut(&position(0))
+        .unwrap()
+        .inputs
+        .push((Some(saved_copy.clone()), None));
+    let shared = terminal_psi::StructuralAccess::SharedBorrow;
+    second_copy.get_mut(&position(1)).unwrap().view_reborrow = Some(shared);
+    second_copy.get_mut(&position(2)).unwrap().view_reborrow = Some(shared);
+    for (step_pos, res) in [(position(3), &result_first), (position(4), &result_second)] {
+        let edge_back = &mut second_copy.get_mut(&step_pos).unwrap().successors[0];
+        edge_back.parameters.push(saved_copy.clone());
+        edge_back.bindings = vec![
+            DescriptorFlowBinding::new(res.clone(), source.clone(), shared, shared).unwrap(),
+            DescriptorFlowBinding::new(source.clone(), saved_copy.clone(), shared, shared).unwrap(),
+        ];
+    }
+    assert!(
+        !descriptor_location_lifetime(&second_copy, position(1), &result_first)
+            .reborrows_previous()
+    );
+    assert!(
+        !descriptor_location_lifetime(&second_copy, position(2), &result_second)
+            .reborrows_previous()
+    );
+
+    // Negative 4: arm 2 escapes.
+    let mut escaped_arm = base_steps.clone();
+    escaped_arm.get_mut(&position(4)).unwrap().may_escape = true;
+    assert!(
+        !descriptor_location_lifetime(&escaped_arm, position(1), &result_first)
+            .reborrows_previous()
+    );
+    assert!(
+        !descriptor_location_lifetime(&escaped_arm, position(2), &result_second)
+            .reborrows_previous()
+    );
+
+    // Negative 5: arm 2 chains a nested child reborrow (`source -> mid -> result_second`).
+    let mid = root(7);
+    let mut chained_arm = base_steps.clone();
+    chained_arm.insert(
+        position(2),
+        DescriptorFlowStep {
+            definitions: vec![mid.clone()],
+            inputs: vec![(Some(source.clone()), None)],
+            derivations: vec![(source.clone(), mid.clone())],
+            view_reborrow: Some(mutable),
+            successors: vec![edge(5)],
+            ..Default::default()
+        },
+    );
+    chained_arm.insert(
+        position(5),
+        DescriptorFlowStep {
+            definitions: vec![result_second.clone()],
+            inputs: vec![(Some(mid.clone()), None)],
+            derivations: vec![(mid.clone(), result_second.clone())],
+            view_reborrow: Some(mutable),
+            successors: vec![edge(4)],
+            ..Default::default()
+        },
+    );
+    assert!(
+        !descriptor_location_lifetime(&chained_arm, position(1), &result_first)
+            .reborrows_previous()
+    );
+    assert!(!descriptor_location_lifetime(&chained_arm, position(2), &mid).reborrows_previous());
+    assert!(
+        !descriptor_location_lifetime(&chained_arm, position(5), &result_second)
+            .reborrows_previous()
+    );
+
+    // Positive + negative twin for a dead sibling result slot disposed via
+    // `ReleaseReference` on an exit block (as emitted when one arm's entry
+    // dominates the return block): release-only disposal is allowed, while a
+    // real observation on the same exit block is rejected.
+    let mut exit_release = base_steps.clone();
+    exit_release
+        .get_mut(&position(0))
+        .unwrap()
+        .successors
+        .push(edge(6));
+    exit_release.insert(
+        position(6),
+        DescriptorFlowStep {
+            definitions: vec![result_first.clone()],
+            inputs: vec![(Some(result_first.clone()), None)],
+            releases_reference: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        descriptor_location_lifetime(&exit_release, position(1), &result_first)
+            .reborrows_previous()
+    );
+    assert!(
+        descriptor_location_lifetime(&exit_release, position(2), &result_second)
+            .reborrows_previous()
+    );
+    exit_release
+        .get_mut(&position(6))
+        .unwrap()
+        .releases_reference = false;
+    assert!(
+        !descriptor_location_lifetime(&exit_release, position(1), &result_first)
+            .reborrows_previous()
+    );
+    assert!(
+        !descriptor_location_lifetime(&exit_release, position(2), &result_second)
+            .reborrows_previous()
+    );
+}

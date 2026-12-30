@@ -35,7 +35,10 @@ impl<'a> super::super::Storage<'a> {
                 descriptor,
                 active_loans
                     .at(loan.at)
-                    .filter(|&loan_index| formed[loan_index].obligation != loan.obligation)
+                    .filter(|&loan_index| {
+                        let other = &formed[loan_index];
+                        other.obligation != loan.obligation && !loan.is_recurring_sibling_of(other)
+                    })
                     .filter_map(|loan_index| {
                         let other = &formed[loan_index];
                         other.lifetime.as_ref().map(|life| (other.obligation, life))
@@ -351,6 +354,36 @@ impl<'a> super::super::Storage<'a> {
             false,
             &mut visited,
         )
+    }
+
+    /// Whether `child` is a verified mutually exclusive recurring view-reborrow
+    /// sibling of `target`, or descends from such a sibling (e.g. a temporary
+    /// child borrow formed inside a sibling arm after that sibling closed
+    /// `target`).
+    pub(super) fn descends_from_recurring_sibling(
+        &self,
+        child: &Formed,
+        target: &Formed,
+        formed: &[Formed],
+        by_obligation: &[Option<usize>],
+    ) -> Checked<bool> {
+        let Some(target_life) = &target.lifetime else {
+            return Ok(false);
+        };
+        if !target_life.has_recurring_siblings() {
+            return Ok(false);
+        }
+        if child.is_recurring_sibling_of(target) {
+            return Ok(true);
+        }
+        for candidate in formed {
+            if candidate.is_recurring_sibling_of(target)
+                && self.descends(child, candidate, formed, by_obligation)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn may_descend(

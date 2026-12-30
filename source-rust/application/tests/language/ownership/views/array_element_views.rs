@@ -765,3 +765,232 @@ machine main() crashes? Trap {
         &["build.omg"],
     );
 }
+
+#[test]
+fn mutually_exclusive_recursive_view_reborrows_run_across_match_and_transition_arms() {
+    let main_source = r#"
+public machine visit_match(
+    bytes: @mutable [u8]
+) -> bool8
+    terminates by bytes.length
+    reaches none
+{
+    let valid: bool8 = match {
+        bytes.length == 0 -> true,
+        bytes[0] == 0 -> visit_match(@mutable bytes[1..]),
+        _ -> {
+            bytes[0] = 42;
+            visit_match(@mutable bytes[1..])
+        }
+    };
+    valid
+}
+
+public machine visit_merged(
+    bytes: @mutable [u8]
+) -> bool8
+    terminates by bytes.length
+    reaches none
+{
+    let valid: bool8 = match {
+        bytes.length == 0 -> true,
+        _ -> {
+            match bytes[0] != 0 {
+                true -> {
+                    bytes[0] = 42;
+                },
+                false -> {}
+            };
+            visit_merged(@mutable bytes[1..])
+        }
+    };
+    valid
+}
+
+public machine visit_transition(
+    bytes: @mutable [u8]
+) -> bool8
+    terminates by bytes.length
+    reaches none
+{
+    transition {
+        bytes.length == 0 -> true,
+        bytes[0] == 0 -> step_zero(bytes),
+        _ -> step_nonzero(bytes)
+    }
+
+    machine step_zero(cur1: @mutable [u8]) -> bool8
+        terminates by cur1.length
+        requires cur1.length > 0
+        reaches none
+    {
+        visit_transition(@mutable cur1[1..])
+    }
+
+    machine step_nonzero(cur2: @mutable [u8]) -> bool8
+        terminates by cur2.length
+        requires cur2.length > 0
+        reaches none
+    {
+        cur2[0] = 42;
+        visit_transition(@mutable cur2[1..])
+    }
+}
+
+public machine count_nonzero_shared(
+    bytes: @[u8],
+    count: u64
+) -> u64
+    terminates by bytes.length
+    reaches none
+{
+    let total: u64 = match {
+        bytes.length == 0 -> count,
+        bytes[0] == 0 -> count_nonzero_shared(@bytes[1..], count),
+        _ -> count_nonzero_shared(@bytes[1..], count +% 1)
+    };
+    total
+}
+
+machine main() crashes? Trap {
+    mutable sample_match: [u8; 6] = [0, 7, 0, 9, 3, 0];
+    let ok_match: bool8 = visit_match(@mutable sample_match[..]);
+    mutable sample_merged: [u8; 6] = [0, 7, 0, 9, 3, 0];
+    let ok_merged: bool8 = visit_merged(@mutable sample_merged[..]);
+    mutable sample_transition: [u8; 6] = [5, 0, 11, 0, 0, 8];
+    let ok_transition: bool8 = visit_transition(@mutable sample_transition[..]);
+    let shared_count: u64 = count_nonzero_shared(@sample_transition[..], 0);
+    let matches_expected: bool8 = ok_match && ok_merged && ok_transition && shared_count == 3
+        && sample_match[0] == 0 && sample_match[1] == 42 && sample_match[2] == 0
+        && sample_match[3] == 42 && sample_match[4] == 42 && sample_match[5] == 0
+        && sample_merged[0] == 0 && sample_merged[1] == 42 && sample_merged[2] == 0
+        && sample_merged[3] == 42 && sample_merged[4] == 42 && sample_merged[5] == 0
+        && sample_transition[0] == 42 && sample_transition[1] == 0 && sample_transition[2] == 42
+        && sample_transition[3] == 0 && sample_transition[4] == 0 && sample_transition[5] == 42;
+    transition matches_expected {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    observations::assert_silent_return(
+        || stage("mutually-exclusive-recursive-view-reborrows", main_source),
+        &["build.omg"],
+    );
+}
+
+#[test]
+fn mutually_exclusive_recursive_view_reborrows_reject_aliases_post_use_and_mixed_lenders() {
+    let cases = [
+        (
+            "post-formation-use",
+            r#"
+public machine visit(bytes: @mutable [u8]) -> bool8
+    terminates by bytes.length
+    reaches none
+{
+    let valid: bool8 = match {
+        bytes.length == 0 -> true,
+        bytes[0] == 0 -> visit(@mutable bytes[1..]),
+        _ -> {
+            let tail: @mutable [u8] = @mutable bytes[1..];
+            bytes[0] = 42;
+            visit(tail)
+        }
+    };
+    valid
+}
+"#,
+        ),
+        (
+            "second-live-alias",
+            r#"
+public machine visit(bytes: @mutable [u8], kept: @[u8]) -> bool8
+    terminates by bytes.length
+    reaches none
+{
+    let valid: bool8 = match {
+        bytes.length == 0 -> kept.length >= 0,
+        bytes[0] == 0 -> visit(@mutable bytes[1..], kept),
+        _ -> {
+            let alias: @[u8] = @bytes[..];
+            visit(@mutable bytes[1..], alias)
+        }
+    };
+    valid
+}
+"#,
+        ),
+        (
+            "competing-child",
+            r#"
+public machine visit(bytes: @mutable [u8]) -> bool8
+    terminates by bytes.length
+    reaches none
+{
+    let valid: bool8 = match {
+        bytes.length == 0 -> true,
+        bytes[0] == 0 -> visit(@mutable bytes[1..]),
+        _ -> {
+            let head: @mutable [u8] = @mutable bytes[..1];
+            let tail: @mutable [u8] = @mutable bytes[1..];
+            head[0] = 42;
+            visit(tail)
+        }
+    };
+    valid
+}
+"#,
+        ),
+        (
+            "mixed-lenders",
+            r#"
+public machine visit(bytes: @mutable [u8], other: @mutable [u8]) -> bool8
+    terminates by bytes.length + other.length
+    reaches none
+{
+    let valid: bool8 = match {
+        bytes.length == 0 || other.length == 0 -> true,
+        bytes[0] == 0 -> visit(@mutable bytes[1..], other),
+        _ -> visit(@mutable other[1..], bytes)
+    };
+    valid
+}
+"#,
+        ),
+        (
+            "nested-child",
+            r#"
+public machine visit(bytes: @mutable [u8]) -> bool8
+    terminates by bytes.length
+    reaches none
+{
+    let valid: bool8 = match {
+        bytes.length == 0 -> true,
+        bytes[0] == 0 -> visit(@mutable bytes[1..]),
+        _ -> {
+            let step1: @mutable [u8] = @mutable bytes[1..];
+            match step1.length == 0 {
+                true -> true,
+                false -> visit(@mutable step1[1..])
+            }
+        }
+    };
+    valid
+}
+"#,
+        ),
+    ];
+
+    for (name, main_source) in cases {
+        let scratch = project::stage(
+            &format!("mutually-exclusive-reborrow-reject-{name}"),
+            &[("main.omg", main_source)],
+        );
+        let (output, report) = observations::run(&scratch, &["--check"], &["main.omg"]);
+        assert!(
+            !output.status.success(),
+            "case `{name}` unexpectedly succeeded:\n{report}"
+        );
+    }
+}
