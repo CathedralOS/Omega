@@ -118,7 +118,9 @@ machine selection(
                 true -> count,
                 false -> count - 1
             };
-            names(source, @table.path_text, @|values|::expr_path_members_slice(table)[(first - 1)..(first - 1 + used)], 0, resolved);
+            let path_members: @[|identifiers|::Identifier] = |values|::expr_path_members_slice(table);
+            let selected: @[|identifiers|::Identifier] = @path_members[(first - 1)..(first - 1 + used)];
+            names(source, @table.path_text, selected, 0, resolved);
         },
         false -> {}
     };
@@ -158,7 +160,10 @@ public machine install_types_and_static_args(
 ) {
     let used: u64 = tables.type_references.used;
     match used <= tables.type_references.names.length {
-        true -> names(source, @tables.type_references.generated_names, @|types|::tref_names_slice(@tables.type_references)[0..used], 0, resolved),
+        true -> {
+            let type_names: @[|identifiers|::Identifier] = |types|::tref_names_slice(@tables.type_references);
+            names(source, @tables.type_references.generated_names, @type_names[0..used], 0, resolved);
+        },
         false -> |side|::record_capacity(resolved, |side|::CapacityTable::TypeReferenceNames, tables.type_references.names.length, used, 0, 0, 0, 0)
     };
     let argument_count: u64 = tables.expressions.static_count as u64;
@@ -206,7 +211,10 @@ public machine install(
 ) {
     let used: u64 = tables.type_references.used;
     match used <= tables.type_references.names.length {
-        true -> names(source, @tables.type_references.generated_names, @|types|::tref_names_slice(@tables.type_references)[0..used], 0, resolved),
+        true -> {
+            let type_names: @[|identifiers|::Identifier] = |types|::tref_names_slice(@tables.type_references);
+            names(source, @tables.type_references.generated_names, @type_names[0..used], 0, resolved);
+        },
         false -> |side|::record_capacity(resolved, |side|::CapacityTable::TypeReferenceNames, tables.type_references.names.length, used, 0, 0, 0, 0)
     };
     let expression_limit: u64 = match tables.expressions.count < tables.expressions.nodes.length {

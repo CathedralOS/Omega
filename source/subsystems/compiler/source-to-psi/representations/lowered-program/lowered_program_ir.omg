@@ -6506,7 +6506,8 @@ public machine rebuild_field_bound_index(
         match slot < limit && slot < program.field_bounds.length {
             false -> {},
             true -> {
-                let owner: u32 = |dynamic_buffer|::as_slice::<FieldBound>(@program.field_bounds)[slot].owner;
+                let field_bounds: @[FieldBound] = |dynamic_buffer|::as_slice::<FieldBound>(@program.field_bounds);
+                let owner: u32 = field_bounds[slot].owner;
                 link_field_bound_slot(program, slot, owner);
                 reindex(program, slot + 1u64, limit)
             }
@@ -6623,7 +6624,8 @@ public machine rebuild_param_field_bound_index(
         match slot < limit && slot < program.param_field_bounds.length {
             false -> {},
             true -> {
-                let owner: u64 = |dynamic_buffer|::as_slice::<ParameterFieldBound>(@program.param_field_bounds)[slot].owner;
+                let param_field_bounds: @[ParameterFieldBound] = |dynamic_buffer|::as_slice::<ParameterFieldBound>(@program.param_field_bounds);
+                let owner: u64 = param_field_bounds[slot].owner;
                 link_param_field_bound_slot(program, slot, owner);
                 reindex(program, slot + 1u64, limit)
             }
@@ -6778,7 +6780,8 @@ public machine rebuild_crash_route_index(
         match slot < limit && slot < program.crash_routes.length {
             false -> {},
             true -> {
-                let row: LoweredCrashRoute = |dynamic_buffer|::as_slice::<LoweredCrashRoute>(@program.crash_routes)[slot];
+                let crash_routes: @[LoweredCrashRoute] = |dynamic_buffer|::as_slice::<LoweredCrashRoute>(@program.crash_routes);
+                let row: LoweredCrashRoute = crash_routes[slot];
                 link_crash_route_slot(program, slot, row);
                 reindex(program, slot + 1u64, limit)
             }
@@ -7143,7 +7146,8 @@ public machine rebuild_boundary_requires_index(
         match slot < limit && slot < program.boundary_requires.length {
             false -> {},
             true -> {
-                let member: u32 = |dynamic_buffer|::as_slice::<BoundaryRequirementPrecondition>(@program.boundary_requires)[slot].member;
+                let boundary_requires: @[BoundaryRequirementPrecondition] = |dynamic_buffer|::as_slice::<BoundaryRequirementPrecondition>(@program.boundary_requires);
+                let member: u32 = boundary_requires[slot].member;
                 link_boundary_requires_slot(program, slot, member);
                 reindex(program, slot + 1u64, limit)
             }
@@ -7253,7 +7257,8 @@ public machine rebuild_boundary_crash_index(
         match slot < limit && slot < program.boundary_crashes.length {
             false -> {},
             true -> {
-                let member: u32 = |dynamic_buffer|::as_slice::<BoundaryCrash>(@program.boundary_crashes)[slot].member;
+                let boundary_crashes: @[BoundaryCrash] = |dynamic_buffer|::as_slice::<BoundaryCrash>(@program.boundary_crashes);
+                let member: u32 = boundary_crashes[slot].member;
                 link_boundary_crash_slot(program, slot, member);
                 reindex(program, slot + 1u64, limit)
             }
@@ -7363,7 +7368,8 @@ public machine rebuild_boundary_result_range_index(
         match slot < limit && slot < program.boundary_result_ranges.length {
             false -> {},
             true -> {
-                let member: u32 = |dynamic_buffer|::as_slice::<BoundaryResultRange>(@program.boundary_result_ranges)[slot].member;
+                let boundary_result_ranges: @[BoundaryResultRange] = |dynamic_buffer|::as_slice::<BoundaryResultRange>(@program.boundary_result_ranges);
+                let member: u32 = boundary_result_ranges[slot].member;
                 link_boundary_result_range_slot(program, slot, member);
                 reindex(program, slot + 1u64, limit)
             }

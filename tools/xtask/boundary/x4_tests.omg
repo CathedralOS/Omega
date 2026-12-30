@@ -123,13 +123,13 @@ machine test_static_tables(
     );
     let encoder: @[u8] = "source/subsystems/compiler/psi-to-code/targets/isa-x86_64";
     let hardware: @[u8] = "source/library/hardware";
-    let lanes_only: bool8 = |source_packages_contracts|::permits(encoder, hardware, "memory.omg", true, "simd/u32x4.omg") && !|source_packages_contracts|::permits(
+    let hardware_denied: bool8 = !|source_packages_contracts|::permits(encoder, hardware, "memory.omg", true, "simd/u32x4.omg") && !|source_packages_contracts|::permits(
         "source/subsystems/compiler/psi-to-code/targets/isa-aarch64",
         hardware,
         "memory.omg",
         true,
         "simd/u32x4.omg"
-    ) && |source_packages_contracts|::permits(encoder, hardware, "build.omg", false, "") && |source_packages_contracts|::permits(
+    ) && !|source_packages_contracts|::permits(encoder, hardware, "build.omg", false, "") && !|source_packages_contracts|::permits(
         encoder,
         hardware,
         "memory.omg",
@@ -142,7 +142,7 @@ machine test_static_tables(
         true,
         "simd/simd.omg"
     );
-    let rule_matched: bool8 = lanes_only && |subsystems_rules|::find_subsystem_rule_index("source/subsystems/compiler/facade/mod.omg") == 0i64
+    let rule_matched: bool8 = hardware_denied && |subsystems_rules|::find_subsystem_rule_index("source/subsystems/compiler/facade/mod.omg") == 0i64
         && |subsystems_rules|::is_build_only_registration("source/subsystems/compiler/source-to-psi/build.omg", "source/subsystems/compiler/psi/artifact/wire");
     let source_stage_matched: bool8 = match |linear_pipeline|::source_stage_number("source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees") {
         |support|::IndexLookup::Found { index } -> index == 3u64,

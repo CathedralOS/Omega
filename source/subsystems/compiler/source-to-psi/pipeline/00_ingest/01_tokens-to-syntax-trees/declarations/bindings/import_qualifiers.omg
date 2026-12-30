@@ -157,14 +157,15 @@ public machine close_declaration(
     let recorded: u64 = tables.expressions.qualifier_count;
     let used: u64 = tables.type_references.constraint_count;
     let start: u64 = pending.count;
+    let qualifiers: @[|values|::ExpressionQualifier] = |values|::expr_qualifiers_slice(@tables.expressions);
+    let constraints: @[|types|::DomainConstraint] = |types|::tref_constraints_slice(@tables.type_references);
+    let nodes: @[|types|::TypeReferenceNode] = |types|::tref_nodes_slice(@tables.type_references);
     let outcome: bool8 = match {
         first.types > end || end > tables.type_references.nodes.length || used > tables.type_references.constraints.length || owner.start >= owner.end -> false,
         first.expressions > recorded || recorded > tables.expressions.qualifiers.length -> false,
         !record_qualifier(pending, head, owner.start as u64) -> false,
-        first.type_qualifiers != tables.type_references.qualified_count && !collect(pending, @|types|::tref_nodes_slice(@tables.type_references)[first.types..end], @|types|::tref_constraints_slice(@tables.type_references)[0..used], 0) ->
-            false,
-        first.expressions != recorded && !record_expressions(pending, @|values|::expr_qualifiers_slice(@tables.expressions)[first.expressions..recorded], 0) ->
-            false,
+        first.type_qualifiers != tables.type_references.qualified_count && !collect(pending, @nodes[first.types..end], @constraints[0..used], 0) -> false,
+        first.expressions != recorded && !record_expressions(pending, @qualifiers[first.expressions..recorded], 0) -> false,
         _ -> {
             let limit: u64 = pending.count;
             let rows_view: @mutable [|uses|::Occurrence] = |dynamic_buffer|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);

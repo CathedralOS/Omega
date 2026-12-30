@@ -784,11 +784,12 @@ pub(crate) fn bind_published_application<Publisher>(
     );
     let (result, reusable_analyses) = {
         let effective_analyses_slot = std::sync::OnceLock::new();
+        // Folding changes only the scalar closure. All machine slots and
+        // structural declarations still describe the selected program.
         if let Some(carried) = reusable_after_select
-            && let Ok(rebound) = terminal_semantics::ModuleAnalyses::from_reusable(
+            && let Ok(rebound) = terminal_semantics::ModuleAnalyses::from_reusable_immutable(
                 effective_artifact.semantic_module(),
                 carried,
-                &[],
             )
         {
             let _ = effective_analyses_slot.set(Ok(rebound));
@@ -822,7 +823,7 @@ pub(crate) fn bind_published_application<Publisher>(
     };
     if let Some(reusable) = reusable_analyses {
         if let Ok((terminal, _)) = &result
-            && Arc::ptr_eq(terminal.shared_artifact(), &effective_artifact)
+            && shares_analysis_module(terminal.shared_artifact(), &effective_artifact)
         {
             terminal.store_shared_analyses(reusable);
         } else {
@@ -830,4 +831,62 @@ pub(crate) fn bind_published_application<Publisher>(
         }
     }
     result
+}
+
+// Contained admission can replace the artifact wrapper while retaining the
+// exact decoded program to which the analyses were last bound.
+fn shares_analysis_module(
+    retained: &terminal_codec::CanonicalTerminalArtifact,
+    analyzed: &terminal_codec::CanonicalTerminalArtifact,
+) -> bool {
+    std::ptr::eq(retained.semantic_module(), analyzed.semantic_module())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shares_analysis_module;
+    use std::sync::Arc;
+    use terminal_codec::{CanonicalTerminalArtifact, ClosedTerminalModule};
+
+    #[test]
+    fn contained_admission_keeps_the_folded_analysis_module() {
+        let mut module = terminal_psi::TerminalModule::declarations();
+        let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
+        let requirement = identities.intern("provider");
+        module.identities = identities.build();
+        let original = CanonicalTerminalArtifact::from_checked_output(
+            ClosedTerminalModule::new(module).unwrap(),
+            None,
+        )
+        .unwrap();
+        let analyses = terminal_semantics::ModuleAnalyses::new(original.semantic_module()).unwrap();
+        assert!(analyses.has_no_dynamic_calls());
+        let target: Arc<str> = "linux_x86_64".into();
+        let folded = crate::folded_entry::FoldedTargetProgram::close(
+            &original,
+            None,
+            terminal_psi::FoldedConstantClosure {
+                target: Some(target.clone()),
+                dependencies: vec![terminal_psi::FoldedConstantDependency {
+                    target,
+                    requirement,
+                    plan: [1; 32],
+                    candidate: None,
+                }],
+            },
+        )
+        .unwrap();
+        let effective = folded.artifact();
+        let rebound = terminal_semantics::ModuleAnalyses::from_reusable_immutable(
+            effective.semantic_module(),
+            analyses.into_reusable(),
+        )
+        .unwrap();
+        assert!(rebound.into_reusable().has_no_dynamic_calls());
+        let contained =
+            psi_authorization::admit_contained_interpretation(effective.clone()).unwrap();
+        assert!(!std::ptr::eq(contained.artifact(), effective.as_ref()));
+        assert!(shares_analysis_module(contained.artifact(), effective));
+        assert!(!shares_analysis_module(contained.artifact(), &original));
+    }
 }

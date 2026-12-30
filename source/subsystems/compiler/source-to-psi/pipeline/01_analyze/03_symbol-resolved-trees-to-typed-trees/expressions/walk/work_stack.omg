@@ -86,8 +86,10 @@ machine local_position(
     let outcome: u64 = match key > 0 && key <= typed.local_positions.length {
         false -> count,
         true -> {
-            let index: u64 = |dynamic_buffer|::as_slice::<u32>(@typed.local_positions)[key - 1] as u64;
-            match index < count && index < typed.local_bindings.length && |dynamic_buffer|::as_slice::<|typed_syntax_side_table|::LocalBinding>(@typed.local_bindings)[index].binding_symbol == symbol {
+            let positions: @[u32] = |dynamic_buffer|::as_slice::<u32>(@typed.local_positions);
+            let index: u64 = positions[key - 1] as u64;
+            let bindings: @[|typed_syntax_side_table|::LocalBinding] = |dynamic_buffer|::as_slice::<|typed_syntax_side_table|::LocalBinding>(@typed.local_bindings);
+            match index < count && index < typed.local_bindings.length && bindings[index].binding_symbol == symbol {
                 true -> index,
                 false -> count
             }

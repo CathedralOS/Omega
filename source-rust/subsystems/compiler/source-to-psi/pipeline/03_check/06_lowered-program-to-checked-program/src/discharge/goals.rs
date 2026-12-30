@@ -3547,6 +3547,47 @@ pub(crate) fn decide_indexed_discharged(
     }
 }
 
+impl Hypotheses {
+    /// Formation has no graph rows. Capture only the premises the proof uses,
+    /// before temporary implication premises leave scope.
+    pub(crate) fn formation(
+        premises: &[Proposition],
+        equations: &[Proposition],
+        evidence: &mut ProofEvidenceEnvelope,
+    ) -> Self {
+        let mut assumptions = premises.iter().collect();
+        let mut axioms = equations.iter().collect();
+        super::verification::compact_premises(evidence, &mut assumptions, &mut axioms);
+        Self {
+            assumption_rows: Vec::new(),
+            axiom_rows: Vec::new(),
+            assumptions: assumptions.into_iter().cloned().collect(),
+            axioms: axioms.into_iter().cloned().collect(),
+        }
+    }
+
+    /// Shift ambient and proof-local indices into disjoint premise ranges.
+    pub(crate) fn append_formation_proof(
+        &mut self,
+        source: Self,
+        proof: &mut terminal_psi::ProofNode,
+        ambient: usize,
+    ) -> bool {
+        let assumptions = self.assumptions.len();
+        let axioms = self.axioms.len();
+        self.assumptions.extend(source.assumptions);
+        self.axioms.extend(source.axioms);
+        super::verification::remap_proof_into_union_fresh(
+            proof,
+            self.assumptions.len() - assumptions,
+            self.axioms.len() - axioms,
+            ambient,
+            &(assumptions..self.assumptions.len()).collect::<Vec<_>>(),
+            &(axioms..self.axioms.len()).collect::<Vec<_>>(),
+        )
+    }
+}
+
 pub(crate) fn decide_indexed_discharged_batched(
     decision: &mut DecisionContext<'_, '_>,
     target: ObligationTarget<'_>,
@@ -3595,45 +3636,27 @@ fn decide_indexed_discharged_inner(
     let pass_one_context_identical =
         verified_goals.is_some_and(|table| table.pass_one_context_identical());
     let candidate_seal = proofs.and_then(|proofs| proofs.candidate(id, obligation, &goal));
-    // When recording an unretained hypothesis-free certificate, match the cold
-    // immediate `is_zero_premise` path: omit if `verified_goals` already holds
-    // it, otherwise verify immediately so later same-goal obligations in the
-    // batch hit `verified_goals` instead of recording duplicate seals.
     if let (Some(proofs), Some(seal)) = (proofs, candidate_seal)
         && seal.has_no_hypotheses()
-        && proofs.records_output()
-        && matches!(seal_mode, EvidenceMode::None)
     {
         knowledge.check_bad_rows(graph, tables, id, concerns, point)?;
-        let shared = knowledge.shared_handle();
-        if let Some(verified_goals) = verified_goals
+        if proofs.records_output()
+            && matches!(seal_mode, EvidenceMode::None)
+            && let Some(verified_goals) = verified_goals
             && (verified_goals.contains_empty(&goal)
                 || verified_goals
-                    .lookup_direct(&shared, graph, tables, point, &goal, false)
+                    .lookup_direct(
+                        &knowledge.shared_handle(),
+                        graph,
+                        tables,
+                        point,
+                        &goal,
+                        false,
+                    )
                     .is_some())
         {
             return Ok(BatchedObligationOutcome::Immediate(Discharged::Verified));
         }
-        if let Some(discharged) = proofs.verify_candidate(
-            context,
-            id,
-            obligation,
-            &goal,
-            seal,
-            None,
-            None,
-            seal_mode,
-            verified_goals,
-            false,
-        ) {
-            return Ok(BatchedObligationOutcome::Immediate(discharged));
-        }
-    }
-    if let (Some(proofs), Some(seal)) = (proofs, candidate_seal)
-        && seal.has_no_hypotheses()
-        && !(proofs.records_output() && matches!(seal_mode, EvidenceMode::None))
-    {
-        knowledge.check_bad_rows(graph, tables, id, concerns, point)?;
         if pass_one_context_identical
             && let Some(discharged) =
                 proofs.try_reuse_pass_one_empty_candidate(id, obligation, &goal, seal, seal_mode)
@@ -3959,14 +3982,9 @@ fn decide_indexed_discharged_inner(
                          selected: Hypotheses<&Proposition, &Proposition>,
                          proof_evidence: ProofEvidenceEnvelope|
      -> Checked<BatchedObligationOutcome> {
-        let is_zero_premise = selected.assumptions.is_empty()
-            && selected.axioms.is_empty()
-            && proof_evidence.proof.conclusion == goal;
         match seal_mode {
             EvidenceMode::None => {
-                if defer_verify
-                    && !(is_zero_premise && proofs.is_some_and(|ledger| ledger.records_output()))
-                {
+                if defer_verify {
                     return Ok(BatchedObligationOutcome::Deferred {
                         pending: Box::new(prepare_pending_batch_proof(
                             obligation,

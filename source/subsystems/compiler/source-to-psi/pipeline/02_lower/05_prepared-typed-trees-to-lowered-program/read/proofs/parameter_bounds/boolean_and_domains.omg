@@ -1814,10 +1814,8 @@ machine resolve_cpu_variant_tags(
             match nstart <= nend && nend <= resolved.names.bytes.length {
                 false -> CpuFeatureTagResult { .. },
                 true -> {
-                    let lookup: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(
-                        arch,
-                        @|resolved_syntax_side_table|::name_bytes_slice(@resolved.names)[nstart..nend]
-                    );
+                    let name_bytes: @[u8] = |resolved_syntax_side_table|::name_bytes_slice(@resolved.names);
+                    let lookup: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(arch, @name_bytes[nstart..nend]);
                     match lookup.found {
                         false -> CpuFeatureTagResult { .. },
                         true -> {

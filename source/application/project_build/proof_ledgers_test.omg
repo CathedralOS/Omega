@@ -3,6 +3,7 @@
 // verification, unbounded `VerifiedProofLedgerSet` aggregation, and
 // `identity_hash` + `(abi_hash, content_sha256)` lookup (`#29866`).
 
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {wire}/codec_bytes.omg as wire_bytes;
 use {wire}/hashes/digest_encoder.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -749,9 +750,9 @@ machine run_workspace_e2e_case(
 {
     let compiler_ok: [u8; 32] = make_test_digest(0x11u8);
     let zero32: [u8; 32] = |loading|::bytes32_zero();
-    let pkg_math_lib: [u8; 32] = make_test_digest(0xA1u8);
-    let pkg_math_lib_alt: [u8; 32] = make_test_digest(0xA9u8);
-    let pkg_app: [u8; 32] = make_test_digest(0xB2u8);
+    let pkg_math_lib: |blake3|::Digest32 = |blake3|::Digest32 { bytes: make_test_digest(0xA1u8) };
+    let pkg_math_lib_alt: |blake3|::Digest32 = |blake3|::Digest32 { bytes: make_test_digest(0xA9u8) };
+    let pkg_app: |blake3|::Digest32 = |blake3|::Digest32 { bytes: make_test_digest(0xB2u8) };
 
     let lib_math_ok: @[u8] = "public machine bounded_add(value: u64) -> u64 requires value <= 10u64 ensures result <= 12u64 { value + 2u64 } public machine bounded_double(value: u64) -> u64 requires value <= 20u64 ensures result <= 40u64 { value + value }";
     let lib_math_broken: @[u8] = "public machine bounded_add(value: u64) -> u64 requires value <= 10u64 ensures result <= 11u64 { value + 2u64 } public machine bounded_double(value: u64) -> u64 requires value <= 20u64 ensures result <= 40u64 { value + value }";
@@ -827,7 +828,7 @@ machine run_workspace_e2e_case(
                                             source_len: lib_math_ok.length
                                         }
                                     ];
-                                    let lib_keys: [[u8; 32]; 1] = [pkg_math_lib];
+                                    let lib_keys: [|blake3|::Digest32; 1] = [pkg_math_lib];
                                     let lib_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
                                         pool_view,
                                         @lib_files[..],
@@ -870,7 +871,7 @@ machine run_workspace_e2e_case(
                                             source_len: lib_math_ok.length
                                         }
                                     ];
-                                    let app_keys_same: [[u8; 32]; 2] = [pkg_app, pkg_math_lib];
+                                    let app_keys_same: [|blake3|::Digest32; 2] = [pkg_app, pkg_math_lib];
                                     let app_edges: [|facade_reuse|::WorkspaceProductEdge; 1] = [|facade_reuse|::WorkspaceProductEdge { requester_package: 0u32, alias_start: alias_off, alias_len: alias_math.length, target_package: 1u32 }];
 
                                     let dep_slice_ok: [|proof_ledgers|::ProofLedgerSlice; 1] = [|proof_ledgers|::ProofLedgerSlice { start: 0u64, len: lib_res.written }];
@@ -985,7 +986,7 @@ machine run_workspace_e2e_case(
                                         WorkspaceE2eCase::CrossPackageFallback -> {
                                             // 6. Positive: Cross-package `(abi_hash, content_sha256)` fallback when `math_lib`
                                             //    has a different `package_key` (`identity_hash` differs, content matches!).
-                                            let app_keys_alt: [[u8; 32]; 2] = [pkg_app, pkg_math_lib_alt];
+                                            let app_keys_alt: [|blake3|::Digest32; 2] = [pkg_app, pkg_math_lib_alt];
                                             let alt_cold: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
                                                 pool_view,
                                                 @app_files_ok[..],

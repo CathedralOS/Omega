@@ -411,7 +411,8 @@ public machine final_arm_carrier(
             depth == 0u64 -> seen_carrier,
             remaining == 0u64 -> 0u32,
             _ -> {
-                let slot: u64 = |dynamic_buffer|::as_slice::<u64>(work)[depth - 1u64];
+                let work_slots: @[u64] = |dynamic_buffer|::as_slice::<u64>(work);
+                let slot: u64 = work_slots[depth - 1u64];
                 |dynamic_buffer|::truncate::<u64>(work, depth - 1u64);
                 let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
                 let is_and: bool8 = pair.valid && (pair.operator in |exprs|::BinaryOperator::And) && slot < typed.expr_types.length && |types|::is_boolean_type(
@@ -496,7 +497,8 @@ machine collect_final_leaves(
         depth == 0u64 -> leaves.length > 0u64,
         remaining == 0u64 -> false,
         _ -> {
-            let slot: u64 = |dynamic_buffer|::as_slice::<u64>(work)[depth - 1u64];
+            let work_slots: @[u64] = |dynamic_buffer|::as_slice::<u64>(work);
+            let slot: u64 = work_slots[depth - 1u64];
             |dynamic_buffer|::truncate::<u64>(work, depth - 1u64);
             let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
             let is_and: bool8 = pair.valid && (pair.operator in |exprs|::BinaryOperator::And) && slot < typed.expr_types.length && |types|::is_boolean_type(
@@ -637,7 +639,8 @@ machine intern_arm_nodes_work(
         depth == 0u64 -> true,
         remaining == 0u64 -> false,
         _ -> {
-            let slot: u64 = |dynamic_buffer|::as_slice::<u64>(work)[depth - 1u64];
+            let work_slots: @[u64] = |dynamic_buffer|::as_slice::<u64>(work);
+            let slot: u64 = work_slots[depth - 1u64];
             |dynamic_buffer|::truncate::<u64>(work, depth - 1u64);
             let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
             let is_and: bool8 = pair.valid && (pair.operator in |exprs|::BinaryOperator::And) && slot < typed.expr_types.length && |types|::is_boolean_type(
@@ -1098,7 +1101,8 @@ machine eval_conjunction_work(
                 ..
             },
         _ -> {
-            let slot: u64 = |dynamic_buffer|::as_slice::<u64>(work)[depth - 1u64];
+            let work_slots: @[u64] = |dynamic_buffer|::as_slice::<u64>(work);
+            let slot: u64 = work_slots[depth - 1u64];
             |dynamic_buffer|::truncate::<u64>(work, depth - 1u64);
             let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
             let is_and: bool8 = pair.valid && (pair.operator in |exprs|::BinaryOperator::And) && slot < typed.expr_types.length && |types|::is_boolean_type(

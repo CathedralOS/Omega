@@ -740,24 +740,21 @@ machine finish_imports(
     let outcome: ParseResult = match count <= roots.imports.length && used <= roots.members.length {
         false -> ParseResult::Incomplete,
         true -> {
+            let member_names: @[|identifiers|::Identifier] = root_members_slice(roots);
+            let imports_view: @[|imports|::UseItem] = root_imports_slice(roots);
             let checked: |imports|::FileImportCheck = |imports|::check_parsed_imports(
                 source,
                 source_id as u64,
                 generation,
-                @root_imports_slice(roots)[0..count],
-                @root_members_slice(roots)[0..used]
+                @imports_view[0..count],
+                @member_names[0..used]
             );
             match checked {
                 |imports|::FileImportCheck::Valid -> {
                     resolve_root_operands(source, roots, pending);
-                    match |qualifiers|::attach(
-                            source,
-                            generation,
-                            @mutable |dynamic_buffer|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports)[0..count],
-                            @|dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@roots.members)[..used],
-                            pending,
-                            @mutable roots.qualifiers
-                        ) {
+                    let members: @[|identifiers|::Identifier] = |dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@roots.members);
+                    let mutable_imports: @mutable [|imports|::UseItem] = |dynamic_buffer|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports);
+                    match |qualifiers|::attach(source, generation, @mutable mutable_imports[0..count], @members[..used], pending, @mutable roots.qualifiers) {
                         true -> ParseResult::Complete,
                         false -> ParseResult::Incomplete
                     }
@@ -1213,8 +1210,9 @@ machine resolve_root_operands(
                     match needed.needs_root_operand_traits {
                         false -> {},
                         true -> {
-                            let named: bool8 = record(source, @root_items_slice(roots)[..count], "Build", true, 0);
-                            resolve(source, @root_items_slice(roots)[..count], @roots.tables, named, @mutable mutable_rows[..used], 0);
+                            let items: @[Root] = root_items_slice(roots);
+                            let named: bool8 = record(source, @items[..count], "Build", true, 0);
+                            resolve(source, @items[..count], @roots.tables, named, @mutable mutable_rows[..used], 0);
                         }
                     };
                 }

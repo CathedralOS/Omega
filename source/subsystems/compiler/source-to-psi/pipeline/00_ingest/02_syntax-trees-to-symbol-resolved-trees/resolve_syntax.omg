@@ -1718,13 +1718,15 @@ machine drain_worklist(
                             },
                             |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
                                 let base_slot: u64 = base_type.arena_index as u64;
-                                let structural: bool8 = base_slot > 0 && base_slot <= tables.type_references.nodes.length && (|types|::tref_nodes_get(
-                                    @tables.type_references,
-                                    base_slot - 1
-                                ) in |types|::TypeReferenceNode::FixedArray || (work_kind == |primitives|::WORK_SHARED_REFEREE && |types|::tref_nodes_get(
-                                    @tables.type_references,
-                                    base_slot - 1
-                                ) in |types|::TypeReferenceNode::Slice));
+                                let structural: bool8 = match base_slot > 0 && base_slot <= tables.type_references.nodes.length {
+                                    false -> false,
+                                    true ->
+                                        match |types|::tref_nodes_get(@tables.type_references, base_slot - 1) {
+                                            |types|::TypeReferenceNode::FixedArray { .. } -> true,
+                                            |types|::TypeReferenceNode::Slice { .. } -> work_kind == |primitives|::WORK_SHARED_REFEREE,
+                                            _ -> false
+                                        }
+                                };
                                 |enqueue|::enqueue_domain_constraints(source, tables, base_type, structural, constraints, slot, scope_symbol, stack, resolved);
                                 |primitives|::push_work(stack, |primitives|::WORK_TYPE, base_type, scope_symbol, resolved);
                             },
@@ -1836,9 +1838,16 @@ machine drain_worklist(
                                 // Ordinary unary predicates resolve on the callee name.
                                 // Only overloads need a group on the call expression.
                                 let head: u64 = value.callee.arena_index as u64;
-                                let unary_call: bool8 = value.arguments.count == 1u32 && value.machine_arguments.count == 0u32 && value.target_is_static
-                                    && !value.is_runtime_invoke && value.callee.generation == handle.generation && head > 0 && head < index && head <= tables.expressions.nodes.length
-                                    && (|exprs|::expr_nodes_get(@tables.expressions, head - 1) in |exprs|::ExpressionNode::Name);
+                                let unary_call: bool8 = match value.arguments.count == 1u32 && value.machine_arguments.count == 0u32 && value.target_is_static
+                                        && !value.is_runtime_invoke && value.callee.generation == handle.generation && head > 0 && head < index
+                                        && head <= tables.expressions.nodes.length {
+                                    false -> false,
+                                    true ->
+                                        match |exprs|::expr_nodes_get(@tables.expressions, head - 1) {
+                                            |exprs|::ExpressionNode::Name { .. } -> true,
+                                            _ -> false
+                                        }
+                                };
                                 let layout_call: bool8 = match value.arguments.count == 0u32 && value.machine_arguments.count == 1u32 {
                                     true -> {
                                         let target: u32 = |calls|::direct_call_group(source, tables, value, scope, resolved).symbol;
@@ -2113,9 +2122,16 @@ machine drain_worklist(
                     |types|::TypeReferenceNode::Constrained { base_type, constraints } if constraints.count == 1 -> {
                         let bound: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, inner - 1);
                         let base_slot: u64 = base_type.arena_index as u64;
-                        let base_structural: bool8 = base_slot > 0 && base_slot <= tables.type_references.count && base_slot <= tables.type_references.nodes.length
-                            && base_type.generation == tables.text.sources[0].generation && (|types|::tref_nodes_get(@tables.type_references, base_slot - 1) in |types|::TypeReferenceNode::FixedArray
-                            || |types|::tref_nodes_get(@tables.type_references, base_slot - 1) in |types|::TypeReferenceNode::Slice);
+                        let base_structural: bool8 = match base_slot > 0 && base_slot <= tables.type_references.count && base_slot <= tables.type_references.nodes.length
+                                && base_type.generation == tables.text.sources[0].generation {
+                            false -> false,
+                            true ->
+                                match |types|::tref_nodes_get(@tables.type_references, base_slot - 1) {
+                                    |types|::TypeReferenceNode::FixedArray { .. } -> true,
+                                    |types|::TypeReferenceNode::Slice { .. } -> true,
+                                    _ -> false
+                                }
+                        };
                         match bound != SYMBOL_NONE && base_structural {
                             false -> RemovalDomain::Deferred,
                             true -> {
@@ -3604,9 +3620,17 @@ public machine resolve_type_alias_types_with_stack(
                 (scope - 1) as u64
             ) == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && |resolved_syntax_side_table|::symbol_parent_get(resolved, (scope - 1) as u64) == alias_sym
                 && |resolved_syntax_side_table|::parameter_role_get(resolved, (scope - 1) as u64) == |resolved_syntax_side_table|::PARAMETER_TYPE;
-            match alias_sym > 0 && (alias_sym as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && (binders.count == 0 || projects_parameter)
-                    && definition.generics.lifetime_parameters.count == 0 && expansion > 0 && expansion <= tables.type_references.count && expansion <= tables.type_references.nodes.length
-                    && |types|::tref_nodes_get(@tables.type_references, expansion - 1) in |types|::TypeReferenceNode::Named {
+            let named_expansion: bool8 = match alias_sym > 0 && (alias_sym as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && (binders.count == 0
+                    || projects_parameter) && definition.generics.lifetime_parameters.count == 0 && expansion > 0 && expansion <= tables.type_references.count
+                    && expansion <= tables.type_references.nodes.length {
+                false -> false,
+                true ->
+                    match |types|::tref_nodes_get(@tables.type_references, expansion - 1) {
+                        |types|::TypeReferenceNode::Named { .. } -> true,
+                        _ -> false
+                    }
+            };
+            match named_expansion {
                 true -> {
                     |resolved_syntax_side_table|::mark_cold(resolved, |resolved_syntax_side_table|::COLD_ALIAS_TARGETS, (alias_sym - 1) as u64);
                     mutable at_row: |resolved_syntax_side_table|::AliasTarget = |resolved_syntax_side_table|::alias_targets_get(
@@ -4036,14 +4060,8 @@ public machine resolve_domain_declaration(
                     |resolved_syntax_side_table|::record_capacity(resolved, table, 0, requested, 0u64, 0u64, sym, 0u32),
                 WorkStackCreateOutcome::Ok { stack as created_stack } -> {
                     mutable stack: WorkStack = move created_stack;
-                    |enqueue|::enqueue_handle_slice(
-                        @|types|::tref_arguments_slice(@tables.type_references)[..used],
-                        arguments,
-                        |primitives|::WORK_TYPE,
-                        sym,
-                        @mutable stack,
-                        resolved
-                    );
+                    let type_arguments: @[|relocation|::PageHandle] = |types|::tref_arguments_slice(@tables.type_references);
+                    |enqueue|::enqueue_handle_slice(@type_arguments[..used], arguments, |primitives|::WORK_TYPE, sym, @mutable stack, resolved);
                     |primitives|::push_work(@mutable stack, |primitives|::WORK_TYPE, declaration.target_type, sym, resolved);
                     let binders: |relocation|::PageHandleSpan = declaration.generics.type_parameters;
                     |enqueue|::enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, sym, @mutable stack, resolved);

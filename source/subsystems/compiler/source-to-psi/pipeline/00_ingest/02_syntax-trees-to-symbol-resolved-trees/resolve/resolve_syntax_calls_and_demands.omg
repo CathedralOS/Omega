@@ -56,7 +56,8 @@ public machine resolve_static_argument(
                     match current && first > 0 && start < end && end <= (tables.expressions.path_count as u64) && end <= tables.expressions.path_members.length {
                         false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                         true -> {
-                            let members: @[|identifiers|::Identifier] = @|exprs|::expr_path_members_slice(@tables.expressions)[start..end];
+                            let path_members: @[|identifiers|::Identifier] = |exprs|::expr_path_members_slice(@tables.expressions);
+                            let members: @[|identifiers|::Identifier] = @path_members[start..end];
                             let symbol: u32 = |declarations|::static_argument_symbol(source, tables, members, owner, resolved);
                             |resolved_syntax_side_table|::static_syms_set(resolved, index - 1, symbol);
                             match symbol != |primitives|::SYMBOL_NONE && (symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
@@ -271,7 +272,8 @@ public machine candidate(
             match start <= end && end <= resolved.names.bytes.length {
                 false -> Candidate { .. },
                 true -> {
-                    let spelling: @[u8] = @|resolved_syntax_side_table|::name_bytes_slice(@resolved.names)[start..end];
+                    let name_bytes: @[u8] = |resolved_syntax_side_table|::name_bytes_slice(@resolved.names);
+                    let spelling: @[u8] = @name_bytes[start..end];
                     match spelling.length > 0 && spelling[0] == 124u8 {
                         true -> qualified(resolved, source_id, spelling),
                         false ->
@@ -322,7 +324,8 @@ public machine static_call_candidate(
             match start <= end && end <= resolved.names.bytes.length {
                 false -> Candidate { .. },
                 true -> {
-                    let spelling: @[u8] = @|resolved_syntax_side_table|::name_bytes_slice(@resolved.names)[start..end];
+                    let name_bytes: @[u8] = |resolved_syntax_side_table|::name_bytes_slice(@resolved.names);
+                    let spelling: @[u8] = @name_bytes[start..end];
                     match spelling.length > 0 && spelling[0] == 124u8 {
                         true -> candidate(resolved, scope, source_id, name),
                         false ->
@@ -665,7 +668,8 @@ public machine resolve_description(
                 match start < end && end <= resolved.names.bytes.length {
                     false -> false,
                     true -> {
-                        let spelling: @[u8] = @|resolved_syntax_side_table|::name_bytes_slice(@resolved.names)[start..end];
+                        let name_bytes: @[u8] = |resolved_syntax_side_table|::name_bytes_slice(@resolved.names);
+                        let spelling: @[u8] = @name_bytes[start..end];
                         match spelling.length >= 1 && spelling[0] == 124u8 {
                             false -> false,
                             true -> |declarations|::imported_member(resolved, source_id, spelling, 1).file.scope == |primitives|::SYMBOL_NONE
@@ -1168,8 +1172,7 @@ machine is_generic_callable_symbol(
                 false -> false,
                 true -> {
                     let parent_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, parent - 1u64);
-                    parent_kind == |resolved_syntax_side_table|::KIND_MACHINE || parent_kind == |resolved_syntax_side_table|::KIND_STATE || (parent_kind == |resolved_syntax_side_table|::KIND_TRAIT
-                        && |resolved_syntax_side_table|::symbol_is_boundary_trait_get(resolved, parent - 1u64))
+                    parent_kind == |resolved_syntax_side_table|::KIND_MACHINE || parent_kind == |resolved_syntax_side_table|::KIND_STATE || parent_kind == |resolved_syntax_side_table|::KIND_TRAIT
                 }
             }
         },

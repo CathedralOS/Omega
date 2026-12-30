@@ -3093,6 +3093,7 @@ impl<'a> ModelWatches<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ArmState {
+    Dormant,
     Open(usize),
     Chosen(usize),
     Satisfied,
@@ -5884,7 +5885,10 @@ fn scalar_model(
                     if let Proposition::Equal(left, right) = part {
                         for (target, source) in [(left, right), (right, left)] {
                             if let Some(index) = find_atom_var(&candidate, target)
-                                && join_flags[index]
+                                && matches!(
+                                    candidate[index].scalar_type,
+                                    semantic_vocabulary::ScalarType::BooleanBits(_)
+                                )
                                 && candidate[index].assigned.is_none()
                                 && let Some(value @ ConcreteValue::Bool(_)) =
                                     eval_scalar_term(source, &candidate)
@@ -6016,6 +6020,28 @@ fn scalar_model(
     let mut seed_relations: Vec<VarRelation> = Vec::new();
     let mut seed_conjuncts: Vec<&Proposition> = Vec::new();
     let mut seed_defined: Vec<bool> = Vec::new();
+    // Register nested choices once. Only a selected arm (or a proved
+    // implication premise) activates them, and undo restores that condition.
+    let roots = disjunctions.len();
+    let mut nested = Vec::new();
+    let mut scan = Vec::new();
+    if roots != 0 {
+        scan.extend(disjunctions.iter().flatten().copied());
+        scan.extend(implications.iter().map(|&(_, conclusion)| conclusion));
+    }
+    while let Some(item) = scan.pop() {
+        if let Proposition::Conjunction(parts) = item {
+            scan.extend(parts);
+        } else if let Proposition::Implication { conclusion, .. } = item {
+            scan.push(conclusion);
+        } else if let Proposition::Disjunction(parts) = item {
+            nested.push((std::ptr::from_ref(item), disjunctions.len()));
+            disjunctions.push(parts.iter().collect());
+            scan.extend(parts);
+        }
+    }
+    // Addresses only identify borrowed nodes. Keep decision order in traversal order.
+    nested.sort_unstable_by_key(|&(address, _)| address);
     let graph = ModelWatches::build(
         &base_vars,
         &base_cases,
@@ -6075,7 +6101,12 @@ fn scalar_model(
                     published.fill(false);
                     published_log.clear();
                     states.clear();
-                    states.extend(disjunctions.iter().map(|arms| ArmState::Open(arms.len())));
+                    states.extend(
+                        disjunctions[..roots]
+                            .iter()
+                            .map(|arms| ArmState::Open(arms.len())),
+                    );
+                    states.resize(disjunctions.len(), ArmState::Dormant);
                     let enqueue = |task: usize, queue: &mut Vec<usize>, queued: &mut [bool]| {
                         if !queued[task] {
                             queued[task] = true;
@@ -6083,7 +6114,9 @@ fn scalar_model(
                         }
                     };
                     for (task, watch) in graph.tasks.iter().enumerate() {
-                        if matches!(watch, Watch::Disjunction(_) | Watch::Conjunct(_)) {
+                        if matches!(watch, Watch::Conjunct(_))
+                            || matches!(watch, Watch::Disjunction(index) if *index < roots)
+                        {
                             enqueue(task, &mut queue, &mut queued);
                         }
                     }
@@ -6184,6 +6217,25 @@ fn scalar_model(
                             while let Some(item) = pending.pop() {
                                 if let Proposition::Conjunction(parts) = item {
                                     pending.extend(parts);
+                                    continue;
+                                }
+                                if let Proposition::Disjunction(parts) = item {
+                                    let Ok(offset) = nested.binary_search_by_key(
+                                        &std::ptr::from_ref(item),
+                                        |&(address, _)| address,
+                                    ) else {
+                                        return false;
+                                    };
+                                    let index = nested[offset].1;
+                                    if states[index] == ArmState::Dormant {
+                                        state_log.push((index, ArmState::Dormant));
+                                        states[index] = ArmState::Open(parts.len());
+                                        enqueue(
+                                            graph.arm_starts[index] - 1,
+                                            &mut queue,
+                                            &mut queued,
+                                        );
+                                    }
                                     continue;
                                 }
                                 if let Proposition::Implication {
@@ -7974,6 +8026,74 @@ mod model_checker_tests {
         assert!(
             !has_concrete_scalar_model(&tables, &[&structural_eq], &[]),
             "non-scalar structural DeclarationIdentity must fail closed"
+        );
+    }
+
+    #[test]
+    fn nested_choices_are_undone_with_their_parent_arm() {
+        let pin = |raw, value| Proposition::Equal(flag(raw), ScalarTerm::Boolean(value));
+        let choice = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![
+                pin(1, true),
+                Proposition::Disjunction(vec![pin(1, false), pin(2, true)]),
+                Proposition::Disjunction(vec![pin(1, false), pin(2, false)]),
+            ]),
+            Proposition::Conjunction(vec![pin(1, true), pin(2, false)]),
+        ]);
+        assert!(
+            super::find_concrete_scalar_model(
+                &MachineTables::default(),
+                &[&choice],
+                &[],
+                &[],
+                None
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn nested_pipeline_guards_follow_only_the_selected_mode() {
+        use semantic_vocabulary::{PlaceId, StructuralCaseId, StructuralCaseSubject};
+        let tables = MachineTables::default();
+        let pin = |raw, value| Proposition::Equal(flag(raw), ScalarTerm::Boolean(value));
+        let mode = |raw| Proposition::StructuralCaseMembership {
+            subject: StructuralCaseSubject::new(PlaceId::new(1).unwrap(), Vec::new()),
+            case: StructuralCaseId::new(raw).unwrap(),
+        };
+        let mut formulas = vec![mode(3)];
+        for index in 0..24 {
+            let operand = 10 + index;
+            let result = 50 + index;
+            formulas.push(Proposition::Disjunction(vec![
+                Proposition::Conjunction(vec![mode(1), pin(result, false)]),
+                Proposition::Conjunction(vec![mode(2), pin(result, false)]),
+                Proposition::Conjunction(vec![
+                    mode(3),
+                    pin(result, true),
+                    Proposition::Disjunction(vec![
+                        Proposition::Conjunction(vec![
+                            pin(operand, index % 3 == 0),
+                            pin(100 + index, true),
+                        ]),
+                        Proposition::Conjunction(vec![
+                            pin(operand, index % 3 == 0),
+                            pin(100 + index, false),
+                        ]),
+                    ]),
+                ]),
+            ]));
+        }
+        let mut assumptions: Vec<_> = formulas.iter().collect();
+        let start = std::time::Instant::now();
+        let witness = super::find_concrete_scalar_model(&tables, &assumptions, &[], &[], None)
+            .expect("nested guards admit a pipeline witness");
+        assert!(start.elapsed() < std::time::Duration::from_millis(5));
+        let conflict = pin(10, false);
+        assumptions.push(&conflict);
+        assert!(
+            super::find_concrete_scalar_model(&tables, &assumptions, &[], &[], Some(&witness))
+                .is_none()
         );
     }
 

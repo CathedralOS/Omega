@@ -567,9 +567,10 @@ public machine is_authentic_hw_service_trait(
                 match end <= (resolved.names.byte_len as u64) && end <= resolved.names.bytes.length {
                     false -> false,
                     true -> {
+                        let name_bytes: @[u8] = |resolved_table|::name_bytes_slice(@resolved.names);
                         let classified: |core_vocabulary|::CoreVocabularyResult = |core_vocabulary|::core_vocabulary_classify_bundled(
                             |bundled_files|::BF_CORE_ASSEMBLY,
-                            @|resolved_table|::name_bytes_slice(@resolved.names)[start..end]
+                            @name_bytes[start..end]
                         );
                         classified.found && classified.vocab.tag == expected_vocab_tag
                     }

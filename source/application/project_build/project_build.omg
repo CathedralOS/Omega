@@ -62,6 +62,8 @@ use {build_inputs}/dependency_graph.omg;
 use {build_entry}/product/dependency_reach.omg as reach;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as semantic;
 use project_build/planning/bound_product.omg as bound;
+use {build_entry}/product/declarations/provider_declarations.omg as declarations;
+use project_build/planning/provider_declarations.omg as provider_decls;
 use project_build/planning/calling_policy_check.omg as calling_policies;
 use {build_entry}/product/product_imports.omg as product_paths;
 use project_build/planning/child_selections.omg;
@@ -7205,7 +7207,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
         bound_pool,
         product_checked
     );
-    let prepared: |bound|::Preparation = finish_bound_member(
+    let raw_prepared: |bound|::Preparation = finish_bound_member(
         loaded,
         inputs,
         inputs_pool,
@@ -7223,6 +7225,39 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
         bound_pool,
         product_checked
     );
+    let prepared: |bound|::Preparation = match raw_prepared {
+        |bound|::Preparation::CheckFailed { .. } ->
+            match product_checked.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE && product.planning.providers.requests.count > 0u64 {
+                false -> raw_prepared,
+                true -> {
+                    mutable req_sync_diag: [u8; 1024];
+                    let req_sync_outcome: |declarations|::SynchronousCycleOutcome = |provider_decls|::verify_synchronous_provider_cycles_requested_row(
+                        inputs,
+                        inputs_pool,
+                        roots,
+                        @product.planning,
+                        policy_names,
+                        product_providers,
+                        |build_sources|::product_view(pages, @page_slabs.scratch.sources),
+                        package_buffers,
+                        |page_slabs|::slice_resolved(@page_slabs.additional_bindings),
+                        |page_slabs|::slice_bytes(@page_slabs.product_pool),
+                        @product_checked.resolved,
+                        @product_checked.lowered,
+                        target,
+                        @mutable req_sync_diag[..]
+                    );
+                    match req_sync_outcome.status == |declarations|::SYNC_CYCLE_FOUND && req_sync_outcome.written > 0u64 && req_sync_outcome.written <= req_sync_diag.length {
+                        true -> {
+                            source_error(command, "", "", "", "", @req_sync_diag[..req_sync_outcome.written]);
+                            |bound|::Preparation::Reported
+                        },
+                        false -> raw_prepared
+                    }
+                }
+            },
+        _ -> raw_prepared
+    };
     let selected: |bound|::Preparation = match prepared in |bound|::Preparation::Ready {
         false -> prepared,
         true ->
@@ -7245,8 +7280,46 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
         false -> selected,
         true -> |plan_core|::check_selected_entry_unsafe(product, @product_checked.verdict)
     };
-    let outcome: |bound|::Preparation = match unsafe_checked in |bound|::Preparation::Ready {
+    let sync_checked: |bound|::Preparation = match unsafe_checked in |bound|::Preparation::Ready {
         false -> unsafe_checked,
+        true -> {
+            mutable sync_diag: [u8; 1024];
+            let sync_outcome: |declarations|::SynchronousCycleOutcome = |provider_decls|::verify_synchronous_provider_cycles_all_rows(
+                inputs,
+                inputs_pool,
+                roots,
+                @product.selected,
+                @product.planning,
+                policy_names,
+                product_providers,
+                |build_sources|::product_view(pages, @page_slabs.scratch.sources),
+                package_buffers,
+                |page_slabs|::slice_resolved(@page_slabs.additional_bindings),
+                |page_slabs|::slice_bytes(@page_slabs.product_pool),
+                @product_checked.resolved,
+                @product_checked.lowered,
+                target,
+                @mutable sync_diag[..]
+            );
+            match {
+                sync_outcome.status == |declarations|::SYNC_CYCLE_OK -> unsafe_checked,
+                sync_outcome.status == |declarations|::SYNC_CYCLE_FOUND && sync_outcome.written > 0u64 && sync_outcome.written <= sync_diag.length -> {
+                    source_error(command, "", "", "", "", @sync_diag[..sync_outcome.written]);
+                    |bound|::Preparation::Reported
+                },
+                sync_outcome.status == |declarations|::SYNC_CYCLE_ALLOCATION -> {
+                    source_error(command, "", "", "", "", "synchronous provider cycle check ran out of host memory");
+                    |bound|::Preparation::Reported
+                },
+                _ -> {
+                    source_error(command, "", "", "", "", "selected providers realize an invalid or cyclic synchronous `invokes` graph");
+                    |bound|::Preparation::Reported
+                }
+            }
+        }
+    };
+    let outcome: |bound|::Preparation = match sync_checked in |bound|::Preparation::Ready {
+        false -> sync_checked,
         true -> {
             let add_count: u64 = |build_sources|::additional_count(pages);
             let add_view: |packed|::View = |packed|::prefix(|packed|::view(@page_slabs.additional), add_count);
@@ -7274,7 +7347,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
                 @mutable policy_reason[..]
             );
             match policy_outcome.status == |calling_policies|::POLICY_CHECK_OK {
-                true -> unsafe_checked,
+                true -> sync_checked,
                 false -> {
                     mutable diag: [u8; 512];
                     let diag_len: u64 = |calling_policies|::format_calling_policy_check_error(

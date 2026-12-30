@@ -496,11 +496,22 @@ fn calls(elaboration: &Elaboration, machine: &TerminalMachine) -> Checked<Vec<Ca
 
 pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
     let module = &elaboration.module;
-    let mut machines = module
-        .machines
-        .iter()
-        .map(|machine| calls(elaboration, machine).map(|calls| (machine, calls)))
-        .collect::<Checked<Vec<_>>>()?;
+    let extract = |machine| calls(elaboration, machine).map(|calls| (machine, calls));
+    let mut machines = if worker_budget::current_workers() > 1 && module.machines.len() >= 64 {
+        use worker_budget::prelude::*;
+        // Indexed collection preserves module order even for competing refusals.
+        module
+            .machines
+            .par_iter()
+            .map(extract)
+            .collect::<Checked<Vec<_>>>()?
+    } else {
+        module
+            .machines
+            .iter()
+            .map(extract)
+            .collect::<Checked<Vec<_>>>()?
+    };
     machines.sort_unstable_by_key(|(machine, _)| machine.id);
     let index = |id| {
         machines
@@ -1010,6 +1021,48 @@ fn crossings_are_stated(
 #[cfg(test)]
 mod tests {
     use super::{build_reverse_caller_csr, propagate_inferred_operational_worklist};
+
+    #[test]
+    fn parallel_calls_preserve_verdict_and_first_refusal() {
+        use std::fmt::Write;
+        let mut source = String::from("machine step0(value: u64) -> u64 { value }\n");
+        for index in 1..70 {
+            writeln!(
+                source,
+                "machine step{index}(value: u64) -> u64 {{ step{}(value) }}",
+                index - 1
+            )
+            .unwrap();
+        }
+        source.push_str("machine entry(value: u64) -> u64 { step69(value) }");
+        let mut lowered = crate::test_pipeline::lower_entry_with_core(&source);
+        let run = |workers, input: &crate::Elaboration| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| super::judge(input))
+        };
+        assert!(lowered.module.machines.len() >= 64);
+        assert_eq!(run(1, &lowered), Ok(()));
+        assert_eq!(run(16, &lowered), Ok(()));
+        for slot in [5, 61] {
+            let machine = &mut lowered.module.machines[slot];
+            let row = terminal_psi::CallFormation {
+                site: terminal_psi::CallSite::Edge(semantic_vocabulary::EdgeId::new(1).unwrap()),
+                acknowledgement: Default::default(),
+                tail_callee: None,
+            };
+            machine.call_formations = vec![row, row].into();
+        }
+        let first = run(1, &lowered).unwrap_err();
+        assert_eq!(
+            first.site,
+            terminal_check_tables::RefusalSite::Machine(
+                lowered.module.machines[5].id,
+                super::Construct::Machine
+            )
+        );
+        assert_eq!(run(16, &lowered), Err(first));
+    }
 
     #[test]
     fn inferred_operational_worklist_propagates_chains_cycles_and_respects_declared_ceilings() {

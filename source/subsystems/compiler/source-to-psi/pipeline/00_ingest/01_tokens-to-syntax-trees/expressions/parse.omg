@@ -1618,8 +1618,7 @@ machine fast_value(
                 _ -> {
                     match stack.matches.bound > 0u64 && !(stack.goal in |st|::Goal::ConstInteger) {
                         true -> {
-                            let frames_view: @[|st|::Frame] = |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames);
-                            let grouped: bool8 = code == |input|::PUNCT_RIGHT_PAREN && depth > stack.base && depth <= frames_view.length && (frames_view[depth - 1u64] in |st|::Frame::Group);
+                            let grouped: bool8 = code == |input|::PUNCT_RIGHT_PAREN && inside_group(stack, depth);
                             match !grouped {
                                 true -> {
                                     |arms|::rewrite_name(source, @stack.matches, table, handle);
@@ -1770,7 +1769,8 @@ machine fast_value(
                                     let fb_step: |st|::Step = match depth <= |dynamic_buffer|::len::<|st|::Frame>(@stack.frames) {
                                         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                         true -> {
-                                            let frame_copy: |st|::Frame = |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1u64];
+                                            let frames: @[|st|::Frame] = |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames);
+                                            let frame_copy: |st|::Frame = frames[depth - 1u64];
                                             match frame_copy {
                                                 |st|::Frame::SimpleCall { callee, value_base } ->
                                                     |suffixes_and_calls|::finish_arguments(
@@ -1788,7 +1788,8 @@ machine fast_value(
                                                     match depth <= |dynamic_buffer|::len::<|st|::CallFrame>(@stack.call_frames) {
                                                         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                                         true -> {
-                                                            let call_frame: |st|::CallFrame = |dynamic_buffer|::as_slice::<|st|::CallFrame>(@stack.call_frames)[depth - 1u64];
+                                                            let call_frames: @[|st|::CallFrame] = |dynamic_buffer|::as_slice::<|st|::CallFrame>(@stack.call_frames);
+                                                            let call_frame: |st|::CallFrame = call_frames[depth - 1u64];
                                                             |suffixes_and_calls|::finish_arguments(
                                                                 source,
                                                                 stream,
@@ -2188,8 +2189,7 @@ public machine advance(
                     // name. An enclosing group will return the operand again.
                     match stack.matches.bound > 0 && !pattern && !has_arguments && code != |input|::PUNCT_LEFT_PAREN && !(stack.goal in |st|::Goal::ConstInteger) {
                         true -> {
-                            let frames_view: @[|st|::Frame] = |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames);
-                            let grouped: bool8 = code == |input|::PUNCT_RIGHT_PAREN && depth > stack.base && depth <= frames_view.length && (frames_view[depth - 1] in |st|::Frame::Group);
+                            let grouped: bool8 = code == |input|::PUNCT_RIGHT_PAREN && inside_group(stack, depth);
                             match !grouped {
                                 true -> {
                                     |arms|::rewrite_name(source, @stack.matches, table, handle);
@@ -2255,6 +2255,24 @@ public machine advance(
     outcome
 }
 
+machine inside_group(
+    stack: @|st|::ExpressionStack,
+    depth: u64
+) -> bool8 {
+    let frames: @[|st|::Frame] = |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames);
+    let grouped: bool8 = match depth > stack.base && depth <= frames.length {
+        false -> false,
+        true -> {
+            let frame: |st|::Frame = frames[depth - 1];
+            match frame {
+                |st|::Frame::Group -> true,
+                _ -> false
+            }
+        }
+    };
+    grouped
+}
+
 // The statement parser has consumed the closing brace. Continue the
 // pending arm directly so the comma belongs to the match, not the block.
 public machine resume_match_fast(
@@ -2269,15 +2287,14 @@ public machine resume_match_fast(
     rest: |input|::ParserCursor
 ) -> u8 {
     let depth: u64 = stack.base;
-    let is_match: bool8 = match root < depth && depth <= |dynamic_buffer|::len::<|st|::Frame>(@stack.frames) {
-        false -> false,
-        true -> |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1u64] in |st|::Frame::Match
-    };
+    let is_match: bool8 = root < depth && |st|::is_match_frame(stack, depth - 1u64);
     let outcome: u8 = match is_match && depth <= |dynamic_buffer|::len::<|arms|::Frame>(@stack.match_frames) && depth <= |dynamic_buffer|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
         false -> |st|::FAST_INCOMPLETE,
         true -> {
-            let m_frame: |arms|::Frame = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1u64];
-            let decomp: |values|::TableDestructurePattern = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions)[depth - 1u64];
+            let match_frames: @[|arms|::Frame] = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames);
+            let m_frame: |arms|::Frame = match_frames[depth - 1u64];
+            let decompositions: @[|values|::TableDestructurePattern] = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions);
+            let decomp: |values|::TableDestructurePattern = decompositions[depth - 1u64];
             stack.base = root;
             let limit: u64 = match stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
                 true ->
@@ -2484,14 +2501,12 @@ public machine resume_match(
     rest: |input|::ParserCursor
 ) -> |st|::Step {
     let depth: u64 = stack.base;
-    let is_match: bool8 = match root < depth && depth <= |dynamic_buffer|::len::<|st|::Frame>(@stack.frames) {
-        false -> false,
-        true -> |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1] in |st|::Frame::Match
-    };
+    let is_match: bool8 = root < depth && |st|::is_match_frame(stack, depth - 1u64);
     let outcome: |st|::Step = match is_match && depth <= |dynamic_buffer|::len::<|arms|::Frame>(@stack.match_frames) {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
-            let m_frame: |arms|::Frame = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
+            let match_frames: @[|arms|::Frame] = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames);
+            let m_frame: |arms|::Frame = match_frames[depth - 1];
             stack.base = root;
             |mexpr|::match_value(source, stream, generation, table, stack, depth - 1, m_frame, block, rest)
         }

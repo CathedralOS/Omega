@@ -141,15 +141,8 @@ machine append_positional_growing(
     terminates by attempts
 {
     let incomplete: PositionalPatternResult = PositionalPatternResult { status: POS_ERR_TOO_MANY_COMPONENTS, next_pos: start, .. };
-    let parsed: PositionalPatternResult = parse_positional_pattern(
-        stream,
-        source,
-        start,
-        end,
-        source_id,
-        generation,
-        @mutable |values|::expr_match_fields_mut_slice(table)[first..]
-    );
+    let fields: @mutable [|values|::TableMatchField] = |values|::expr_match_fields_mut_slice(table);
+    let parsed: PositionalPatternResult = parse_positional_pattern(stream, source, start, end, source_id, generation, @mutable fields[first..]);
     let outcome: PositionalPatternResult = match {
         parsed.status == POS_ERR_TOO_MANY_COMPONENTS && attempts > 0u8 && table.match_fields.length < 4294967294u64 -> {
             let current_len: u64 = table.match_fields.length;

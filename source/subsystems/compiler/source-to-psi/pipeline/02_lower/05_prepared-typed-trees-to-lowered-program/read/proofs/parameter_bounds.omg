@@ -4,7 +4,7 @@
 // Submodules (`parameter_bounds/`): `region_and_no_wrap.omg`, `result_bounds.omg`, `boolean_and_domains.omg`, `float_and_intervals.omg`, `ensures_and_linear.omg`.
 
 use read/proofs/embed_equations.omg;
-use read/typing/instance_types.omg;
+use {stage05_instance_types}/instance_types.omg;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use read/proofs/data_bounds.omg;
 use read/proofs/integer_carrier.omg;
@@ -1014,7 +1014,8 @@ public machine collect(
                                         right_expression_index - 1,
                                         program
                                     )),
-                                Target::Domain { symbol, subject } ->
+                                Target::Domain { symbol, subject } -> {
+                                    let tests: @[|lowered_program|::DomainTest] = |lowered_program|::domain_test_rows(program);
                                     retain_domain_choices(
                                         tables,
                                         resolved,
@@ -1024,9 +1025,10 @@ public machine collect(
                                         subject,
                                         generation,
                                         id - 1u64,
-                                        |lowered_program|::domain_test_rows(program).length +| 1u64,
+                                        tests.length +| 1u64,
                                         program
-                                    ),
+                                    )
+                                },
                                 Target::Boundary { .. } -> false
                             },
                         _ -> {

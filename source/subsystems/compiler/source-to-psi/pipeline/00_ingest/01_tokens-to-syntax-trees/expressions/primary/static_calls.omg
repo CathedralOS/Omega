@@ -1237,7 +1237,8 @@ machine finish_arguments(
                 result: finish_list(stream, closing, after, list.site in ListSite::Call, arguments, lifetimes)
             },
         depth > 0 && depth <= |dynamic_buffer|::len::<ArgumentList>(@pending.parents) && first > 0 && first <= |dynamic_buffer|::len::<|values|::StaticMachineArgument>(@pending.items) -> {
-            let previous_item: |values|::StaticMachineArgument = |dynamic_buffer|::as_slice::<|values|::StaticMachineArgument>(@pending.items)[first - 1];
+            let items: @[|values|::StaticMachineArgument] = |dynamic_buffer|::as_slice::<|values|::StaticMachineArgument>(@pending.items);
+            let previous_item: |values|::StaticMachineArgument = items[first - 1];
             match previous_item {
                 |values|::StaticMachineArgument::Name { path,.. } -> {
                     let application: |values|::StaticSymbolApplication = |values|::StaticSymbolApplication {
@@ -1247,7 +1248,8 @@ machine finish_arguments(
                     };
                     let items_slot: @mutable [|values|::StaticMachineArgument] = |dynamic_buffer|::as_mut_slice::<|values|::StaticMachineArgument>(@mutable pending.items);
                     items_slot[first - 1] = |values|::StaticMachineArgument::Name { path: path, application: application };
-                    let parent_list: ArgumentList = |dynamic_buffer|::as_slice::<ArgumentList>(@pending.parents)[depth - 1];
+                    let parents: @[ArgumentList] = |dynamic_buffer|::as_slice::<ArgumentList>(@pending.parents);
+                    let parent_list: ArgumentList = parents[depth - 1];
                     pending.depth = depth - 1;
                     ArgumentStep::Suffix { cursor: after, list: parent_list }
                 },

@@ -2245,7 +2245,8 @@ public machine source_file<'a>(
     v: View<'a>,
     index: u64
 ) -> |custody|::SourceFile {
-    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@v.block.entries);
+    let block: @Block = v.block;
+    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@block.entries);
     let outcome: |custody|::SourceFile = match index < v.len && v.start <= entries.length && index < entries.length - v.start {
         true -> entries[v.start + index].file,
         false -> |custody|::SourceFile {
@@ -2814,7 +2815,8 @@ public machine file_summary(
     view: View,
     index: u64
 ) -> FileSummary {
-    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@view.block.entries);
+    let block: @Block = view.block;
+    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@block.entries);
     let outcome: FileSummary = match index >= view.len || view.start > entries.length || index >= entries.length - view.start {
         true -> FileSummary { .. },
         false -> {
@@ -2840,7 +2842,8 @@ public machine source_generation<'a>(
     view: View<'a>,
     index: u64
 ) -> u32 {
-    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@view.block.entries);
+    let block: @Block = view.block;
+    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@block.entries);
     transition index < view.len && view.start <= entries.length && index < entries.length - view.start {
         true -> entries[view.start + index].source.generation,
         false -> 0u32
@@ -2851,7 +2854,8 @@ public machine page_counts<'a>(
     view: View<'a>,
     index: u64
 ) -> PageCounts {
-    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@view.block.entries);
+    let block: @Block = view.block;
+    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@block.entries);
     let outcome: PageCounts = match index < view.len && view.start <= entries.length && index < entries.length - view.start {
         false -> PageCounts { .. },
         true -> {
@@ -2915,7 +2919,14 @@ public machine page_imports<'a>(
     index: u64
 ) -> @'a [|imports|::UseItem] {
     let span: Range = entry_imports_range(view.block, view.start, view.len, index);
-    slice_column::<|imports|::UseItem>(@view.block.roots_imports, span)
+    imports_column(view.block, span)
+}
+
+machine imports_column<'a>(
+    block: @'a Block,
+    span: Range
+) -> @'a [|imports|::UseItem] {
+    slice_column::<|imports|::UseItem>(@block.roots_imports, span)
 }
 
 public machine page_members<'a>(
@@ -2923,7 +2934,14 @@ public machine page_members<'a>(
     index: u64
 ) -> @'a [|identifiers|::Identifier] {
     let span: Range = entry_members_range(view.block, view.start, view.len, index);
-    slice_column::<|identifiers|::Identifier>(@view.block.roots_members, span)
+    members_column(view.block, span)
+}
+
+machine members_column<'a>(
+    block: @'a Block,
+    span: Range
+) -> @'a [|identifiers|::Identifier] {
+    slice_column::<|identifiers|::Identifier>(@block.roots_members, span)
 }
 
 machine store_group_0(
@@ -3966,10 +3984,11 @@ public machine read_mask<'a>(
     page.roots.import_count = 0;
     |owner|::owner_init(@mutable page.roots.tables.text);
     page.roots.tables.expressions.count = 0;
-    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@v.block.entries);
+    let block: @Block = v.block;
+    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@block.entries);
     let outcome: bool8 = match index < v.len && v.start <= entries.length && index < entries.length - v.start {
         false -> false,
-        true -> restore(v.block, page, @entries[v.start + index], mask)
+        true -> restore(block, page, @entries[v.start + index], mask)
     };
     outcome
 }
@@ -4022,10 +4041,11 @@ public machine read_delta<'a>(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@v.block.entries);
+    let block: @Block = v.block;
+    let entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@block.entries);
     let outcome: bool8 = match index < v.len && v.start <= entries.length && index < entries.length - v.start {
         false -> false,
-        true -> restore_delta(v.block, page, @entries[v.start + index], delta_mask)
+        true -> restore_delta(block, page, @entries[v.start + index], delta_mask)
     };
     outcome
 }

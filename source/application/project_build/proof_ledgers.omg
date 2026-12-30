@@ -9,6 +9,7 @@
 // Zero fixed-capacity ceilings: every variable-size scratch and output table
 // grows dynamically via `DynamicBuffer<T>` / `PageBuffer<T>`.
 
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {system}/filesystem/filesystem.omg;
@@ -2093,7 +2094,7 @@ public machine lookup_verified_span_by_content(
 public machine execute_project_build_with_proof_ledgers(
     source_bytes: @[u8],
     files: @[|facade_reuse|::WorkspaceSourceEntry],
-    package_keys: @[[u8; 32]],
+    package_keys: @[|blake3|::Digest32],
     edges: @[|facade_reuse|::WorkspaceProductEdge],
     entry_index: u64,
     compiler_identity: @[u8; 32],
@@ -2145,7 +2146,7 @@ public machine execute_project_build_with_proof_ledgers(
         m_ok: bool8,
         source_bytes: @[u8],
         files: @[|facade_reuse|::WorkspaceSourceEntry],
-        package_keys: @[[u8; 32]],
+        package_keys: @[|blake3|::Digest32],
         edges: @[|facade_reuse|::WorkspaceProductEdge],
         entry_index: u64,
         compiler_identity: @[u8; 32],
@@ -2199,7 +2200,7 @@ public machine execute_project_build_with_proof_ledgers(
         prep_ok: bool8,
         source_bytes: @[u8],
         files: @[|facade_reuse|::WorkspaceSourceEntry],
-        package_keys: @[[u8; 32]],
+        package_keys: @[|blake3|::Digest32],
         edges: @[|facade_reuse|::WorkspaceProductEdge],
         entry_index: u64,
         compiler_identity: @[u8; 32],
@@ -2242,7 +2243,7 @@ public machine execute_project_build_with_proof_ledgers(
     machine run_facade_compile_in_handle(
         source_bytes: @[u8],
         files: @[|facade_reuse|::WorkspaceSourceEntry],
-        package_keys: @[[u8; 32]],
+        package_keys: @[|blake3|::Digest32],
         edges: @[|facade_reuse|::WorkspaceProductEdge],
         entry_index: u64,
         compiler_identity: @[u8; 32],
@@ -2407,7 +2408,7 @@ public machine execute_project_build_with_proof_ledgers(
 public machine build_project_with_proof_ledgers(
     source_bytes: @[u8],
     files: @[|facade_reuse|::WorkspaceSourceEntry],
-    package_keys: @[[u8; 32]],
+    package_keys: @[|blake3|::Digest32],
     edges: @[|facade_reuse|::WorkspaceProductEdge],
     entry_index: u64,
     compiler_identity: @[u8; 32],

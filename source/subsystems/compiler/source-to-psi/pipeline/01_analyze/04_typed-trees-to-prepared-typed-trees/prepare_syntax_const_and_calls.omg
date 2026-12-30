@@ -275,7 +275,7 @@ machine prepare_one_cast_index(
                                         }
                                     },
                                 binder_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
-                                    match actual_node in |type_nodes|::TypeReferenceNode::ConstExpression {
+                                    match is_const_expression(actual_node) {
                                         true -> {
                                             |prepared_syntax_side_table|::record_refusal(
                                                 prepared,
@@ -306,6 +306,15 @@ machine prepare_one_cast_index(
         }
     };
     outcome
+}
+
+machine is_const_expression(
+    node: |type_nodes|::TypeReferenceNode
+) -> bool8 {
+    transition node {
+        |type_nodes|::TypeReferenceNode::ConstExpression { .. } -> true,
+        _ -> false
+    }
 }
 
 public machine push_cast_indices(
@@ -376,7 +385,7 @@ machine valid_one_record_cast_argument(
                                 },
                                 _ -> false
                             },
-                        binder_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM -> !(actual_node in |type_nodes|::TypeReferenceNode::ConstExpression),
+                        binder_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM -> !is_const_expression(actual_node),
                         _ -> false
                     }
                 }
@@ -1510,7 +1519,8 @@ public machine compile_open_const_expr(
             work_len > work.length -> 0u32,
             _ -> {
                 let popped_len: u64 = work_len - 1u64;
-                let frame: ConstCompileFrame = |dynamic_buffer|::as_slice::<ConstCompileFrame>(work)[popped_len];
+                let frames: @[ConstCompileFrame] = |dynamic_buffer|::as_slice::<ConstCompileFrame>(work);
+                let frame: ConstCompileFrame = frames[popped_len];
                 match {
                     frame.phase == COMPILE_CONST_EXPAND -> {
                         let expr_slot: u64 = (frame.handle.arena_index as u64) -| 1u64;
@@ -2019,7 +2029,8 @@ public machine compile_open_const_expr(
                         match results_len >= 1u64 && results_len <= results.length {
                             false -> 0u32,
                             true -> {
-                                let operand_node: u32 = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results)[results_len - 1u64].node;
+                                let children: @[|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
+                                let operand_node: u32 = children[results_len - 1u64].node;
                                 let node_id: u32 = |prepared_syntax_side_table|::append_open_const_node(
                                     prepared,
                                     |prepared_syntax_side_table|::OpenConstNode {
@@ -2113,7 +2124,8 @@ public machine compile_open_const_expr(
                         match results_len >= 1u64 && results_len <= results.length {
                             false -> 0u32,
                             true -> {
-                                let receiver_node: u32 = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results)[results_len - 1u64].node;
+                                let children: @[|prepared_syntax_side_table|::OpenConstChild] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::OpenConstChild>(results);
+                                let receiver_node: u32 = children[results_len - 1u64].node;
                                 let node_id: u32 = |prepared_syntax_side_table|::append_open_const_node(
                                     prepared,
                                     |prepared_syntax_side_table|::OpenConstNode {
@@ -2510,7 +2522,7 @@ public machine applied_operand(
                                                     position + 1u64
                                                 )
                                             },
-                                            expression.arena_index > 0u32 && expr_slot < resolved.expr_syms.length && expr_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(expressions, expr_slot) in |exprs|::ExpressionNode::Name -> {
+                                            expression.arena_index > 0u32 && expr_slot < resolved.expr_syms.length && expr_slot < tables.expressions.nodes.length && match |exprs|::expr_nodes_get(expressions, expr_slot) { |exprs|::ExpressionNode::Name { .. } -> true, _ -> false } -> {
                                                 let expr_sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, expr_slot);
                                                 let bound: bool8 = |static_args|::caller_binder(resolved, caller, expr_sym);
                                                 let operand: u32 = match bound {
@@ -3065,6 +3077,7 @@ public machine valid_value_argument_span(
 public machine all_value_parameters(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     target_sym: u32
 ) -> bool8 {
     let outcome: bool8 = match target_sym == 0u32 || ((target_sym - 1u32) as u64) >= resolved.type_parameters.length {
@@ -3073,7 +3086,7 @@ public machine all_value_parameters(
             let params: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, (target_sym - 1u32) as u64);
             match params.count == 0u32 || params.start.arena_index == 0u32 {
                 true -> false,
-                false -> scan_value_params(resolved, typed, target_sym, params.count as u64, 0u64)
+                false -> scan_value_params(resolved, typed, prepared, target_sym, params.count as u64, 0u64)
             }
         }
     };
@@ -3082,6 +3095,7 @@ public machine all_value_parameters(
     machine scan_value_params(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         target_sym: u32,
         count: u64,
         offset: u64
@@ -3092,8 +3106,13 @@ public machine all_value_parameters(
         let outcome: bool8 = match offset == count {
             true -> true,
             false ->
-                match target_generic_param_is_value(resolved, target_sym, offset) && !target_generic_param_is_callable(resolved, typed, target_sym, offset) {
-                    true -> scan_value_params(resolved, typed, target_sym, count, offset + 1u64),
+                match target_generic_param_is_value(resolved, prepared, target_sym, offset) && !target_generic_param_is_callable(
+                        resolved,
+                        typed,
+                        target_sym,
+                        offset
+                    ) {
+                    true -> scan_value_params(resolved, typed, prepared, target_sym, count, offset + 1u64),
                     false -> false
                 }
         };
@@ -3177,6 +3196,7 @@ machine target_generic_param_is_callable(
 
 public machine target_generic_param_is_value(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     target_sym: u32,
     offset: u64
 ) -> bool8 {
@@ -3202,7 +3222,7 @@ public machine target_generic_param_is_value(
                             binder != 0u32 && binder_slot < resolved.parameter_role.length && |resolved_syntax_side_table|::parameter_role_get(
                                 resolved,
                                 binder_slot
-                            ) == |resolved_syntax_side_table|::PARAMETER_VALUE
+                            ) == |resolved_syntax_side_table|::PARAMETER_VALUE && |prepared_syntax_side_table|::is_runtime_value_binder(prepared, binder)
                         }
                     }
                 }
@@ -3351,7 +3371,7 @@ public machine extract_call_static_type_args(
                                             |static_args|::caller_binder(resolved, caller, raw_symbol) -> raw_symbol,
                                             raw_symbol > 0u32 && ((raw_symbol - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_MACHINE && target_generic_param_is_callable(resolved, typed, target_sym, offset) ->
                                                 raw_symbol,
-                                            target_generic_param_is_value(resolved, target_sym, offset) && raw_symbol > 0u32 && ((raw_symbol - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && (|resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_LOCAL || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PARAMETER || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PATTERN_BINDING) ->
+                                            target_generic_param_is_value(resolved, prepared, target_sym, offset) && raw_symbol > 0u32 && ((raw_symbol - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && (|resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_LOCAL || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PARAMETER || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PATTERN_BINDING) ->
                                                 raw_symbol,
                                             _ -> |resolved_syntax_side_table|::SYMBOL_NONE
                                         }
@@ -3391,9 +3411,13 @@ public machine extract_call_static_type_args(
                         },
                     _ -> |prepared_syntax_side_table|::const_none()
                 };
-                let literal: bool8 = static_argument in |exprs|::StaticMachineArgument::ConstLiteral;
+                let literal: bool8 = match static_argument {
+                    |exprs|::StaticMachineArgument::ConstLiteral { .. } -> true,
+                    _ -> false
+                };
                 let typed_integer: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, supplied) == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER;
-                let consistent: bool8 = match |typed_syntax_side_table|::argument_extent(@typed.pool, supplied) {
+                let extent: |typed_syntax_side_table|::FixedArrayLength = |typed_syntax_side_table|::argument_extent(@typed.pool, supplied);
+                let consistent: bool8 = match extent {
                     |typed_syntax_side_table|::FixedArrayLength::Literal { value } ->
                         match static_argument {
                             |exprs|::StaticMachineArgument::ConstLiteral { value as written,.. } ->
@@ -3410,7 +3434,10 @@ public machine extract_call_static_type_args(
                 // both a type-pool ID and a second literal in one operand.
                 let is_valid_constant_argument: bool8 = !typed_integer && (optional_constant_value.kind == |prepared_syntax_side_table|::CONST_UINT
                     || optional_constant_value.kind == |prepared_syntax_side_table|::CONST_BOOL);
-                let is_closed_typed_literal: bool8 = typed_integer && (|typed_syntax_side_table|::argument_extent(@typed.pool, supplied) in |typed_syntax_side_table|::FixedArrayLength::Literal);
+                let is_closed_typed_literal: bool8 = typed_integer && match extent {
+                    |typed_syntax_side_table|::FixedArrayLength::Literal { .. } -> true,
+                    _ -> false
+                };
                 let const_expr_handle: |relocation|::PageHandle = match static_argument {
                     |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
                         let effective_ref: |relocation|::PageHandle = unwrap_constrained_type_ref(tables, type_reference, 16u64);
@@ -3447,14 +3474,18 @@ public machine extract_call_static_type_args(
                     |exprs|::StaticMachineArgument::TypeReference { .. } -> false,
                     |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> false
                 };
+                let can_structure: bool8 = match static_argument {
+                    |exprs|::StaticMachineArgument::TypeReference { .. } -> true,
+                    |exprs|::StaticMachineArgument::Name { .. } -> true,
+                    _ -> false
+                };
                 let structured: u32 = match {
                     invalid_application || const_expr_failed || pending[offset].count != 0 || compiled_const_root != 0u32 || |prepared_syntax_side_table|::callback_spec(@prepared.specs, resolved_argument_symbol) != 0 ->
                         |typed_syntax_side_table|::TYPE_NONE,
                     typed_integer -> supplied,
                     literal || is_valid_constant_argument || plain_conformance_name || |static_args|::caller_binder(resolved, caller, resolved_argument_symbol) ->
                         |typed_syntax_side_table|::TYPE_NONE,
-                    static_argument in |exprs|::StaticMachineArgument::TypeReference || static_argument in |exprs|::StaticMachineArgument::Name ->
-                        |static_args|::static_structure(resolved, typed, caller, supplied),
+                    can_structure -> |static_args|::static_structure(resolved, typed, caller, supplied),
                     _ -> |typed_syntax_side_table|::TYPE_NONE
                 };
                 match !consistent || invalid_application || const_expr_failed || (resolved_argument_symbol == |resolved_syntax_side_table|::SYMBOL_NONE

@@ -108,6 +108,7 @@ struct DecodedFact {
 /// Built once per `joins::infer` call and updated in O(1) when a new
 /// `BlockInvariant` row is appended at a block entry.
 pub(super) struct DominanceRowIndex {
+    forwarded: OnceCell<crate::places::InlineBitset>,
     decoded_by_fact: Vec<arena::Handle<Option<DecodedFact>>>,
     decoded: arena::Arena<Option<DecodedFact>>,
     row_ids: Vec<KnowledgeId>, // Dense table of indexed KnowledgeId values.
@@ -223,6 +224,7 @@ impl DominanceRowIndex {
             exact_edge_rows.sort_unstable();
         }
         Ok(Self {
+            forwarded: OnceCell::new(),
             decoded_by_fact: Vec::new(),
             decoded: arena::Arena::new(),
             row_ids,
@@ -238,6 +240,24 @@ impl DominanceRowIndex {
             cleanup_rows,
             kept: Vec::new(),
         })
+    }
+
+    // A later block can forward an inner result even if its defining block
+    // branches on it first. Index all scalar transfers once per machine.
+    fn forwards(&self, lowered: &TerminalMachine, value: ValueId) -> bool {
+        self.forwarded
+            .get_or_init(|| {
+                let mut forwarded = crate::places::InlineBitset::new();
+                for block in &lowered.blocks {
+                    for (_, arguments, _) in block.terminator.successor_arguments() {
+                        for argument in arguments {
+                            forwarded.insert((argument.get() - 1) as usize);
+                        }
+                    }
+                }
+                forwarded
+            })
+            .contains((value.get() - 1) as usize)
     }
 
     pub(super) fn push_block_entry(&mut self, block: BlockId, row_id: KnowledgeId) {
@@ -408,6 +428,33 @@ impl DominanceRowIndex {
         }
         Ok(())
     }
+}
+
+// Case membership can appear directly or as a checked storage observation.
+fn case_guarded_boolean(
+    arms: &[Proposition],
+    fixed_values: &[ValueId],
+    tables: &MachineTables,
+) -> bool {
+    arms.iter().all(|arm| {
+        let Proposition::Conjunction(parts) = arm else {
+            return false;
+        };
+        let mut guard = false;
+        let mut binding = false;
+        for part in parts {
+            if matches!(part, Proposition::StructuralCaseMembership { .. }) {
+                guard = true;
+            } else if let Some((value, _, ScalarTerm::Boolean(_))) = extract_value_literal(part) {
+                binding |= fixed_values.binary_search(&value).is_ok();
+                guard |= tables
+                    .values
+                    .get(value)
+                    .is_some_and(|row| matches!(row.origin, ValueOrigin::StorageCase { .. }));
+            }
+        }
+        guard && binding
+    })
 }
 
 type Available<'a> = (Justification, &'a Proposition, bool, &'a [ValueId], PropId);
@@ -793,16 +840,15 @@ pub(super) fn describe(
     let boolean_join = acyclic
         && join.parameters.len() == 1
         && matches!(join.parameters[0].scalar_type, ScalarType::BooleanBits(_))
-        // Only an immediate branch keeps this definition in scope. An inner
-        // result forwarded to an outer diamond must carry its alternatives
-        // across the merge, where the inner guard no longer dominates.
-        && matches!(&join.terminator, terminal_psi::Terminator::Conditional {condition,..}
-            if *condition == join.parameters[0].id)
         && join.structural_parameters.is_empty()
         && snapshot_bindings.is_empty()
         && entry_reads.is_empty()
-        && !fixed_values.is_empty();
+        && !fixed_values.is_empty()
+        // Forwarded results must carry alternatives across an outer merge
+        // where the guard that selected this arrival may no longer dominate.
+        && !dom_index.forwards(lowered, join.parameters[0].id);
     let mut direct_boolean_binding = false;
+    let mut visible_argument = false;
     for binding in scalar_bindings.chain(snapshot_bindings) {
         // A dominating argument keeps its exact identity even if substituting
         // definitions would expand the arithmetic. Later proofs can cite its
@@ -824,7 +870,20 @@ pub(super) fn describe(
         }
         if in_binding_scope(&binding) {
             direct_boolean_binding |= boolean_join;
-            parts.push(binding);
+            visible_argument = boolean_join && in_scope(&binding);
+            // A short-circuit stop edge passes its deciding guard as the
+            // argument. Renaming the path fact below yields result == literal.
+            // Keep guard == literal alongside it so the two arms test the
+            // same guard, instead of stating two equations for the result.
+            if visible_argument
+                && let Some(guard) = fixed.iter().copied().find(|guard| {
+                    matches!(guard, Proposition::Equal(ScalarTerm::Value { id, .. }, ScalarTerm::Boolean(_)) if *id == arguments[0])
+                })
+            {
+                parts.push(guard.clone());
+            } else {
+                parts.push(binding);
+            }
         }
     }
     {
@@ -841,7 +900,38 @@ pub(super) fn describe(
                 value_scope_table,
             )
         };
+        // The binding and visible guard connect this result to a dominating
+        // Boolean choice. Restating it by either renaming or denotation copies
+        // the whole chain. Keep choices exposing other facts (e.g. integer
+        // alternatives needed beyond a field read) and all path-local facts.
+        let visible_guards = direct_boolean_binding
+            && fixed.iter().all(|guard| {
+                matches!(guard, Proposition::Equal(_, ScalarTerm::Boolean(_)))
+                    && in_scope_fast(guard)
+            });
+        let visible_choice = |part: &Proposition| {
+            let Proposition::Disjunction(arms) = part else {
+                return false;
+            };
+            visible_guards
+                && (case_guarded_boolean(arms, &fixed_values, tables)
+                    || part.any_value_id(|value| {
+                        fixed_values.binary_search(&value).is_err()
+                            && tables.values.get(value).is_some_and(|row| {
+                                matches!(row.scalar_type, ScalarType::BooleanBits(_))
+                                    && matches!(row.origin, ValueOrigin::BlockParameter { .. })
+                            })
+                            && available_value(lowered, tables, dominating_bindings, join.id, value)
+                    }))
+        };
         for &(justification, proposition, path, inputs, _) in &available {
+            let preserve_choice = visible_argument
+                && visible_guards
+                && !path
+                && matches!(justification, Justification::BlockInvariant { .. });
+            if preserve_choice && renaming.hits(inputs) && visible_choice(proposition) {
+                continue;
+            }
             // A dominating fact about an argument is not yet a fact about the
             // destination's fresh parameter. Carry its exact renaming even when
             // the original fact dominates this join (including read premises
@@ -857,7 +947,9 @@ pub(super) fn describe(
                             pending.extend(conjuncts.iter().rev());
                             continue;
                         }
-                        if !renaming.mentions_change(part) {
+                        if !renaming.mentions_change(part)
+                            || (preserve_choice && visible_choice(part))
+                        {
                             continue;
                         }
                         let renamed = renaming.remap(part.clone()).map_err(rename_error)?;
@@ -898,36 +990,7 @@ pub(super) fn describe(
                         if !part.any_value_id(|value| fixed_values.binary_search(&value).is_ok()) {
                             continue;
                         }
-                        // The guard and binding already connect the result to this
-                        // dominating choice. Copying it into each arm doubles a chain.
-                        // Keep the first choice that exposes scalar facts (e.g.
-                        // two integer alternatives needed beyond a field read).
-                        // Only later links through another visible Boolean join
-                        // would duplicate an already available definition.
-                        if direct_boolean_binding
-                            && matches!(part, Proposition::Disjunction(_))
-                            && part.any_value_id(|value| {
-                                fixed_values.binary_search(&value).is_err()
-                                    && tables.values.get(value).is_some_and(|row| {
-                                        matches!(row.scalar_type, ScalarType::BooleanBits(_))
-                                            && matches!(
-                                                row.origin,
-                                                ValueOrigin::BlockParameter { .. }
-                                            )
-                                    })
-                                    && available_value(
-                                        lowered,
-                                        tables,
-                                        dominating_bindings,
-                                        join.id,
-                                        value,
-                                    )
-                            })
-                            && fixed.iter().all(|guard| {
-                                matches!(guard, Proposition::Equal(_, ScalarTerm::Boolean(_)))
-                                    && in_scope_fast(guard)
-                            })
-                        {
+                        if visible_choice(part) {
                             continue;
                         }
                         if let Ok(denotation) = definitions.denotation(part)
@@ -1686,6 +1749,137 @@ mod dominance_row_index_tests {
         Block, MachineContract, Operation, OperationKind, OperationResult,
         RegisterTargetApplicability, TerminalMachine, Terminator, ValueDeclaration,
     };
+
+    fn boolean_choices(source: &str) -> Vec<Vec<Proposition>> {
+        let mut input = crate::test_pipeline::lower_entry_with_core(source);
+        let checked =
+            crate::discharge(&mut input, &mut crate::ProofSearchActivity::default()).unwrap();
+        let machine = &input.module.machines[0];
+        let result = checked.machines.get(machine.id).unwrap();
+        assert!(
+            result.weakened_joins.is_empty(),
+            "{:?}",
+            result.weakened_joins
+        );
+        assert!(result.verdicts.iter().all(|(_, verdict)| verdict.is_ok()));
+        let tables = input.tables.machines.get(machine.id).unwrap();
+        let graph = Graph::new(machine.id, machine, tables).unwrap();
+        let mut choices = Vec::new();
+        for &target in graph.reverse_postorder().unwrap() {
+            let join = crate::arrivals::block(machine, target).unwrap();
+            if graph.incoming_edges(target).unwrap().len() < 2 || join.parameters.len() != 1 {
+                continue;
+            }
+            let row = super::super::scope::predicate_row(tables, target).unwrap();
+            let fact = tables.knowledge.get(row).unwrap().proposition;
+            let mut predicate = tables.propositions.get(fact).unwrap();
+            let Proposition::Disjunction(arms) = &mut predicate else {
+                panic!("expected a Boolean choice at {target:?}: {predicate:?}");
+            };
+            choices.push(std::mem::take(arms));
+        }
+        choices
+    }
+
+    fn assert_flat(arms: &[Proposition]) {
+        assert_eq!(arms.len(), 2);
+        for arm in arms {
+            assert!(
+                matches!(arm, Proposition::Conjunction(parts)
+                if parts.len() == 2 && parts.iter().all(|part| matches!(part, Proposition::Equal(..)))),
+                "{arm:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn let_chain_keeps_only_guard_and_binding_after_intervening_operations() {
+        let choices = boolean_choices(
+            r#"
+            machine entry(left: bool8, right: bool8, extra: bool8, count: u64) -> bool8 {
+                let first: bool8 = left && right;
+                let second: bool8 = first || extra;
+                let third: bool8 = second && right;
+                let ready: bool8 = count == 0u64;
+                transition ready { true -> third, false -> false }
+            }
+        "#,
+        );
+        assert_eq!(choices.len(), 3, "{choices:?}");
+        assert_flat(&choices[2]);
+    }
+
+    const MODE: &str = "data Mode [copy] { case Status; case Bench; case Qualify; }";
+
+    #[test]
+    fn status_guard_does_not_repeat_other_cases() {
+        let choices = boolean_choices(&format!(
+            "{MODE}{}",
+            r#"
+            machine entry(mode: Mode, matches_flag: bool8) -> bool8 {
+                let status: bool8 = match mode {
+                    Mode::Status -> true, Mode::Bench -> false, Mode::Qualify -> false
+                };
+                let selected: bool8 = status && matches_flag;
+                !selected
+            }
+        "#
+        ));
+        assert_eq!(choices.len(), 2, "{choices:?}");
+        assert_eq!(choices[0].len(), 3);
+        assert_flat(&choices[1]);
+    }
+
+    #[test]
+    fn forwarded_inner_boolean_carries_other_cases_to_outer_merge() {
+        let choices = boolean_choices(&format!(
+            "{MODE}{}",
+            r#"
+            machine entry(mode: Mode, enabled: bool8, matches_flag: bool8) -> bool8 {
+                let selected: bool8 = match enabled {
+                    true -> {
+                        let status: bool8 = match mode {
+                            Mode::Status -> true, Mode::Bench -> false, Mode::Qualify -> false
+                        };
+                        status && matches_flag
+                    },
+                    false -> false
+                };
+                !selected
+            }
+        "#
+        ));
+        assert_eq!(choices.len(), 3, "{choices:?}");
+        let mut other_cases = Vec::new();
+        for arm in &choices[0] {
+            let Proposition::Conjunction(parts) = arm else {
+                panic!("{arm:?}")
+            };
+            if parts
+                .iter()
+                .any(|part| matches!(part, Proposition::Equal(_, ScalarTerm::Boolean(false))))
+            {
+                other_cases.push(
+                    parts
+                        .iter()
+                        .find(|part| {
+                            matches!(part, Proposition::Equal(_, ScalarTerm::Boolean(true)))
+                        })
+                        .unwrap()
+                        .clone(),
+                );
+            }
+        }
+        assert_eq!(other_cases.len(), 2);
+        other_cases.sort_unstable();
+        let expected = Proposition::Disjunction(other_cases);
+        assert!(
+            choices[1].iter().any(
+                |arm| matches!(arm, Proposition::Conjunction(parts) if parts.contains(&expected))
+            ),
+            "{choices:?}"
+        );
+    }
 
     #[test]
     fn rename_structural_read_uses_explicit_values_and_preserves_the_place() {

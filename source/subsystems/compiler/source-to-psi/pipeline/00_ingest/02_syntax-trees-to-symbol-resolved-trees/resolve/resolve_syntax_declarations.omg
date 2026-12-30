@@ -676,12 +676,15 @@ public machine index_type_alias(
                             );
                             |resolved_syntax_side_table|::alias_targets_set(resolved, (alias_symbol - 1) as u64, target);
                             let expansion: u64 = definition.expansion.arena_index as u64;
-                            |resolved_syntax_side_table|::callable_alias_set(
-                                resolved,
-                                (alias_symbol - 1) as u64,
-                                expansion > 0 && expansion <= tables.type_references.count && expansion <= tables.type_references.nodes.length
-                                    && |types|::tref_nodes_get(@tables.type_references, expansion - 1) in |types|::TypeReferenceNode::Callable
-                            );
+                            let callable: bool8 = match expansion > 0 && expansion <= tables.type_references.count && expansion <= tables.type_references.nodes.length {
+                                false -> false,
+                                true ->
+                                    match |types|::tref_nodes_get(@tables.type_references, expansion - 1) {
+                                        |types|::TypeReferenceNode::Callable { .. } -> true,
+                                        _ -> false
+                                    }
+                            };
+                            |resolved_syntax_side_table|::callable_alias_set(resolved, (alias_symbol - 1) as u64, callable);
                             |resolved_syntax_side_table|::data_lifetime_count_set(
                                 resolved,
                                 (alias_symbol - 1) as u64,
@@ -910,7 +913,10 @@ public machine index_measure(
             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
             |primitives|::SYMBOL_NONE
         },
-        true -> publish(source, tables, @|exprs|::expr_path_members_slice(@tables.expressions)[start..end], declaration, decl_index, generation, resolved)
+        true -> {
+            let path_members: @[|identifiers|::Identifier] = |exprs|::expr_path_members_slice(@tables.expressions);
+            publish(source, tables, @path_members[start..end], declaration, decl_index, generation, resolved)
+        }
     };
     outcome
 
@@ -1002,7 +1008,10 @@ public machine index_mathematical_definition(
                 decl_index,
                 resolved
             );
-            let dependent_arrow: bool8 = definition.body in |math|::Body::DependentArrow;
+            let dependent_arrow: bool8 = match definition.body {
+                |math|::Body::DependentArrow { .. } -> true,
+                _ -> false
+            };
             match owner != |primitives|::SYMBOL_NONE {
                 true -> parameters(source, tables, owner, params, dependent_arrow, resolved, 0),
                 false -> {}

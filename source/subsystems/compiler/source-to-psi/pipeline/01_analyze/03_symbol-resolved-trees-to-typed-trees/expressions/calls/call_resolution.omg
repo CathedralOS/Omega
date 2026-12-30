@@ -318,13 +318,15 @@ machine select_direct_call(
                     let limit: u64 = first + (row.formal_count as u64);
                     let row_compatible: bool8 = match (row.formal_count as u64) != actuals.length || row.has_invalid_owner || limit >(pool.args_count as u64) {
                         true -> false,
-                        false ->
+                        false -> {
+                            let arguments: @[u32] = |typed_syntax_side_table|::pool_args_slice(pool);
+                            let formals: @[u32] = @arguments[first..limit];
                             check_parameters(
                                 tables,
                                 resolved,
                                 pool,
                                 actuals,
-                                @|typed_syntax_side_table|::pool_args_slice(pool)[first..limit],
+                                formals,
                                 DirectCallQuery {
                                     expected_domain: 0u32,
                                     argument_base: argument_base,
@@ -337,7 +339,7 @@ machine select_direct_call(
                                 resolved,
                                 pool,
                                 actuals,
-                                @|typed_syntax_side_table|::pool_args_slice(pool)[first..limit],
+                                formals,
                                 DirectCallQuery {
                                     expected_domain: 0u32,
                                     argument_base: argument_base,
@@ -346,6 +348,7 @@ machine select_direct_call(
                                 0u64,
                                 false
                             ).compatible
+                        }
                     };
                     match row_compatible {
                         true -> true,
@@ -649,12 +652,13 @@ machine select_direct_call(
                     row.result_dispatch_set != query.expected_domain || (row.formal_count as u64) != actuals.length -> scan,
                     row.has_invalid_owner || limit >(pool.args_count as u64) -> scan,
                     _ -> {
+                        let arguments: @[u32] = |typed_syntax_side_table|::pool_args_slice(pool);
                         let check: |call_select|::CompatibilityCheck = check_parameters(
                             tables,
                             resolved,
                             pool,
                             actuals,
-                            @|typed_syntax_side_table|::pool_args_slice(pool)[first..limit],
+                            @arguments[first..limit],
                             query,
                             0,
                             false
@@ -990,9 +994,20 @@ machine direct_signature(
             ) == |resolved_syntax_side_table|::KIND_MACHINE || |resolved_syntax_side_table|::symbol_kind_get(resolved, parent - 1u64) == |resolved_syntax_side_table|::KIND_STATE)
         }
     };
+    let is_trait_requirement_call: bool8 = match !is_generic_callable_value && call.target_is_static && call.receiver.arena_index != 0u32 && owner > 0u64
+            && owner <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1u64) == |resolved_syntax_side_table|::KIND_STATE {
+        false -> false,
+        true -> {
+            let parent: u64 = |resolved_syntax_side_table|::symbol_parent_get(resolved, owner - 1u64) as u64;
+            parent > 0u64 && parent <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(
+                resolved,
+                parent - 1u64
+            ) == |resolved_syntax_side_table|::KIND_TRAIT
+        }
+    };
     let outcome: u32 = match {
         owner == 0 || owner > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT -> raw,
-        (!is_generic_callable_value && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_MACHINE && !is_boundary_requirement && !is_nested_generic_state) || |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count == 0 || (!is_generic_callable_value && |resolved_syntax_side_table|::overloaded(resolved, symbol)) ->
+        (!is_generic_callable_value && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_MACHINE && !is_boundary_requirement && !is_nested_generic_state && !is_trait_requirement_call) || |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count == 0 || (!is_generic_callable_value && |resolved_syntax_side_table|::overloaded(resolved, symbol)) ->
             raw,
         !is_sealed_prim && !is_boundary_requirement && !is_generic_callable_value && !|resolved_syntax_side_table|::generic_binders_get(resolved, owner - 1).plain_types && args.count > 0 && (args.count != |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) -> {
             lower_static_type_refs(tables, resolved, args, typed);
@@ -1200,7 +1215,7 @@ public machine lower_static_type_refs(
         let symbol_id: u64 = symbol as u64;
         let carrier: u32 = |type_declarations|::get_sym_type(typed, symbol);
         let outcome: u32 = match {
-            symbol_id > 0u64 && symbol_id <= typed.index_values.length && kind == |resolved_syntax_side_table|::KIND_CONSTANT && |typed_syntax_side_table|::index_values_get(typed, symbol_id - 1u64) in |typed_syntax_side_table|::IndexValue::Literal -> {
+            symbol_id > 0u64 && symbol_id <= typed.index_values.length && kind == |resolved_syntax_side_table|::KIND_CONSTANT && match |typed_syntax_side_table|::index_values_get(typed, symbol_id - 1u64) { |typed_syntax_side_table|::IndexValue::Literal { .. } -> true, _ -> false } -> {
                 let captured: |typed_syntax_side_table|::IndexValue = |typed_syntax_side_table|::index_values_get(typed, symbol_id - 1u64);
                 |type_declarations|::index_argument(typed, captured)
             },
@@ -1235,8 +1250,15 @@ machine has_value_index(
         false -> false,
         true -> {
             let entry_id: u64 = |resolved_syntax_side_table|::static_syms_get(resolved, first - 1) as u64;
-            match known_index(resolved, typed, entry_id) || (first <= expressions.static_count && first <= expressions.static_arguments.length
-                    && |exprs|::expr_static_arguments_get(expressions, first - 1) in |exprs|::StaticMachineArgument::ConstLiteral) {
+            match known_index(resolved, typed, entry_id) || (
+                    first <= expressions.static_count && first <= expressions.static_arguments.length && match |exprs|::expr_static_arguments_get(
+                            expressions,
+                            first - 1
+                        ) {
+                        |exprs|::StaticMachineArgument::ConstLiteral { .. } -> true,
+                        _ -> false
+                    }
+                ) {
                 true -> true,
                 false -> has_value_index(expressions, resolved, typed, first +| 1, remaining - 1)
             }
@@ -1266,12 +1288,17 @@ machine has_value_index(
                             && |resolved_syntax_side_table|::find_child_by_decl_and_kind(resolved, id as u32, 0u32, |resolved_syntax_side_table|::KIND_FIELD) == 0u32,
                     kind == |resolved_syntax_side_table|::KIND_FIELD -> is_scalar,
                     kind == |resolved_syntax_side_table|::KIND_CONSTANT ->
-                        |typed_syntax_side_table|::index_values_get(typed, id - 1) in |typed_syntax_side_table|::IndexValue::Literal,
+                        match |typed_syntax_side_table|::index_values_get(typed, id - 1) {
+                            |typed_syntax_side_table|::IndexValue::Literal { .. } -> true,
+                            _ -> false
+                        },
                     kind == |resolved_syntax_side_table|::KIND_PARAMETER || kind == |resolved_syntax_side_table|::KIND_LOCAL ->
-                        !(|typed_syntax_side_table|::index_values_get(typed, id - 1) in |typed_syntax_side_table|::IndexValue::Unknown) || |typed_syntax_side_table|::is_boolean_type(
-                            @typed.pool,
-                            carrier
-                        ),
+                        !(
+                            match |typed_syntax_side_table|::index_values_get(typed, id - 1) {
+                                |typed_syntax_side_table|::IndexValue::Unknown -> true,
+                                _ -> false
+                            }
+                        ) || |typed_syntax_side_table|::is_boolean_type(@typed.pool, carrier),
                     _ -> false
                 }
             },
@@ -1367,7 +1394,7 @@ machine check_call_arguments(
                                 let extent: |typed_syntax_side_table|::FixedArrayLength = |typed_syntax_side_table|::array_length(pool, formal);
                                 match {
                                     extent in |typed_syntax_side_table|::FixedArrayLength::Missing -> false,
-                                    !(extent in |typed_syntax_side_table|::FixedArrayLength::ConstParameter) && |typed_syntax_side_table|::type_data_b(pool, formal) != |typed_syntax_side_table|::type_data_b(pool, actual) ->
+                                    !(match extent { |typed_syntax_side_table|::FixedArrayLength::ConstParameter { .. } -> true, _ -> false }) && |typed_syntax_side_table|::type_data_b(pool, formal) != |typed_syntax_side_table|::type_data_b(pool, actual) ->
                                         false,
                                     _ ->
                                         accepts_generic_call_argument(

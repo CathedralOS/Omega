@@ -141,9 +141,11 @@ public machine complete_stored_fields(
         let outcome: bool8 = match {
             count == 0 -> true,
             first >= pool.args.length || first >= (pool.args_count as u64) -> false,
-            !(|typed_syntax_side_table|::argument_extent(pool, |typed_syntax_side_table|::pool_args_get(pool, first)) in |typed_syntax_side_table|::FixedArrayLength::Literal) ->
-                false,
-            _ -> constant_arguments(pool, first + 1, count - 1)
+            _ ->
+                match |typed_syntax_side_table|::argument_extent(pool, |typed_syntax_side_table|::pool_args_get(pool, first)) {
+                    |typed_syntax_side_table|::FixedArrayLength::Literal { .. } -> constant_arguments(pool, first + 1, count - 1),
+                    _ -> false
+                }
         };
         outcome
     }
@@ -314,11 +316,12 @@ public machine type_measure_body_reusing(
             scratch.stack.len = 0u64;
             scratch.locals.in_const_declaration = false;
             |work|::init_local_type_context(@mutable scratch.locals);
+            let parameter_items: @[|machines|::StateParameterNode] = |machines|::param_items_slice(parameters);
             _ = type_ranking_list(
                 source,
                 tables,
                 resolved,
-                @|machines|::param_items_slice(parameters)[..count],
+                @parameter_items[..count],
                 declaration.body,
                 0,
                 false,
@@ -667,11 +670,12 @@ public machine type_machine_body_reusing(
                 true -> |work|::init_local_type_context(@mutable scratch.locals),
                 false -> {}
             };
+            let parameter_items: @[|machines|::StateParameterNode] = |machines|::param_items_slice(parameters);
             check_body(
                 source,
                 tables,
                 resolved,
-                @|machines|::param_items_slice(parameters)[..count],
+                @parameter_items[..count],
                 clauses,
                 declaration,
                 machine_sym,
@@ -687,7 +691,7 @@ public machine type_machine_body_reusing(
                 source,
                 tables,
                 resolved,
-                @|machines|::param_items_slice(parameters)[..count],
+                @parameter_items[..count],
                 clauses,
                 @mutable scratch.body_stack,
                 @mutable scratch.stack,
@@ -902,7 +906,8 @@ public machine type_machine_body_reusing(
                 body_stack.len = top_index;
                 match top_index < typed.machine_work.length {
                     true -> {
-                        let item: |typed_syntax_side_table|::MachineBodyItem = |dynamic_buffer|::as_slice::<|typed_syntax_side_table|::MachineBodyItem>(@typed.machine_work)[top_index];
+                        let work_items: @[|typed_syntax_side_table|::MachineBodyItem] = |dynamic_buffer|::as_slice::<|typed_syntax_side_table|::MachineBodyItem>(@typed.machine_work);
+                        let item: |typed_syntax_side_table|::MachineBodyItem = work_items[top_index];
                         let mslot: u64 = item.machine_slot as u64;
                         match mslot < tables.nested_machines.items.length {
                             true -> {

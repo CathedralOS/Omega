@@ -216,33 +216,14 @@ impl<'a> CandidateWave<'a> {
         machine_candidates(self.analyses, machine, prepared, &flow, analysis, scratch)
     }
 
-    // The tile scheduler orders SCCs callee-first, but its size-bounded
-    // batches can span several dependency levels. Separate those levels so
-    // publish_summary completes before callers start. Within a cycle only
-    // already ordered members can contribute a barrier.
     fn dependency_waves(&self) -> Vec<Vec<usize>> {
-        let tiles = self.analyses.tiles();
-        let module = self.analyses.module();
-        let mut levels = vec![0usize; module.machines.len()];
-        let mut waves = Vec::<Vec<usize>>::new();
-        for slot in tiles
-            .bottom_up_slot_waves_from_tiles(module, &self.active, 256.min(self.active.len() - 1))
-            .into_iter()
-            .flatten()
-        {
-            let level = tiles
-                .callees(slot)
-                .iter()
-                .map(|&callee| levels[callee as usize])
-                .max()
-                .unwrap_or(0);
-            if level == waves.len() {
-                waves.push(Vec::new());
-            }
-            waves[level].push(slot);
-            levels[slot] = level + 1;
-        }
-        waves
+        // The graph is retained for the whole pass, so wide levels need no
+        // eviction boundary. Use the tile SCC levels directly.
+        self.analyses.tiles().descriptor_waves(
+            self.analyses.module(),
+            &self.active,
+            self.active.len(),
+        )
     }
 
     /// Consume each candidate set beside its prepared history. The callback
@@ -267,7 +248,13 @@ impl<'a> CandidateWave<'a> {
         };
         if parallel && self.active.len() > 1 && self.analyses.tiles().get(0).is_some() {
             let mut ordered = Vec::with_capacity(self.active.len());
+            let mut serial_worker = None;
             for wave in self.dependency_waves() {
+                if crate::ordered_work::workers_for(wave.len()) == 1 {
+                    let worker = serial_worker.get_or_insert_with(|| self.worker());
+                    ordered.extend(wave.into_iter().map(|slot| (slot, run(worker, slot))));
+                    continue;
+                }
                 ordered.extend(crate::ordered_work::map_in_order(
                     wave,
                     || self.worker(),

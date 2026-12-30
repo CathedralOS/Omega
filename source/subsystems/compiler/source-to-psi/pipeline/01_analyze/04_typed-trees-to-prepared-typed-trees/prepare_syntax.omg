@@ -1032,6 +1032,16 @@ public machine register_boundary_contract(
     };
 }
 
+public machine register_trait_requirement_value_binders(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    requirement: |machines|::Machine,
+    symbol: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) {
+    |prepare_syntax_contracts_and_call_sites|::register_trait_requirement_value_binders(tables, resolved, requirement, symbol, prepared);
+}
+
 public machine record_machine_requires_policy(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,

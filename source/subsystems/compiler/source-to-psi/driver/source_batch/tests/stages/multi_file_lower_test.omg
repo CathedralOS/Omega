@@ -1,6 +1,7 @@
 // Positive and fail-closed negative twin tests for the wire-free Stages 00-05
 // multi-file lowering driver (`driver/source_batch/multi_file_lower.omg`).
 
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use driver/source_batch/multi_file_lower.omg as multi_lower;
 use driver/source_batch/tests/test_helpers.omg as checks;
 use driver/source_batch/wave_limits.omg;
@@ -85,13 +86,13 @@ machine append_product_edge(
 
 machine make_package_key(
     seed: u8
-) -> [u8; 32]
+) -> |blake3|::Digest32
     reaches none
 {
     mutable digest: [u8; 32];
     digest[0] = seed;
     digest[31] = seed +% 1u8;
-    digest
+    |blake3|::Digest32 { bytes: digest }
 }
 
 machine open_lower_workspace(
@@ -173,7 +174,7 @@ machine check_cross_package_prepare_and_wave_lower(
         append_file_entry(@mutable arena[..], @mutable cursor, 1u32, "unused.omg", "not valid omega syntax @@@")
     ];
     let edges: [|multi_lower|::MultiLowerProductEdge; 1] = [append_product_edge(@mutable arena[..], @mutable cursor, 0u32, "dep", 1u32)];
-    let keys: [[u8; 32]; 2] = [make_package_key(1u8), make_package_key(2u8)];
+    let keys: [|blake3|::Digest32; 2] = [make_package_key(1u8), make_package_key(2u8)];
     let empty_providers: [|multi_lower|::ManifestProviderSelection; 0] = [];
     let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
     let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
@@ -255,7 +256,7 @@ machine check_provider_selection_and_native_binding_injection(
         append_product_edge(@mutable arena[..], @mutable cursor, 0u32, "svc", 1u32),
         append_product_edge(@mutable arena[..], @mutable cursor, 0u32, "sys", 2u32)
     ];
-    let keys: [[u8; 32]; 3] = [
+    let keys: [|blake3|::Digest32; 3] = [
         make_package_key(10u8),
         make_package_key(11u8),
         make_package_key(12u8)
@@ -380,7 +381,7 @@ machine check_generic_provider_type_args_twins(
         )
     ];
     let empty_edges: [|multi_lower|::MultiLowerProductEdge; 0] = [];
-    let keys: [[u8; 32]; 1] = [make_package_key(20u8)];
+    let keys: [|blake3|::Digest32; 1] = [make_package_key(20u8)];
     let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
 
     mutable pool: [u8; 256];
@@ -447,7 +448,7 @@ machine check_negative_imported_main_rejected(
         append_file_entry(@mutable arena[..], @mutable cursor, 0u32, "lib.omg", "public machine main() -> u8 { 42u8 }")
     ];
     let empty_edges: [|multi_lower|::MultiLowerProductEdge; 0] = [];
-    let keys: [[u8; 32]; 1] = [make_package_key(30u8)];
+    let keys: [|blake3|::Digest32; 1] = [make_package_key(30u8)];
     let empty_providers: [|multi_lower|::ManifestProviderSelection; 0] = [];
     let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
     let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
@@ -485,7 +486,7 @@ machine check_negative_nonzero_arity_root_main_rejected(
     mutable cursor: u64 = 0u64;
     let files: [|multi_lower|::MultiLowerEntry; 1] = [append_file_entry(@mutable arena[..], @mutable cursor, 0u32, "main.omg", "machine main(value: u8) -> u8 { value }")];
     let empty_edges: [|multi_lower|::MultiLowerProductEdge; 0] = [];
-    let keys: [[u8; 32]; 1] = [make_package_key(40u8)];
+    let keys: [|blake3|::Digest32; 1] = [make_package_key(40u8)];
     let empty_providers: [|multi_lower|::ManifestProviderSelection; 0] = [];
     let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
     let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
@@ -532,7 +533,7 @@ machine check_negative_missing_product_edge_rejected(
         append_file_entry(@mutable arena[..], @mutable cursor, 1u32, "helper.omg", "public machine value() -> u64 { 1u64 }")
     ];
     let empty_edges: [|multi_lower|::MultiLowerProductEdge; 0] = [];
-    let keys: [[u8; 32]; 2] = [make_package_key(50u8), make_package_key(51u8)];
+    let keys: [|blake3|::Digest32; 2] = [make_package_key(50u8), make_package_key(51u8)];
     let empty_providers: [|multi_lower|::ManifestProviderSelection; 0] = [];
     let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
     let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
@@ -580,7 +581,7 @@ machine check_negative_provider_and_native_binding_failures(
         )
     ];
     let empty_edges: [|multi_lower|::MultiLowerProductEdge; 0] = [];
-    let keys: [[u8; 32]; 1] = [make_package_key(60u8)];
+    let keys: [|blake3|::Digest32; 1] = [make_package_key(60u8)];
     let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
     let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
 
