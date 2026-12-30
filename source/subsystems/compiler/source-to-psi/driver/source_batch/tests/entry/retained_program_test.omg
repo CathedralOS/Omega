@@ -107,6 +107,26 @@ public machine element_bounds_require_a_dominating_test(
         "boundary trait Port { machine send(bytes: @[u8; 4]) reaches none requires bytes[3] == 0; } machine send(bytes: [u8; 4]) reaches Port invokes Port { let marker: u64 = match bytes[3] == 0 { true -> 1, false -> 2 }; Port::send(@bytes); }",
         |verdict|::CHECK_REFUSAL_PRECONDITION
     );
+    check_source(
+        work,
+        "machine score(flags:@[bool16])->u8 {transition flags.length==3 && flags[0] && !flags[1] && flags[2] {true->42,false->7}} machine main()->u8 {let flags:[bool16;3]=[true,false,true];score(@flags[..])}",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "machine score(flags:@[bool16])->u8 {transition flags.length==3 && flags[0] && !flags[1] && flags[3] {true->42,false->7}} machine main()->u8 {let flags:[bool16;3]=[true,false,true];score(@flags[..])}",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+    check_source(
+        work,
+        "data Row { tag: u64; values: [u64; 3]; } machine read(values: @[u64]) -> u8 { transition values.length == 3 && values[1] == 8 { true -> 42, false -> 7 } } machine main() -> u8 { mutable row: Row = Row { .. }; row.values[1] = 8; read(@row.values[..]) }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "data Row { tag: u64; values: [u64; 3]; } machine read(values: @[u64]) -> u8 { transition values.length == 3 && values[3] == 8 { true -> 42, false -> 7 } } machine main() -> u8 { mutable row: Row = Row { .. }; row.values[1] = 8; read(@row.values[..]) }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
 }
 
 public machine boundary_length_uses_the_callers_branch(
@@ -207,6 +227,16 @@ public machine guarded_unsigned_successor(
         "machine step(slot: u64) -> u64 { let next: u64 = match slot < 16 || slot == 18446744073709551615u64 { true -> slot + 1, false -> 0 }; next } machine main() { let result_value: u64 = step(31); }",
         |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW
     );
+    check_source(
+        work,
+        "machine consume(bytes: @[u8], end: u64) -> u8 requires end <= bytes.length { transition end == 3 { true -> 42, false -> 0 } } machine window(bytes: @[u8], start: u64, count: u64) -> u8 requires start <= bytes.length requires count <= bytes.length - start { consume(bytes, start + count) } machine main() -> u8 { let bytes: [u8; 4] = [0, 0, 0, 0]; window(@bytes[..], 1, 2) }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "machine consume(bytes: @[u8], end: u64) -> u8 requires end <= bytes.length { transition end == 3 { true -> 42, false -> 0 } } machine window(bytes: @[u8], start: u64, count: u64) -> u8 requires start <= bytes.length requires count <= bytes.length - start { consume(bytes, start + count + 1) } machine main() -> u8 { let bytes: [u8; 4] = [0, 0, 0, 0]; window(@bytes[..], 1, 2) }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW
+    );
 }
 
 public machine checked_indexed_field_write_and_successor(
@@ -231,6 +261,16 @@ public machine unchecked_indexed_field_write_is_refused(
         work,
         "data Slot { key: u64; value: u64; tag: u64; } data Table { slots: [Slot; 16]; } machine wipe(table: @mutable Table, key: @u64, value: @u64, slot: u64) terminates by slot -> Nat::IncreasingTo(16) requires slot <= 16 { table.slots[slot].key = $key; table.slots[slot].value = $value; table.slots[slot].tag = 0; transition slot + 1 < 16 { true -> wipe(table, key, value, slot + 1), _ -> {} } } machine main() { mutable table: Table; let key: u64 = 1; let value: u64 = 2; wipe(@mutable table, @key, @value, 0); }",
         |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+    check_source(
+        work,
+        "data Counts { start: u64; end: u64; } data Table { rows: [Counts; 3]; } machine bump(row: @mutable Counts) { row.start = row.start +% 1; } machine update(table: @mutable Table) { bump(@mutable table.rows[1]); } machine main() -> u64 { mutable table: Table = Table { rows: [Counts { .. }, Counts { start: 31, end: 10 }, Counts { .. }] }; update(@mutable table); table.rows[1].end +% table.rows[1].start }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "data Counts { start: u64; end: u64; } data Table { rows: [Counts; 3]; } machine bump(row: @mutable Counts) { row.start = row.start +% 1; } machine update(table: @Table) { bump(@mutable table.rows[1]); } machine main() -> u64 { let table: Table = Table { rows: [Counts { .. }, Counts { start: 31, end: 10 }, Counts { .. }] }; update(@table); table.rows[1].end +% table.rows[1].start }",
+        |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE
     );
 }
 
