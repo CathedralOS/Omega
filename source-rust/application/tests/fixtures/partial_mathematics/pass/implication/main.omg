@@ -31,3 +31,18 @@ public let via_inference<v: |proof|::Level, u: |proof|::Level,
     B: |proof|::Type<v>, A: |proof|::Type<u>>(
     f: A -> B, x: A
 ): B = evaluate::<A, B>(f, x);
+
+let retain_static<level: |proof|::Level,
+    Claim: |proof|::Strict<level>, Alternative: |proof|::Strict<level>>(
+    certificate: Claim, other_certificate: Alternative
+): Claim = certificate;
+
+public let inferred_proposition<level: |proof|::Level,
+    Target: |proof|::Strict<level>, Fallback: |proof|::Strict<level>>(
+    target_proof: Target, fallback_proof: Fallback
+): Target = retain_static::<Target, Fallback>(target_proof, fallback_proof);
+
+public let mixed_sorts<domain_level: |proof|::Level, goal_level: |proof|::Level,
+    Domain: |proof|::Type<domain_level>, Goal: |proof|::Strict<goal_level>>(
+    conclude: Domain -> Goal, point: Domain
+): Goal = retain_static::<goal_level, Goal, Goal>(conclude(point), conclude(point));

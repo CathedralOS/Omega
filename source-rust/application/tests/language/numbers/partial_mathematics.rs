@@ -88,6 +88,26 @@ fn proof_definitions_check_unused_bodies_against_the_declared_result() {
             ("at_point", "at_level::<v>", "at_level::<u>"),
             ("evaluate", "function(value)", "value"),
             ("via_inference", "evaluate::<A, B>", "evaluate::<B, A>"),
+            (
+                "retain_static",
+                "): Claim = certificate",
+                "): Claim = other_certificate",
+            ),
+            (
+                "inferred_proposition",
+                "::<Target, Fallback>",
+                "::<Fallback, Target>",
+            ),
+            (
+                "mixed_sorts",
+                "::<goal_level, Goal, Goal>",
+                "::<domain_level, Goal, Goal>",
+            ),
+            (
+                "mixed_sorts",
+                "::<goal_level, Goal, Goal>",
+                "::<goal_level, Domain, Goal>",
+            ),
         ] {
             let (output, report) = invoke(&IMPLICATION.replace(valid, invalid), arguments);
             assert_eq!(output.status.code(), Some(1), "{report}");
