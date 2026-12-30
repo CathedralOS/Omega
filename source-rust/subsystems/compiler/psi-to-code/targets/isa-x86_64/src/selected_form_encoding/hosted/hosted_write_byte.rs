@@ -23,8 +23,7 @@ fn request(
         || !matches!(
             kind,
             SelectedInstructionKind::HostedWriteByteI32 {
-                slot: LocalStorageSlotId::Boundary { .. }
-            }
+                slot } if matches!(slot.expand(),LocalStorageSlotId::Boundary { .. })
         )
         || alternative
             != (MachineAlternativeKey {

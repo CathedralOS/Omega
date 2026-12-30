@@ -323,7 +323,7 @@ fn fast_pure_encoded_bytes(encoding: &Encoding, schema: FastByteCostSchema) -> O
     match encoding.architecture {
         Architecture::Aarch64 => match encoding.kind {
             SelectedInstructionKind::MaterializeI64 { value } if check_gpr(schema.mat_key, 1) => {
-                let raw = match value {
+                let raw = match value.into_integer_value() {
                     semantic_vocabulary::IntegerValue::Unsigned(v) => u64::try_from(v).ok()?,
                     semantic_vocabulary::IntegerValue::Signed(v) => i64::try_from(v).ok()? as u64,
                 };
@@ -392,7 +392,9 @@ fn fast_pure_encoded_bytes(encoding: &Encoding, schema: FastByteCostSchema) -> O
             SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
                 if schema.add_imm_key.is_some_and(|key| check_gpr(key, 2)) =>
             {
-                let semantic_vocabulary::IntegerValue::Unsigned(raw_value) = immediate else {
+                let semantic_vocabulary::IntegerValue::Unsigned(raw_value) =
+                    immediate.into_integer_value()
+                else {
                     return None;
                 };
                 if raw_value <= 0xfff || (raw_value <= 0xfff_000 && (raw_value & 0xfff) == 0) {
@@ -405,7 +407,9 @@ fn fast_pure_encoded_bytes(encoding: &Encoding, schema: FastByteCostSchema) -> O
             | SelectedInstructionKind::WrappingSubtractI64Immediate { immediate }
                 if schema.sub_imm_key.is_some_and(|key| check_gpr(key, 2)) =>
             {
-                let semantic_vocabulary::IntegerValue::Unsigned(raw_value) = immediate else {
+                let semantic_vocabulary::IntegerValue::Unsigned(raw_value) =
+                    immediate.into_integer_value()
+                else {
                     return None;
                 };
                 if raw_value <= 0xfff || (raw_value <= 0xfff_000 && (raw_value & 0xfff) == 0) {
@@ -492,7 +496,7 @@ fn fast_pure_encoded_bytes(encoding: &Encoding, schema: FastByteCostSchema) -> O
         },
         Architecture::X86_64 => match encoding.kind {
             SelectedInstructionKind::MaterializeI64 { value } if check_gpr(schema.mat_key, 1) => {
-                let bits = match value {
+                let bits = match value.into_integer_value() {
                     semantic_vocabulary::IntegerValue::Unsigned(v) => u64::try_from(v).ok()?,
                     semantic_vocabulary::IntegerValue::Signed(v) => i64::try_from(v).ok()? as u64,
                 };
@@ -548,7 +552,9 @@ fn fast_pure_encoded_bytes(encoding: &Encoding, schema: FastByteCostSchema) -> O
             SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
                 if schema.add_imm_key.is_some_and(|key| check_gpr(key, 2)) =>
             {
-                let semantic_vocabulary::IntegerValue::Unsigned(raw_value) = immediate else {
+                let semantic_vocabulary::IntegerValue::Unsigned(raw_value) =
+                    immediate.into_integer_value()
+                else {
                     return None;
                 };
                 if raw_value > i32::MAX as u128 {
@@ -561,7 +567,9 @@ fn fast_pure_encoded_bytes(encoding: &Encoding, schema: FastByteCostSchema) -> O
             | SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
                 if schema.sub_imm_key.is_some_and(|key| check_gpr(key, 2)) =>
             {
-                let semantic_vocabulary::IntegerValue::Unsigned(raw_value) = immediate else {
+                let semantic_vocabulary::IntegerValue::Unsigned(raw_value) =
+                    immediate.into_integer_value()
+                else {
                     return None;
                 };
                 if raw_value > i32::MAX as u128 {
@@ -779,6 +787,12 @@ mod catalog;
 
 #[cfg(test)]
 mod tests {
+
+    const IMMEDIATE_NEG_1: selected_instructions::SelectedInt64Immediate =
+        selected_instructions::SelectedInt64Immediate::signed(-1);
+    const IMMEDIATE_0X1001: selected_instructions::SelectedInt64Immediate =
+        selected_instructions::SelectedInt64Immediate::unsigned(0x1001);
+
     use super::*;
 
     pub(super) fn selected(target: NativeTarget, node: ENode) -> SelectedInstruction {
@@ -979,6 +993,7 @@ mod tests {
 
     #[test]
     fn fast_pure_encoded_bytes_matches_encoder_across_targets_and_guards() {
+        let mut facts = selected_instructions::SelectedPayloads::default();
         for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
             let arch = target.architecture;
             let environment = baseline_target_register_environment(target).unwrap();
@@ -1082,8 +1097,9 @@ mod tests {
                 }
             }
             let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
-            let accepted_fact =
-                optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]);
+            let accepted_fact = facts
+                .exact_facts
+                .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]));
             let exact_cases = [
                 (
                     ENode::Add(EClassId(0), EClassId(1)),
@@ -1109,7 +1125,7 @@ mod tests {
                 (
                     ENode::AddImm(EClassId(0), 1),
                     SelectedInstructionKind::ExactAddI64Immediate {
-                        immediate: semantic_vocabulary::IntegerValue::Unsigned(1),
+                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(1),
                         obligation,
                         accepted_fact,
                     },
@@ -1117,7 +1133,7 @@ mod tests {
                 (
                     ENode::AddImm(EClassId(0), 1),
                     SelectedInstructionKind::ExactAddI64Immediate {
-                        immediate: semantic_vocabulary::IntegerValue::Unsigned(0x1000),
+                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(0x1000),
                         obligation,
                         accepted_fact,
                     },
@@ -1125,7 +1141,7 @@ mod tests {
                 (
                     ENode::AddImm(EClassId(0), 1),
                     SelectedInstructionKind::ExactAddI64Immediate {
-                        immediate: semantic_vocabulary::IntegerValue::Unsigned(0x1001),
+                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(0x1001),
                         obligation,
                         accepted_fact,
                     },
@@ -1133,7 +1149,7 @@ mod tests {
                 (
                     ENode::AddImm(EClassId(0), 1),
                     SelectedInstructionKind::ExactAddI64Immediate {
-                        immediate: semantic_vocabulary::IntegerValue::Signed(-1),
+                        immediate: selected_instructions::SelectedInt64Immediate::signed(-1),
                         obligation,
                         accepted_fact,
                     },
@@ -1141,7 +1157,7 @@ mod tests {
                 (
                     ENode::SubImm(EClassId(0), 1),
                     SelectedInstructionKind::ExactSubtractI64Immediate {
-                        immediate: semantic_vocabulary::IntegerValue::Unsigned(1),
+                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(1),
                         obligation,
                         accepted_fact,
                     },
@@ -1149,7 +1165,7 @@ mod tests {
                 (
                     ENode::SubImm(EClassId(0), 1),
                     SelectedInstructionKind::ExactSubtractI64Immediate {
-                        immediate: semantic_vocabulary::IntegerValue::Unsigned(0x1000),
+                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(0x1000),
                         obligation,
                         accepted_fact,
                     },
@@ -1157,7 +1173,7 @@ mod tests {
                 (
                     ENode::SubImm(EClassId(0), 1),
                     SelectedInstructionKind::ExactSubtractI64Immediate {
-                        immediate: semantic_vocabulary::IntegerValue::Unsigned(0x1001),
+                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(0x1001),
                         obligation,
                         accepted_fact,
                     },
@@ -1174,17 +1190,17 @@ mod tests {
                         matches!(
                             kind,
                             SelectedInstructionKind::ExactAddI64Immediate {
-                                immediate: semantic_vocabulary::IntegerValue::Signed(-1),
+                                immediate: IMMEDIATE_NEG_1,
                                 ..
                             }
                         ) || (arch == Architecture::Aarch64
                             && matches!(
                                 kind,
                                 SelectedInstructionKind::ExactAddI64Immediate {
-                                    immediate: semantic_vocabulary::IntegerValue::Unsigned(0x1001),
+                                    immediate: IMMEDIATE_0X1001,
                                     ..
                                 } | SelectedInstructionKind::ExactSubtractI64Immediate {
-                                    immediate: semantic_vocabulary::IntegerValue::Unsigned(0x1001),
+                                    immediate: IMMEDIATE_0X1001,
                                     ..
                                 }
                             )),

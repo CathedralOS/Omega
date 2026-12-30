@@ -95,7 +95,7 @@ pub(super) fn classify(
                     defining.provenance.operations_slice()[0],
                 )
         })
-        || !matches!(victim.scalar_type, ScalarType::Integer(integer) if integer.admits(value))
+        || !matches!(victim.scalar_type, ScalarType::Integer(integer) if integer.admits(value.into_integer_value()))
     {
         return Err(RecoveryClassificationError::VictimMismatch {
             function,
@@ -110,7 +110,7 @@ pub(super) fn classify(
         RecoveryClassification::ImmediateU64RematerializationCandidate {
             defining_instruction: defining.id,
             source_value,
-            value,
+            value: value.into_integer_value(),
             provenance: defining.provenance.clone(),
             future_uses,
         },

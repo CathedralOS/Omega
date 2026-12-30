@@ -135,7 +135,7 @@ fn fixture(
         Shape::Shift => body.scale(LEFT),
         Shape::Indexed => body.append(
             MaterializeI64 {
-                value: IntegerValue::Unsigned(8),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(8),
             },
             body.keys.materialize_i64,
             &[],

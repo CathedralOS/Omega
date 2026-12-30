@@ -496,7 +496,7 @@ fn is_decrement_by_one(kind: &Kind) -> bool {
     match *kind {
         Kind::WrappingSubtractI64Immediate { immediate } => {
             matches!(
-                immediate,
+                immediate.into_integer_value(),
                 semantic_vocabulary::IntegerValue::Signed(1)
                     | semantic_vocabulary::IntegerValue::Unsigned(1)
             )

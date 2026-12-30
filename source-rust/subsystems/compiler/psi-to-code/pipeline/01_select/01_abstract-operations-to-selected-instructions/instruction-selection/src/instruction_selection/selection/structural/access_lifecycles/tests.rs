@@ -31,6 +31,7 @@ pub(crate) fn with_builder(
     let call_tables = crate::instruction_selection::selection::call_abi::function_tables::FunctionCallTables::empty();
     let installations = bound_installations::BoundInstallations::empty(psi);
     let mut builder = Builder {
+        payloads: Default::default(),
         source_machine: semantic_vocabulary::MachineId::new(1).unwrap(),
         inlined_origins: None,
         installations: &installations,
@@ -140,13 +141,11 @@ pub(crate) fn execute_with_frame(
             SelectedInstructionKind::FrameAddress { slot, byte_offset } => {
                 let (_, base) = frame
                     .iter()
-                    .find(|(candidate, _)| *candidate == slot)
+                    .find(|(candidate, _)| *candidate == slot.expand())
                     .expect("every allocated scratch slot needs a test frame address");
                 (0, base.checked_add(u64::from(byte_offset)).unwrap())
             }
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(bits),
-            } => (0, bits as u64),
+            SelectedInstructionKind::MaterializeI64 { value: bits } => (0, bits.to_bits()),
             SelectedInstructionKind::Load8 { byte_offset } => (
                 1,
                 u64::from(bytes[(value(0) + u64::from(byte_offset)) as usize]),
@@ -198,25 +197,16 @@ pub(crate) fn execute_with_frame(
                 continue;
             }
             SelectedInstructionKind::CompareI64Immediate { immediate } => {
-                let imm = match immediate {
-                    IntegerValue::Unsigned(v) => u64::try_from(v).unwrap(),
-                    IntegerValue::Signed(v) => i64::try_from(v).unwrap() as u64,
-                };
+                let imm = immediate.to_bits();
                 compared = (value(0), imm);
                 continue;
             }
             SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => {
-                let imm = match immediate {
-                    IntegerValue::Unsigned(v) => u64::try_from(v).unwrap(),
-                    IntegerValue::Signed(v) => i64::try_from(v).unwrap() as u64,
-                };
+                let imm = immediate.to_bits();
                 (1, value(0).wrapping_add(imm))
             }
             SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. } => {
-                let imm = match immediate {
-                    IntegerValue::Unsigned(v) => u64::try_from(v).unwrap(),
-                    IntegerValue::Signed(v) => i64::try_from(v).unwrap() as u64,
-                };
+                let imm = immediate.to_bits();
                 (1, value(0).wrapping_sub(imm))
             }
             SelectedInstructionKind::MaterializeBooleanEqual => {

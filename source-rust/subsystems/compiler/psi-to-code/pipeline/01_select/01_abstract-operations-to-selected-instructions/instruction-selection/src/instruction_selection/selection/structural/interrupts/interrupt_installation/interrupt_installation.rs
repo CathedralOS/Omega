@@ -194,12 +194,10 @@ pub(crate) fn emit(
                 arguments[0].place,
                 0,
             )?;
-        builder.emit(
-            SelectedInstructionKind::ImageAddress {
-                reference: SelectedImageAddressReference::PrivateFunction {
+        builder.emit_image(
+            SelectedImageAddressReference::PrivateFunction {
                     identity: entry.callback_function,
                 },
-            },
             builder
                 .constraints
                 .byte_literal_image_address

@@ -34,18 +34,26 @@ pub fn prepare_function_control(
     EncodedLayoutFunction {
         machine: function.machine,
         entry_block: function.entry_block,
-        blocks: function.blocks.iter().map(prepare_block_control).collect(),
+        blocks: function
+            .blocks
+            .iter()
+            .map(|block| prepare_block_control(&function.payloads, block))
+            .collect(),
     }
 }
-pub fn prepare_block_control(block: &selected_instructions::SelectedBlock) -> EncodedLayoutBlock {
+pub fn prepare_block_control(
+    payloads: &selected_instructions::SelectedPayloads,
+    block: &selected_instructions::SelectedBlock,
+) -> EncodedLayoutBlock {
     let successor =
         |selected_successor: &selected_instructions::SelectedSuccessor| EncodedLayoutSuccessor {
             psi_edge: selected_successor.psi_edge,
             block: selected_successor.block,
         };
-    let instruction = prepare_row_control(selected_instructions::terminator_instruction(
-        &block.terminator,
-    ));
+    let instruction = prepare_row_control(
+        payloads,
+        selected_instructions::terminator_instruction(&block.terminator),
+    );
     let terminator = match &block.terminator {
         Term::Return { .. } => EncodedLayoutTerminator::Return { instruction },
         Term::Jump {
@@ -138,11 +146,18 @@ pub fn prepare_block_control(block: &selected_instructions::SelectedBlock) -> En
     };
     EncodedLayoutBlock {
         id: block.id,
-        instructions: block.instructions.iter().map(prepare_row_control).collect(),
+        instructions: block
+            .instructions
+            .iter()
+            .map(|row| prepare_row_control(payloads, row))
+            .collect(),
         terminator,
     }
 }
-pub fn prepare_row_control(row: &selected_instructions::SelectedInstruction) -> EncodedLayoutRow {
+pub fn prepare_row_control(
+    payloads: &selected_instructions::SelectedPayloads,
+    row: &selected_instructions::SelectedInstruction,
+) -> EncodedLayoutRow {
     use EncodedLayoutOperation as Op;
     #[allow(clippy::wildcard_enum_match_arm)]
     // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
@@ -165,7 +180,9 @@ pub fn prepare_row_control(row: &selected_instructions::SelectedInstruction) -> 
         Kind::NormalizedForeignCall { boundary, ordinal } => {
             Op::NormalizedForeignCall { boundary, ordinal }
         }
-        Kind::ImageAddress { reference } => Op::ImageAddress { reference },
+        Kind::ImageAddress { reference } => Op::ImageAddress {
+            reference: payloads.image(reference).expect("validated image handle"),
+        },
         _ => Op::Ordinary,
     };
     EncodedLayoutRow { id: row.id, kind }

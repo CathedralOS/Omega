@@ -1629,6 +1629,7 @@ mod tests {
     ) -> SelectedFunction {
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine,
                 attachment: None,
                 provenance: TerminalPsiProvenance::default(),
@@ -2927,7 +2928,7 @@ mod tests {
         let limit = VirtualRegisterId(1);
         let limit_definition = SelectedInstruction {
             kind: SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(10),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(10),
             },
             operands: [operand_def(0, limit)].into(),
             ..unit_return_instruction(0)

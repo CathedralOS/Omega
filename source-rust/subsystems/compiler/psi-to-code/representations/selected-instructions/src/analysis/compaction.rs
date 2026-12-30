@@ -1396,6 +1396,7 @@ mod tests {
             },
         };
         let contracts = SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: TerminalPsiProvenance::default(),
@@ -1951,7 +1952,7 @@ mod tests {
         // while a sibling dead outgoing slot is still pruned.
         let mut with_live_ref = sample_function(0, 0, 1);
         with_live_ref.blocks[0].instructions[0].kind = SelectedInstructionKind::FrameAddress {
-            slot: crate::FrameStorageSlotId::Outgoing(live_slot.id),
+            slot: crate::FrameStorageSlotId::Outgoing(live_slot.id).into(),
             byte_offset: 0,
         };
         let contracts = Arc::make_mut(&mut with_live_ref.contracts);

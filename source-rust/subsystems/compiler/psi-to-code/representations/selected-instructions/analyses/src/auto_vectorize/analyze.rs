@@ -441,18 +441,13 @@ pub(super) fn analyze_loop_at_header(
                 SelectedInstructionKind::ShiftLeftI64Immediate { shift: 1 | 2 } => {
                     has_scaled_iv = true;
                 }
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(_),
-                    ..
+                SelectedInstructionKind::FrameAddress { slot, .. }
+                | SelectedInstructionKind::Store64 { slot, .. }
+                | SelectedInstructionKind::Load64Frame { slot, .. }
+                    if matches!(slot.expand(), FrameStorageSlotId::Local(_)) =>
+                {
+                    has_local_slot_op = true
                 }
-                | SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(_),
-                    ..
-                }
-                | SelectedInstructionKind::Load64Frame {
-                    slot: FrameStorageSlotId::Local(_),
-                    ..
-                } => has_local_slot_op = true,
                 kind => {
                     if let Some(bytes) = unit_stride_load_bytes(kind, promoted) {
                         smallest_load = smallest_load.min(bytes);
@@ -1097,7 +1092,7 @@ pub(super) fn analyze_loop_at_header(
                             return None;
                         }
                         let destination = inst.operands[0].virtual_register;
-                        let literal_bits = match value {
+                        let literal_bits = match value.into_integer_value() {
                             IntegerValue::Unsigned(unsigned_value) => {
                                 u64::try_from(unsigned_value).ok()?
                             }
@@ -1187,7 +1182,7 @@ pub(super) fn analyze_loop_at_header(
                         }
                         let source = inst.operands[0].virtual_register;
                         let destination = inst.operands[1].virtual_register;
-                        let tap_offset = positive_tap_offset(immediate)?;
+                        let tap_offset = positive_tap_offset(immediate.into_integer_value())?;
                         if !iv_aliases.contains(&source) {
                             return None;
                         }
@@ -1286,29 +1281,28 @@ pub(super) fn analyze_loop_at_header(
                     }
 
                     // 7. Loop-local dead element-reference stack slot addressing, writes, and reads.
-                    SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(local),
-                        byte_offset,
-                    } if slots_used_outside_loop.binary_search(&local).is_err()
-                        && inst.operands.len() == 1 =>
+                    SelectedInstructionKind::FrameAddress { slot, byte_offset }
+                        if let FrameStorageSlotId::Local(local) = slot.expand()
+                            && slots_used_outside_loop.binary_search(&local).is_err()
+                            && inst.operands.len() == 1 =>
                     {
                         slot_ptr_vregs
                             .insert(inst.operands[0].virtual_register, (local, byte_offset));
                     }
                     SelectedInstructionKind::Store64 {
-                        slot: FrameStorageSlotId::Local(local),
+                        slot,
                         byte_offset: 0,
-                    } if (recurrence.is_some() || reloads != 0)
+                    } if let FrameStorageSlotId::Local(local) = slot.expand()
+                        && (recurrence.is_some() || reloads != 0)
                         && inst
                             .operands
                             .first()
                             .is_some_and(|value| bases.forwards(local, value.virtual_register)) => {
                     }
-                    SelectedInstructionKind::Store64 {
-                        slot: FrameStorageSlotId::Local(local),
-                        byte_offset,
-                    } if slots_used_outside_loop.binary_search(&local).is_err()
-                        && !inst.operands.is_empty() =>
+                    SelectedInstructionKind::Store64 { slot, byte_offset }
+                        if let FrameStorageSlotId::Local(local) = slot.expand()
+                            && slots_used_outside_loop.binary_search(&local).is_err()
+                            && !inst.operands.is_empty() =>
                     {
                         let value = inst.operands[0].virtual_register;
                         if byte_offset == 0 {
@@ -1344,9 +1338,10 @@ pub(super) fn analyze_loop_at_header(
                         }
                     }
                     SelectedInstructionKind::Load64Frame {
-                        slot: FrameStorageSlotId::Local(local),
+                        slot,
                         byte_offset: 0,
-                    } if slots_used_outside_loop.binary_search(&local).is_err()
+                    } if let FrameStorageSlotId::Local(local) = slot.expand()
+                        && slots_used_outside_loop.binary_search(&local).is_err()
                         && inst.operands.len() == 1 =>
                     {
                         let destination = inst.operands[0].virtual_register;
@@ -1692,7 +1687,7 @@ pub(super) fn analyze_loop_at_header(
                                     [left],
                                 ) => Some((
                                     CompareOperand::Register(left.virtual_register),
-                                    CompareOperand::Immediate(immediate),
+                                    CompareOperand::Immediate(immediate.into_integer_value()),
                                 )),
                                 (SelectedInstructionKind::CompareI64Zero, [left]) => Some((
                                     CompareOperand::Register(left.virtual_register),

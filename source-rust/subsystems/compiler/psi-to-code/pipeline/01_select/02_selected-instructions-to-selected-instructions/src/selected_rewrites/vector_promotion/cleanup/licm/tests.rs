@@ -100,6 +100,7 @@ fn run_hoist(
 
 #[test]
 fn licm_checks_preheader_features_and_exact_ownership() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = SelectedIrFixture::linux_x64();
     let available =
         |feature| AvailableFeatures::X86_64(X86FeatureSet::from_feature(feature).with_implied());
@@ -123,7 +124,9 @@ fn licm_checks_preheader_features_and_exact_ownership() {
     ));
 
     let obligation = ObligationId::new(1).unwrap();
-    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]);
+    let accepted_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]));
     let mut value = fixture.plain_row_instruction(
         1,
         Kind::ExactAddI64 {
@@ -328,7 +331,7 @@ fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
         fixture.plain_row_instruction(
             14,
             Kind::MaterializeI64 {
-                value: IntegerValue::Signed(-1),
+                value: selected_instructions::SelectedInt64Immediate::signed(-1),
             },
             fixture.keys.materialize_i64,
             &[5],
@@ -629,7 +632,7 @@ fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_t
             make_instruction(
                 1,
                 Kind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot_a),
+                    slot: FrameStorageSlotId::Local(slot_a).into(),
                     byte_offset: 0,
                 },
                 vec![make_operand(0, 10, RegisterOperandAccess::Def)],
@@ -645,7 +648,7 @@ fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_t
             make_instruction(
                 3,
                 Kind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot_b),
+                    slot: FrameStorageSlotId::Local(slot_b).into(),
                     byte_offset: 0,
                 },
                 vec![make_operand(0, 11, RegisterOperandAccess::Def)],
@@ -987,13 +990,14 @@ fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_s
 
 #[test]
 fn licm_guards_provenance_transfer_across_obligation_and_crash_barriers() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = SelectedIrFixture::linux_x64();
     let make_function = |with_later_obligation_barrier: bool, unclaimed_work: bool| {
         let operation_id = OperationId::new(7).unwrap();
         let mut materialize = fixture.plain_row_instruction(
             10,
             Kind::MaterializeI64 {
-                value: IntegerValue::Unsigned(42),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(42),
             },
             fixture.keys.materialize_i64,
             &[0],
@@ -1072,9 +1076,9 @@ fn licm_guards_provenance_transfer_across_obligation_and_crash_barriers() {
             12,
             Kind::ExactRemainderI64 {
                 obligation: ObligationId::new(3).unwrap(),
-                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
-                    [1; 32],
-                ),
+                accepted_fact: facts
+                    .exact_facts
+                    .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32])),
             },
             fixture.keys.add_i64,
             &[0, 0, 0],
@@ -1309,7 +1313,7 @@ fn loop_scalar_promotion_guards_structural_exit_bindings_obligations_and_invaria
         .push(fixture.plain_row_instruction(
             80,
             Kind::FrameAddress {
-                slot: FrameStorageSlotId::Local(local_slot),
+                slot: FrameStorageSlotId::Local(local_slot).into(),
                 byte_offset: 0,
             },
             fixture.keys.frame_address.unwrap(),
@@ -1447,6 +1451,7 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
     };
 
     let build_loop_function = || {
+        let mut images = selected_instructions::SelectedPayloads::default();
         let mut first_address_provenance = SelectedInstructionProvenance::default();
         first_address_provenance.push_operation(op_first);
         first_address_provenance.push_work(WorkSettlement {
@@ -1483,10 +1488,10 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
             fixture.instruction_with_provenance(
                 10,
                 Kind::ImageAddress {
-                    reference: SelectedImageAddressReference::ByteLiteral {
+                    reference: images.push_image(SelectedImageAddressReference::ByteLiteral {
                         operation: op_first,
                         place: place_first,
-                    },
+                    }),
                 },
                 image_address_key,
                 &[1],
@@ -1501,10 +1506,10 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
             fixture.instruction_with_provenance(
                 12,
                 Kind::ImageAddress {
-                    reference: SelectedImageAddressReference::ByteLiteral {
+                    reference: images.push_image(SelectedImageAddressReference::ByteLiteral {
                         operation: op_second,
                         place: place_second,
-                    },
+                    }),
                 },
                 image_address_key,
                 &[3],
@@ -1533,7 +1538,10 @@ fn licm_deduplicates_identical_byte_literals_by_content_and_hoists_before_barrie
         ];
 
         SelectedFunction {
-            contracts: Arc::new(empty_contracts(machine_id, virtual_registers)),
+            contracts: Arc::new(selected_instructions::SelectedFunctionContracts {
+                payloads: images,
+                ..empty_contracts(machine_id, virtual_registers)
+            }),
             entry_block: SelectedBlockId(0),
             blocks: three_block_loop(&fixture, vec![], loop_instructions, 2, vec![], vec![], 3),
         }

@@ -333,7 +333,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                 SelectedInstructionKind::CompareI64Immediate { immediate } => {
                     if let Some((key, row)) = cmp_mem_imm_row {
                         if width == 8 {
-                            let fits_i32 = match immediate {
+                            let fits_i32 = match immediate.into_integer_value() {
                                 IntegerValue::Signed(signed_value) => {
                                     i32::try_from(signed_value).is_ok()
                                 }
@@ -356,8 +356,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                             // `Load8` zero-extends to 64 bits: folding into 8-bit `cmp [mem], imm8`
                             // preserves ZF and unsigned CF iff imm fits `u8` and all flag consumers
                             // before the next flag kill only observe unsigned/equality conditions.
-                            let fits_u8 =
-                                integer_value_to_u64(immediate).is_some_and(|value| value <= 255);
+                            let fits_u8 = integer_value_to_u64(immediate.into_integer_value())
+                                .is_some_and(|value| value <= 255);
                             let mut unsigned_or_eq_only = fits_u8;
                             if unsigned_or_eq_only {
                                 let mut killed = false;

@@ -77,7 +77,7 @@ fn immediate_offset(
     match row.kind {
         Kind::WrappingAddI64Immediate { offset: delta } => u32::try_from(delta) == Ok(offset),
         Kind::ExactAddI64Immediate { immediate, .. } => {
-            integer_value_to_u64(immediate) == Some(u64::from(offset))
+            integer_value_to_u64(immediate.into_integer_value()) == Some(u64::from(offset))
         }
         Kind::AddressOffset { byte_offset } => byte_offset == offset,
         _ => false,
@@ -236,11 +236,9 @@ impl Facts<'_> {
                 matches!(
                     kind,
                     Kind::Load64Frame {
-                        slot: FrameStorageSlotId::Local(
-                            LocalStorageSlotId::StructuralBlockParameter { .. }
-                        ),
+                        slot,
                         byte_offset: 0,
-                    }
+                    } if matches!(slot.expand(), FrameStorageSlotId::Local(LocalStorageSlotId::StructuralBlockParameter { .. }))
                 )
             });
         let mut stores = [start; 8];
@@ -589,6 +587,7 @@ mod tests {
 
             SelectedFunction {
                 contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    payloads: Default::default(),
                     machine: MachineId::new(1).unwrap(),
                     attachment: None,
                     provenance: target_vocabulary::TerminalPsiProvenance::default(),

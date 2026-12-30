@@ -203,7 +203,7 @@ impl Difference {
                 } = instruction.kind
                     && live[2].is_none()
                     && obligation == self.obligation
-                    && fact == accepted_fact
+                    && selected.payloads.exact_facts.get(fact) == Some(&accepted_fact)
                     && instruction.provenance.operations_slice() == [self.operation]
                     && instruction.provenance.values_slice() == provenance
                     && instruction.provenance.obligations_slice() == [self.obligation]
@@ -431,7 +431,10 @@ impl Difference {
         let mut changed = selected.clone();
         changed.blocks[0].instructions[subtract].kind = Kind::ExactSubtractI64 {
             obligation: ObligationId::new(self.obligation.get() + 1).unwrap(),
-            accepted_fact,
+            accepted_fact: std::sync::Arc::make_mut(&mut changed.contracts)
+                .payloads
+                .exact_facts
+                .push(accepted_fact),
         };
         assert_eq!(
             self.verify(target, program, &changed, binding, accepted_fact),
@@ -440,7 +443,12 @@ impl Difference {
         let mut changed = selected.clone();
         changed.blocks[0].instructions[subtract].kind = Kind::ExactSubtractI64 {
             obligation: self.obligation,
-            accepted_fact: AcceptedObligationFactIdentity::from_canonical_bytes(b"unrelated proof"),
+            accepted_fact: std::sync::Arc::make_mut(&mut changed.contracts)
+                .payloads
+                .exact_facts
+                .push(AcceptedObligationFactIdentity::from_canonical_bytes(
+                    b"unrelated proof",
+                )),
         };
         assert_eq!(
             self.verify(target, program, &changed, binding, accepted_fact),

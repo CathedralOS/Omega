@@ -611,7 +611,10 @@ fn transfer_instruction(
             };
         }
         SelectedInstructionKind::CompareI64Immediate { immediate } => {
-            *flags = match (single_use(instruction), immediate_as_u64(immediate)) {
+            *flags = match (
+                single_use(instruction),
+                immediate_as_u64(immediate.into_integer_value()),
+            ) {
                 (Some(input), Some(0)) => {
                     FlagProbeState::CompareZero(read_probe_fact(probe_facts, input))
                 }
@@ -1331,6 +1334,7 @@ pub(crate) mod tests {
     fn build_function(vreg_count: u32, blocks: Vec<SelectedBlock>) -> SelectedFunction {
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance {
@@ -1673,6 +1677,7 @@ pub(crate) mod tests {
                          vregs: Vec<VirtualRegister>,
                          blocks: Vec<SelectedBlock>| SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(machine_raw).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance::default(),

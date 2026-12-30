@@ -223,11 +223,23 @@ fn scalar_masks_require_their_own_feature_and_shift_bound() {
         );
         for count in [0, 1, 32, 63, 64, 65, 255, 256] {
             let rows = vec![
-                row(0, Kind::MaterializeI64 { value: Unsigned(1) }, &[1]),
+                row(
+                    0,
+                    Kind::MaterializeI64 {
+                        value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                            Unsigned(1),
+                        )
+                        .expect("selected immediate fits 64 bits"),
+                    },
+                    &[1],
+                ),
                 row(
                     1,
                     Kind::MaterializeI64 {
-                        value: Unsigned(count),
+                        value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                            Unsigned(count),
+                        )
+                        .expect("selected immediate fits 64 bits"),
                     },
                     &[2],
                 ),
@@ -235,7 +247,11 @@ fn scalar_masks_require_their_own_feature_and_shift_bound() {
                 row(
                     3,
                     Kind::WrappingSubtractI64Immediate {
-                        immediate: Unsigned(1),
+                        immediate:
+                            selected_instructions::SelectedInt64Immediate::from_integer_value(
+                                Unsigned(1),
+                            )
+                            .expect("selected immediate fits 64 bits"),
                     },
                     &[3, 4],
                 ),
@@ -246,7 +262,12 @@ fn scalar_masks_require_their_own_feature_and_shift_bound() {
                 // The selected BZHI has a zero index, so its result folds to zero.
                 assert_eq!(
                     result.last().unwrap().kind,
-                    Kind::MaterializeI64 { value: Unsigned(0) }
+                    Kind::MaterializeI64 {
+                        value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                            Unsigned(0)
+                        )
+                        .expect("selected immediate fits 64 bits")
+                    }
                 );
             }
             assert_eq!(

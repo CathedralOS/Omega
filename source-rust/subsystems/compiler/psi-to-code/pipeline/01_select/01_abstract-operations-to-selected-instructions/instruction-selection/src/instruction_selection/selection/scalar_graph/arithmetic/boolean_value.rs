@@ -135,7 +135,9 @@ pub(crate) fn emit(
                     } else {
                         (
                             SelectedInstructionKind::CompareI64Immediate {
-                                immediate: IntegerValue::Unsigned(u128::from(effective_immediate)),
+                                immediate: selected_instructions::SelectedInt64Immediate::unsigned(
+                                    effective_immediate.into(),
+                                ),
                             },
                             state.constraints.compare_i64_immediate,
                         )
@@ -310,7 +312,9 @@ pub(crate) fn emit_branch_comparison(
         } else {
             (
                 SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(u128::from(folded.immediate)),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(
+                        folded.immediate.into(),
+                    ),
                 },
                 builder.constraints.compare_i64_immediate,
             )

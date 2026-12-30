@@ -107,7 +107,7 @@ pub(super) fn establishment(
     if address_position >= store_position
         || address_instruction.kind
             != (SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 0,
             })
         || address_instruction.operands.len() != 1

@@ -228,11 +228,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
         for inst in &block.instructions {
             // Single pass collects pointer roots and CopyI64/AddressOffset propagation edges.
             match inst.kind {
-                SelectedInstructionKind::ImageAddress {
-                    reference:
-                        reference @ (SelectedImageAddressReference::ByteLiteral { .. }
-                        | SelectedImageAddressReference::InlinedByteLiteral { .. }),
-                } if !inst.operands.is_empty() => {
+                SelectedInstructionKind::ImageAddress { reference }
+                    if reference.is_byte_literal() && !inst.operands.is_empty() =>
+                {
+                    let reference = function.payloads.image(reference).expect("selected image");
                     let destination = inst.operands[0].virtual_register;
                     if !is_multi_def(destination) {
                         if let Some(facts) = publication
@@ -279,7 +278,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
                     }
                 }
                 SelectedInstructionKind::FrameAddress { slot, byte_offset } => {
-                    let root = match slot {
+                    let root = match slot.expand() {
                         FrameStorageSlotId::Local(slot) => Some(LicmPtrRoot::Local(slot)),
                         FrameStorageSlotId::Incoming {
                             parameter_index,
@@ -330,7 +329,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
                         );
                         continue;
                     }
-                    if matches!(slot, FrameStorageSlotId::Incoming { .. }) && byte_offset == 0 {
+                    if matches!(slot.expand(), FrameStorageSlotId::Incoming { .. })
+                        && byte_offset == 0
+                    {
                         incoming_addr_vregs.insert(destination.0);
                         any_incoming_address = true;
                     }

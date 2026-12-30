@@ -198,15 +198,15 @@ impl SpillWidth {
         use selected_instructions::SelectedInstructionKind;
         match self {
             Self::Packed128 => SelectedInstructionKind::PackedLoad128Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             Self::Packed256 => SelectedInstructionKind::PackedLoad256Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             Self::Packed512 => SelectedInstructionKind::PackedLoad512Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             Self::Word => unreachable!("expected packed transfer"),
@@ -219,15 +219,15 @@ impl SpillWidth {
         use selected_instructions::SelectedInstructionKind;
         match self {
             Self::Packed128 => SelectedInstructionKind::PackedStore128Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             Self::Packed256 => SelectedInstructionKind::PackedStore256Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             Self::Packed512 => SelectedInstructionKind::PackedStore512Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             Self::Word => unreachable!("expected packed transfer"),
@@ -311,7 +311,7 @@ pub(crate) fn resident_whole_value(
         (definition, transport),
         (
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(source),
+                slot: packed,
                 byte_offset: 0,
             },
             SelectedStructuralTransport::WholeValue {
@@ -319,7 +319,7 @@ pub(crate) fn resident_whole_value(
                 destination,
                 ..
             },
-        ) if source == destination
+        ) if matches!(packed.expand(), FrameStorageSlotId::Local(source) if source == destination)
     )
 }
 

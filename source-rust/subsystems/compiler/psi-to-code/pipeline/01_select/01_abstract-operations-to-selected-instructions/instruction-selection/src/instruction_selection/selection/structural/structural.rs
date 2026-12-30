@@ -580,10 +580,11 @@ pub(crate) fn scaled_element_index(
     };
     let physical_index = if let Some(view) = active_view {
         let offset = transport_register(builder, place, 0)?;
+        let handle = builder.payloads.exact_facts.push(accepted_fact);
         builder.emit(
             SelectedInstructionKind::ExactAddI64 {
                 obligation,
-                accepted_fact,
+                accepted_fact: handle,
             },
             builder.constraints.add_i64,
             &[view.byte_offset, scaled_index, offset],

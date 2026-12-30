@@ -129,7 +129,7 @@ fn overlapping_inputs_can_use_a_proved_literal_or_keep_the_preservation_move() {
         assert_eq!(
             output[1].kind,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(7)
+                value: selected_instructions::SelectedInt64Immediate::unsigned(7)
             }
         );
         assert_eq!(output[1].operands[0].virtual_register, VirtualRegisterId(3));
@@ -205,7 +205,7 @@ fn a_shared_internal_literal_does_not_prevent_a_shorter_subtraction() {
     assert!(output.iter().any(|row| matches!(
         row.kind,
         SelectedInstructionKind::WrappingSubtractI64Immediate {
-            immediate: IntegerValue::Unsigned(1)
+            immediate: selected_instructions::SelectedInt64Immediate::UNSIGNED_ONE
         } | SelectedInstructionKind::WrappingAddI64Immediate { offset: -1 }
     ) && row.operands[0].virtual_register == VirtualRegisterId(0)
         && row.operands.last().unwrap().virtual_register == VirtualRegisterId(3)));
@@ -530,13 +530,16 @@ fn compare_small_rewritten_graphs_to_exhaustive_selection() {
 
 #[test]
 fn arm64_checked_immediates_keep_proof_only_on_matching_arithmetic() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use SelectedInstructionKind as Kind;
     let target = NativeTarget::linux_arm64();
     let environment = baseline_target_register_environment(target).unwrap();
     let keys = environment.selected_keys();
     let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
     let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
-    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([53; 32]);
+    let accepted_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([53; 32]));
     let immediate = IntegerValue::Unsigned(41 << 12);
     for (node, checked, expected) in [
         (
@@ -546,7 +549,10 @@ fn arm64_checked_immediates_keep_proof_only_on_matching_arithmetic() {
                 accepted_fact,
             },
             Kind::ExactAddI64Immediate {
-                immediate,
+                immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    immediate,
+                )
+                .expect("selected immediate fits 64 bits"),
                 obligation,
                 accepted_fact,
             },
@@ -558,7 +564,10 @@ fn arm64_checked_immediates_keep_proof_only_on_matching_arithmetic() {
                 accepted_fact,
             },
             Kind::ExactSubtractI64Immediate {
-                immediate,
+                immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    immediate,
+                )
+                .expect("selected immediate fits 64 bits"),
                 obligation,
                 accepted_fact,
             },
@@ -584,6 +593,7 @@ fn arm64_checked_immediates_keep_proof_only_on_matching_arithmetic() {
             vec![literal, arithmetic],
             VirtualRegisterId(2),
         );
+        function.payloads = facts.clone();
         optimize_function_aegraph(&mut function, &environment, &keys, class, None);
         selected_instructions::verify_selected_function_invariants(&function).unwrap();
         let selected = &function.blocks[0].instructions;
@@ -683,13 +693,16 @@ fn arm64_immediate_graph_preserves_magnitudes_and_register_alternatives() {
 
 #[test]
 fn exact_subtract_immediate_1023_prefers_exact_over_equal_cost_negative_add() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use SelectedInstructionKind as Kind;
     let target = NativeTarget::linux_x64();
     let environment = baseline_target_register_environment(target).unwrap();
     let keys = environment.selected_keys();
     let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
     let obligation = semantic_vocabulary::ObligationId::new(6).unwrap();
-    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([19; 32]);
+    let accepted_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([19; 32]));
     let build = |node, destination| {
         rows.build_instruction(
             node,
@@ -708,6 +721,7 @@ fn exact_subtract_immediate_1023_prefers_exact_over_equal_cost_negative_add() {
     };
     let (mut function, environment, keys, class) =
         tests::build_single_block_fn(target, 1, 2, vec![literal, subtract], VirtualRegisterId(2));
+    function.payloads = facts;
     optimize_function_aegraph(&mut function, &environment, &keys, class, None);
     selected_instructions::verify_selected_function_invariants(&function).unwrap();
     let selected = &function.blocks[0].instructions;
@@ -715,7 +729,7 @@ fn exact_subtract_immediate_1023_prefers_exact_over_equal_cost_negative_add() {
     assert_eq!(
         selected[0].kind,
         Kind::ExactSubtractI64Immediate {
-            immediate: IntegerValue::Unsigned(1023),
+            immediate: selected_instructions::SelectedInt64Immediate::unsigned(1023),
             obligation,
             accepted_fact,
         }
@@ -724,15 +738,20 @@ fn exact_subtract_immediate_1023_prefers_exact_over_equal_cost_negative_add() {
 
 #[test]
 fn duplicate_live_out_exact_adds_preserve_both_proof_tokens() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use SelectedInstructionKind as Kind;
     let target = NativeTarget::linux_x64();
     let environment = baseline_target_register_environment(target).unwrap();
     let keys = environment.selected_keys();
     let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
     let first_obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
-    let first_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([53; 32]);
+    let first_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([53; 32]));
     let second_obligation = semantic_vocabulary::ObligationId::new(2).unwrap();
-    let second_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([110; 32]);
+    let second_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([110; 32]));
 
     let literal = rows
         .build_instruction(
@@ -753,7 +772,7 @@ fn duplicate_live_out_exact_adds_preserve_both_proof_tokens() {
         )
         .unwrap();
     first_add.kind = Kind::ExactAddI64Immediate {
-        immediate: IntegerValue::Unsigned(65536),
+        immediate: selected_instructions::SelectedInt64Immediate::unsigned(65536),
         obligation: first_obligation,
         accepted_fact: first_fact,
     };
@@ -822,6 +841,7 @@ fn duplicate_live_out_exact_adds_preserve_both_proof_tokens() {
         vec![literal, first_add, second_add, dead_extra, barrier],
         VirtualRegisterId(2),
     );
+    function.payloads = facts;
     #[cfg(feature = "dag-bytes")]
     let stage = byte_sites::function_snapshot(target.architecture, &function, None);
     optimize_function_aegraph(&mut function, &environment, &keys, class, None);
@@ -1352,7 +1372,7 @@ fn graph_uses_the_guard_only_in_its_own_successor() {
             instructions: vec![instruction(
                 0,
                 Kind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(256),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(256),
                 },
                 keys.compare_i64_immediate,
                 &[VirtualRegisterId(0)],
@@ -1438,6 +1458,7 @@ fn graph_uses_the_guard_only_in_its_own_successor() {
 
 #[test]
 fn inlined_exact_add_preserves_inlined_machine_and_call_chain_across_aegraph_rewrite() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use selected_instructions::{InlinedCalleeRecord, SelectedInstructionKind as Kind};
     use semantic_vocabulary::{MachineId, ObligationId, OperationId};
 
@@ -1454,7 +1475,9 @@ fn inlined_exact_add_preserves_inlined_machine_and_call_chain_across_aegraph_rew
         call_operation: OperationId::new(3).expect("call operation"),
     };
     let obligation = ObligationId::new(6).expect("obligation");
-    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([0x66; 32]);
+    let accepted_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([0x66; 32]));
 
     let literal = rows
         .build_instruction(
@@ -1498,6 +1521,7 @@ fn inlined_exact_add_preserves_inlined_machine_and_call_chain_across_aegraph_rew
         vec![literal, exact_add, live_out],
         VirtualRegisterId(3),
     );
+    function.payloads = facts;
     optimize_function_aegraph(&mut function, &environment, &keys, class, None);
     selected_instructions::verify_selected_function_invariants(&function).unwrap();
 

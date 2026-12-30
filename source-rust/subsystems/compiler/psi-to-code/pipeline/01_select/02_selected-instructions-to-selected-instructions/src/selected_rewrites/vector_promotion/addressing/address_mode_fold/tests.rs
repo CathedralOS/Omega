@@ -7,7 +7,7 @@ use selected_instructions::{
     SelectedBlockId, SelectedBoundarySettlement, SelectedFunctionContracts,
     SelectedInstructionProvenance, SelectedLocalStorageSlot, SelectedTerminator,
 };
-use semantic_vocabulary::{EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, ValueId};
+use semantic_vocabulary::{EdgeId, IntegerSign, IntegerType, MachineId, ValueId};
 use target::NativeTarget;
 
 #[test]
@@ -135,7 +135,9 @@ fn fold_x86_scalar_memory_alu_respects_cross_block_flags_spills_and_settlements(
                         SelectedInstruction {
                             id: SelectedInstructionId(2),
                             kind: SelectedInstructionKind::CompareI64Immediate {
-                                immediate: IntegerValue::Unsigned(5),
+                                immediate: selected_instructions::SelectedInt64Immediate::unsigned(
+                                    5,
+                                ),
                             },
                             constraint: keys.compare_i64_immediate,
                             operands: (vec![plain_register_operand(
@@ -216,7 +218,7 @@ fn fold_x86_scalar_memory_alu_respects_cross_block_flags_spills_and_settlements(
     assert_eq!(
         plain.blocks[0].instructions[0].kind,
         SelectedInstructionKind::CompareMemI64Immediate {
-            immediate: IntegerValue::Unsigned(5),
+            immediate: selected_instructions::SelectedInt64Immediate::unsigned(5),
             byte_offset: 0,
             byte_size: 1,
         }
@@ -253,7 +255,7 @@ fn fold_load_store_addressing_modes_respects_cross_block_live_flags_and_protecte
                 SelectedInstruction {
                     id: SelectedInstructionId(1),
                     kind: SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(local_slot),
+                        slot: FrameStorageSlotId::Local(local_slot).into(),
                         byte_offset: 0,
                     },
                     constraint: frame_address_key,

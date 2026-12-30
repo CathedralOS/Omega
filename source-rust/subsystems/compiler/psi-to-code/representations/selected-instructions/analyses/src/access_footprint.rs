@@ -774,10 +774,11 @@ fn eval_affine_instruction(instruction: &SelectedInstruction, values: &mut [Trac
     #[allow(clippy::wildcard_enum_match_arm)]
     let computed = match instruction.kind {
         SelectedInstructionKind::MaterializeI64 { value } => {
-            integer_value_as_i64(value).map_or(TrackedValue::Unknown, TrackedValue::Constant)
+            integer_value_as_i64(value.into_integer_value())
+                .map_or(TrackedValue::Unknown, TrackedValue::Constant)
         }
         SelectedInstructionKind::FrameAddress { slot, byte_offset } => TrackedValue::Pointer {
-            root: StorageRootId::FrameStorageSlot(slot),
+            root: StorageRootId::FrameStorageSlot(slot.expand()),
             displacement: AffineByteOffset::invariant(i64::from(byte_offset)),
         },
         SelectedInstructionKind::CopyI64 => {
@@ -792,7 +793,10 @@ fn eval_affine_instruction(instruction: &SelectedInstruction, values: &mut [Trac
                 add_constant_to_tracked(read_value(values, input), i64::from(offset))
             }),
         SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => {
-            match (single_use(instruction), integer_value_as_i64(immediate)) {
+            match (
+                single_use(instruction),
+                integer_value_as_i64(immediate.into_integer_value()),
+            ) {
                 (Some(input), Some(delta)) => {
                     add_constant_to_tracked(read_value(values, input), delta)
                 }
@@ -803,7 +807,7 @@ fn eval_affine_instruction(instruction: &SelectedInstruction, values: &mut [Trac
         | SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. } => {
             match (
                 single_use(instruction),
-                integer_value_as_i64(immediate).and_then(i64::checked_neg),
+                integer_value_as_i64(immediate.into_integer_value()).and_then(i64::checked_neg),
             ) {
                 (Some(input), Some(delta)) => {
                     add_constant_to_tracked(read_value(values, input), delta)
@@ -998,7 +1002,7 @@ fn find_induction_step(
         .then_some(InductionStep::Constant(i64::from(offset))),
         SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => {
             if single_use(instruction) == Some(header_parameter) {
-                integer_value_as_i64(immediate).map(InductionStep::Constant)
+                integer_value_as_i64(immediate.into_integer_value()).map(InductionStep::Constant)
             } else {
                 None
             }
@@ -1006,7 +1010,7 @@ fn find_induction_step(
         SelectedInstructionKind::WrappingSubtractI64Immediate { immediate }
         | SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. } => {
             if single_use(instruction) == Some(header_parameter) {
-                integer_value_as_i64(immediate)
+                integer_value_as_i64(immediate.into_integer_value())
                     .and_then(i64::checked_neg)
                     .map(InductionStep::Constant)
             } else {
@@ -1154,25 +1158,37 @@ fn classify_memory_instruction(instruction: &SelectedInstruction) -> Option<Memo
             indexed(Write, 32, scale, byte_offset)
         }
 
-        Kind::Load8Frame { slot, byte_offset } => frame(Read, 1, slot, byte_offset),
-        Kind::Load16Frame { slot, byte_offset } => frame(Read, 2, slot, byte_offset),
-        Kind::Load32Frame { slot, byte_offset } => frame(Read, 4, slot, byte_offset),
+        Kind::Load8Frame { slot, byte_offset } => frame(Read, 1, slot.expand(), byte_offset),
+        Kind::Load16Frame { slot, byte_offset } => frame(Read, 2, slot.expand(), byte_offset),
+        Kind::Load32Frame { slot, byte_offset } => frame(Read, 4, slot.expand(), byte_offset),
         Kind::Load64Frame { slot, byte_offset } | Kind::LoadFloat64Frame { slot, byte_offset } => {
-            frame(Read, 8, slot, byte_offset)
+            frame(Read, 8, slot.expand(), byte_offset)
         }
-        Kind::PackedLoad256Frame { slot, byte_offset } => frame(Read, 32, slot, byte_offset),
-        Kind::PackedLoad512Frame { slot, byte_offset } => frame(Read, 64, slot, byte_offset),
-        Kind::PackedLoad128Frame { slot, byte_offset } => frame(Read, 16, slot, byte_offset),
+        Kind::PackedLoad256Frame { slot, byte_offset } => {
+            frame(Read, 32, slot.expand(), byte_offset)
+        }
+        Kind::PackedLoad512Frame { slot, byte_offset } => {
+            frame(Read, 64, slot.expand(), byte_offset)
+        }
+        Kind::PackedLoad128Frame { slot, byte_offset } => {
+            frame(Read, 16, slot.expand(), byte_offset)
+        }
 
-        Kind::Store8Frame { slot, byte_offset } => frame(Write, 1, slot, byte_offset),
-        Kind::Store16Frame { slot, byte_offset } => frame(Write, 2, slot, byte_offset),
-        Kind::Store32Frame { slot, byte_offset } => frame(Write, 4, slot, byte_offset),
+        Kind::Store8Frame { slot, byte_offset } => frame(Write, 1, slot.expand(), byte_offset),
+        Kind::Store16Frame { slot, byte_offset } => frame(Write, 2, slot.expand(), byte_offset),
+        Kind::Store32Frame { slot, byte_offset } => frame(Write, 4, slot.expand(), byte_offset),
         Kind::Store64 { slot, byte_offset } | Kind::StoreFloat64Frame { slot, byte_offset } => {
-            frame(Write, 8, slot, byte_offset)
+            frame(Write, 8, slot.expand(), byte_offset)
         }
-        Kind::PackedStore256Frame { slot, byte_offset } => frame(Write, 32, slot, byte_offset),
-        Kind::PackedStore512Frame { slot, byte_offset } => frame(Write, 64, slot, byte_offset),
-        Kind::PackedStore128Frame { slot, byte_offset } => frame(Write, 16, slot, byte_offset),
+        Kind::PackedStore256Frame { slot, byte_offset } => {
+            frame(Write, 32, slot.expand(), byte_offset)
+        }
+        Kind::PackedStore512Frame { slot, byte_offset } => {
+            frame(Write, 64, slot.expand(), byte_offset)
+        }
+        Kind::PackedStore128Frame { slot, byte_offset } => {
+            frame(Write, 16, slot.expand(), byte_offset)
+        }
         _ => return None,
     })
 }
@@ -1672,6 +1688,7 @@ mod tests {
         // bb2 (exit): return
         let function = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance {

@@ -32,57 +32,58 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
         return false;
     }
     let expected_class = constraint_row.operands[0].class;
-    let has_candidate = function.blocks.iter().any(|block| {
-        let is_flag_branch = matches!(
-            &block.terminator,
-            SelectedTerminator::ConditionalBranch { instruction, .. }
-                if instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero
-                    && instruction.operands.is_empty()
-        ) || matches!(
-            &block.terminator,
-            SelectedTerminator::ConditionalBranchZero { instruction, .. }
-                if instruction.kind == SelectedInstructionKind::ConditionalBranchZero
-                    && instruction.operands.is_empty()
-        );
-        if is_flag_branch
-            && block.instructions.last().is_some_and(|last| {
+    let has_candidate =
+        function.blocks.iter().any(|block| {
+            let is_flag_branch = matches!(
+                &block.terminator,
+                SelectedTerminator::ConditionalBranch { instruction, .. }
+                    if instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero
+                        && instruction.operands.is_empty()
+            ) || matches!(
+                &block.terminator,
+                SelectedTerminator::ConditionalBranchZero { instruction, .. }
+                    if instruction.kind == SelectedInstructionKind::ConditionalBranchZero
+                        && instruction.operands.is_empty()
+            );
+            if is_flag_branch && block.instructions.last().is_some_and(|last| {
                 matches!(
                     last.kind,
                     SelectedInstructionKind::CompareI64Zero
                         | SelectedInstructionKind::CompareI64Immediate {
-                            immediate: IntegerValue::Unsigned(0) | IntegerValue::Signed(0),
+                            immediate: selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO
+                                | selected_instructions::SelectedInt64Immediate::SIGNED_ZERO,
                         }
                 )
-            })
-        {
-            return true;
-        }
-        let is_cbz_branch = matches!(
-            &block.terminator,
-            SelectedTerminator::ConditionalBranch { instruction, .. }
-                if instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64
-                    && instruction.operands.len() == 1
-        ) || matches!(
-            &block.terminator,
-            SelectedTerminator::ConditionalBranchZero { instruction, .. }
-                if instruction.kind == SelectedInstructionKind::BranchIfZeroI64
-                    && instruction.operands.len() == 1
-        );
-        is_cbz_branch
-            && block.instructions.len() >= 2
-            && matches!(
-                block.instructions[block.instructions.len() - 1].kind,
-                SelectedInstructionKind::MaterializeBooleanEqual
-                    | SelectedInstructionKind::MaterializeBooleanNotEqual
-            )
-            && matches!(
-                block.instructions[block.instructions.len() - 2].kind,
-                SelectedInstructionKind::CompareI64Zero
-                    | SelectedInstructionKind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(0) | IntegerValue::Signed(0),
-                    }
-            )
-    });
+            }) {
+                return true;
+            }
+            let is_cbz_branch = matches!(
+                &block.terminator,
+                SelectedTerminator::ConditionalBranch { instruction, .. }
+                    if instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64
+                        && instruction.operands.len() == 1
+            ) || matches!(
+                &block.terminator,
+                SelectedTerminator::ConditionalBranchZero { instruction, .. }
+                    if instruction.kind == SelectedInstructionKind::BranchIfZeroI64
+                        && instruction.operands.len() == 1
+            );
+            is_cbz_branch
+                && block.instructions.len() >= 2
+                && matches!(
+                    block.instructions[block.instructions.len() - 1].kind,
+                    SelectedInstructionKind::MaterializeBooleanEqual
+                        | SelectedInstructionKind::MaterializeBooleanNotEqual
+                )
+                && matches!(
+                    block.instructions[block.instructions.len() - 2].kind,
+                    SelectedInstructionKind::CompareI64Zero
+                        | SelectedInstructionKind::CompareI64Immediate {
+                            immediate: selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO
+                                | selected_instructions::SelectedInt64Immediate::SIGNED_ZERO,
+                        }
+                )
+        });
     if !has_candidate {
         return false;
     }
@@ -140,7 +141,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
             last.kind,
             SelectedInstructionKind::CompareI64Zero
                 | SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(0) | IntegerValue::Signed(0),
+                    immediate: selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO
+                        | selected_instructions::SelectedInt64Immediate::SIGNED_ZERO,
                 }
         ) || last.operands.len() != 1
             || last.operands[0].access != RegisterOperandAccess::Use
@@ -244,7 +246,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
                 block.instructions[block.instructions.len() - 2].kind,
                 SelectedInstructionKind::CompareI64Zero
                     | SelectedInstructionKind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(0) | IntegerValue::Signed(0),
+                        immediate: selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO
+                            | selected_instructions::SelectedInt64Immediate::SIGNED_ZERO,
                     }
             )
             && (matches!(
@@ -376,7 +379,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
                 cmp.kind,
                 SelectedInstructionKind::CompareI64Zero
                     | SelectedInstructionKind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(0) | IntegerValue::Signed(0),
+                        immediate: selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO
+                            | selected_instructions::SelectedInt64Immediate::SIGNED_ZERO,
                     }
             ) || cmp.operands.len() != 1
                 || cmp.operands[0].access != RegisterOperandAccess::Use
@@ -767,7 +771,7 @@ pub(crate) fn fold_constant_branches_with_scratch(
             if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                 && inst.operands.len() == 1
                 && !is_non_global_const(inst.operands[0].virtual_register)
-                && let Some(constant) = integer_value_to_u64(value)
+                && let Some(constant) = integer_value_to_u64(value.into_integer_value())
             {
                 global_consts.insert(inst.operands[0].virtual_register.0, constant);
                 has_global_const = true;
@@ -1088,7 +1092,9 @@ pub(crate) fn fold_constant_branches_with_scratch(
                             let value = u64::from(eval_select_condition(cond, lhs, rhs));
                             let destination = inst.operands[0].virtual_register;
                             inst.kind = SelectedInstructionKind::MaterializeI64 {
-                                value: IntegerValue::Unsigned(u128::from(value)),
+                                value: selected_instructions::SelectedInt64Immediate::unsigned(
+                                    value,
+                                ),
                             };
                             inst.constraint = keys.materialize_i64;
                             inst.operands = make_operands(row, &[destination]).into();
@@ -1150,7 +1156,7 @@ pub(crate) fn fold_constant_branches_with_scratch(
                         if inst.operands.len() == 1 =>
                     {
                         let left = lookup(inst.operands[0].virtual_register, local_consts);
-                        let right = integer_value_to_u64(immediate);
+                        let right = integer_value_to_u64(immediate.into_integer_value());
                         if let (Some(left_value), Some(right_value)) = (left, right) {
                             last_const_cmp = Some((instruction_index, left_value, right_value));
                             cmp_has_remaining_reader = false;
@@ -1207,7 +1213,7 @@ pub(crate) fn fold_constant_branches_with_scratch(
                         if inst.operands.len() == 1 =>
                     {
                         let destination = inst.operands[0].virtual_register;
-                        if let Some(constant) = integer_value_to_u64(value) {
+                        if let Some(constant) = integer_value_to_u64(value.into_integer_value()) {
                             local_consts.insert(destination.0, constant);
                         } else {
                             local_consts.remove(destination.0);

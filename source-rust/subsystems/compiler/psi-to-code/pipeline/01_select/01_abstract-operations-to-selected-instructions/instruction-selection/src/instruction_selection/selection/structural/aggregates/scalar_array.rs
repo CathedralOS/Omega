@@ -1488,12 +1488,10 @@ pub(crate) fn establish(
             .byte_literal_image_address
             .ok_or_else(SelectedInstructionError::custody)?;
         let address_prov = super::super::provenance_for(builder, row);
-        builder.emit(
-            selected_instructions::SelectedInstructionKind::ImageAddress {
-                reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
-                    operation: row.operation,
-                    place: established.place,
-                },
+        builder.emit_image(
+            selected_instructions::SelectedImageAddressReference::ByteLiteral {
+                operation: row.operation,
+                place: established.place,
             },
             key,
             &[pointer],
@@ -1888,12 +1886,7 @@ mod tests {
             let has_image_address = builder.instructions.iter().any(|ins| {
                 matches!(
                     ins.kind,
-                    SelectedInstructionKind::ImageAddress {
-                        reference: SelectedImageAddressReference::ByteLiteral {
-                            operation,
-                            place,
-                        }
-                    } if operation == arr_op && place == arr_place
+SelectedInstructionKind::ImageAddress {reference} if builder.payloads.image(reference)==Some(SelectedImageAddressReference::ByteLiteral{operation:arr_op,place:arr_place})
                 )
             });
             out = (

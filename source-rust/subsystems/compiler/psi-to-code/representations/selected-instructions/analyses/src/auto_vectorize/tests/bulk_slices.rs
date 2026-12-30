@@ -23,7 +23,7 @@ fn fill_loop(
             build_inst(
                 SelectedInstructionId(3),
                 Kind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(u128::from(bits)),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(bits),
                 },
                 keys.materialize_i64,
                 &[result],

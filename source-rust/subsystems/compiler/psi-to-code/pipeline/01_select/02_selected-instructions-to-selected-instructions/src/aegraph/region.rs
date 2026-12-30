@@ -204,7 +204,8 @@ pub(super) fn is_irreducible_single_inst(
     #[allow(clippy::wildcard_enum_match_arm)]
     match instruction.kind {
         SelectedInstructionKind::MaterializeI64 { value } => {
-            !(model.arch == target::Architecture::X86_64 && integer_value_to_u64(value) == Some(0))
+            !(model.arch == target::Architecture::X86_64
+                && integer_value_to_u64(value.into_integer_value()) == Some(0))
         }
         SelectedInstructionKind::CopyI64
         | SelectedInstructionKind::BitwiseNotI64
@@ -218,7 +219,8 @@ pub(super) fn is_irreducible_single_inst(
         SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
         | SelectedInstructionKind::WrappingSubtractI64Immediate { immediate }
         | SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. } => {
-            integer_value_to_u64(immediate).is_some_and(|immediate_value| immediate_value != 0)
+            integer_value_to_u64(immediate.into_integer_value())
+                .is_some_and(|immediate_value| immediate_value != 0)
         }
         SelectedInstructionKind::WrappingAddI64
         | SelectedInstructionKind::ExactAddI64 { .. }
@@ -425,7 +427,7 @@ impl RegionScratch {
         // Only instructions admitted by `is_pure_aegraph_inst` enter this loop.
         let class = match inst.kind {
             SelectedInstructionKind::MaterializeI64 { value } => {
-                let constant = integer_value_to_u64(value)?;
+                let constant = integer_value_to_u64(value.into_integer_value())?;
                 baseline_cycles =
                     baseline_cycles.saturating_add(model.node_latency(ENode::Const(constant)));
                 graph.add(ENode::Const(constant))
@@ -486,7 +488,7 @@ impl RegionScratch {
                         (ENode::AddImm(source, offset), ENode::Add(source, literal))
                     }
                     SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => {
-                        let value = integer_value_to_u64(immediate)?;
+                        let value = integer_value_to_u64(immediate.into_integer_value())?;
                         let literal = graph.add(ENode::Const(value));
                         (
                             ENode::AddImm(source, i32::try_from(value).ok()?),
@@ -495,7 +497,7 @@ impl RegionScratch {
                     }
                     SelectedInstructionKind::WrappingSubtractI64Immediate { immediate }
                     | SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. } => {
-                        let value = integer_value_to_u64(immediate)?;
+                        let value = integer_value_to_u64(immediate.into_integer_value())?;
                         let literal = graph.add(ENode::Const(value));
                         (
                             ENode::SubImm(source, u32::try_from(value).ok()?),

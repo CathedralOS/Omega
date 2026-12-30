@@ -16,9 +16,11 @@ pub(crate) fn candidate_bytes(function: &SelectedFunction) -> Option<usize> {
         while let Some(instruction) = stream.next() {
             let bytes = match instruction.kind {
                 Kind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+                    slot: packed_slot,
                     byte_offset,
-                } => {
+                } if let FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }) =
+                    packed_slot.expand() =>
+                {
                     if byte_offset != 0 {
                         return None;
                     }

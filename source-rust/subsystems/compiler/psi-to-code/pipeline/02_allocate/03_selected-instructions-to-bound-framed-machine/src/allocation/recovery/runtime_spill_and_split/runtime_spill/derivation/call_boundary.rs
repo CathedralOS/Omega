@@ -163,21 +163,21 @@ fn is_spill_slot_reload_def(function: &SelectedFunction, victim: &VirtualRegiste
     matches!(
         inst.kind,
         SelectedInstructionKind::Load64Frame {
-            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+            slot,
             ..
         } | SelectedInstructionKind::LoadFloat64Frame {
-            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+            slot,
             ..
         } | SelectedInstructionKind::PackedLoad128Frame {
-            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+            slot,
             ..
         } | SelectedInstructionKind::PackedLoad256Frame {
-            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+            slot,
             ..
         } | SelectedInstructionKind::PackedLoad512Frame {
-            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+            slot,
             ..
-        }
+        } if matches!(slot.expand(),FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }))
     )
 }
 
@@ -1228,6 +1228,7 @@ mod tests {
         // B0 (defines r0) -> B1 (preheader with clobbering terminator) -> B2 (self-loop reading r0) -> B3 (return).
         let clobbering_preheader_fn = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine,
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance::default(),
@@ -1468,6 +1469,7 @@ mod tests {
         // B0 (entry branch) -> B1 (fast path using r0) | B2 (cold call + reload of r0).
         let build_fn = |b0_extra: Vec<SelectedInstruction>| SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine,
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance::default(),

@@ -111,7 +111,7 @@ fn dce_never_removes_a_store_that_shares_a_dead_instruction_id() {
     let dead = mk_inst(
         0,
         SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Signed(0),
+            value: selected_instructions::SelectedInt64Immediate::signed(0),
         },
         keys.materialize_i64,
         materialize,
@@ -157,7 +157,7 @@ fn dce_revisits_a_shared_origin_when_its_last_abi_read_disappears() {
     let mut instructions = vec![mk_inst(
         0,
         SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Signed(1),
+            value: selected_instructions::SelectedInt64Immediate::signed(1),
         },
         keys.materialize_i64,
         materialize,
@@ -237,7 +237,7 @@ fn dce_retires_repeated_reads_by_round_and_keeps_the_usedef_anchor() {
     ];
     registers.extend((5..=10).map(|id| entry_param_vreg(id, class, (id - 5) as usize)));
     let constant = SelectedInstructionKind::MaterializeI64 {
-        value: IntegerValue::Signed(1),
+        value: selected_instructions::SelectedInt64Immediate::signed(1),
     };
     let mut instructions = vec![
         // The otherwise dead instruction anchors the entry ABI register.
@@ -370,7 +370,7 @@ fn pair_aarch64_packed_128_frame_transfers_rebinds_unrelated_entry_abi_transport
             mk_inst(
                 0,
                 SelectedInstructionKind::PackedStore128Frame {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 store_key,
@@ -380,7 +380,7 @@ fn pair_aarch64_packed_128_frame_transfers_rebinds_unrelated_entry_abi_transport
             mk_inst(
                 1,
                 SelectedInstructionKind::PackedStore128Frame {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 16,
                 },
                 store_key,
@@ -495,7 +495,7 @@ fn strength_reduce_preserves_entry_abi_transport_origin_on_shift_and_select_rang
             mk_inst(
                 0,
                 SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(10),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(10),
                 },
                 keys.compare_i64_immediate,
                 cmp_imm_row,
@@ -511,7 +511,7 @@ fn strength_reduce_preserves_entry_abi_transport_origin_on_shift_and_select_rang
             mk_inst(
                 2,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(0),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                 },
                 keys.materialize_i64,
                 mat_i64_row,
@@ -520,7 +520,7 @@ fn strength_reduce_preserves_entry_abi_transport_origin_on_shift_and_select_rang
             mk_inst(
                 3,
                 SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(2),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(2),
                 },
                 keys.compare_i64_immediate,
                 cmp_imm_row,
@@ -823,7 +823,7 @@ fn fold_boolean_branches_pass2_preserves_entry_abi_transport_origin() {
             mk_inst(
                 0,
                 SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(5),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(5),
                 },
                 keys.compare_i64_immediate,
                 cmp_imm_row,
@@ -1167,7 +1167,7 @@ fn dce_and_copy_prop_preserves_edge_transfer_structural_observation_load64() {
             mk_inst(
                 0,
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 frame_addr_key,
@@ -1356,7 +1356,7 @@ fn scalar_walk_forwards_only_the_matching_frame_word() {
             assert_eq!(
                 result,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(42)
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(42)
                 }
             );
         } else {

@@ -294,7 +294,7 @@ fn licm_hoists_packed_load128_from_non_escaping_local_slot_and_refuses_when_writ
             fixture.instruction(
                 10,
                 Kind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 keys.frame_address.unwrap(),
@@ -1243,6 +1243,7 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
         let keys = &fixture.keys;
         let load128_key = keys.packed_load_128.unwrap();
 
+        let mut images = selected_instructions::SelectedPayloads::default();
         let mut function = four_block_loop(
             &fixture,
             vec![
@@ -1257,10 +1258,10 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
                 fixture.instruction(
                     10,
                     Kind::ImageAddress {
-                        reference: SelectedImageAddressReference::ByteLiteral {
+                        reference: images.push_image(SelectedImageAddressReference::ByteLiteral {
                             operation: OperationId::new(1).unwrap(),
                             place: PlaceId::new(1).unwrap(),
-                        },
+                        }),
                     },
                     keys.byte_literal_image_address.unwrap(),
                     &[1],
@@ -1299,6 +1300,7 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
             90,
             91,
         );
+        std::sync::Arc::make_mut(&mut function.contracts).payloads = images;
 
         let hoisted = super::licm::hoist_loop_invariants(
             &mut function,
@@ -1339,6 +1341,7 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
 
 #[test]
 fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use selected_instructions::SelectedInstructionProvenanceData;
     use semantic_vocabulary::ObligationId;
 
@@ -1378,7 +1381,9 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
         //   v7 = v6 + v3, v8 = v7 + v5
         let multiply_obligation = ObligationId::new(11).unwrap();
         let add_obligation = ObligationId::new(12).unwrap();
-        let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]);
+        let accepted_fact = facts
+            .exact_facts
+            .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]));
         let virtual_registers: Vec<VirtualRegister> = (0..9_u32)
             .map(|register_id| {
                 fixture.i64_register(
@@ -1402,7 +1407,7 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
             plain_op(
                 11,
                 Kind::MaterializeI64 {
-                    value: IntegerValue::Signed(3),
+                    value: selected_instructions::SelectedInt64Immediate::signed(3),
                 },
                 keys.materialize_i64,
                 &[4],
@@ -1578,7 +1583,7 @@ fn licm_refuses_hoisting_local_escaped_via_cfg_edge_argument() {
                 vec![fixture.instruction(
                     10,
                     Kind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(local_slot),
+                        slot: FrameStorageSlotId::Local(local_slot).into(),
                         byte_offset: 0,
                     },
                     keys.frame_address.unwrap(),

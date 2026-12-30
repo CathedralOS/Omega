@@ -79,7 +79,7 @@ fn hosted_return() -> (
         instructions: vec![
             control_instruction(
                 0,
-                SelectedInstructionKind::SaveFloatingControl { slot },
+                SelectedInstructionKind::SaveFloatingControl { slot: slot.into() },
                 operation,
             ),
             control_instruction(
@@ -92,7 +92,7 @@ fn hosted_return() -> (
             ),
             control_instruction(
                 2,
-                SelectedInstructionKind::RestoreFloatingControl { slot },
+                SelectedInstructionKind::RestoreFloatingControl { slot: slot.into() },
                 operation,
             ),
         ],
@@ -103,6 +103,7 @@ fn hosted_return() -> (
     };
     let function = SelectedFunction {
         contracts: std::sync::Arc::new(crate::SelectedFunctionContracts {
+            payloads: Default::default(),
             structural_block_parameters: Vec::new(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
@@ -191,7 +192,7 @@ fn hosted_save_checks_the_last_store_before_a_direct_spill_reload() {
     let mut store = control_instruction(
         5,
         SelectedInstructionKind::Store64 {
-            slot: Local(slot),
+            slot: Local(slot).into(),
             byte_offset: 0,
         },
         operation,
@@ -263,7 +264,7 @@ fn hosted_save_checks_the_last_store_before_a_direct_spill_reload() {
     assert_eq!(position(&function, &block), None);
     block.instructions[1] = store;
     block.instructions[1].kind = SelectedInstructionKind::Store64 {
-        slot: Local(slot),
+        slot: Local(slot).into(),
         byte_offset: 1,
     };
     assert_eq!(position(&function, &block), None);
@@ -284,7 +285,7 @@ fn hosted_spill_reload() -> (
     let mut load = control_instruction(
         4,
         SelectedInstructionKind::Load64Frame {
-            slot: Local(slot),
+            slot: Local(slot).into(),
             byte_offset: 0,
         },
         operation,
@@ -394,7 +395,7 @@ fn hosted_save_accepts_only_a_private_direct_spill_reload() {
         (LocalStorageSlotId::Spill { register: reload }, 0),
     ] {
         block.instructions[1].kind = SelectedInstructionKind::Load64Frame {
-            slot: Local(slot),
+            slot: Local(slot).into(),
             byte_offset,
         };
         assert_eq!(position(&function, &block), None);
@@ -501,7 +502,7 @@ fn external_completion_has_no_control_restore_continuation() {
     block.instructions.push(control_instruction(
         2,
         SelectedInstructionKind::RestoreFloatingControl {
-            slot: LocalStorageSlotId::Boundary { operation },
+            slot: LocalStorageSlotId::Boundary { operation }.into(),
         },
         operation,
     ));
@@ -515,6 +516,7 @@ fn scalar_result_buffer_address_rejects_other_storage_and_false_lineage() {
     let register = VirtualRegisterId(0);
     let mut function = SelectedFunction {
         contracts: std::sync::Arc::new(crate::SelectedFunctionContracts {
+            payloads: Default::default(),
             structural_block_parameters: Vec::new(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
@@ -546,7 +548,8 @@ fn scalar_result_buffer_address_rejects_other_storage_and_false_lineage() {
     let address = SelectedInstruction {
         id: SelectedInstructionId(3),
         kind: SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(LocalStorageSlotId::BoundaryResult { operation }),
+            slot: FrameStorageSlotId::Local(LocalStorageSlotId::BoundaryResult { operation })
+                .into(),
             byte_offset: 0,
         },
         constraint: RegisterConstraintKey {
@@ -586,7 +589,7 @@ fn scalar_result_buffer_address_rejects_other_storage_and_false_lineage() {
     ] {
         let mut changed = address.clone();
         changed.kind = SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: FrameStorageSlotId::Local(slot).into(),
             byte_offset: 0,
         };
         assert_eq!(
@@ -596,7 +599,7 @@ fn scalar_result_buffer_address_rejects_other_storage_and_false_lineage() {
     }
     let mut shifted = address.clone();
     shifted.kind = SelectedInstructionKind::FrameAddress {
-        slot: FrameStorageSlotId::Local(LocalStorageSlotId::BoundaryResult { operation }),
+        slot: FrameStorageSlotId::Local(LocalStorageSlotId::BoundaryResult { operation }).into(),
         byte_offset: 1,
     };
     assert_eq!(
@@ -651,7 +654,7 @@ fn hosted_float_reload_requires_matching_target_rows_scratch_and_last_writer() {
         });
         let load = &mut block.instructions[1];
         load.kind = SelectedInstructionKind::LoadFloat64Frame {
-            slot,
+            slot: slot.into(),
             byte_offset: 0,
         };
         row.operands
@@ -673,7 +676,7 @@ fn hosted_float_reload_requires_matching_target_rows_scratch_and_last_writer() {
         store.id = SelectedInstructionId(5);
         store.constraint = store_row.key;
         store.kind = SelectedInstructionKind::StoreFloat64Frame {
-            slot,
+            slot: slot.into(),
             byte_offset: 0,
         };
         store.operands[0].access = RegisterOperandAccess::Use;
@@ -735,7 +738,7 @@ fn hosted_float_reload_requires_matching_target_rows_scratch_and_last_writer() {
         let mut overwrite = block.instructions[0].clone();
         overwrite.id = SelectedInstructionId(6);
         overwrite.kind = SelectedInstructionKind::Store64 {
-            slot,
+            slot: slot.into(),
             byte_offset: 0,
         };
         block.instructions.insert(1, overwrite);

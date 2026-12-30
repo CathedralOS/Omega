@@ -523,12 +523,12 @@ fn compute_from_source(
         // Project only this single function's control blocks into one recycled
         // L1d-resident buffer (zero program-wide EncodedLayoutRequirements copy!).
         fn_blocks_buf.clear();
-        fn_blocks_buf.extend(
-            selected_fn
-                .blocks
-                .iter()
-                .map(encoding_admission::layout_requirements::prepare_block_control),
-        );
+        fn_blocks_buf.extend(selected_fn.blocks.iter().map(|block| {
+            encoding_admission::layout_requirements::prepare_block_control(
+                &selected_fn.payloads,
+                block,
+            )
+        }));
         let function = machine_code::layout_requirements::EncodedLayoutFunction {
             machine: selected_fn.machine,
             entry_block: selected_fn.entry_block,

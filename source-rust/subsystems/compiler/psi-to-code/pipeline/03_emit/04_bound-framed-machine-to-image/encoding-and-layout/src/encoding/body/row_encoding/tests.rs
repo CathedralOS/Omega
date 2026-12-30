@@ -34,7 +34,10 @@ fn fixture() -> (
     let selected = SelectedInstruction {
         id: instruction,
         kind: SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(0x1122_3344_5566_7788_u64.into()),
+            value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                IntegerValue::Unsigned(0x1122_3344_5566_7788_u64.into()),
+            )
+            .expect("selected immediate fits 64 bits"),
         },
         constraint: RegisterConstraintKey {
             family: RegisterConstraintFamily::Instruction,
@@ -116,6 +119,7 @@ fn make_jump_fixture(
 fn selected_function() -> selected_instructions::SelectedFunction {
     selected_instructions::SelectedFunction {
         contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+            payloads: Default::default(),
             structural_block_parameters: Vec::new(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
@@ -148,6 +152,7 @@ fn encode_fixture_row(
     let mut x86_64_scratch = isa_x86_64::X86_64SelectedFormScratch::new();
     encode_row(
         &super::RowEncodingInputs {
+            payloads: &Default::default(),
             target,
             selected,
             machine: &machine_view,
@@ -945,9 +950,12 @@ fn emission_fixture(
                 .into();
             } else {
                 operation.kind = SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(
-                        (IMMEDIATE_BASE + (position * row_count + index) as u64).into(),
-                    ),
+                    value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        IntegerValue::Unsigned(
+                            (IMMEDIATE_BASE + (position * row_count + index) as u64).into(),
+                        ),
+                    )
+                    .expect("selected immediate fits 64 bits"),
                 };
                 instructions.push(operation);
             }

@@ -214,15 +214,15 @@ fn validate_scalar_return_function(
         };
         // Both eax and w0 clear the upper half. A scalar signed -1 materialized
         // into the full return register would produce different upper bits.
-        let zero_extended = match value {
+        let zero_extended = match value.into_integer_value() {
             IntegerValue::Signed(number) => u32::try_from(number).is_ok(),
             IntegerValue::Unsigned(number) => u32::try_from(number).is_ok(),
         };
         if !zero_extended {
             return Err("physical assembly write does not zero-extend the 32-bit register");
         }
-        holds_result = establishes(definition, value, final_version);
-        let _ = expected.next_if(|row| establishes(definition, value, row));
+        holds_result = establishes(definition, value.into_integer_value(), final_version);
+        let _ = expected.next_if(|row| establishes(definition, value.into_integer_value(), row));
     }
     if expected.next().is_some() || !holds_result {
         return Err(

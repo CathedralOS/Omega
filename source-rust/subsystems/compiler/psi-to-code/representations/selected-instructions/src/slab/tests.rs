@@ -208,6 +208,7 @@ fn all_terminators_origins_and_reuse() {
         .collect();
     let mut function = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -274,4 +275,105 @@ fn growing_a_scalar_operand_span_does_not_overwrite_the_next_instruction() {
     );
     assert_eq!(slab.instruction(&slab.instructions[0]).operands, operands);
     assert_eq!(slab.instruction(&slab.instructions[1]), second);
+}
+
+#[test]
+fn remapped_payloads_survive_contract_cloning_and_slab_storage() {
+    use SelectedInstructionKind as Kind;
+    use optimization_core::AcceptedObligationFactIdentity as Fact;
+    let mut source = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            structural_block_parameters: vec![],
+            local_storage_slots: vec![],
+            outgoing_arguments: vec![],
+            calls: vec![],
+            normalized_foreign_calls: vec![],
+            memory_accesses: vec![],
+            boundary_settlements: vec![],
+            virtual_registers: vec![],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![],
+            terminator: Term::OperationTrap {
+                instruction: example(Kind::Crash),
+                operation: OperationId::new(2).unwrap(),
+            },
+        }]
+        .into_iter()
+        .collect(),
+    };
+    let mut destination = source.clone();
+    let fact = Fact::from_bytes([37; 32]);
+    let image = SelectedImageAddressReference::RetainedEntryStorageStart;
+    let kinds = [
+        Kind::ExactAddI64Immediate {
+            immediate: SelectedInt64Immediate::signed(-1),
+            obligation: ObligationId::new(1).unwrap(),
+            accepted_fact: source.payloads.exact_facts.push(fact),
+        },
+        Kind::ImageAddress {
+            reference: source.payloads.push_image(image),
+        },
+        Kind::AccessorScalarAccess {
+            form: AccessorScalarForm::ALL[0],
+            contract: source.payloads.accessor_contracts.push([42; 32]),
+            byte_offset: 8,
+        },
+    ];
+    for kind in kinds {
+        assert!(
+            destination
+                .payloads
+                .import_kind(&SelectedPayloads::default(), kind)
+                .is_none()
+        );
+    }
+    destination
+        .payloads
+        .exact_facts
+        .push(Fact::from_bytes([1; 32]));
+    destination
+        .payloads
+        .push_image(SelectedImageAddressReference::NativeCodeLayout {
+            machine: MachineId::new(2).unwrap(),
+        });
+    destination.payloads.accessor_contracts.push([2; 32]);
+    for kind in kinds {
+        let imported = destination
+            .payloads
+            .import_kind(&source.payloads, kind)
+            .unwrap();
+        assert_ne!(imported, kind);
+        destination.blocks[0].instructions.push(example(imported));
+    }
+    let cloned = destination.with_virtual_registers(vec![]);
+    let restored = SelSlab::from_selected_function(&cloned).materialize_selected_function();
+    assert_eq!(restored, destination);
+    let rows = &restored.blocks[0].instructions;
+    let Kind::ExactAddI64Immediate { accepted_fact, .. } = rows[0].kind else {
+        panic!()
+    };
+    let Kind::ImageAddress { reference } = rows[1].kind else {
+        panic!()
+    };
+    let Kind::AccessorScalarAccess { contract, .. } = rows[2].kind else {
+        panic!()
+    };
+    assert_eq!(
+        restored.payloads.exact_facts.get(accepted_fact),
+        Some(&fact)
+    );
+    assert_eq!(restored.payloads.image(reference), Some(image));
+    assert_eq!(
+        restored.payloads.accessor_contracts.get(contract),
+        Some(&[42; 32])
+    );
 }

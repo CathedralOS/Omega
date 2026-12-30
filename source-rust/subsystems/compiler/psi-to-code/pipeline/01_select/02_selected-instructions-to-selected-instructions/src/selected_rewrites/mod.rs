@@ -129,6 +129,7 @@ const fn carries_exact_token(kind: &selected_instructions::SelectedInstructionKi
 
 #[test]
 fn only_exact_bmi2_shifts_require_operand_identity() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use selected_instructions::SelectedInstructionKind as Kind;
     use selected_instructions::instructions::Bmi2ShiftDirection;
     for direction in [
@@ -139,7 +140,9 @@ fn only_exact_bmi2_shifts_require_operand_identity() {
         let exact = Kind::Bmi2ExactShiftI64 {
             direction,
             obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
-            accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]),
+            accepted_fact: facts
+                .exact_facts
+                .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32])),
         };
         let wrapping = Kind::Bmi2WrappingShiftI64 { direction };
         assert!(carries_exact_token(&exact));

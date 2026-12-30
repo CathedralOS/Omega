@@ -211,7 +211,7 @@ fn forward_split_store32_to_load64_enforces_x86_flags_constraint_and_obligation_
             fixture.full_instruction(
                 1,
                 Kind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(local_slot),
+                    slot: FrameStorageSlotId::Local(local_slot).into(),
                     byte_offset: 0,
                 },
                 frame_address_key,
@@ -377,7 +377,7 @@ fn pair_aarch64_packed_128_frame_transfers_rejects_offset_saturation_and_used_sc
             fixture.full_instruction(
                 1,
                 Kind::PackedLoad128Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: offset_0,
                 },
                 load_key,
@@ -386,7 +386,7 @@ fn pair_aarch64_packed_128_frame_transfers_rejects_offset_saturation_and_used_sc
             fixture.full_instruction(
                 2,
                 Kind::PackedLoad128Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: offset_1,
                 },
                 load_key,
@@ -491,7 +491,7 @@ fn pair_aarch64_packed_128_frame_transfers_preserves_inlined_obligations_coalesc
         let mut load_0 = fixture.full_instruction(
             1,
             Kind::PackedLoad128Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             load_key,
@@ -503,7 +503,7 @@ fn pair_aarch64_packed_128_frame_transfers_preserves_inlined_obligations_coalesc
         let mut load_1 = fixture.full_instruction(
             2,
             Kind::PackedLoad128Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 16,
             },
             load_key,
@@ -1259,7 +1259,7 @@ fn forward_split_store32_to_load64_forwards_edge_only_escaped_and_across_jump_ed
             fixture.full_instruction(
                 2,
                 Kind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(local_slot),
+                    slot: FrameStorageSlotId::Local(local_slot).into(),
                     byte_offset: 0,
                 },
                 frame_address_key,
@@ -1298,7 +1298,7 @@ fn forward_split_store32_to_load64_forwards_edge_only_escaped_and_across_jump_ed
         let load_instruction = plain_instruction(
             SelectedInstructionId(6),
             Kind::Load64Frame {
-                slot: FrameStorageSlotId::Local(local_slot),
+                slot: FrameStorageSlotId::Local(local_slot).into(),
                 byte_offset: 0,
             },
             load64_key,
@@ -1455,7 +1455,7 @@ fn forward_local_store32_and_packed_stores_to_scalar_loads_on_aarch64() {
                     fixture.full_instruction(
                         1,
                         Kind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(local_slot),
+                            slot: FrameStorageSlotId::Local(local_slot).into(),
                             byte_offset: 0,
                         },
                         fixture.keys.frame_address.unwrap(),

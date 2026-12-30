@@ -289,7 +289,7 @@ impl<'a> SpillValues<'a> {
                 if let Kind::SaveFloatingControl { slot } | Kind::RestoreFloatingControl { slot } =
                     row.kind
                 {
-                    invalidate(&mut slots, slot);
+                    invalidate(&mut slots, slot.expand());
                 }
             }
             for edge in selected_instructions::terminator_successors(&block.terminator) {
@@ -330,7 +330,8 @@ impl<'a> SpillValues<'a> {
                                 != (Kind::Store64 {
                                     slot: selected_instructions::FrameStorageSlotId::Local(
                                         LocalStorageSlotId::Spill { register },
-                                    ),
+                                    )
+                                    .into(),
                                     byte_offset: 0,
                                 })
                                 || row
@@ -368,7 +369,8 @@ impl<'a> SpillValues<'a> {
                                 != (Kind::Load64Frame {
                                     slot: selected_instructions::FrameStorageSlotId::Local(
                                         LocalStorageSlotId::Spill { register },
-                                    ),
+                                    )
+                                    .into(),
                                     byte_offset: 0,
                                 })
                                 || row.operands.len() != 1
@@ -491,7 +493,7 @@ impl<'a> SpillValues<'a> {
         let is_valid_reload = row.kind == (Kind::Load64 { byte_offset: 0 })
             || row.kind
                 == (Kind::Load64Frame {
-                    slot: selected_instructions::FrameStorageSlotId::Local(home),
+                    slot: selected_instructions::FrameStorageSlotId::Local(home).into(),
                     byte_offset: 0,
                 });
         if !is_valid_reload {
@@ -622,6 +624,7 @@ mod tests {
     ) -> SelectedFunction {
         SelectedFunction {
             contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                payloads: Default::default(),
                 structural_block_parameters: Vec::new(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
@@ -693,7 +696,7 @@ mod tests {
                 inst(
                     1,
                     Kind::Store64 {
-                        slot: frame_slot,
+                        slot: frame_slot.into(),
                         byte_offset: 0,
                     },
                     vec![operand(0, 0, RegisterOperandAccess::Use)],
@@ -701,7 +704,7 @@ mod tests {
                 inst(
                     2,
                     Kind::Load64Frame {
-                        slot: frame_slot,
+                        slot: frame_slot.into(),
                         byte_offset: 0,
                     },
                     vec![operand(0, 1, RegisterOperandAccess::Def)],
@@ -723,7 +726,7 @@ mod tests {
                 inst(
                     1,
                     Kind::StoreFloat64Frame {
-                        slot: frame_slot,
+                        slot: frame_slot.into(),
                         byte_offset: 0,
                     },
                     vec![operand(0, 0, RegisterOperandAccess::Use)],
@@ -731,7 +734,7 @@ mod tests {
                 inst(
                     2,
                     Kind::Load64Frame {
-                        slot: frame_slot,
+                        slot: frame_slot.into(),
                         byte_offset: 0,
                     },
                     vec![operand(0, 1, RegisterOperandAccess::Def)],
@@ -803,7 +806,7 @@ mod tests {
                 inst(
                     1,
                     Kind::Store64 {
-                        slot: frame_slot,
+                        slot: frame_slot.into(),
                         byte_offset: 0,
                     },
                     vec![operand(0, 0, RegisterOperandAccess::Use)],
@@ -811,7 +814,7 @@ mod tests {
                 inst(
                     2,
                     Kind::FrameAddress {
-                        slot: frame_slot,
+                        slot: frame_slot.into(),
                         byte_offset: 0,
                     },
                     vec![operand(0, 1, RegisterOperandAccess::Def)],

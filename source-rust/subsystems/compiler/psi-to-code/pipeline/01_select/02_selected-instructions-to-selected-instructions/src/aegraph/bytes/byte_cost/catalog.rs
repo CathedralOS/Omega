@@ -89,9 +89,12 @@ fn hosted_catalog() {
 
 #[test]
 fn x86_alias_partitions_and_opt_in_zero_have_exact_encoder_witnesses() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use selected_instructions::SelectedInstructionKind as Kind;
     let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
-    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([0; 32]);
+    let accepted_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([0; 32]));
     for (_, target) in hosted_targets()
         .into_iter()
         .filter(|(_, target)| target.architecture == Architecture::X86_64)

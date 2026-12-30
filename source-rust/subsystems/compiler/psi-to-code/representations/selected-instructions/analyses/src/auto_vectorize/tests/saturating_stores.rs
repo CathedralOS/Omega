@@ -63,7 +63,10 @@ fn saturating_loop_fixture(
         make(
             id,
             Kind::MaterializeI64 {
-                value: IntegerValue::Unsigned(bits),
+                value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    IntegerValue::Unsigned(bits),
+                )
+                .expect("selected immediate fits 64 bits"),
             },
             keys.materialize_i64,
             &[result],
@@ -96,7 +99,10 @@ fn saturating_loop_fixture(
             make(
                 id,
                 Kind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(immediate),
+                    immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        IntegerValue::Unsigned(immediate),
+                    )
+                    .expect("selected immediate fits 64 bits"),
                 },
                 keys.compare_i64_immediate,
                 &[loaded],
@@ -262,7 +268,10 @@ fn saturating_stores_require_exact_signed_bounds_and_disjoint_word_loads() {
 
         let mut different_limit = original.clone();
         different_limit.blocks[3].instructions[1].kind = Kind::MaterializeI64 {
-            value: IntegerValue::Unsigned(if output_bytes == 2 { 32766 } else { 254 }),
+            value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                IntegerValue::Unsigned(if output_bytes == 2 { 32766 } else { 254 }),
+            )
+            .expect("selected immediate fits 64 bits"),
         };
         unchanged(different_limit, &constraints);
         let mut different_result = original.clone();

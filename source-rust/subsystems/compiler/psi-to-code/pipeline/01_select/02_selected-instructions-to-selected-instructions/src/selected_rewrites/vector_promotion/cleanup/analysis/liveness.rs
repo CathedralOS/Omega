@@ -469,7 +469,7 @@ mod liveness_worklist_tests {
                             mk_inst(
                                 0,
                                 SelectedInstructionKind::FrameAddress {
-                                    slot: FrameStorageSlotId::Local(slot),
+                                    slot: FrameStorageSlotId::Local(slot).into(),
                                     byte_offset: 0,
                                 },
                                 keys.copy_i64,
@@ -930,6 +930,7 @@ mod liveness_worklist_tests {
 
     #[test]
     fn copy_prop_preserves_field_source_value_on_exact_arithmetic() {
+        let mut facts = selected_instructions::SelectedPayloads::default();
         use optimization_core::AcceptedObligationFactIdentity;
         use register_environment::baseline_target_register_environment;
         use semantic_vocabulary::{
@@ -985,7 +986,9 @@ mod liveness_worklist_tests {
                     SelectedInstructionId(3),
                     SelectedInstructionKind::ExactAddI64 {
                         obligation: ObligationId::new(1).unwrap(),
-                        accepted_fact: AcceptedObligationFactIdentity::from_bytes([7u8; 32]),
+                        accepted_fact: facts
+                            .exact_facts
+                            .push(AcceptedObligationFactIdentity::from_bytes([7u8; 32])),
                     },
                     keys.add_i64,
                     (vec![
@@ -1476,7 +1479,7 @@ mod liveness_worklist_tests {
                     mk_inst(
                         0,
                         SelectedInstructionKind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(slot),
+                            slot: FrameStorageSlotId::Local(slot).into(),
                             byte_offset: 0,
                         },
                         vec![mk_op(0, 0, RegisterOperandAccess::Def)],
@@ -1484,14 +1487,14 @@ mod liveness_worklist_tests {
                     mk_inst(
                         1,
                         SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(11),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(11),
                         },
                         vec![mk_op(0, 1, RegisterOperandAccess::Def)],
                     ),
                     mk_inst(
                         2,
                         SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(22),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(22),
                         },
                         vec![mk_op(0, 2, RegisterOperandAccess::Def)],
                     ),
@@ -1609,7 +1612,7 @@ mod liveness_worklist_tests {
                     mk_inst(
                         0,
                         SelectedInstructionKind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(slot),
+                            slot: FrameStorageSlotId::Local(slot).into(),
                             byte_offset: 0,
                         },
                         vec![mk_op(0, 0, RegisterOperandAccess::Def)],
@@ -1637,7 +1640,7 @@ mod liveness_worklist_tests {
                     mk_inst(
                         3,
                         SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(99),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(99),
                         },
                         vec![mk_op(0, 3, RegisterOperandAccess::Def)],
                     ),

@@ -80,6 +80,7 @@ pub(crate) fn selected_call(
     let machine = MachineId::new(1).unwrap();
     let function = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine,
             attachment: None,
             provenance: Default::default(),

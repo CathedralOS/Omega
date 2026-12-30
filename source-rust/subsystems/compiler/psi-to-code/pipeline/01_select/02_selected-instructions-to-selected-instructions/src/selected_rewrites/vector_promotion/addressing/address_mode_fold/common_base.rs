@@ -27,10 +27,12 @@ fn aarch64_index_offset(kind: SelectedInstructionKind) -> Option<u32> {
     match kind {
         SelectedInstructionKind::AddressOffset { byte_offset } => Some(byte_offset),
         SelectedInstructionKind::WrappingAddI64Immediate { offset } => u32::try_from(offset).ok(),
-        SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => match immediate {
-            IntegerValue::Unsigned(offset) => u32::try_from(offset).ok(),
-            IntegerValue::Signed(offset) => u32::try_from(offset).ok(),
-        },
+        SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => {
+            match immediate.into_integer_value() {
+                IntegerValue::Unsigned(offset) => u32::try_from(offset).ok(),
+                IntegerValue::Signed(offset) => u32::try_from(offset).ok(),
+            }
+        }
         _ => None,
     }
 }

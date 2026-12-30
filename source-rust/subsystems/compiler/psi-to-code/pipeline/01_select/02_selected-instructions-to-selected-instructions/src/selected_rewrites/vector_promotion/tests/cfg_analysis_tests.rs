@@ -71,7 +71,7 @@ fn insert_late_vzeroupper_shifts_boundary_settlements() {
                     instruction_without_operands(
                         SelectedInstructionId(1),
                         SelectedInstructionKind::SaveFloatingControl {
-                            slot: LocalStorageSlotId::Boundary { operation: op_id },
+                            slot: LocalStorageSlotId::Boundary { operation: op_id }.into(),
                         },
                         keys.return_unit,
                     ),

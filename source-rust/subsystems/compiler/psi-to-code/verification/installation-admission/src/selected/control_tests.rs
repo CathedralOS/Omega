@@ -76,7 +76,7 @@ fn function(destinations: &[Option<u32>]) -> SelectedFunction {
                 instructions: vec![instruction(
                     id * 2,
                     Kind::MaterializeI64 {
-                        value: semantic_vocabulary::IntegerValue::Unsigned(1),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(1),
                     },
                 )],
                 terminator,
@@ -85,6 +85,7 @@ fn function(destinations: &[Option<u32>]) -> SelectedFunction {
         .collect::<Vec<_>>();
     SelectedFunction {
         contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+            payloads: Default::default(),
             structural_block_parameters: Vec::new(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,

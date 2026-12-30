@@ -175,6 +175,12 @@ pub fn follow_trivial_jumps<Id: Copy>(
 
 #[cfg(test)]
 mod tests {
+
+    const IMMEDIATE_5: selected_instructions::SelectedInt64Immediate =
+        selected_instructions::SelectedInt64Immediate::unsigned(5);
+    const IMMEDIATE_0X34: selected_instructions::SelectedInt64Immediate =
+        selected_instructions::SelectedInt64Immediate::unsigned(0x34);
+
     use super::*;
     use crate::selected_rewrites::{CallerAndCallee, caller_and_callee};
     use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
@@ -190,7 +196,7 @@ mod tests {
         SelectedInstructionProvenance, StagedOptimizedCustodyCore, VirtualRegister,
         VirtualRegisterId, VirtualRegisterOrigin,
     };
-    use semantic_vocabulary::{IntegerValue, ObligationId, OperationId, ScalarType, ValueId};
+    use semantic_vocabulary::{ObligationId, OperationId, ScalarType, ValueId};
     use std::sync::Arc;
     use target::NativeTarget;
 
@@ -224,6 +230,7 @@ mod tests {
     /// x86-64 `MaterializeI64` has a flags-clobbering zero alternative.
     #[test]
     fn selected_lowering_handles_call_crossing_live_register_and_folds_x86_immediate() {
+        let mut facts = selected_instructions::SelectedPayloads::default();
         let environment =
             baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
         let keys = environment.selected_keys();
@@ -286,7 +293,7 @@ mod tests {
         let literal_instruction = SelectedInstruction {
             id: lit_id,
             kind: SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(5),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(5),
             },
             constraint: lit_row.key,
             operands: (vec![selected_operand(&lit_row.operands[0], literal_register)]).into(),
@@ -310,7 +317,9 @@ mod tests {
             id: add_id,
             kind: SelectedInstructionKind::ExactAddI64 {
                 obligation: ObligationId::new(1).unwrap(),
-                accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                accepted_fact: facts
+                    .exact_facts
+                    .push(AcceptedObligationFactIdentity::from_bytes([1; 32])),
             },
             constraint: add_row.key,
             operands: (vec![
@@ -404,7 +413,7 @@ mod tests {
                 .any(|inst| matches!(
                     inst.kind,
                     SelectedInstructionKind::ExactAddI64Immediate {
-                        immediate: IntegerValue::Unsigned(5),
+                        immediate: IMMEDIATE_5,
                         ..
                     }
                 )),
@@ -490,7 +499,7 @@ mod tests {
         let literal_instruction = SelectedInstruction {
             id: lit_id,
             kind: SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(0x1234),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(0x1234),
             },
             constraint: lit_row.key,
             operands: (vec![selected_operand(&lit_row.operands[0], literal_register)]).into(),
@@ -650,7 +659,7 @@ mod tests {
                 matches!(
                     instruction.kind,
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(0x34),
+                        value: IMMEDIATE_0X34,
                     }
                 )
             })
@@ -1012,6 +1021,7 @@ mod tests {
         let machine = MachineId::new(1).unwrap();
         let function = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine,
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance::default(),
@@ -1256,7 +1266,7 @@ mod tests {
             SelectedInstruction {
                 id: fa_id,
                 kind: SelectedInstructionKind::FrameAddress {
-                    slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                    slot: selected_instructions::FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 constraint: fa_row.key,
@@ -1492,6 +1502,7 @@ mod tests {
             let scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
             let function = SelectedFunction {
                 contracts: Arc::new(SelectedFunctionContracts {
+                    payloads: Default::default(),
                     machine: MachineId::new(1).unwrap(),
                     attachment: None,
                     provenance: TerminalPsiProvenance {

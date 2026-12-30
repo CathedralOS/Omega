@@ -461,7 +461,7 @@ fn fold_addressing_modes(
                 // Pre-scan collects only address/copy/shift producers; other instructions do not seed address-mode folding.
                 if let SelectedInstructionKind::FrameAddress { slot, byte_offset } = inst.kind
                     && inst.operands.len() == 1
-                    && match slot {
+                    && match slot.expand() {
                         FrameStorageSlotId::Local(_) => true,
                         FrameStorageSlotId::Incoming { .. } => byte_offset == 0,
                         FrameStorageSlotId::Outgoing(out) => {
@@ -472,12 +472,14 @@ fn fold_addressing_modes(
                 {
                     let destination_register = inst.operands[0].virtual_register;
                     if !is_multi_def(destination_register) {
-                        global_frame_addr.insert(destination_register.0, (slot, byte_offset));
+                        global_frame_addr
+                            .insert(destination_register.0, (slot.expand(), byte_offset));
                     }
                 } else if let SelectedInstructionKind::FrameAddress {
-                    slot: slot @ FrameStorageSlotId::Incoming { .. },
+                    slot: packed_slot,
                     byte_offset,
                 } = inst.kind
+                    && let slot @ FrameStorageSlotId::Incoming { .. } = packed_slot.expand()
                     && is_x86_64
                     && inst.operands.len() == 1
                 {
@@ -517,7 +519,7 @@ fn fold_addressing_modes(
                 {
                     let base = inst.operands[0].virtual_register;
                     let destination_register = inst.operands[1].virtual_register;
-                    let delta = match immediate {
+                    let delta = match immediate.into_integer_value() {
                         IntegerValue::Unsigned(immediate_value) => {
                             i32::try_from(immediate_value).ok().map(i64::from)
                         }
@@ -540,7 +542,7 @@ fn fold_addressing_modes(
                 {
                     let base = inst.operands[0].virtual_register;
                     let destination_register = inst.operands[1].virtual_register;
-                    let delta = match immediate {
+                    let delta = match immediate.into_integer_value() {
                         IntegerValue::Unsigned(immediate_value) => i32::try_from(immediate_value)
                             .ok()
                             .map(|signed_immediate| -i64::from(signed_immediate)),
@@ -958,7 +960,7 @@ fn fold_addressing_modes(
                             }
                         {
                             inst.kind = SelectedInstructionKind::FrameAddress {
-                                slot,
+                                slot: slot.into(),
                                 byte_offset: sum,
                             };
                             inst.constraint = fa_key;
@@ -1035,7 +1037,7 @@ fn fold_addressing_modes(
                                                     keys.load8_frame.map(|encoding_key| {
                                                         (
                                                             SelectedInstructionKind::Load8Frame {
-                                                                slot,
+                                                                slot: slot.into(),
                                                                 byte_offset: sum,
                                                             },
                                                             encoding_key,
@@ -1052,7 +1054,7 @@ fn fold_addressing_modes(
                                                     keys.load16_frame.map(|encoding_key| {
                                                         (
                                                             SelectedInstructionKind::Load16Frame {
-                                                                slot,
+                                                                slot: slot.into(),
                                                                 byte_offset: sum,
                                                             },
                                                             encoding_key,
@@ -1069,7 +1071,7 @@ fn fold_addressing_modes(
                                                     keys.load32_frame.map(|encoding_key| {
                                                         (
                                                             SelectedInstructionKind::Load32Frame {
-                                                                slot,
+                                                                slot: slot.into(),
                                                                 byte_offset: sum,
                                                             },
                                                             encoding_key,
@@ -1088,7 +1090,7 @@ fn fold_addressing_modes(
                                                     keys.load64_frame.map(|encoding_key| {
                                                         (
                                                             SelectedInstructionKind::Load64Frame {
-                                                                slot,
+                                                                slot: slot.into(),
                                                                 byte_offset: sum,
                                                             },
                                                             encoding_key,
@@ -1115,7 +1117,7 @@ fn fold_addressing_modes(
                                                 1 => keys.store8_frame.map(|encoding_key| {
                                                     (
                                                         SelectedInstructionKind::Store8Frame {
-                                                            slot,
+                                                            slot: slot.into(),
                                                             byte_offset: sum,
                                                         },
                                                         encoding_key,
@@ -1124,7 +1126,7 @@ fn fold_addressing_modes(
                                                 2 => keys.store16_frame.map(|encoding_key| {
                                                     (
                                                         SelectedInstructionKind::Store16Frame {
-                                                            slot,
+                                                            slot: slot.into(),
                                                             byte_offset: sum,
                                                         },
                                                         encoding_key,
@@ -1133,7 +1135,7 @@ fn fold_addressing_modes(
                                                 4 => keys.store32_frame.map(|encoding_key| {
                                                     (
                                                         SelectedInstructionKind::Store32Frame {
-                                                            slot,
+                                                            slot: slot.into(),
                                                             byte_offset: sum,
                                                         },
                                                         encoding_key,
@@ -1148,7 +1150,7 @@ fn fold_addressing_modes(
                                                     keys.store64.map(|encoding_key| {
                                                         (
                                                             SelectedInstructionKind::Store64 {
-                                                                slot,
+                                                                slot: slot.into(),
                                                                 byte_offset: sum,
                                                             },
                                                             encoding_key,
@@ -1168,7 +1170,7 @@ fn fold_addressing_modes(
                                                     keys.packed_load_128_frame.map(|encoding_key| {
                                                         (
                                                             SelectedInstructionKind::PackedLoad128Frame {
-                                                                slot,
+                                                                slot: slot.into(),
                                                                 byte_offset: sum,
                                                             },
                                                             encoding_key,
@@ -1187,7 +1189,7 @@ fn fold_addressing_modes(
                                                     keys.packed_store_128_frame.map(|encoding_key| {
                                                         (
                                                             SelectedInstructionKind::PackedStore128Frame {
-                                                                slot,
+                                                                slot: slot.into(),
                                                                 byte_offset: sum,
                                                             },
                                                             encoding_key,
@@ -1239,7 +1241,7 @@ fn fold_addressing_modes(
                                                 keys.load8_frame.map(|encoding_key| {
                                                     (
                                                         SelectedInstructionKind::Load8Frame {
-                                                            slot,
+                                                            slot: slot.into(),
                                                             byte_offset: sum,
                                                         },
                                                         encoding_key,
@@ -1256,7 +1258,7 @@ fn fold_addressing_modes(
                                                 keys.load16_frame.map(|encoding_key| {
                                                     (
                                                         SelectedInstructionKind::Load16Frame {
-                                                            slot,
+                                                            slot: slot.into(),
                                                             byte_offset: sum,
                                                         },
                                                         encoding_key,
@@ -1273,7 +1275,7 @@ fn fold_addressing_modes(
                                                 keys.load32_frame.map(|encoding_key| {
                                                     (
                                                         SelectedInstructionKind::Load32Frame {
-                                                            slot,
+                                                            slot: slot.into(),
                                                             byte_offset: sum,
                                                         },
                                                         encoding_key,
@@ -1290,7 +1292,7 @@ fn fold_addressing_modes(
                                                 keys.load64_frame.map(|encoding_key| {
                                                     (
                                                         SelectedInstructionKind::Load64Frame {
-                                                            slot,
+                                                            slot: slot.into(),
                                                             byte_offset: sum,
                                                         },
                                                         encoding_key,
@@ -1883,7 +1885,7 @@ fn fold_addressing_modes(
                 // Local address-tracking only records address/copy/shift producers; other instructions are already invalidated above.
                 if let SelectedInstructionKind::FrameAddress { slot, byte_offset } = inst.kind
                     && inst.operands.len() == 1
-                    && match slot {
+                    && match slot.expand() {
                         FrameStorageSlotId::Local(_) => true,
                         FrameStorageSlotId::Incoming { .. } => byte_offset == 0,
                         FrameStorageSlotId::Outgoing(out) => {
@@ -1892,12 +1894,15 @@ fn fold_addressing_modes(
                         FrameStorageSlotId::ActivationBase => false,
                     }
                 {
-                    local_frame_addr
-                        .insert(inst.operands[0].virtual_register.0, (slot, byte_offset));
+                    local_frame_addr.insert(
+                        inst.operands[0].virtual_register.0,
+                        (slot.expand(), byte_offset),
+                    );
                 } else if let SelectedInstructionKind::FrameAddress {
-                    slot: slot @ FrameStorageSlotId::Incoming { .. },
+                    slot: packed_slot,
                     byte_offset,
                 } = inst.kind
+                    && let slot @ FrameStorageSlotId::Incoming { .. } = packed_slot.expand()
                     && is_x86_64
                     && inst.operands.len() == 1
                 {
@@ -1933,7 +1938,7 @@ fn fold_addressing_modes(
                 {
                     let base = inst.operands[0].virtual_register;
                     let destination_register = inst.operands[1].virtual_register;
-                    let delta = match immediate {
+                    let delta = match immediate.into_integer_value() {
                         IntegerValue::Unsigned(immediate_value) => {
                             i32::try_from(immediate_value).ok().map(i64::from)
                         }
@@ -1954,7 +1959,7 @@ fn fold_addressing_modes(
                 {
                     let base = inst.operands[0].virtual_register;
                     let destination_register = inst.operands[1].virtual_register;
-                    let delta = match immediate {
+                    let delta = match immediate.into_integer_value() {
                         IntegerValue::Unsigned(immediate_value) => i32::try_from(immediate_value)
                             .ok()
                             .map(|signed_immediate| -i64::from(signed_immediate)),

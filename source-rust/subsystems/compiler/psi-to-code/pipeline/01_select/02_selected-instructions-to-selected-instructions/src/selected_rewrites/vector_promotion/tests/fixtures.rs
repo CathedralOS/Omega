@@ -353,6 +353,7 @@ pub(super) fn empty_contracts(
     virtual_registers: Vec<VirtualRegister>,
 ) -> SelectedFunctionContracts {
     SelectedFunctionContracts {
+        payloads: Default::default(),
         machine,
         attachment: None,
         provenance: target_vocabulary::TerminalPsiProvenance::default(),
@@ -649,7 +650,10 @@ impl SelectedIrFixture {
         self.instruction(
             id,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(value),
+                value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    IntegerValue::Unsigned(value),
+                )
+                .expect("selected immediate fits 64 bits"),
             },
             self.keys.materialize_i64,
             &[destination],
@@ -665,7 +669,10 @@ impl SelectedIrFixture {
         self.instruction(
             id,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::for_sign(IntegerSign::Signed, value).unwrap(),
+                value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    IntegerValue::for_sign(IntegerSign::Signed, value).unwrap(),
+                )
+                .expect("selected immediate fits 64 bits"),
             },
             self.keys.materialize_i64,
             &[destination],
@@ -698,7 +705,12 @@ impl SelectedIrFixture {
     ) -> SelectedInstruction {
         self.instruction(
             id,
-            SelectedInstructionKind::CompareI64Immediate { immediate },
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    immediate,
+                )
+                .expect("selected immediate fits 64 bits"),
+            },
             self.keys.compare_i64_immediate,
             &[register],
         )
@@ -739,7 +751,7 @@ impl SelectedIrFixture {
         self.store_frame(
             id,
             SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset,
             },
             self.keys.store64.unwrap(),
@@ -758,7 +770,7 @@ impl SelectedIrFixture {
         self.instruction(
             id,
             SelectedInstructionKind::Load64Frame {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset,
             },
             self.keys.load64_frame.unwrap(),
@@ -777,7 +789,7 @@ impl SelectedIrFixture {
         self.store_frame(
             id,
             SelectedInstructionKind::Store32Frame {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset,
             },
             self.keys.store32_frame.unwrap(),
@@ -796,7 +808,7 @@ impl SelectedIrFixture {
         self.instruction(
             id,
             SelectedInstructionKind::Load32Frame {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset,
             },
             self.keys.load32_frame.unwrap(),

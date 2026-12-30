@@ -340,7 +340,7 @@ fn pure_expr_of(
                 return None;
             }
             let destination = def(&instruction.operands[0])?;
-            let bits = integer_value_u64_bits(value)?;
+            let bits = integer_value_u64_bits(value.into_integer_value())?;
             Some((PureExpr::MaterializeI64(bits), destination))
         }
         SelectedInstructionKind::MaterializeScalarFloatImmediate { format, bits } => {
@@ -399,7 +399,7 @@ fn pure_expr_of(
             }
             let source = resolve(&instruction.operands[0])?;
             let destination = def(&instruction.operands[1])?;
-            let bits = integer_value_u64_bits(immediate)?;
+            let bits = integer_value_u64_bits(immediate.into_integer_value())?;
             Some((PureExpr::AddI64Imm(source, bits), destination))
         }
         SelectedInstructionKind::AddressOffset { byte_offset } => {
@@ -430,7 +430,7 @@ fn pure_expr_of(
             }
             let source = resolve(&instruction.operands[0])?;
             let destination = def(&instruction.operands[1])?;
-            let bits = integer_value_u64_bits(immediate)?;
+            let bits = integer_value_u64_bits(immediate.into_integer_value())?;
             Some((PureExpr::SubI64Imm(source, bits), destination))
         }
         SelectedInstructionKind::ExactMultiplyI64 { .. }

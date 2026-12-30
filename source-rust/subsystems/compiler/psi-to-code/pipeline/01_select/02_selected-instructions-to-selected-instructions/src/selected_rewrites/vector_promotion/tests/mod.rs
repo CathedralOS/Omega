@@ -52,6 +52,7 @@ fn base_function(
 ) -> SelectedFunction {
     SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             structural_block_parameters: Vec::new(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
@@ -140,7 +141,7 @@ fn encoded_scalar_and_late_vzeroupper_are_deterministic_across_worker_counts() {
             rows.push(SelectedInstruction {
                 id,
                 kind: SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(u128::from(position)),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(position.into()),
                 },
                 constraint: row.key,
                 operands: (vec![op_from(row, 0, register)]).into(),

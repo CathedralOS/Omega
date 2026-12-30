@@ -89,10 +89,11 @@ pub(crate) fn establish(
         &[left.length(), right.length()],
         &[*capacity_obligation],
     );
+    let handle = builder.payloads.exact_facts.push(*accepted_fact);
     builder.emit(
         SelectedInstructionKind::ExactAddI64 {
             obligation: *capacity_obligation,
-            accepted_fact: *accepted_fact,
+            accepted_fact: handle,
         },
         builder.constraints.add_i64,
         &[left_length, right_length, length],

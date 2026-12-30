@@ -85,9 +85,7 @@ fn ordinary_request_into(
     if matches!(
         kind,
         Kind::Store64 {
-            slot: FrameStorageSlotId::Incoming { .. },
-            ..
-        }
+            slot, .. } if matches!(slot.expand(),FrameStorageSlotId::Incoming {..})
     ) {
         return Err(Error::EncodedFormMismatch);
     }
@@ -289,7 +287,7 @@ fn mem_alu_request(
         } => {
             let base = registers[0];
             if byte_size == 1 {
-                let imm8: u8 = match immediate {
+                let imm8: u8 = match immediate.into_integer_value() {
                     semantic_vocabulary::IntegerValue::Signed(value) => {
                         u8::try_from(value).map_err(|_| Error::EncodedFormMismatch)?
                     }
@@ -305,7 +303,7 @@ fn mem_alu_request(
                 append_base_displacement(&mut bytes, 7, base, disp);
                 bytes.push(imm8);
             } else {
-                let imm64: i64 = match immediate {
+                let imm64: i64 = match immediate.into_integer_value() {
                     semantic_vocabulary::IntegerValue::Signed(value) => {
                         i64::try_from(value).map_err(|_| Error::EncodedFormMismatch)?
                     }

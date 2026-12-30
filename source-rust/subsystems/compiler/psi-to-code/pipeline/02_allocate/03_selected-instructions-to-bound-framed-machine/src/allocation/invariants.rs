@@ -561,9 +561,10 @@ impl SpillAddresses {
         for block in &function.blocks {
             for instruction in &block.instructions {
                 if let selected_instructions::SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     ..
                 } = instruction.kind
+                    && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
                 {
                     for operand in &instruction.operands {
                         if operand.access != register_model::RegisterOperandAccess::Use {
@@ -971,7 +972,7 @@ mod tests {
         let inst0 = SelectedInstruction {
             id: SelectedInstructionId(0),
             kind: SelectedInstructionKind::Load64Frame {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 0,
             },
             constraint: test_constraint(),
@@ -1069,6 +1070,7 @@ mod tests {
         };
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine,
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance::default(),
@@ -1342,6 +1344,7 @@ mod tests {
         };
         let clobbered_fn = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine,
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance::default(),
@@ -1368,21 +1371,21 @@ mod tests {
                     mk_inst(
                         0,
                         SelectedInstructionKind::Store64 {
-                            slot: FrameStorageSlotId::Local(spill_slot),
+                            slot: FrameStorageSlotId::Local(spill_slot).into(),
                             byte_offset: 0,
                         },
                     ),
                     mk_inst(
                         1,
                         SelectedInstructionKind::Store64 {
-                            slot: FrameStorageSlotId::Local(spill_slot),
+                            slot: FrameStorageSlotId::Local(spill_slot).into(),
                             byte_offset: 0,
                         },
                     ),
                     mk_inst(
                         2,
                         SelectedInstructionKind::Load64Frame {
-                            slot: FrameStorageSlotId::Local(spill_slot),
+                            slot: FrameStorageSlotId::Local(spill_slot).into(),
                             byte_offset: 0,
                         },
                     ),
@@ -1500,6 +1503,7 @@ mod tests {
         // inst 5..=6: victim reloads via FrameAddress + PackedLoad256
         let indirect_fn = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine,
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance::default(),
@@ -1526,7 +1530,7 @@ mod tests {
                     mk_inst(
                         0,
                         SelectedInstructionKind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(spill_slot),
+                            slot: FrameStorageSlotId::Local(spill_slot).into(),
                             byte_offset: 0,
                         },
                         vec![make_operand(0, 10, RegisterOperandAccess::Def)],
@@ -1542,7 +1546,7 @@ mod tests {
                     mk_inst(
                         2,
                         SelectedInstructionKind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(spill_slot),
+                            slot: FrameStorageSlotId::Local(spill_slot).into(),
                             byte_offset: 0,
                         },
                         vec![make_operand(0, 11, RegisterOperandAccess::Def)],
@@ -1566,7 +1570,7 @@ mod tests {
                     mk_inst(
                         5,
                         SelectedInstructionKind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(spill_slot),
+                            slot: FrameStorageSlotId::Local(spill_slot).into(),
                             byte_offset: 0,
                         },
                         vec![make_operand(0, 13, RegisterOperandAccess::Def)],
@@ -1705,7 +1709,7 @@ mod tests {
                 b1_insts.push(mk_inst(
                     1,
                     SelectedInstructionKind::Store64 {
-                        slot: FrameStorageSlotId::Local(spill_slot),
+                        slot: FrameStorageSlotId::Local(spill_slot).into(),
                         byte_offset: 0,
                     },
                     vec![make_operand(
@@ -1717,6 +1721,7 @@ mod tests {
             }
             SelectedFunction {
                 contracts: Arc::new(SelectedFunctionContracts {
+                    payloads: Default::default(),
                     machine,
                     attachment: None,
                     provenance: target_vocabulary::TerminalPsiProvenance::default(),
@@ -1743,7 +1748,7 @@ mod tests {
                         instructions: vec![mk_inst(
                             0,
                             SelectedInstructionKind::Store64 {
-                                slot: FrameStorageSlotId::Local(spill_slot),
+                                slot: FrameStorageSlotId::Local(spill_slot).into(),
                                 byte_offset: 0,
                             },
                             vec![make_operand(
@@ -1772,7 +1777,7 @@ mod tests {
                         instructions: vec![mk_inst(
                             3,
                             SelectedInstructionKind::Load64Frame {
-                                slot: FrameStorageSlotId::Local(spill_slot),
+                                slot: FrameStorageSlotId::Local(spill_slot).into(),
                                 byte_offset: 0,
                             },
                             vec![make_operand(
@@ -1832,6 +1837,7 @@ mod tests {
         // Edge-binding propagation of a FrameAddress into a successor block's indirect store.
         let edge_addr_fn = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine,
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance::default(),
@@ -1859,7 +1865,7 @@ mod tests {
                         mk_inst(
                             0,
                             SelectedInstructionKind::Store64 {
-                                slot: FrameStorageSlotId::Local(spill_slot),
+                                slot: FrameStorageSlotId::Local(spill_slot).into(),
                                 byte_offset: 0,
                             },
                             vec![make_operand(
@@ -1871,7 +1877,7 @@ mod tests {
                         mk_inst(
                             1,
                             SelectedInstructionKind::FrameAddress {
-                                slot: FrameStorageSlotId::Local(spill_slot),
+                                slot: FrameStorageSlotId::Local(spill_slot).into(),
                                 byte_offset: 0,
                             },
                             vec![make_operand(
@@ -1915,7 +1921,7 @@ mod tests {
                         mk_inst(
                             3,
                             SelectedInstructionKind::Load64Frame {
-                                slot: FrameStorageSlotId::Local(spill_slot),
+                                slot: FrameStorageSlotId::Local(spill_slot).into(),
                                 byte_offset: 0,
                             },
                             vec![make_operand(

@@ -50,25 +50,35 @@ fn frame_load_byte_size_and_offset(
     )]
     match kind {
         SelectedInstructionKind::Load8Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, 1, byte_offset)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, 1, byte_offset))
+        }
         SelectedInstructionKind::Load16Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, 2, byte_offset)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, 2, byte_offset))
+        }
         SelectedInstructionKind::Load32Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, 4, byte_offset)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, 4, byte_offset))
+        }
         SelectedInstructionKind::Load64Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, 8, byte_offset)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, 8, byte_offset))
+        }
         SelectedInstructionKind::PackedLoad128Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, 16, byte_offset)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, 16, byte_offset))
+        }
         _ => None,
     }
 }
@@ -82,25 +92,35 @@ fn frame_store_byte_size_and_offset(
     )]
     match kind {
         SelectedInstructionKind::Store8Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, 1, byte_offset)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, 1, byte_offset))
+        }
         SelectedInstructionKind::Store16Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, 2, byte_offset)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, 2, byte_offset))
+        }
         SelectedInstructionKind::Store32Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, 4, byte_offset)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, 4, byte_offset))
+        }
         SelectedInstructionKind::Store64 {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, 8, byte_offset)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, 8, byte_offset))
+        }
         SelectedInstructionKind::PackedStore128Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, 16, byte_offset)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, 16, byte_offset))
+        }
         _ => None,
     }
 }
@@ -138,7 +158,7 @@ fn compute_ssa_const_u64_into(
                     let destination = inst.operands[0].virtual_register;
                     if usage.is_ssa_value(destination)
                         && (destination.0 as usize) < vreg_count
-                        && let Some(constant_bits) = match value {
+                        && let Some(constant_bits) = match value.into_integer_value() {
                             IntegerValue::Unsigned(unsigned_value) => {
                                 u64::try_from(unsigned_value).ok()
                             }
@@ -416,9 +436,9 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
         for inst in &block.instructions {
             match inst.kind {
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     byte_offset,
-                } => {
+                } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
                     if let Some(s_idx) = slot_index(candidate_slots, slot) {
                         if inst.operands.len() == 1
                             && inst.operands[0].access == RegisterOperandAccess::Def
@@ -631,9 +651,9 @@ pub(in super::super) fn eliminate_dead_local_slot_stores_with_indexes(
     for block in &function.blocks {
         for inst in &block.instructions {
             if let SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                ..
+                slot: packed_slot, ..
             } = inst.kind
+                && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
                 && slot_index(candidate_slots, slot).is_some()
             {
                 recognized_slot_inst[inst.id.0 as usize] = true;

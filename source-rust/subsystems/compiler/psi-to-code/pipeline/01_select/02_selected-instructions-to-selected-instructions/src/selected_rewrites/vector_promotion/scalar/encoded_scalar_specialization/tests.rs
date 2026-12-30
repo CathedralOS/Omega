@@ -470,7 +470,7 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
         make_inst(
             0,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot_ext_stack),
+                slot: FrameStorageSlotId::Local(slot_ext_stack).into(),
                 byte_offset: 0,
             },
             vec![def_op(0)],
@@ -483,7 +483,8 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
                     invocation_site: ext_site,
                     argument_index: 0,
                     role: OutgoingArgumentSlotRole::Argument,
-                }),
+                })
+                .into(),
                 byte_offset: 0,
             },
             vec![use_op(0, 0, None)],
@@ -493,7 +494,7 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
         make_inst(
             2,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot_int_stack),
+                slot: FrameStorageSlotId::Local(slot_int_stack).into(),
                 byte_offset: 0,
             },
             vec![def_op(1)],
@@ -506,7 +507,8 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
                     invocation_site: int_site,
                     argument_index: 3,
                     role: OutgoingArgumentSlotRole::Argument,
-                }),
+                })
+                .into(),
                 byte_offset: 0,
             },
             vec![use_op(0, 1, None)],
@@ -516,7 +518,7 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
         make_inst(
             4,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot_nonzero),
+                slot: FrameStorageSlotId::Local(slot_nonzero).into(),
                 byte_offset: 8,
             },
             vec![def_op(2)],
@@ -537,7 +539,7 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
         make_inst(
             6,
             SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(8),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(8),
             },
             vec![def_op(3)],
             SelectedInstructionProvenance::default(),
@@ -548,7 +550,8 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
                 slot: FrameStorageSlotId::Incoming {
                     parameter_index: 4,
                     abi_stack_byte_offset: 0,
-                },
+                }
+                .into(),
                 byte_offset: 8,
             },
             vec![use_op(0, 3, None)],
@@ -561,7 +564,8 @@ fn analyze_function_tracks_outgoing_stack_ptr_escape_nonzero_offset_and_incoming
                 slot: FrameStorageSlotId::Incoming {
                     parameter_index: 5,
                     abi_stack_byte_offset: 16,
-                },
+                }
+                .into(),
                 byte_offset: 0,
             },
             vec![def_op(4)],
@@ -757,7 +761,7 @@ fn edge_terminator_and_address_binding_escape_local_pointers() {
             mk_inst(
                 0,
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot_edge_argument),
+                    slot: FrameStorageSlotId::Local(slot_edge_argument).into(),
                     byte_offset: 0,
                 },
                 vec![def_op(0)],
@@ -765,7 +769,7 @@ fn edge_terminator_and_address_binding_escape_local_pointers() {
             mk_inst(
                 1,
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot_return_pointer),
+                    slot: FrameStorageSlotId::Local(slot_return_pointer).into(),
                     byte_offset: 0,
                 },
                 vec![def_op(1)],
@@ -773,7 +777,7 @@ fn edge_terminator_and_address_binding_escape_local_pointers() {
             mk_inst(
                 2,
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot_clean),
+                    slot: FrameStorageSlotId::Local(slot_clean).into(),
                     byte_offset: 0,
                 },
                 vec![def_op(2)],
@@ -919,7 +923,7 @@ fn analyze_function_counts_activation_owner_terminator_and_edge_parameter_defs()
                 0,
                 mat_key,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(10),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(10),
                 },
                 vec![def_op(0)],
             ),
@@ -927,7 +931,7 @@ fn analyze_function_counts_activation_owner_terminator_and_edge_parameter_defs()
                 1,
                 mat_key,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(11),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(11),
                 },
                 vec![def_op(1)],
             ),
@@ -935,7 +939,7 @@ fn analyze_function_counts_activation_owner_terminator_and_edge_parameter_defs()
                 2,
                 mat_key,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(12),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(12),
                 },
                 vec![def_op(2)],
             ),
@@ -943,7 +947,7 @@ fn analyze_function_counts_activation_owner_terminator_and_edge_parameter_defs()
                 3,
                 mat_key,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(13),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(13),
                 },
                 vec![def_op(3)],
             ),
@@ -951,7 +955,7 @@ fn analyze_function_counts_activation_owner_terminator_and_edge_parameter_defs()
                 4,
                 mat_key,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(14),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(14),
                 },
                 vec![def_op(4)],
             ),
@@ -1137,21 +1141,21 @@ fn analyze_function_handles_store_encoded_scalar_multi_hop_copies_non_ssa_copy_a
         make_inst(
             0,
             SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(4),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(4),
             },
             vec![def_op(0, 8)],
         ),
         make_inst(
             1,
             SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(8),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(8),
             },
             vec![def_op(0, 9)],
         ),
         make_inst(
             2,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot_store_enc_target),
+                slot: FrameStorageSlotId::Local(slot_store_enc_target).into(),
                 byte_offset: 0,
             },
             vec![def_op(0, 1)],
@@ -1159,7 +1163,7 @@ fn analyze_function_handles_store_encoded_scalar_multi_hop_copies_non_ssa_copy_a
         make_inst(
             3,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot_store_enc_val),
+                slot: FrameStorageSlotId::Local(slot_store_enc_val).into(),
                 byte_offset: 0,
             },
             vec![def_op(0, 2)],
@@ -1206,7 +1210,7 @@ fn analyze_function_handles_store_encoded_scalar_multi_hop_copies_non_ssa_copy_a
         make_inst(
             8,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot_multi_hop),
+                slot: FrameStorageSlotId::Local(slot_multi_hop).into(),
                 byte_offset: 0,
             },
             vec![def_op(0, 3)],
@@ -1231,7 +1235,7 @@ fn analyze_function_handles_store_encoded_scalar_multi_hop_copies_non_ssa_copy_a
         make_inst(
             11,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot_non_ssa_copy),
+                slot: FrameStorageSlotId::Local(slot_non_ssa_copy).into(),
                 byte_offset: 0,
             },
             vec![def_op(0, 6)],
@@ -1255,7 +1259,8 @@ fn analyze_function_handles_store_encoded_scalar_multi_hop_copies_non_ssa_copy_a
                     invocation_site: out_site,
                     argument_index: 0,
                     role: OutgoingArgumentSlotRole::Argument,
-                }),
+                })
+                .into(),
                 byte_offset: 8,
             },
             vec![use_op(0, 8)],
@@ -1267,7 +1272,8 @@ fn analyze_function_handles_store_encoded_scalar_multi_hop_copies_non_ssa_copy_a
                     invocation_site: out_site,
                     argument_index: 0,
                     role: OutgoingArgumentSlotRole::Argument,
-                }),
+                })
+                .into(),
                 byte_offset: 0,
             },
             vec![def_op(0, 10)],
@@ -1489,7 +1495,7 @@ fn derived_pointer_through_pure_alu_escapes_local_slot_while_address_offset_does
         let mut instructions = vec![instruction_from_constraint_row(
             SelectedInstructionId(0),
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 0,
             },
             fa_key,
@@ -1560,7 +1566,7 @@ fn unaligned_outgoing_store64_poisons_both_offset_0_and_offset_8() {
         SelectedInstructionKind, SelectedLocalStorageSlot,
     };
     use semantic_vocabulary::{
-        IntegerSign, IntegerType, IntegerValue, InvocationSite, MachineId, OperationId, ScalarType,
+        IntegerSign, IntegerType, InvocationSite, MachineId, OperationId, ScalarType,
     };
     use target::NativeTarget;
 
@@ -1594,7 +1600,7 @@ fn unaligned_outgoing_store64_poisons_both_offset_0_and_offset_8() {
             instruction_from_constraint_row(
                 SelectedInstructionId(0),
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 fa_key,
@@ -1604,7 +1610,7 @@ fn unaligned_outgoing_store64_poisons_both_offset_0_and_offset_8() {
             instruction_from_constraint_row(
                 SelectedInstructionId(1),
                 SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(4),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(4),
                 },
                 mat_key,
                 (super::make_operands(mat_row, &[virtual_register_4])).into(),
@@ -1613,7 +1619,7 @@ fn unaligned_outgoing_store64_poisons_both_offset_0_and_offset_8() {
             plain_instruction(
                 SelectedInstructionId(2),
                 SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Outgoing(out_slot),
+                    slot: FrameStorageSlotId::Outgoing(out_slot).into(),
                     byte_offset: 0,
                 },
                 st64_key,
@@ -1622,7 +1628,7 @@ fn unaligned_outgoing_store64_poisons_both_offset_0_and_offset_8() {
             plain_instruction(
                 SelectedInstructionId(3),
                 SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Outgoing(out_slot),
+                    slot: FrameStorageSlotId::Outgoing(out_slot).into(),
                     byte_offset: 8,
                 },
                 st64_key,
@@ -1633,7 +1639,7 @@ fn unaligned_outgoing_store64_poisons_both_offset_0_and_offset_8() {
             instructions.push(plain_instruction(
                 SelectedInstructionId(4),
                 SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Outgoing(out_slot),
+                    slot: FrameStorageSlotId::Outgoing(out_slot).into(),
                     byte_offset: 4,
                 },
                 st64_key,
@@ -1796,7 +1802,7 @@ fn non_ssa_entry_fixed_view_marks_view_mutated_at_offset_8() {
         SelectedBlockId, SelectedFunction, SelectedInstructionId, SelectedInstructionKind,
         VirtualRegister,
     };
-    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, MachineId, ScalarType};
+    use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ScalarType};
     use std::sync::Arc;
 
     let view = RegisterViewId(3);
@@ -1807,7 +1813,7 @@ fn non_ssa_entry_fixed_view_marks_view_mutated_at_offset_8() {
             insts.push(plain_instruction(
                 SelectedInstructionId(0),
                 SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(0),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                 },
                 RegisterConstraintKey::instruction(0),
                 (vec![plain_register_operand(
@@ -2039,7 +2045,7 @@ fn specialize_lowers_constant_bool8_float_address_and_callable_codecs_and_reject
         SelectedInstructionKind, SelectedInstructionProvenance, VirtualRegister, VirtualRegisterId,
         VirtualRegisterOrigin,
     };
-    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, MachineId, ScalarType};
+    use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ScalarType};
     use target::NativeTarget;
 
     let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
@@ -2069,7 +2075,7 @@ fn specialize_lowers_constant_bool8_float_address_and_callable_codecs_and_reject
         let mat = SelectedInstruction {
             id: SelectedInstructionId(0),
             kind: SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(u128::from(codec_word)),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(codec_word),
             },
             constraint: keys.materialize_i64,
             operands: vec![op(0, 1, RegisterOperandAccess::Def)].into(),

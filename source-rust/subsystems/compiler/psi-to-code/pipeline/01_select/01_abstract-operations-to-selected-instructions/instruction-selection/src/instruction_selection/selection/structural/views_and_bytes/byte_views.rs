@@ -524,13 +524,14 @@ fn backing_index_for_view<'a>(
             ));
         }
         let offset = transport_register(builder, place, 0)?;
+        let handle = builder.payloads.exact_facts.push(accepted_fact);
         builder.emit(
             SelectedInstructionKind::ExactAddI64Immediate {
-                immediate: semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(semantic_vocabulary::IntegerValue::Unsigned(u128::from(
                     folded.immediate,
-                )),
+                ))).expect("selected immediate fits 64 bits"),
                 obligation,
-                accepted_fact,
+accepted_fact: handle,
             },
             builder.constraints.add_i64_immediate,
             &[view.byte_offset, offset],
@@ -545,10 +546,11 @@ fn backing_index_for_view<'a>(
     }
     let index_register = index_register.ok_or_else(|| invalid())?;
     let offset = transport_register(builder, place, 0)?;
+    let handle = builder.payloads.exact_facts.push(accepted_fact);
     builder.emit(
         SelectedInstructionKind::ExactAddI64 {
             obligation,
-            accepted_fact,
+            accepted_fact: handle,
         },
         builder.constraints.add_i64,
         &[view.byte_offset, index_register, offset],

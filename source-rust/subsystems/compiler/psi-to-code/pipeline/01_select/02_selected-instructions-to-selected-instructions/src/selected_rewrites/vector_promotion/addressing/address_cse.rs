@@ -597,10 +597,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                 inst.kind,
                 SelectedInstructionKind::AddressOffset { .. }
                     | SelectedInstructionKind::MaterializeI64 { .. }
-                    | SelectedInstructionKind::ImageAddress {
-                        reference: SelectedImageAddressReference::ByteLiteral { .. }
-                            | SelectedImageAddressReference::InlinedByteLiteral { .. },
-                    }
+            ) || matches!(inst.kind,SelectedInstructionKind::ImageAddress {reference} if reference.is_byte_literal()
             ) {
                 pure_count += 1;
                 if pure_count >= 2 {
@@ -784,6 +781,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
     let mut any_changed = false;
     let mut literal_interner = super::cleanup::LiteralContentInterner::default();
     let machine_id = function.machine;
+    let contracts = function.contracts.clone();
     // Reusable per-block scratch buffers and O(1) stamp-cleared replacement/deletion sets.
     let seen = &mut scratch.seen;
     let repl_map = &mut scratch.repl_map;
@@ -853,7 +851,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                         {
                             (
                                 Some(PureKey::MaterializeI64 {
-                                    value,
+                                    value: value.into_integer_value(),
                                     class,
                                     scalar_type,
                                 }),
@@ -873,6 +871,8 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                             && let Some((class, scalar_type)) =
                                 vregs.get(dst.0 as usize).and_then(|info| info.meta)
                         {
+                            let reference =
+                                contracts.payloads.image(reference).expect("selected image");
                             match reference {
                                 SelectedImageAddressReference::ByteLiteral { operation, place } => {
                                     if let Some(facts) = publication
@@ -1167,7 +1167,7 @@ mod tests {
                     plain_instruction(
                         SelectedInstructionId(1),
                         SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(42),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(42),
                         },
                         keys.materialize_i64,
                         (vec![plain_register_operand(
@@ -1181,7 +1181,7 @@ mod tests {
                     plain_instruction(
                         SelectedInstructionId(2),
                         SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(42),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(42),
                         },
                         keys.materialize_i64,
                         (vec![plain_register_operand(

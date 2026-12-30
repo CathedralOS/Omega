@@ -370,11 +370,8 @@ fn root_interval(
         ));
     }
     let start = transport_register(builder, checks.anchor, 0)?;
-    builder.emit(
-        SelectedInstructionKind::ImageAddress {
-            reference:
-                selected_instructions::SelectedImageAddressReference::RetainedEntryStorageStart,
-        },
+    builder.emit_image(
+        selected_instructions::SelectedImageAddressReference::RetainedEntryStorageStart,
         builder
             .constraints
             .byte_literal_image_address

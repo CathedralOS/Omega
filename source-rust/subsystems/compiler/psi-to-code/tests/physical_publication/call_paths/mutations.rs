@@ -16,7 +16,7 @@ impl Expected {
         let literal = &mut wrong.blocks[0].instructions[0];
         assert!(matches!(literal.kind, Kind::MaterializeI64 { .. }));
         literal.kind = Kind::MaterializeI64 {
-            value: IntegerValue::Unsigned(20),
+            value: selected_instructions::SelectedInt64Immediate::unsigned(20),
         };
         assert_eq!(
             self.trace(entry, inlined_origins, target, program, &wrong, bindings),

@@ -13,7 +13,11 @@ enum Transfer {
 impl Transfer {
     fn decode(kind: &Kind) -> Result<(Family, usize, Self), &'static str> {
         if let Kind::MaterializeI64 { value } = kind {
-            return Ok((Family::MaterializeI64, 0, Self::Literal(*value)));
+            return Ok((
+                Family::MaterializeI64,
+                0,
+                Self::Literal(value.into_integer_value()),
+            ));
         }
         if *kind == Kind::CopyI64 {
             return Ok((Family::CopyI64, 1, Self::Copy));

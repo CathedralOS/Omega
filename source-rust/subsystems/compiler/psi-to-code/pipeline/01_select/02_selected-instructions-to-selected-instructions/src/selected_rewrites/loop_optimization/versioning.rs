@@ -22,7 +22,7 @@ use selected_instructions::{
     SelectedInstructionProvenance, SelectedOperand, SelectedSuccessor, SelectedTerminator,
     VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
 };
-use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
+use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 use target::CpuFeature;
 
 use super::cleanup;
@@ -207,7 +207,7 @@ pub(crate) fn emit_runtime_versioned_loop(
             let Some(cmp_rem) = build_inst(
                 &mut next_inst,
                 SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(u128::from(min_span)),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(min_span),
                 },
                 keys.compare_i64_immediate,
                 &[rem_vreg],

@@ -363,7 +363,7 @@ pub(super) fn transform_loop(
         instructions.push(build_inst(
             instruction,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(u128::from(value)),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(value),
             },
             constraints.materialize_i64,
             &[bound],
@@ -397,7 +397,7 @@ pub(super) fn transform_loop(
         LoopLimit::Constant(value) => build_inst(
             instruction,
             SelectedInstructionKind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(u128::from(value)),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(value),
             },
             constraints.compare_i64_immediate,
             &[index],
@@ -513,7 +513,7 @@ pub(super) fn transform_loop(
         instructions.push(build_inst(
             alloc_inst(next_inst_id),
             SelectedInstructionKind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(u128::from(vl)),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(vl),
             },
             constraints.compare_i64_immediate,
             &[remaining],
@@ -618,7 +618,7 @@ pub(super) fn transform_loop(
         instructions.push(build_inst(
             instruction,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(u128::from(value)),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(value),
             },
             constraints.materialize_i64,
             &[register],
@@ -696,7 +696,11 @@ pub(super) fn transform_loop(
                 preheader_insts.push(build_inst(
                     subtract,
                     SelectedInstructionKind::WrappingSubtractI64Immediate {
-                        immediate: IntegerValue::Unsigned(u128::from(vl - 1)),
+                        immediate:
+                            selected_instructions::SelectedInt64Immediate::from_integer_value(
+                                IntegerValue::Unsigned(u128::from(vl - 1)),
+                            )
+                            .expect("selected immediate fits 64 bits"),
                     },
                     constraints.subtract_i64_immediate,
                     &[limit, bound],
@@ -1230,7 +1234,9 @@ pub(super) fn transform_loop(
                         vec_preheader.instructions.push(build_inst(
                             instruction,
                             SelectedInstructionKind::MaterializeI64 {
-                                value: IntegerValue::Unsigned(u128::from(bits)),
+                                value: selected_instructions::SelectedInt64Immediate::unsigned(
+                                    bits,
+                                ),
                             },
                             constraints.materialize_i64,
                             &[register],

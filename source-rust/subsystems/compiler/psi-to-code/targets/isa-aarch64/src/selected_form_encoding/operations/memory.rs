@@ -242,8 +242,8 @@ pub fn encode_aarch64_selected_frame_form(
     };
     if let Some((slot, byte_offset, family, scale, scaled_op, unscaled_op, access)) = frame_spec {
         let is_load = matches!(access, Access::GprLoad | Access::Fp(_, true));
-        if matches!(slot, FrameStorageSlotId::ActivationBase)
-            || (!is_load && matches!(slot, FrameStorageSlotId::Incoming { .. }))
+        if matches!(slot.expand(), FrameStorageSlotId::ActivationBase)
+            || (!is_load && matches!(slot.expand(), FrameStorageSlotId::Incoming { .. }))
             || alternative != (MachineAlternativeKey { family, variant: 0 })
         {
             return Err(Error::EncodedFormMismatch);
@@ -317,8 +317,8 @@ pub fn encode_aarch64_selected_frame_form(
         } else {
             (Fam::PackedStore128FramePair, 0xad00_0000_u32)
         };
-        if matches!(slot, FrameStorageSlotId::ActivationBase)
-            || (!is_load && matches!(slot, FrameStorageSlotId::Incoming { .. }))
+        if matches!(slot.expand(), FrameStorageSlotId::ActivationBase)
+            || (!is_load && matches!(slot.expand(), FrameStorageSlotId::Incoming { .. }))
             || alternative != (MachineAlternativeKey { family, variant: 0 })
         {
             return Err(Error::EncodedFormMismatch);
@@ -381,15 +381,11 @@ pub fn encode_aarch64_selected_frame_form(
     if matches!(
         kind,
         Kind::Store64 {
-            slot: FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Incoming { .. },
-            ..
-        }
+            slot, .. } if matches!(slot.expand(),FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Incoming {..})
     ) || matches!(
         kind,
         Kind::FrameAddress {
-            slot: FrameStorageSlotId::ActivationBase,
-            byte_offset
-        } if byte_offset != 0 || displacement != 0 || alignment_bytes != 1
+            slot, byte_offset } if matches!(slot.expand(),FrameStorageSlotId::ActivationBase) && (byte_offset != 0 || displacement != 0 || alignment_bytes != 1)
     ) || !matches!(kind, Kind::Store64 { .. } | Kind::FrameAddress { .. })
         || alternative != (MachineAlternativeKey { family, variant: 0 })
         || (store && !displacement.is_multiple_of(8))

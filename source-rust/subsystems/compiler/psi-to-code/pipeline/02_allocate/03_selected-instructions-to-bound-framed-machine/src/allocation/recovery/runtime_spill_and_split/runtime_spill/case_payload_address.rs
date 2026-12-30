@@ -187,7 +187,7 @@ pub(crate) fn case_payload_address_corresponds(
                     && producer.implicit_defs == frame_address.implicit_defs
                     && producer.clobbers == frame_address.clobbers
                     && frame_address.implicit_defs.is_empty()
-                    && slot == FrameStorageSlotId::Local(root)
+                    && slot == FrameStorageSlotId::Local(root).into()
                     && result.operand == 0
                     && result.access == RegisterOperandAccess::Def
                     && result.virtual_register == pointer

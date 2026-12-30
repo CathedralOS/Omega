@@ -509,6 +509,7 @@ mod probe_diagnostics {
         let scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(7).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance {

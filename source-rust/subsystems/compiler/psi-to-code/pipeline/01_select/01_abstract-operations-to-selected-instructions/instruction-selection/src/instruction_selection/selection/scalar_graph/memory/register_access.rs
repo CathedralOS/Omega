@@ -109,11 +109,9 @@ pub(crate) fn emit(
         )
         .ok_or_else(SelectedInstructionError::custody)?;
         let provenance = operation_provenance(row, []);
-        builder.emit(
-            SelectedInstructionKind::ImageAddress {
-                reference: selected_instructions::SelectedImageAddressReference::NativeCodeLayout {
-                    machine: target,
-                },
+        builder.emit_image(
+            selected_instructions::SelectedImageAddressReference::NativeCodeLayout {
+                machine: target,
             },
             address_key,
             &[layout_pointer],
@@ -356,13 +354,8 @@ mod tests {
                 .push((index, index_register, site, u32_ty));
             assert!(emit(0, &msr_row, false, builder).unwrap());
             assert_eq!(builder.instructions.len(), 3);
-            assert_eq!(
-                builder.instructions[0].kind,
-                SelectedInstructionKind::ImageAddress {
-                    reference: SelectedImageAddressReference::NativeCodeLayout {
-                        machine: target_machine,
-                    },
-                }
+            assert!(
+                matches!(builder.instructions[0].kind,SelectedInstructionKind::ImageAddress {reference} if builder.payloads.image(reference)==Some(SelectedImageAddressReference::NativeCodeLayout{machine:target_machine}))
             );
             let layout_pointer = builder.instructions[0].operands[0].virtual_register;
             assert_eq!(

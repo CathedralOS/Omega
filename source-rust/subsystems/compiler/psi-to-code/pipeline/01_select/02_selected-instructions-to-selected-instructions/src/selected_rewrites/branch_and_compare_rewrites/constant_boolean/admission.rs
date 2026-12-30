@@ -247,7 +247,10 @@ pub(crate) fn rewritten(admitted: &Admission<'_>) -> SelectedInstruction {
     SelectedInstruction {
         id: admitted.materialization_id,
         kind: SelectedInstructionKind::MaterializeI64 {
-            value: admitted.value,
+            value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                admitted.value,
+            )
+            .expect("selected immediate fits 64 bits"),
         },
         constraint: admitted.row.key,
         operands: (vec![admitted.operand]).into(),

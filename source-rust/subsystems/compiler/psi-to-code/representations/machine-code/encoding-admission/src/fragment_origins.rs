@@ -207,7 +207,12 @@ pub fn prepare_function_origin(function: &SelectedFunction) -> FragmentFunctionO
                                 } else {
                                     Ok(false)
                                 };
-                            prepare_instruction_origin(instruction, control, import_free)
+                            prepare_instruction_origin(
+                                &function.payloads,
+                                instruction,
+                                control,
+                                import_free,
+                            )
                         })
                         .collect(),
                 }
@@ -215,14 +220,19 @@ pub fn prepare_function_origin(function: &SelectedFunction) -> FragmentFunctionO
             .collect(),
     }
 }
-pub fn prepare_fixup_origin(instruction: &SelectedInstruction) -> FragmentInstructionOrigin {
+pub fn prepare_fixup_origin(
+    payloads: &selected_instructions::SelectedPayloads,
+    instruction: &SelectedInstruction,
+) -> FragmentInstructionOrigin {
     prepare_instruction_origin(
+        payloads,
         instruction,
         Ok(FunctionFragmentControlProvenance::None),
         Ok(false),
     )
 }
 fn prepare_instruction_origin(
+    payloads: &selected_instructions::SelectedPayloads,
     instruction: &SelectedInstruction,
     control: Result<FunctionFragmentControlProvenance, ResolvedFragmentEmissionError>,
     import_free: Result<bool, ResolvedFragmentEmissionError>,
@@ -240,7 +250,7 @@ fn prepare_instruction_origin(
             None
         },
         if let SelectedInstructionKind::ImageAddress { reference } = instruction.kind {
-            Some(reference)
+            Some(payloads.image(reference).expect("validated image handle"))
         } else {
             None
         },

@@ -24,7 +24,7 @@ use selected_instructions::{
     SelectedMemoryAccess, SelectedOperand, SelectedSuccessor, SelectedTerminator, VirtualRegister,
     VirtualRegisterId, VirtualRegisterOrigin,
 };
-use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
+use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 
 use super::counted_loop::{CountedVectorLoop, LoopBound, block_index};
 use super::widening::{WidenedOpRole, WideningPlan};
@@ -426,7 +426,9 @@ fn emit_widened_loop_returning_blocks(
             let compare_instruction = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(u128::from(exclusive_cutoff)),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(
+                        exclusive_cutoff,
+                    ),
                 },
                 keys.compare_i64_immediate,
                 &[candidate.induction_variable],
@@ -499,7 +501,7 @@ fn emit_widened_loop_returning_blocks(
             let cmp_rem = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(u128::from(wide_step)),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(wide_step),
                 },
                 keys.compare_i64_immediate,
                 &[remaining_register],

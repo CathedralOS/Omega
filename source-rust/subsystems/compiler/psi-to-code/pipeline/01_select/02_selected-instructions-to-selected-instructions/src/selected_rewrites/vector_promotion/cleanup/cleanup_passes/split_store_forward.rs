@@ -261,9 +261,10 @@ impl SplitStoreScratch {
         for block in &function.blocks {
             for inst in &block.instructions {
                 if let SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     byte_offset,
                 } = inst.kind
+                    && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
                     && !inst.operands.is_empty()
                 {
                     let destination_register = inst.operands[0].virtual_register;
@@ -331,9 +332,9 @@ impl SplitStoreScratch {
         for block in &function.blocks {
             for inst in &block.instructions {
                 if let SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
-                    ..
+                    slot: packed_slot, ..
                 } = inst.kind
+                    && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
                     && (inst.operands.is_empty()
                         || !frame_ptr.contains_key(inst.operands[0].virtual_register.0))
                 {
@@ -514,7 +515,9 @@ impl SplitStoreScratch {
         for block in &function.blocks {
             for inst in &block.instructions {
                 if let SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(0) | IntegerValue::Signed(0),
+                    value:
+                        selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO
+                        | selected_instructions::SelectedInt64Immediate::SIGNED_ZERO,
                 } = inst.kind
                     && inst.operands.len() == 1
                     && !is_multi_def(inst.operands[0].virtual_register)
@@ -724,9 +727,10 @@ impl SplitStoreScratch {
                         )
                     }
                     SelectedInstructionKind::Load32Frame {
-                        slot: FrameStorageSlotId::Local(slot),
+                        slot: packed_slot,
                         byte_offset,
-                    } if inst.operands.len() == 1
+                    } if let FrameStorageSlotId::Local(slot) = packed_slot.expand()
+                        && inst.operands.len() == 1
                         && inst.operands[0].fixed_view.is_none()
                         && inst.operands[0].tied_to.is_none()
                         && inst.operands[0].class == gpr64_class
@@ -815,7 +819,9 @@ impl SplitStoreScratch {
                             buf.push(SelectedInstruction {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(0),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(
+                                        0,
+                                    ),
                                 },
                                 constraint: keys.materialize_i64,
                                 operands: make_operands(zero_row, &[destination_register]).into(),
@@ -1056,9 +1062,10 @@ impl SplitStoreScratch {
                         )
                     }
                     SelectedInstructionKind::Load64Frame {
-                        slot: FrameStorageSlotId::Local(slot),
+                        slot: packed_slot,
                         byte_offset,
-                    } if inst.operands.len() == 1
+                    } if let FrameStorageSlotId::Local(slot) = packed_slot.expand()
+                        && inst.operands.len() == 1
                         && inst.operands[0].fixed_view.is_none()
                         && inst.operands[0].tied_to.is_none()
                         && inst.operands[0].class == gpr64_class
@@ -1169,7 +1176,9 @@ impl SplitStoreScratch {
                             buf.push(SelectedInstruction {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(0),
+                                    value: selected_instructions::SelectedInt64Immediate::unsigned(
+                                        0,
+                                    ),
                                 },
                                 constraint: keys.materialize_i64,
                                 operands: make_operands(zero_row, &[destination_register]).into(),
@@ -1553,9 +1562,10 @@ impl SplitStoreScratch {
                         stores32.retain(|&(s, _), _| !edge_only_escaped.contains(&s));
                     }
                 } else if let SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     byte_offset,
                 } = inst.kind
+                    && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
                 {
                     stores32.retain(|&(s, s_off), _| {
                         s != slot || !ranges_overlap(s_off, 4, byte_offset, 8)
@@ -1575,9 +1585,10 @@ impl SplitStoreScratch {
                         }
                     }
                 } else if let SelectedInstructionKind::Store32Frame {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     byte_offset,
                 } = inst.kind
+                    && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
                 {
                     stores32.retain(|&(s, s_off), _| {
                         s != slot || !ranges_overlap(s_off, 4, byte_offset, 4)
@@ -1597,9 +1608,10 @@ impl SplitStoreScratch {
                         );
                     }
                 } else if let SelectedInstructionKind::PackedStore128Frame {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     byte_offset,
                 } = inst.kind
+                    && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
                 {
                     stores32.retain(|&(s, s_off), _| {
                         s != slot || !ranges_overlap(s_off, 4, byte_offset, 16)

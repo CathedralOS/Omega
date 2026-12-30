@@ -47,7 +47,7 @@ impl Key {
         {
             return Some(Self {
                 form: Form::Immediate,
-                payload: super::emit_rows::integer_value_to_u64(value)?,
+                payload: super::emit_rows::integer_value_to_u64(value.into_integer_value())?,
             });
         }
         if let Kind::AddressOffset { byte_offset } = kind

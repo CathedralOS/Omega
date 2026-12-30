@@ -120,7 +120,7 @@ impl TransposeFixture {
         let key = self.environment.selected_keys().frame_address.unwrap();
         self.emit(
             Kind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 0,
             },
             key,

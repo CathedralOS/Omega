@@ -314,7 +314,7 @@ pub(crate) fn emit_invocation(
             });
         builder.emit(
             SelectedInstructionKind::SaveFloatingControl {
-                slot: saved_controls,
+                slot: saved_controls.into(),
             },
             builder
                 .constraints
@@ -418,7 +418,7 @@ pub(crate) fn emit_invocation(
     if let Some(saved_controls) = saved_controls {
         builder.emit(
             SelectedInstructionKind::RestoreFloatingControl {
-                slot: saved_controls,
+                slot: saved_controls.into(),
             },
             builder
                 .constraints

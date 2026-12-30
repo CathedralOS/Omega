@@ -314,7 +314,7 @@ fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
     assert_eq!(
         function_bump.blocks[0].instructions[0].kind,
         Kind::CompareI64Immediate {
-            immediate: IntegerValue::Unsigned(16),
+            immediate: selected_instructions::SelectedInt64Immediate::unsigned(16),
         }
     );
     assert!(matches!(
@@ -479,7 +479,7 @@ fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to
                     fixture.instruction_with_provenance(
                         0,
                         Kind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(slot),
+                            slot: FrameStorageSlotId::Local(slot).into(),
                             byte_offset: 0,
                         },
                         fixture.keys.frame_address.unwrap(),
@@ -703,7 +703,7 @@ fn dead_local_store_elimination_preserves_stores_read_by_direct_frame_loads() {
                 fixture.instruction(
                     1,
                     Kind::Store64 {
-                        slot: FrameStorageSlotId::Local(slot),
+                        slot: FrameStorageSlotId::Local(slot).into(),
                         byte_offset: 0,
                     },
                     fixture.keys.store64.unwrap(),
@@ -712,7 +712,7 @@ fn dead_local_store_elimination_preserves_stores_read_by_direct_frame_loads() {
                 fixture.instruction(
                     2,
                     Kind::Store32Frame {
-                        slot: FrameStorageSlotId::Local(slot),
+                        slot: FrameStorageSlotId::Local(slot).into(),
                         byte_offset: 8,
                     },
                     fixture.keys.store32_frame.unwrap(),
@@ -819,7 +819,7 @@ fn baseline_addressing_defers_for_packed_promotion_so_local_slots_promote_while_
                     fixture.instruction(
                         1,
                         Kind::Store64 {
-                            slot: FrameStorageSlotId::Local(slot),
+                            slot: FrameStorageSlotId::Local(slot).into(),
                             byte_offset: 0,
                         },
                         fixture.keys.store64.unwrap(),
@@ -828,7 +828,7 @@ fn baseline_addressing_defers_for_packed_promotion_so_local_slots_promote_while_
                     fixture.instruction(
                         2,
                         Kind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(slot),
+                            slot: FrameStorageSlotId::Local(slot).into(),
                             byte_offset: 0,
                         },
                         fixture.keys.frame_address.unwrap(),
@@ -975,7 +975,7 @@ fn entry_block_dead_zero_init_elides_full_overwrite_before_escape_and_preserves_
                 fixture.instruction(
                     1,
                     Kind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot),
+                        slot: FrameStorageSlotId::Local(slot).into(),
                         byte_offset: 0,
                     },
                     fixture.keys.frame_address.unwrap(),
@@ -1129,7 +1129,7 @@ fn unknown_slot_does_not_alias_unknown_gpr_via_match_gpr32_lane() {
             fixture.instruction(
                 1,
                 Kind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot_a),
+                    slot: FrameStorageSlotId::Local(slot_a).into(),
                     byte_offset: 0,
                 },
                 fixture.keys.frame_address.unwrap(),
@@ -1138,7 +1138,7 @@ fn unknown_slot_does_not_alias_unknown_gpr_via_match_gpr32_lane() {
             fixture.instruction(
                 2,
                 Kind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot_b),
+                    slot: FrameStorageSlotId::Local(slot_b).into(),
                     byte_offset: 0,
                 },
                 fixture.keys.frame_address.unwrap(),
@@ -1516,7 +1516,7 @@ fn dce_does_not_attach_dead_obligations_to_foreign_call_result_normalization() {
         fixture.instruction_with_provenance(
             0,
             Kind::MaterializeI64 {
-                value: IntegerValue::Signed(3),
+                value: selected_instructions::SelectedInt64Immediate::signed(3),
             },
             fixture.keys.materialize_i64,
             &[0],

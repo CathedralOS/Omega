@@ -269,6 +269,8 @@ fn fact_transport_mut2_negative_constant_immediate_flip_verifies_immediate_and_n
     let add_obligation = ObligationId::new(20).unwrap();
     let subtract_obligation = ObligationId::new(21).unwrap();
     let add_digest = AcceptedObligationFactIdentity::from_bytes([0xB1; 32]);
+    let mut payloads = selected_instructions::SelectedPayloads::default();
+    let handle = payloads.exact_facts.push(add_digest);
     let subtract_digest = AcceptedObligationFactIdentity::from_bytes([0xB2; 32]);
 
     let upstream_add = ExactOperationTokenRecord {
@@ -292,9 +294,9 @@ fn fact_transport_mut2_negative_constant_immediate_flip_verifies_immediate_and_n
     // Verify SelectedInstructionKind extraction distinguishes immediate values from binary instructions.
     let extracted_positive_immediate =
         extract_selected_exact_instruction(SelectedInstructionKind::ExactSubtractI64Immediate {
-            immediate: IntegerValue::Unsigned(5),
+            immediate: selected_instructions::SelectedInt64Immediate::unsigned(5),
             obligation: add_obligation,
-            accepted_fact: add_digest,
+            accepted_fact: handle,
         })
         .expect("ExactSubtractI64Immediate must extract");
     assert_eq!(
@@ -306,9 +308,9 @@ fn fact_transport_mut2_negative_constant_immediate_flip_verifies_immediate_and_n
 
     let extracted_unnegated_immediate =
         extract_selected_exact_instruction(SelectedInstructionKind::ExactSubtractI64Immediate {
-            immediate: IntegerValue::Signed(-5),
+            immediate: selected_instructions::SelectedInt64Immediate::signed(-5),
             obligation: add_obligation,
-            accepted_fact: add_digest,
+            accepted_fact: handle,
         })
         .expect("ExactSubtractI64Immediate signed must extract");
     assert_eq!(extracted_unnegated_immediate.4, Some(-5));
@@ -316,7 +318,7 @@ fn fact_transport_mut2_negative_constant_immediate_flip_verifies_immediate_and_n
     let extracted_binary =
         extract_selected_exact_instruction(SelectedInstructionKind::ExactSubtractI64 {
             obligation: add_obligation,
-            accepted_fact: add_digest,
+            accepted_fact: handle,
         })
         .expect("ExactSubtractI64 must extract");
     assert!(!extracted_binary.3);

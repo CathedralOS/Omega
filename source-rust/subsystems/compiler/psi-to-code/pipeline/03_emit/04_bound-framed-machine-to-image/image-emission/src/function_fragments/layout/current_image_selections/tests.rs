@@ -31,8 +31,11 @@ fn fixture() -> (PhysicalFunction, PlacedImageAddress, ScalarType) {
     let instruction = SelectedInstructionId(0);
     let register = VirtualRegisterId(0);
     let class = register_model::RegisterClassId(0);
+    let mut payloads = selected_instructions::SelectedPayloads::default();
+    let handle = payloads.push_image(reference);
     let function = PhysicalFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads,
             structural_block_parameters: Vec::new(),
             machine,
             attachment: None,
@@ -62,7 +65,7 @@ fn fixture() -> (PhysicalFunction, PlacedImageAddress, ScalarType) {
             origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
             instructions: vec![SelectedInstruction {
                 id: instruction,
-                kind: SelectedInstructionKind::ImageAddress { reference },
+                kind: SelectedInstructionKind::ImageAddress { reference: handle },
                 constraint: register_model::RegisterConstraintKey::instruction(0),
                 operands: (vec![SelectedOperand {
                     operand: 0,

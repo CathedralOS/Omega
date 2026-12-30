@@ -61,9 +61,11 @@ impl LoopBody<'_> {
     fn tap_index(&mut self, offset: u8) -> VirtualRegisterId {
         self.define(
             Kind::ExactAddI64Immediate {
-                immediate: IntegerValue::Unsigned(u128::from(offset)),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(offset.into()),
                 obligation: ObligationId::new(u64::from(offset)).unwrap(),
-                accepted_fact: AcceptedObligationFactIdentity::from_bytes([offset; 32]),
+                accepted_fact: selected_instructions::SelectedPayloads::default()
+                    .exact_facts
+                    .push(AcceptedObligationFactIdentity::from_bytes([offset; 32])),
             },
             self.keys.add_i64_immediate,
             &[self.index],
@@ -80,7 +82,10 @@ impl LoopBody<'_> {
     ) -> VirtualRegisterId {
         self.emit(
             Kind::CompareI64Immediate {
-                immediate: IntegerValue::Signed(bound),
+                immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    IntegerValue::Signed(bound),
+                )
+                .expect("selected immediate fits 64 bits"),
             },
             self.keys.compare_i64_immediate,
             &[compared],
@@ -100,7 +105,10 @@ impl LoopBody<'_> {
     ) -> VirtualRegisterId {
         let limit = self.define(
             Kind::MaterializeI64 {
-                value: IntegerValue::Signed(bound),
+                value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    IntegerValue::Signed(bound),
+                )
+                .expect("selected immediate fits 64 bits"),
             },
             self.keys.materialize_i64,
             &[],

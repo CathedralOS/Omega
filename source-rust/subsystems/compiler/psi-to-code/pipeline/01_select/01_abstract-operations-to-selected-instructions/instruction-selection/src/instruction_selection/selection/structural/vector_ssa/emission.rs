@@ -454,8 +454,8 @@ pub(crate) fn emit_gpr64_pair_into_packed_vectors(
                     && matches!(
                         inst.kind,
                         SelectedInstructionKind::MaterializeI64 {
-                            value: semantic_vocabulary::IntegerValue::Unsigned(0)
-                                | semantic_vocabulary::IntegerValue::Signed(0),
+                            value: selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO
+                                | selected_instructions::SelectedInt64Immediate::SIGNED_ZERO,
                         }
                     )
             });

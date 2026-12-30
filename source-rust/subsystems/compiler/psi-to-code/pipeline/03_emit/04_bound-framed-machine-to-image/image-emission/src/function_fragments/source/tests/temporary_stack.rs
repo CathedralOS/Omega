@@ -34,6 +34,7 @@ fn instruction(id: u32, kind: SelectedInstructionKind) -> SelectedInstruction {
 fn function(machine: u64) -> SelectedFunction {
     SelectedFunction {
         contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+            payloads: Default::default(),
             structural_block_parameters: Vec::new(),
             machine: MachineId::new(machine).unwrap(),
             attachment: None,

@@ -1705,7 +1705,7 @@ fn non_return_effects_reject_missing_memory_effects_and_mismatched_addresses() {
             Architecture::X86_64,
             instruction,
             Kind::FrameAddress {
-                slot: slot_a,
+                slot: slot_a.into(),
                 byte_offset: 0,
             },
             &none_effects,
@@ -1718,7 +1718,7 @@ fn non_return_effects_reject_missing_memory_effects_and_mismatched_addresses() {
             Architecture::X86_64,
             instruction,
             Kind::FrameAddress {
-                slot: slot_a,
+                slot: slot_a.into(),
                 byte_offset: 0,
             },
             &none_effects,
@@ -1731,7 +1731,7 @@ fn non_return_effects_reject_missing_memory_effects_and_mismatched_addresses() {
             Architecture::X86_64,
             instruction,
             Kind::FrameAddress {
-                slot: slot_a,
+                slot: slot_a.into(),
                 byte_offset: 0,
             },
             &none_effects,
@@ -1766,11 +1766,11 @@ fn non_return_effects_reject_missing_memory_effects_and_mismatched_addresses() {
             byte_size: 8,
         },
         Kind::Store64 {
-            slot: slot_a,
+            slot: slot_a.into(),
             byte_offset: 0,
         },
         Kind::Load64Frame {
-            slot: slot_a,
+            slot: slot_a.into(),
             byte_offset: 0,
         },
         Kind::AddressOffset { byte_offset: 8 },
@@ -1794,21 +1794,21 @@ fn non_return_effects_reject_missing_memory_effects_and_mismatched_addresses() {
     for (kind, byte_size) in [
         (
             Kind::PackedLoad128FramePair {
-                slot: slot_a,
+                slot: slot_a.into(),
                 byte_offset: 12,
             },
             32,
         ),
         (
             Kind::PackedLoad256Frame {
-                slot: slot_a,
+                slot: slot_a.into(),
                 byte_offset: 12,
             },
             32,
         ),
         (
             Kind::PackedLoad512Frame {
-                slot: slot_a,
+                slot: slot_a.into(),
                 byte_offset: 12,
             },
             64,

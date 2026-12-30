@@ -328,7 +328,7 @@ fn materializes_exact_zero(kind: SelectedInstructionKind) -> bool {
         reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
     )]
     match kind {
-        SelectedInstructionKind::MaterializeI64 { value } => match value {
+        SelectedInstructionKind::MaterializeI64 { value } => match value.into_integer_value() {
             IntegerValue::Signed(value) => value == 0,
             IntegerValue::Unsigned(value) => value == 0,
         },
@@ -888,7 +888,7 @@ mod tests {
         SelectedBlockId, SelectedInstructionId, SelectedInstructionKind,
         SelectedInstructionProvenance, VirtualRegisterId,
     };
-    use semantic_vocabulary::{IntegerValue, MachineId};
+    use semantic_vocabulary::MachineId;
 
     use super::{
         PostAllocationMachineOptimizationError, PostAllocationMachineRuleExecution,
@@ -998,13 +998,13 @@ mod tests {
 
     fn zero() -> SelectedInstructionKind {
         SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Signed(0),
+            value: selected_instructions::SelectedInt64Immediate::signed(0),
         }
     }
 
     fn seven() -> SelectedInstructionKind {
         SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(7),
+            value: selected_instructions::SelectedInt64Immediate::unsigned(7),
         }
     }
 
@@ -1039,7 +1039,8 @@ mod tests {
         matches!(
             kind,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Signed(0) | IntegerValue::Unsigned(0)
+                value: selected_instructions::SelectedInt64Immediate::SIGNED_ZERO
+                    | selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO
             }
         )
     }

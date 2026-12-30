@@ -495,6 +495,7 @@ mod tests {
         };
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance::default(),
@@ -896,7 +897,7 @@ mod tests {
         let make_definition = |instruction, register| SelectedInstruction {
             id: instruction,
             kind: SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(32),
+                value: crate::SelectedInt64Immediate::unsigned(32),
             },
             operands: [SelectedOperand {
                 operand: 0,

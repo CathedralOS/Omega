@@ -40,12 +40,10 @@ pub(crate) fn establish(
             .byte_literal_image_address
             .ok_or_else(SelectedInstructionError::custody)?;
         let address_prov = super::super::provenance_for(builder, row);
-        builder.emit(
-            selected_instructions::SelectedInstructionKind::ImageAddress {
-                reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
-                    operation: row.operation,
-                    place: result.place,
-                },
+        builder.emit_image(
+            selected_instructions::SelectedImageAddressReference::ByteLiteral {
+                operation: row.operation,
+                place: result.place,
             },
             key,
             &[pointer],
