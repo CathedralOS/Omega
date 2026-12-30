@@ -317,7 +317,8 @@ machine prove_same_constructor_single_case(
     right_term: u64,
     citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    search_steps: u64
+    search_steps: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -336,7 +337,7 @@ machine prove_same_constructor_single_case(
             },
         true -> {
             mutable empty_licenses: [|declarations|::OperationLicense; 1];
-            let left_member: |declarations|::EqualitySearchResult = |search|::run_search_equality_local(
+            let left_member: |declarations|::EqualitySearchResult = |search|::search_equality(
                 nodes,
                 left_bit.next_len,
                 boolean_carrier,
@@ -346,7 +347,8 @@ machine prove_same_constructor_single_case(
                 citation_count,
                 @empty_licenses[..],
                 0u64,
-                search_steps
+                search_steps,
+                workspace
             );
             match left_member.status != |declarations|::SEARCH_STATUS_PROVED {
                 true -> left_member,
@@ -368,7 +370,7 @@ machine prove_same_constructor_single_case(
                                 met_term: |abstraction|::NO_TERM
                             },
                         true -> {
-                            let right_member: |declarations|::EqualitySearchResult = |search|::run_search_equality_local(
+                            let right_member: |declarations|::EqualitySearchResult = |search|::search_equality(
                                 nodes,
                                 right_bit.next_len,
                                 boolean_carrier,
@@ -378,7 +380,8 @@ machine prove_same_constructor_single_case(
                                 citation_count,
                                 @empty_licenses[..],
                                 0u64,
-                                search_steps
+                                search_steps,
+                                workspace
                             );
                             match right_member.status == |declarations|::SEARCH_STATUS_PROVED {
                                 true ->
@@ -414,7 +417,8 @@ machine prove_same_constructor_step(
     citations: @[|declarations|::EqualityRule],
     citation_count: u64,
     case_offset: u64,
-    search_steps: u64
+    search_steps: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires total_case_count <= cases.length
@@ -446,7 +450,8 @@ machine prove_same_constructor_step(
                 right_term,
                 citations,
                 citation_count,
-                search_steps
+                search_steps,
+                workspace
             );
             match attempt.status == |declarations|::SEARCH_STATUS_NO_PROOF {
                 false -> attempt,
@@ -464,7 +469,8 @@ machine prove_same_constructor_step(
                         citations,
                         citation_count,
                         case_offset + 1u64,
-                        search_steps
+                        search_steps,
+                        workspace
                     )
             }
         }
@@ -484,7 +490,8 @@ public machine prove_finite_sum_same_constructor(
     right_term: u64,
     citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    search_steps: u64
+    search_steps: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires total_case_count <= cases.length
@@ -527,7 +534,8 @@ public machine prove_finite_sum_same_constructor(
                         citations,
                         citation_count,
                         0u64,
-                        search_steps
+                        search_steps,
+                        workspace
                     )
             }
         }
@@ -548,7 +556,8 @@ machine prove_case_test_bits_step(
     citation_count: u64,
     case_offset: u64,
     last_case_index: u64,
-    search_steps: u64
+    search_steps: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires total_case_count <= cases.length
@@ -602,7 +611,7 @@ machine prove_case_test_bits_step(
                             },
                         true -> {
                             mutable empty_licenses: [|declarations|::OperationLicense; 1];
-                            let bit_proved: |declarations|::EqualitySearchResult = |search|::run_search_equality_local(
+                            let bit_proved: |declarations|::EqualitySearchResult = |search|::search_equality(
                                 nodes,
                                 right_bit.next_len,
                                 boolean_carrier,
@@ -612,7 +621,8 @@ machine prove_case_test_bits_step(
                                 citation_count,
                                 @empty_licenses[..],
                                 0u64,
-                                search_steps
+                                search_steps,
+                                workspace
                             );
                             match bit_proved.status == |declarations|::SEARCH_STATUS_PROVED {
                                 true ->
@@ -629,7 +639,8 @@ machine prove_case_test_bits_step(
                                         citation_count,
                                         case_offset + 1u64,
                                         last_case_index,
-                                        search_steps
+                                        search_steps,
+                                        workspace
                                     ),
                                 false ->
                                     match bit_proved.status == |declarations|::SEARCH_STATUS_NO_PROOF {
@@ -645,7 +656,8 @@ machine prove_case_test_bits_step(
                                                 right_term,
                                                 citations,
                                                 citation_count,
-                                                search_steps
+                                                search_steps,
+                                                workspace
                                             ),
                                         false -> bit_proved
                                     }
@@ -671,7 +683,8 @@ public machine prove_finite_sum_from_case_tests(
     right_term: u64,
     citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    search_steps: u64
+    search_steps: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires total_case_count <= cases.length
@@ -703,7 +716,8 @@ public machine prove_finite_sum_from_case_tests(
                 citation_count,
                 0u64,
                 sum.case_count - 1u64,
-                search_steps
+                search_steps,
+                workspace
             )
     };
     outcome

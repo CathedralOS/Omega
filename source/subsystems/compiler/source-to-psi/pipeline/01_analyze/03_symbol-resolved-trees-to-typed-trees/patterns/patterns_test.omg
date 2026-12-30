@@ -26,7 +26,7 @@ public machine test_record_and_case_pattern_resolution_and_head_checks()
     satisfies Stage03PatternsTests::run
     crashes? Trap
 {
-    // 1. `check_defined_record`: unique record, duplicate symbol refusal, sum detection.
+    // 1. `check_defined_record_indexed`: unique record, duplicate symbol refusal, sum detection.
     let members: [|data_patterns|::DeclaredField; 4] = [
         |data_patterns|::DeclaredField {
             symbol: 10u32,
@@ -57,16 +57,25 @@ public machine test_record_and_case_pattern_resolution_and_head_checks()
         |data_patterns|::DataDefSummary { symbol: 100u32, member_start: 0u32, member_len: 3u32 },
         |data_patterns|::DataDefSummary { symbol: 200u32, member_start: 3u32, member_len: 1u32 }
     ];
-    let c_rec: |data_patterns|::DefinedRecordCheck = |data_patterns|::check_defined_record(@definitions_valid[..], @members[..], 100u32, 0u32, 3u32);
+    mutable positions: [|data_patterns|::DataSymbolPosition; 201] = zero_value::<[|data_patterns|::DataSymbolPosition; 201]>();
+    positions[100u64] = |data_patterns|::DataSymbolPosition { present: true, definition_index: 0u32, has_duplicate: false };
+    positions[200u64] = |data_patterns|::DataSymbolPosition { present: true, definition_index: 1u32, has_duplicate: false };
+    let c_rec: |data_patterns|::DefinedRecordCheck = |data_patterns|::check_defined_record_indexed(@positions[..], @definitions_valid[..], @members[..], 100u32);
     require_true(c_rec.subject_kind == |data_patterns|::SUBJECT_RECORD && c_rec.field_count == 3u64);
-    let c_sum: |data_patterns|::DefinedRecordCheck = |data_patterns|::check_defined_record(@definitions_valid[..], @members[..], 200u32, 3u32, 1u32);
+    let c_sum: |data_patterns|::DefinedRecordCheck = |data_patterns|::check_defined_record_indexed(@positions[..], @definitions_valid[..], @members[..], 200u32);
     require_true(c_sum.subject_kind == |data_patterns|::SUBJECT_SUM);
 
     let definitions_duplicate: [|data_patterns|::DataDefSummary; 2] = [
         |data_patterns|::DataDefSummary { symbol: 100u32, member_start: 0u32, member_len: 3u32 },
         |data_patterns|::DataDefSummary { symbol: 100u32, member_start: 0u32, member_len: 3u32 }
     ];
-    let c_dup: |data_patterns|::DefinedRecordCheck = |data_patterns|::check_defined_record(@definitions_duplicate[..], @members[..], 100u32, 0u32, 3u32);
+    positions[100u64].has_duplicate = true;
+    let c_dup: |data_patterns|::DefinedRecordCheck = |data_patterns|::check_defined_record_indexed(
+        @positions[..],
+        @definitions_duplicate[..],
+        @members[..],
+        100u32
+    );
     require_true(c_dup.subject_kind == |data_patterns|::SUBJECT_UNKNOWN);
 
     // 2. `resolve_record_field_rows`: positional + rest waiving remaining fields.

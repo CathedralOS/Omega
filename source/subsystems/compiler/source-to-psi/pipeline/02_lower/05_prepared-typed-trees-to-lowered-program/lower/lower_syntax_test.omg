@@ -18816,7 +18816,20 @@ public machine test_reflection_visitation_lowering_and_adjacency_twins()
         source_id: 0u32,
         span: |relocation|::SyntaxSpan { start: 10u32, end: 20u32 }
     };
-    let empty_u32: [u32; 0] = [];
+    // Each of the six templates has exactly one specialization.
+    mutable heads: |dynamic_buffer|::DynamicBuffer<u32> = match |dynamic_buffer|::allocate_zeroed::<u32>(sym_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    };
+    let nexts: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    set_head(|dynamic_buffer|::as_mut_slice::<u32>(@mutable heads), rt_mut_sym, rt_spec);
+    set_head(|dynamic_buffer|::as_mut_slice::<u32>(@mutable heads), insp_sym, insp_spec);
+    set_head(|dynamic_buffer|::as_mut_slice::<u32>(@mutable heads), act_mut_sym, act_spec);
+    set_head(|dynamic_buffer|::as_mut_slice::<u32>(@mutable heads), inc_sym, inc_u64_spec);
+    set_head(|dynamic_buffer|::as_mut_slice::<u32>(@mutable heads), desc_sym, desc_u64_spec);
+    set_head(|dynamic_buffer|::as_mut_slice::<u32>(@mutable heads), on_case_sym, on_case_spec);
 
     // --- Positive 1: `visit_runtime_fields_mut` emits 2 OP_CALLs, fresh per-call ctx OP_BORROWs, & strict OP_FIELD_READ -> OP_BORROW adjacency ---
     let inst_before_rt: u64 = program.inst_count as u64;
@@ -18831,9 +18844,9 @@ public machine test_reflection_visitation_lowering_and_adjacency_twins()
         cnt_arg,
         blk,
         site,
-        false,
-        @empty_u32[..],
-        @empty_u32[..],
+        true,
+        |dynamic_buffer|::as_slice::<u32>(@heads),
+        @nexts[..],
         @mutable program
     );
     |support|::require_ok(|lowered_program|::is_ok(@program) && rt_out.block_id == blk && rt_out.value != |lowered_program|::VALUE_NONE);
@@ -18856,9 +18869,9 @@ public machine test_reflection_visitation_lowering_and_adjacency_twins()
         none_arg,
         blk,
         site,
-        false,
-        @empty_u32[..],
-        @empty_u32[..],
+        true,
+        |dynamic_buffer|::as_slice::<u32>(@heads),
+        @nexts[..],
         @mutable program
     );
     |support|::require_ok(|lowered_program|::is_ok(@program) && insp_out.block_id == blk);
@@ -18892,9 +18905,9 @@ public machine test_reflection_visitation_lowering_and_adjacency_twins()
         cnt_arg,
         blk,
         site,
-        false,
-        @empty_u32[..],
-        @empty_u32[..],
+        true,
+        |dynamic_buffer|::as_slice::<u32>(@heads),
+        @nexts[..],
         @mutable program
     );
     |support|::require_ok(|lowered_program|::is_ok(@program) && act_out.block_id != blk && act_out.block_id != |lowered_program|::BLOCK_NONE);
@@ -18914,9 +18927,9 @@ public machine test_reflection_visitation_lowering_and_adjacency_twins()
         none_arg,
         act_out.block_id,
         site,
-        false,
-        @empty_u32[..],
-        @empty_u32[..],
+        true,
+        |dynamic_buffer|::as_slice::<u32>(@heads),
+        @nexts[..],
         @mutable program
     );
     |support|::require_ok(!|lowered_program|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
@@ -18934,14 +18947,27 @@ public machine test_reflection_visitation_lowering_and_adjacency_twins()
         cnt_arg,
         act_out.block_id,
         site,
-        false,
-        @empty_u32[..],
-        @empty_u32[..],
+        true,
+        |dynamic_buffer|::as_slice::<u32>(@heads),
+        @nexts[..],
         @mutable program
     );
     |support|::require_ok(!|lowered_program|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
+    |dynamic_buffer|::release::<u32>(move heads);
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+
+    machine set_head(
+        heads: @mutable [u32],
+        symbol: u32,
+        specialization: u32
+    )
+        crashes? Trap
+    {
+        let slot: u64 = slot_of(symbol);
+        |support|::require_ok(slot < heads.length);
+        heads[slot] = specialization;
+    }
 
     machine slot_of(
         symbol: u32

@@ -1290,7 +1290,7 @@ machine emit_case_info_borrow(
 }
 
 // ---------------------------------------------------------------------------
-// Visitor specialization lookup (indexed chain + linear fallback)
+// Visitor specialization lookup (per-template chains built before instance emission)
 // ---------------------------------------------------------------------------
 
 machine find_visitor_spec_id(
@@ -1307,9 +1307,9 @@ machine find_visitor_spec_id(
         visitor_sym == |resolved_syntax_side_table|::SYMBOL_NONE -> |prepared_syntax_side_table|::SPEC_NONE,
         own_generics == 0u32 || field_ty == |typed_syntax_side_table|::TYPE_NONE ->
             |prepared_syntax_side_table|::find_monomorphic_spec(@prepared.specs, visitor_sym),
-        spec_index_ready && (visitor_sym as u64) <= spec_heads.length ->
+        spec_index_ready && visitor_sym > 0u32 && (visitor_sym as u64) <= spec_heads.length && (prepared.specs.count as u64) <= spec_nexts.length ->
             walk_chain(typed, prepared, visitor_sym, field_ty, spec_heads[(visitor_sym - 1u32) as u64], spec_nexts, prepared.specs.count as u64),
-        _ -> scan_all(typed, prepared, visitor_sym, field_ty, 0u64, prepared.specs.count as u64)
+        _ -> |prepared_syntax_side_table|::SPEC_NONE
     };
     outcome
 
@@ -1357,28 +1357,6 @@ machine find_visitor_spec_id(
                         };
                         walk_chain(typed, prepared, visitor_sym, field_ty, next_spec, spec_nexts, remaining - 1u64)
                     }
-                }
-        };
-        outcome
-    }
-
-    machine scan_all(
-        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-        visitor_sym: u32,
-        field_ty: u32,
-        cursor: u64,
-        limit: u64
-    ) -> u32
-        requires cursor <= limit
-        terminates by limit - cursor
-    {
-        let outcome: u32 = match cursor >= limit || cursor >= 4294967294u64 {
-            true -> |prepared_syntax_side_table|::SPEC_NONE,
-            false ->
-                match spec_matches_field(typed, prepared, cursor, visitor_sym, field_ty) {
-                    true -> (cursor + 1u64) as u32,
-                    false -> scan_all(typed, prepared, visitor_sym, field_ty, cursor + 1u64, limit)
                 }
         };
         outcome

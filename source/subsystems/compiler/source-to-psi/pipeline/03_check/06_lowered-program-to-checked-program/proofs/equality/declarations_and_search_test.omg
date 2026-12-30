@@ -57,6 +57,103 @@ machine assert_true(
     }
 }
 
+machine scratch_column<T [copy]>(
+) -> |dynamic_buffer|::DynamicBuffer<T>
+    crashes? Trap
+{
+    let column: |dynamic_buffer|::DynamicBuffer<T> = match |dynamic_buffer|::allocate_zeroed::<T>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    };
+    column
+}
+
+machine create_term_scratch(
+    arena_length: u64
+) -> |declarations|::TermScratch
+    crashes? Trap
+{
+    mutable workspace: |declarations|::TermScratch = |declarations|::TermScratch {
+        pairs: scratch_column::<|abstraction|::EqPair>(),
+        depths: scratch_column::<|abstraction|::DepthNode>(),
+        visited: scratch_column::<bool8>(),
+        shifts: scratch_column::<|abstraction|::WalkFrame>(),
+        results: scratch_column::<u64>(),
+        flatten: scratch_column::<|rearrangement|::FlattenFrame>(),
+        order: scratch_column::<|declarations|::OrderPair>()
+    };
+    assert_true(|declarations|::reserve_term_scratch(@mutable workspace, arena_length));
+    move workspace
+}
+
+machine release_term_scratch(
+    workspace: |declarations|::TermScratch
+) {
+    let { pairs, depths, visited, shifts, results, flatten, order } = move workspace;
+    |dynamic_buffer|::release::<|abstraction|::EqPair>(move pairs);
+    |dynamic_buffer|::release::<|abstraction|::DepthNode>(move depths);
+    |dynamic_buffer|::release::<bool8>(move visited);
+    |dynamic_buffer|::release::<|abstraction|::WalkFrame>(move shifts);
+    |dynamic_buffer|::release::<u64>(move results);
+    |dynamic_buffer|::release::<|rearrangement|::FlattenFrame>(move flatten);
+    |dynamic_buffer|::release::<|declarations|::OrderPair>(move order);
+}
+
+machine create_equality_scratch(
+    arena_length: u64
+) -> |declarations|::EqualityScratch
+    crashes? Trap
+{
+    mutable workspace: |declarations|::EqualityScratch = |declarations|::EqualityScratch {
+        terms: create_term_scratch(arena_length),
+        rules: scratch_column::<|declarations|::EqualityRule>(),
+        left_reached: scratch_column::<|declarations|::ReachedEntry>(),
+        right_reached: scratch_column::<|declarations|::ReachedEntry>(),
+        waiting: scratch_column::<|declarations|::WaitingEntry>(),
+        subterms: scratch_column::<|declarations|::SubtermWalkFrame>(),
+        path: scratch_column::<|declarations|::SurroundingFrame>(),
+        operands: scratch_column::<u64>(),
+        queue: scratch_column::<|declarations|::EqualityRule>(),
+        slots: scratch_column::<u8>(),
+        rewrites: scratch_column::<|declarations|::RewriteWalkFrame>(),
+        order: scratch_column::<|declarations|::OrderPair>()
+    };
+    move workspace
+}
+
+machine release_equality_scratch(
+    workspace: |declarations|::EqualityScratch
+) {
+    let {
+        terms,
+        rules,
+        left_reached,
+        right_reached,
+        waiting,
+        subterms,
+        path,
+        operands,
+        queue,
+        slots,
+        rewrites,
+        order
+    } = move workspace;
+    release_term_scratch(move terms);
+    |dynamic_buffer|::release::<|declarations|::EqualityRule>(move rules);
+    |dynamic_buffer|::release::<|declarations|::ReachedEntry>(move left_reached);
+    |dynamic_buffer|::release::<|declarations|::ReachedEntry>(move right_reached);
+    |dynamic_buffer|::release::<|declarations|::WaitingEntry>(move waiting);
+    |dynamic_buffer|::release::<|declarations|::SubtermWalkFrame>(move subterms);
+    |dynamic_buffer|::release::<|declarations|::SurroundingFrame>(move path);
+    |dynamic_buffer|::release::<u64>(move operands);
+    |dynamic_buffer|::release::<|declarations|::EqualityRule>(move queue);
+    |dynamic_buffer|::release::<u8>(move slots);
+    |dynamic_buffer|::release::<|declarations|::RewriteWalkFrame>(move rewrites);
+    |dynamic_buffer|::release::<|declarations|::OrderPair>(move order);
+}
+
 machine create_u64_buffer(
     initial_capacity: u64
 ) -> |dynamic_buffer|::DynamicBuffer<u64>
@@ -410,7 +507,8 @@ machine run_search_equality_bounded(
     licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     step_budget: u64,
-    scratch: @mutable BoundedSearchScratch
+    scratch: @mutable BoundedSearchScratch,
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -435,7 +533,8 @@ machine run_search_equality_bounded(
         @mutable scratch.walk_stack[..],
         @mutable scratch.path[..],
         @mutable scratch.operands_buffer[..],
-        128u64
+        128u64,
+        terms
     )
 }
 
@@ -447,7 +546,8 @@ machine run_facade_search_equality(
     licenses: @[|declarations|::OperationLicense],
     scratch: @mutable BoundedSearchScratch,
     usable_limit: u64,
-    waiting_limit: u64
+    waiting_limit: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -472,7 +572,8 @@ machine run_facade_search_equality(
         @mutable scratch.walk_stack[..],
         @mutable scratch.path[..],
         @mutable scratch.operands_buffer[..],
-        256u64
+        256u64,
+        terms
     )
 }
 
@@ -483,7 +584,8 @@ machine run_facade_completion(
     rule_count: u64,
     licenses: @[|declarations|::OperationLicense],
     scratch: @mutable CompletionScratch,
-    queue_limit: u64
+    queue_limit: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -506,7 +608,8 @@ machine run_facade_completion(
         @mutable scratch.rewrite_stack[0u64..32u64],
         @mutable scratch.path[..],
         @mutable scratch.order_stack[0u64..32u64],
-        @mutable scratch.operands_buffer[..]
+        @mutable scratch.operands_buffer[..],
+        terms
     )
 }
 
@@ -516,7 +619,8 @@ machine run_licensed_equality(
     rules: @[|declarations|::EqualityRule],
     licenses: @[|declarations|::OperationLicense],
     distributions: @[|rearrangement|::DistributionLaw],
-    scratch: @mutable LicensedEqualityScratch
+    scratch: @mutable LicensedEqualityScratch,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires 1u64 <= distributions.length
@@ -539,7 +643,8 @@ machine run_licensed_equality(
         @mutable scratch.offsets[0u64..34u64],
         @mutable scratch.entries[0u64..128u64],
         @mutable scratch.one_way_scratch[0u64..32u64],
-        @mutable scratch.directions_scratch[0u64..32u64]
+        @mutable scratch.directions_scratch[0u64..32u64],
+        workspace
     )
 }
 
@@ -549,7 +654,8 @@ machine run_facade_licensed_equality(
     licenses: @[|declarations|::OperationLicense],
     distributions: @[|rearrangement|::DistributionLaw],
     scratch: @mutable LicensedEqualityScratch,
-    offsets_limit: u64
+    offsets_limit: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::EqualitySearchResult
     requires 4u64 <= nodes.length
     requires 1u64 <= rules.length
@@ -573,7 +679,8 @@ machine run_facade_licensed_equality(
         @mutable scratch.offsets[0u64..offsets_limit],
         @mutable scratch.entries[..],
         @mutable scratch.one_way_scratch[..],
-        @mutable scratch.directions_scratch[..]
+        @mutable scratch.directions_scratch[..],
+        workspace
     )
 }
 
@@ -587,7 +694,8 @@ machine run_facade_product_decomposition(
     sums: @[|declarations|::FiniteSumSpec],
     sum_cases: @[|declarations|::FiniteSumCaseSpec],
     unproved_path: @mutable [u64],
-    decomposition_stack: @mutable [|declarations|::ProductDecomposeFrame]
+    decomposition_stack: @mutable [|declarations|::ProductDecomposeFrame],
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::IdentityProveResult
     requires 2u64 <= nodes.length
     requires 18u64 <= records.length
@@ -616,7 +724,8 @@ machine run_facade_product_decomposition(
         1024u64,
         unproved_path,
         decomposition_stack,
-        256u64
+        256u64,
+        workspace
     )
 }
 
@@ -682,6 +791,7 @@ public machine test_declaration_table_gating_and_type_checks()
     crashes? Trap
 {
     mutable nodes: [|abstraction|::TermNode; 32];
+    mutable terms: |declarations|::TermScratch = create_term_scratch(nodes.length);
     mutable entries: [|declarations|::DeclarationEntry; 16];
     // 0: TypeA, 1: TypeB
     nodes[0u64] = make_constant_node(100u64);
@@ -703,7 +813,8 @@ public machine test_declaration_table_gating_and_type_checks()
         @suppliers[..],
         1u64,
         operation_key,
-        0u64
+        0u64,
+        @mutable terms
     );
     assert_true(inserted_first.error_code == |declarations|::DECL_ERR_NONE);
     assert_true(inserted_first.next_entry_count == 1u64 && inserted_first.next_node_count == 3u64);
@@ -718,7 +829,8 @@ public machine test_declaration_table_gating_and_type_checks()
         @suppliers[..],
         1u64,
         operation_key,
-        0u64
+        0u64,
+        @mutable terms
     );
     assert_true(reused.error_code == |declarations|::DECL_ERR_NONE);
     assert_true(reused.term_handle == inserted_first.term_handle);
@@ -733,7 +845,8 @@ public machine test_declaration_table_gating_and_type_checks()
         @suppliers[..],
         1u64,
         operation_key,
-        1u64
+        1u64,
+        @mutable terms
     );
     assert_true(mismatched.error_code == |declarations|::DECL_ERR_ENTRY_TYPE_MISMATCH);
 
@@ -748,7 +861,8 @@ public machine test_declaration_table_gating_and_type_checks()
         @suppliers[..],
         1u64,
         unlisted_supplier_operation,
-        0u64
+        0u64,
+        @mutable terms
     );
     assert_true(blocked_operation.error_code == |declarations|::DECL_ERR_OPERATION_NOT_IN_TABLE);
 
@@ -763,7 +877,8 @@ public machine test_declaration_table_gating_and_type_checks()
         @suppliers[..],
         1u64,
         unlisted_law,
-        0u64
+        0u64,
+        @mutable terms
     );
     assert_true(blocked_law.error_code == |declarations|::DECL_ERR_LAW_NOT_IN_TABLE);
 
@@ -778,10 +893,12 @@ public machine test_declaration_table_gating_and_type_checks()
         @suppliers[..],
         1u64,
         foreign_operation,
-        0u64
+        0u64,
+        @mutable terms
     );
     assert_true(allowed_operation.error_code == |declarations|::DECL_ERR_NONE);
     assert_true(allowed_operation.next_entry_count == 2u64);
+    release_term_scratch(move terms);
 }
 
 public machine test_product_tuples_field_paths_and_cycles()
@@ -885,6 +1002,7 @@ public machine test_law_citation_validation_and_identity_table_laws()
     crashes? Trap
 {
     mutable nodes: [|abstraction|::TermNode; 64];
+    mutable terms: |declarations|::TermScratch = create_term_scratch(nodes.length);
     // 0: law_handle, 1: arg_a, 2: arg_b, 3: add_op, 4: mul_op, 5: law_comm, 6: law_assoc, 7: law_dist, 8: law_unit
     init_constant_chain_nodes_step(@mutable nodes[..], 9u64, 50u64, 0u64);
 
@@ -924,7 +1042,8 @@ public machine test_law_citation_validation_and_identity_table_laws()
         2u64,
         0u64,
         @mutable arguments_output[..],
-        @mutable bound_flags[..]
+        @mutable bound_flags[..],
+        @mutable terms
     );
     assert_true(cited_ok.error_code == |declarations|::DECL_ERR_NONE);
     assert_true(cited_ok.argument_count == 2u64);
@@ -947,7 +1066,8 @@ public machine test_law_citation_validation_and_identity_table_laws()
         2u64,
         0u64,
         @mutable arguments_output[..],
-        @mutable bound_flags[..]
+        @mutable bound_flags[..],
+        @mutable terms
     );
     assert_true(bad_endpoints.error_code == |declarations|::DECL_ERR_CITATION_CHANGED_ENDPOINTS);
 
@@ -1021,7 +1141,8 @@ public machine test_law_citation_validation_and_identity_table_laws()
         5u64,
         @mutable licenses_out[..],
         @mutable distributions_out[..],
-        @mutable unit_laws_out[..]
+        @mutable unit_laws_out[..],
+        @mutable terms
     );
     assert_true(classified.license_count == 1u64);
     assert_true(licenses_out[0u64].has_commutes && licenses_out[0u64].has_associates);
@@ -1029,6 +1150,7 @@ public machine test_law_citation_validation_and_identity_table_laws()
     assert_true(classified.distribution_count == 1u64);
     assert_true(distributions_out[0u64].outer_op == 4u64 && distributions_out[0u64].inner_op == 3u64);
     assert_true(classified.unit_law_count == 1u64 && unit_laws_out[0u64] == 8u64);
+    release_term_scratch(move terms);
 }
 
 public machine test_discharge_filters_and_connected_scalar_closure()
@@ -1102,6 +1224,7 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
     crashes? Trap
 {
     mutable nodes: [|abstraction|::TermNode; 64];
+    mutable terms: |declarations|::TermScratch = create_term_scratch(nodes.length);
     // 0: f, 1: a, 2: b, 3: f(a), 4: f(b), 5: Two, 6: Var(0), 7: lam(Two, f(a)), 8: f(Var(0)), 9: lam(Two, f(Var(0)))
     nodes[0u64] = make_constant_node(10u64);
     nodes[1u64] = make_constant_node(1u64);
@@ -1115,8 +1238,8 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
     nodes[9u64] = make_lambda_node(5u64, 8u64);
 
     // Proper subterm check (`occurs`).
-    assert_true(|search|::occurs_proper_subterm(@nodes[..], 10u64, 1u64, 3u64));
-    assert_true(!|search|::occurs_proper_subterm(@nodes[..], 10u64, 1u64, 1u64));
+    assert_true(|search|::occurs_proper_subterm(@nodes[..], 10u64, 1u64, 3u64, @mutable terms));
+    assert_true(!|search|::occurs_proper_subterm(@nodes[..], 10u64, 1u64, 1u64, @mutable terms));
 
     mutable order_stack: [|declarations|::OrderPair; 64];
     mutable rewrite_stack: [|declarations|::RewriteWalkFrame; 64];
@@ -1124,9 +1247,9 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
     mutable equality_stack: [|abstraction|::EqPair; 64];
 
     // Term size and total lexicographic order (`larger`).
-    assert_true(|search|::is_larger_term_slice(@nodes[..], 10u64, 3u64, 1u64, @mutable order_stack[..]));
-    assert_true(|search|::is_larger_term_slice(@nodes[..], 10u64, 2u64, 1u64, @mutable order_stack[..]));
-    assert_true(!|search|::is_larger_term_slice(@nodes[..], 10u64, 1u64, 2u64, @mutable order_stack[..]));
+    assert_true(|search|::is_larger_term_slice(@nodes[..], 10u64, 3u64, 1u64, @mutable order_stack[..], @mutable terms));
+    assert_true(|search|::is_larger_term_slice(@nodes[..], 10u64, 2u64, 1u64, @mutable order_stack[..], @mutable terms));
+    assert_true(!|search|::is_larger_term_slice(@nodes[..], 10u64, 1u64, 2u64, @mutable order_stack[..], @mutable terms));
 
     // `find_first_rewrite_slice` matches outside binders (`f(a)`) and skips inside lambda body (`lam Two. f(a)`).
     let rules: [|declarations|::EqualityRule; 1] = [make_equality_rule(5u64, 1u64, 2u64, 1u64)];
@@ -1138,7 +1261,8 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
         1u64,
         3u64,
         @mutable slots_out[..],
-        @mutable rewrite_stack[..]
+        @mutable rewrite_stack[..],
+        @mutable terms
     );
     assert_true(matched_outside.found && matched_outside.slot_count == 1u64 && slots_out[0u64] == 1u8);
 
@@ -1150,7 +1274,8 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
         1u64,
         7u64,
         @mutable skipped_slots[..],
-        @mutable rewrite_stack[..]
+        @mutable rewrite_stack[..],
+        @mutable terms
     );
     assert_true(!skipped_under_binder.found);
 
@@ -1162,7 +1287,8 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
         @slots_out[..],
         1u64,
         2u64,
-        @mutable path[..]
+        @mutable path[..],
+        @mutable terms
     );
     assert_true(rewritten.ok);
     assert_true(|abstraction|::structurally_equal_shifted_with_scratch(
@@ -1189,7 +1315,8 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
         2u64,
         @quantified[..],
         1u64,
-        @mutable instances
+        @mutable instances,
+        @mutable terms
     );
     assert_true(instruction_result.count == 2u64);
     let instances_out: @[u64] = |dynamic_buffer|::as_slice::<u64>(@instances);
@@ -1211,6 +1338,7 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
         @mutable equality_stack[..]
     ));
     |dynamic_buffer|::release::<u64>(move instances);
+    release_term_scratch(move terms);
 }
 
 public machine test_bounded_congruence_transitivity_ac_search_and_completion()
@@ -1218,6 +1346,7 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
     crashes? Trap
 {
     mutable nodes: [|abstraction|::TermNode; 256];
+    mutable workspace: |declarations|::EqualityScratch = create_equality_scratch(nodes.length);
     // 0: f, 1: a, 2: b, 3: c, 4: d, 5: Two, 6: f(a), 7: f(d), 8: lam(Two, f(a)), 9: lam(Two, f(d))
     // 10: add, 11: mul, 12: zero, 13..14: add(a, zero)
     nodes[0u64] = make_constant_node(100u64);
@@ -1257,7 +1386,8 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
         @empty_licenses[..],
         0u64,
         4096u64,
-        @mutable search_scratch
+        @mutable search_scratch,
+        @mutable workspace.terms
     );
     assert_true(under_binder.status == |declarations|::SEARCH_STATUS_PROVED);
 
@@ -1274,7 +1404,8 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
         @empty_licenses[..],
         0u64,
         1024u64,
-        @mutable search_scratch
+        @mutable search_scratch,
+        @mutable workspace.terms
     );
     assert_true(proved_unit.status == |declarations|::SEARCH_STATUS_PROVED);
 
@@ -1290,7 +1421,8 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
         @empty_licenses[..],
         0u64,
         1u64,
-        @mutable search_scratch
+        @mutable search_scratch,
+        @mutable workspace.terms
     );
     assert_true(budget_hit.status == |declarations|::SEARCH_STATUS_BUDGET);
     assert_true(budget_hit.budget_limit.kind == |declarations|::BUDGET_LIMIT_SEARCH_STEPS);
@@ -1313,7 +1445,8 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
         @mutable completion_scratch.rewrite_stack[..],
         @mutable completion_scratch.path[..],
         @mutable completion_scratch.order_stack[..],
-        @mutable completion_scratch.operands_buffer[..]
+        @mutable completion_scratch.operands_buffer[..],
+        @mutable workspace.terms
     );
     assert_true(completed.status == |declarations|::SEARCH_STATUS_PROVED);
 
@@ -1337,7 +1470,8 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
         @ac_licenses[..],
         1u64,
         1024u64,
-        @mutable search_scratch
+        @mutable search_scratch,
+        @mutable workspace.terms
     );
     assert_true(ac_proved.status == |declarations|::SEARCH_STATUS_PROVED);
 
@@ -1360,11 +1494,13 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
         1u64,
         @comparison_citations[..],
         1u64,
-        @mutable bridged_out[..]
+        @mutable bridged_out[..],
+        @mutable workspace
     );
     // Expect 2 reflexivity rules (eq(a,a)=true, eq(b,b)=true) + 1 bridged identity (a=b).
     assert_true(bridged.rule_count == 3u64);
     assert_true(bridged_out[2u64].from_term == 1u64 && bridged_out[2u64].to_term == 2u64);
+    release_equality_scratch(move workspace);
 }
 
 public machine test_finite_sum_equality_product_decomposition_and_quotient_fallback()
@@ -1372,6 +1508,7 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
     crashes? Trap
 {
     mutable nodes: [|abstraction|::TermNode; 256];
+    mutable workspace: |declarations|::EqualityScratch = create_equality_scratch(nodes.length);
     // 0: Two, 1: left_sum, 2: right_sum, 3: TwoZero, 4: left_rec, 5: right_rec, 6: rep_left, 7: rep_right
     nodes[0u64] = make_two_node();
     nodes[1u64] = make_constant_node(11u64);
@@ -1452,7 +1589,8 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
         2u64,
         @bit_citations[..],
         2u64,
-        4096u64
+        4096u64,
+        @mutable workspace
     );
     assert_true(proved_by_bits.status == |declarations|::SEARCH_STATUS_PROVED);
 
@@ -1472,7 +1610,8 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
         2u64,
         @same_constructor_citations[..],
         2u64,
-        4096u64
+        4096u64,
+        @mutable workspace
     );
     assert_true(proved_by_constructor.status == |declarations|::SEARCH_STATUS_PROVED);
 
@@ -1517,7 +1656,8 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
         1024u64,
         @mutable unproved_path[..],
         @mutable decomposition_stack[..],
-        256u64
+        256u64,
+        @mutable workspace
     );
     assert_true(unproved_record.status == |declarations|::SEARCH_STATUS_NO_PROOF);
     assert_true(unproved_record.unproved_field_depth == 2u64);
@@ -1554,10 +1694,12 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
         1024u64,
         @mutable unproved_path[..],
         @mutable decomposition_stack[..],
-        256u64
+        256u64,
+        @mutable workspace
     );
     assert_true(quotient_proved.status == |declarations|::SEARCH_STATUS_PROVED);
     assert_true(quotient_proved.used_quotient_soundness);
+    release_equality_scratch(move workspace);
 }
 
 public machine test_licensed_multi_attempt_and_expansion_budget()
@@ -1565,6 +1707,7 @@ public machine test_licensed_multi_attempt_and_expansion_budget()
     crashes? Trap
 {
     mutable nodes: [|abstraction|::TermNode; 64];
+    mutable workspace: |declarations|::EqualityScratch = create_equality_scratch(nodes.length);
     // 0: add, 1: mul, 2: a, 3: b, 4: c, 5: d, 6: e, 7: unused_op
     nodes[0u64] = make_constant_node(10u64);
     nodes[1u64] = make_constant_node(20u64);
@@ -1593,7 +1736,8 @@ public machine test_licensed_multi_attempt_and_expansion_budget()
         @empty_rules[..],
         @empty_licenses[..],
         @distribute_mul_over_add[..],
-        @mutable scratch
+        @mutable scratch,
+        @mutable workspace
     );
     assert_true(over_budget.status == |declarations|::SEARCH_STATUS_BUDGET);
     assert_true(over_budget.budget_limit.kind == |declarations|::BUDGET_LIMIT_INDEX_EXPANSION_TERMS);
@@ -1607,9 +1751,11 @@ public machine test_licensed_multi_attempt_and_expansion_budget()
         @empty_rules[..],
         @empty_licenses[..],
         @distribute_unused[..],
-        @mutable scratch
+        @mutable scratch,
+        @mutable workspace
     );
     assert_true(skipped_result.status == |declarations|::SEARCH_STATUS_NO_PROOF);
+    release_equality_scratch(move workspace);
 }
 
 public machine test_named_entry_bucket_index_lookup_and_collisions()
@@ -1833,6 +1979,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
 {
     // 1. validate_and_instantiate_law_citation_slice beyond old 32-binder cap with dirty bound_flags.
     mutable citation_nodes: [|abstraction|::TermNode; 64];
+    mutable terms: |declarations|::TermScratch = create_term_scratch(citation_nodes.length);
     citation_nodes[0u64] = make_constant_node(10u64);
     citation_nodes[1u64] = make_constant_node(11u64);
     let struct_carrier: |declarations|::FieldCarrierSpec = make_structural_carrier(7u64);
@@ -1860,7 +2007,8 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
         40u64,
         0u64,
         @mutable arguments_output[..],
-        @mutable bound_flags[..]
+        @mutable bound_flags[..],
+        @mutable terms
     );
     assert_true(cited_40.error_code == |declarations|::DECL_ERR_NONE);
     assert_true(cited_40.argument_count == 40u64);
@@ -1883,7 +2031,8 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
         40u64,
         0u64,
         @mutable arguments_output[..],
-        @mutable small_bound_flags[..]
+        @mutable small_bound_flags[..],
+        @mutable terms
     );
     assert_true(cited_overflow.error_code == |declarations|::DECL_ERR_SIGNATURE_OVERFLOW);
 
@@ -1922,11 +2071,12 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     // 3. compare_term_order_slice, is_larger_term_slice, find_first_rewrite_slice, and
     //    apply_slot_rewrite_slice beyond old 32-slot path cap.
     mutable rewrite_nodes: [|abstraction|::TermNode; 128];
+    assert_true(|declarations|::reserve_term_scratch(@mutable terms, rewrite_nodes.length));
     init_constant_chain_nodes_step(@mutable rewrite_nodes[..], 3u64, 1u64, 0u64);
     mutable order_stack: [|declarations|::OrderPair; 80];
     assert_true(|equality|::equality_compare_term_order_slice(@rewrite_nodes[..], 3u64, 0u64, 1u64, @mutable order_stack[..]) == |declarations|::ORDER_LESS);
-    assert_true(|equality|::equality_is_larger_term_slice(@rewrite_nodes[..], 3u64, 1u64, 0u64, @mutable order_stack[..]));
-    assert_true(!|equality|::equality_is_larger_term_slice(@rewrite_nodes[..], 3u64, 0u64, 1u64, @mutable order_stack[..]));
+    assert_true(|equality|::equality_is_larger_term_slice(@rewrite_nodes[..], 3u64, 1u64, 0u64, @mutable order_stack[..], @mutable terms));
+    assert_true(!|equality|::equality_is_larger_term_slice(@rewrite_nodes[..], 3u64, 0u64, 1u64, @mutable order_stack[..], @mutable terms));
 
     // Build a 10-deep right-apply chain for find_first_rewrite_slice (rule: const(2) -> const(3)).
     mutable short_slots: [u8; 10];
@@ -1941,7 +2091,8 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
         1u64,
         root_10,
         @mutable matched_slots[..],
-        @mutable walk_stack[..]
+        @mutable walk_stack[..],
+        @mutable terms
     );
     assert_true(rewrite_hit.found && rewrite_hit.rule_index == 0u64 && rewrite_hit.slot_count == 10u64);
 
@@ -1956,7 +2107,8 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
         @deep_slots[..],
         36u64,
         2u64,
-        @mutable path_40[..]
+        @mutable path_40[..],
+        @mutable terms
     );
     assert_true(rewritten_36.ok && rewritten_36.next_len == 85u64);
 
@@ -1969,9 +2121,11 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
         @deep_slots[..],
         36u64,
         2u64,
-        @mutable path_32[..]
+        @mutable path_32[..],
+        @mutable terms
     );
     assert_true(!rewritten_short_fail.ok);
+    release_term_scratch(move terms);
 }
 
 machine init_constant_chain_nodes_step(
@@ -2047,6 +2201,7 @@ public machine test_unbounded_slice_search_equality()
 {
     // 70-step equality chain (c0 = c1 = ... = c70), exceeding legacy 64-rule and 64-reached caps.
     mutable nodes: [|abstraction|::TermNode; 256];
+    mutable terms: |declarations|::TermScratch = create_term_scratch(nodes.length);
     init_constant_chain_nodes_step(@mutable nodes[..], 71u64, 1000u64, 0u64);
     mutable chain_rules: [|declarations|::EqualityRule; 70];
     init_constant_chain_rules_step(@mutable chain_rules[..], 70u64, 0u64);
@@ -2061,9 +2216,28 @@ public machine test_unbounded_slice_search_equality()
         @empty_licenses[..],
         @mutable scratch,
         160u64,
-        160u64
+        160u64,
+        @mutable terms
     );
     assert_true(searched_70.status == |declarations|::SEARCH_STATUS_PROVED);
+
+    // Grow the reusable driver storage from empty columns across the same chain.
+    mutable proof_storage: |declarations|::EqualityScratch = create_equality_scratch(0u64);
+    let grown: |declarations|::EqualitySearchResult = |search|::search_equality(
+        @mutable nodes[..],
+        71u64,
+        0u64,
+        0u64,
+        70u64,
+        @chain_rules[..],
+        70u64,
+        @empty_licenses[..],
+        0u64,
+        |declarations|::DEFAULT_EQUALITY_SEARCH_STEPS,
+        @mutable proof_storage
+    );
+    assert_true(grown.status == |declarations|::SEARCH_STATUS_PROVED);
+    release_equality_scratch(move proof_storage);
 
     // Fail-closed negative twins: waiting slice of length 1 (< 2) and legacy 64-rule cap return NO_PROOF.
     let searched_fail: |declarations|::EqualitySearchResult = run_facade_search_equality(
@@ -2074,7 +2248,8 @@ public machine test_unbounded_slice_search_equality()
         @empty_licenses[..],
         @mutable scratch,
         160u64,
-        1u64
+        1u64,
+        @mutable terms
     );
     assert_true(searched_fail.status == |declarations|::SEARCH_STATUS_NO_PROOF);
 
@@ -2086,9 +2261,11 @@ public machine test_unbounded_slice_search_equality()
         @empty_licenses[..],
         @mutable scratch,
         64u64,
-        160u64
+        160u64,
+        @mutable terms
     );
     assert_true(searched_small_usable.status == |declarations|::SEARCH_STATUS_NO_PROOF);
+    release_term_scratch(move terms);
 }
 
 public machine test_unbounded_slice_settle_and_completion()
@@ -2096,6 +2273,7 @@ public machine test_unbounded_slice_settle_and_completion()
     crashes? Trap
 {
     mutable nodes: [|abstraction|::TermNode; 256];
+    mutable terms: |declarations|::TermScratch = create_term_scratch(nodes.length);
     init_constant_chain_nodes_step(@mutable nodes[..], 71u64, 1000u64, 0u64);
     mutable chain_rules: [|declarations|::EqualityRule; 70];
     init_constant_chain_rules_step(@mutable chain_rules[..], 70u64, 0u64);
@@ -2115,7 +2293,8 @@ public machine test_unbounded_slice_settle_and_completion()
         @mutable scratch.slots_buffer[..],
         @mutable scratch.rewrite_stack[0u64..32u64],
         @mutable scratch.path[..],
-        @mutable scratch.operands_buffer[..]
+        @mutable scratch.operands_buffer[..],
+        @mutable terms
     );
     assert_true(settled_70.status == |declarations|::SEARCH_STATUS_PROVED);
     assert_true(settled_70.met_term == 70u64);
@@ -2127,9 +2306,28 @@ public machine test_unbounded_slice_settle_and_completion()
         70u64,
         @empty_licenses[..],
         @mutable scratch,
-        160u64
+        160u64,
+        @mutable terms
     );
     assert_true(completed_70.status == |declarations|::SEARCH_STATUS_PROVED);
+
+    // Grow the reusable driver storage from empty columns across the same chain.
+    mutable proof_storage: |declarations|::EqualityScratch = create_equality_scratch(0u64);
+    let grown: |declarations|::EqualitySearchResult = |search|::complete_equality(
+        @mutable nodes[..],
+        71u64,
+        0u64,
+        0u64,
+        70u64,
+        @chain_rules[..],
+        70u64,
+        @empty_licenses[..],
+        0u64,
+        |declarations|::DEFAULT_EQUALITY_SEARCH_STEPS,
+        @mutable proof_storage
+    );
+    assert_true(grown.status == |declarations|::SEARCH_STATUS_PROVED);
+    release_equality_scratch(move proof_storage);
 
     // Fail-closed negative twin: undersized queue (60 < 70) returns SEARCH_STATUS_NO_PROOF instead of dropping rules.
     let completed_fail: |declarations|::EqualitySearchResult = run_facade_completion(
@@ -2139,9 +2337,11 @@ public machine test_unbounded_slice_settle_and_completion()
         70u64,
         @empty_licenses[..],
         @mutable scratch,
-        60u64
+        60u64,
+        @mutable terms
     );
     assert_true(completed_fail.status == |declarations|::SEARCH_STATUS_NO_PROOF);
+    release_term_scratch(move terms);
 }
 
 public machine test_unbounded_slice_licensed_equality()
@@ -2149,6 +2349,7 @@ public machine test_unbounded_slice_licensed_equality()
     crashes? Trap
 {
     mutable nodes: [|abstraction|::TermNode; 16];
+    mutable workspace: |declarations|::EqualityScratch = create_equality_scratch(nodes.length);
     init_constant_chain_nodes_step(@mutable nodes[..], 4u64, 1000u64, 0u64);
     mutable chain_rules: [|declarations|::EqualityRule; 2];
     init_constant_chain_rules_step(@mutable chain_rules[..], 2u64, 0u64);
@@ -2163,7 +2364,8 @@ public machine test_unbounded_slice_licensed_equality()
         @empty_licenses[..],
         @single_distribution[..],
         @mutable scratch,
-        64u64
+        64u64,
+        @mutable workspace
     );
     assert_true(licensed_ok.status == |declarations|::SEARCH_STATUS_PROVED);
 
@@ -2173,9 +2375,11 @@ public machine test_unbounded_slice_licensed_equality()
         @empty_licenses[..],
         @single_distribution[..],
         @mutable scratch,
-        1u64
+        1u64,
+        @mutable workspace
     );
     assert_true(licensed_fail.status == |declarations|::SEARCH_STATUS_NO_PROOF);
+    release_equality_scratch(move workspace);
 }
 
 public machine test_unbounded_slice_product_decomposition()
@@ -2184,6 +2388,7 @@ public machine test_unbounded_slice_product_decomposition()
 {
     // prove_identity_with_decomposition_slice descends 18 nested product levels (> legacy 16-frame cap).
     mutable deep_nodes: [|abstraction|::TermNode; 256];
+    mutable workspace: |declarations|::EqualityScratch = create_equality_scratch(deep_nodes.length);
     deep_nodes[0u64] = make_constant_node(11u64);
     deep_nodes[1u64] = make_constant_node(12u64);
     let leaf_signed_32: |declarations|::FieldCarrierSpec = make_scalar_carrier(make_int_scalar(true, 32u64, false));
@@ -2208,7 +2413,8 @@ public machine test_unbounded_slice_product_decomposition()
         @empty_sums[..],
         @empty_cases[..],
         @mutable unproved_path[..],
-        @mutable decomposition_stack[..]
+        @mutable decomposition_stack[..],
+        @mutable workspace
     );
     assert_true(decomposition_deep.status == |declarations|::SEARCH_STATUS_NO_PROOF);
     assert_true(decomposition_deep.unproved_field_depth == 18u64);
@@ -2225,10 +2431,12 @@ public machine test_unbounded_slice_product_decomposition()
         @empty_sums[..],
         @empty_cases[..],
         @mutable unproved_path[..],
-        @mutable decomposition_stack[0u64..16u64]
+        @mutable decomposition_stack[0u64..16u64],
+        @mutable workspace
     );
     assert_true(decomposition_small_stack.status == |declarations|::SEARCH_STATUS_NO_PROOF);
     assert_true(decomposition_small_stack.unproved_field_depth == 16u64);
+    release_equality_scratch(move workspace);
 }
 
 public machine test_quantified_instances_grow_and_check_the_last_domain()
@@ -2236,6 +2444,7 @@ public machine test_quantified_instances_grow_and_check_the_last_domain()
     crashes? Trap
 {
     mutable nodes: [|abstraction|::TermNode; 140];
+    mutable terms: |declarations|::TermScratch = create_term_scratch(nodes.length);
     nodes[0u64] = make_constant_node(1u64);
     nodes[1u64] = make_constant_node(2u64);
     mutable subterms: [|declarations|::TypedSubterm; 65];
@@ -2249,7 +2458,8 @@ public machine test_quantified_instances_grow_and_check_the_last_domain()
         65u64,
         @citation[..],
         1u64,
-        @mutable instances
+        @mutable instances,
+        @mutable terms
     );
     assert_true(accepted.count == 65u64);
     subterms[64u64].type_handle = 1u64;
@@ -2260,8 +2470,25 @@ public machine test_quantified_instances_grow_and_check_the_last_domain()
         65u64,
         @citation[..],
         1u64,
-        @mutable instances
+        @mutable instances,
+        @mutable terms
     );
     assert_true(refused.count == 64u64);
     |dynamic_buffer|::release::<u64>(move instances);
+    release_term_scratch(move terms);
+}
+
+public machine test_occurs_after_growing_the_term_arena()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    mutable nodes: [|abstraction|::TermNode; 263];
+    mutable slots: [u8; 260];
+    init_constant_chain_nodes_step(@mutable nodes[..], 3u64, 1u64, 0u64);
+    mutable terms: |declarations|::TermScratch = create_term_scratch(3u64);
+    let root: u64 = build_right_apply_chain_step(@mutable nodes[..], 3u64, 0u64, 1u64, @mutable slots[..], 260u64, 0u64);
+    assert_true(|declarations|::reserve_term_scratch(@mutable terms, nodes.length));
+    assert_true(|search|::occurs_proper_subterm(@nodes[..], nodes.length, 1u64, root, @mutable terms));
+    assert_true(!|search|::occurs_proper_subterm(@nodes[..], nodes.length, 2u64, root, @mutable terms));
+    release_term_scratch(move terms);
 }

@@ -340,23 +340,43 @@ public machine test_calling_policy_retention_and_boundary_publish()
         |abi|::BoundaryCallingRow { boundary_id: 10u64, abi_id: 100u64 }
     ];
     mutable published: [|abi|::BoundaryCallingRow; 4];
-    let p_ok: |abi|::PublishCallingResult = |abi|::publish_boundary_calling_signatures(0u64, @known[..], @incoming_ok[..], @mutable published[..], 0u64);
+    mutable known_index: [u64; 4];
+    mutable publication_index: [u64; 4];
+    let p_ok: |abi|::PublishCallingResult = |abi|::publish_boundary_calling_signatures_indexed(
+        0u64,
+        @known[..],
+        @incoming_ok[..],
+        @mutable published[..],
+        0u64,
+        @mutable known_index[..],
+        @mutable publication_index[..]
+    );
     assert_true(p_ok.status == |abi|::ABI_OK && p_ok.published_count == 1u64 && p_ok.skipped_identity_builder);
 
     // Conflicting ABI id for existing boundary -> ForeignIdentity.
     let incoming_conflict: [|abi|::BoundaryCallingRow; 1] = [|abi|::BoundaryCallingRow { boundary_id: 10u64, abi_id: 200u64 }];
-    let p_conf: |abi|::PublishCallingResult = |abi|::publish_boundary_calling_signatures(
+    let p_conf: |abi|::PublishCallingResult = |abi|::publish_boundary_calling_signatures_indexed(
         1u64,
         @known[..],
         @incoming_conflict[..],
         @mutable published[..],
-        p_ok.published_count
+        p_ok.published_count,
+        @mutable known_index[..],
+        @mutable publication_index[..]
     );
     assert_true(p_conf.status == |abi|::ABI_FOREIGN && !p_conf.skipped_identity_builder);
 
     // Unknown boundary -> ForeignIdentity.
     let incoming_unknown: [|abi|::BoundaryCallingRow; 1] = [|abi|::BoundaryCallingRow { boundary_id: 99u64, abi_id: 100u64 }];
-    assert_true(|abi|::publish_boundary_calling_signatures(0u64, @known[..], @incoming_unknown[..], @mutable published[..], p_ok.published_count).status == |abi|::ABI_FOREIGN);
+    assert_true(|abi|::publish_boundary_calling_signatures_indexed(
+        0u64,
+        @known[..],
+        @incoming_unknown[..],
+        @mutable published[..],
+        p_ok.published_count,
+        @mutable known_index[..],
+        @mutable publication_index[..]
+    ).status == |abi|::ABI_FOREIGN);
 }
 
 public machine test_calling_policy_publish_inherited_receivers_and_unselected_twins()
@@ -464,14 +484,18 @@ public machine test_calling_abis_indexed_publication_and_heapsorted_receivers()
     mutable incoming144: [|abi|::BoundaryCallingRow; 144];
     fill_incoming144(@mutable incoming144[..], 0u64);
 
+    mutable known_index: [u64; 101];
+    mutable publication_index: [u64; 101];
     mutable reference_pub: [|abi|::BoundaryCallingRow; 96];
     fill_prepublished16(@mutable reference_pub[..], 0u64);
-    let reference_result: |abi|::PublishCallingResult = |abi|::publish_boundary_calling_signatures(
+    let reference_result: |abi|::PublishCallingResult = |abi|::publish_boundary_calling_signatures_indexed(
         10u64,
         @known96[..],
         @incoming144[..],
         @mutable reference_pub[..],
-        16u64
+        16u64,
+        @mutable known_index[..],
+        @mutable publication_index[..]
     );
     assert_true(reference_result.status == |abi|::ABI_OK && reference_result.published_count == 96u64 && !reference_result.skipped_identity_builder);
 

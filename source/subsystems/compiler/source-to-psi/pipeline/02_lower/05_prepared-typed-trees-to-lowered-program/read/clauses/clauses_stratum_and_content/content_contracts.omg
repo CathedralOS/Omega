@@ -715,14 +715,3 @@ public machine resolve_algebra_parameter_into(
     };
     outcome
 }
-
-public machine resolve_algebra_parameter(
-    nodes: @[AlgebraParamNode],
-    arg_indices: @[u64],
-    root: u64,
-    machine_type_params: @[u64],
-    concrete_carrier_args: @[u64]
-) -> AlgebraParamResolveResult {
-    mutable work: [u64; 64];
-    resolve_algebra_parameter_into(nodes, arg_indices, root, machine_type_params, concrete_carrier_args, @mutable work[..])
-}

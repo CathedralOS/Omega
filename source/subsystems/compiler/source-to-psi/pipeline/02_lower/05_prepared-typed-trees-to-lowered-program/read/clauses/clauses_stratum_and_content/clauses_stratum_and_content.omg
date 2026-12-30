@@ -67,12 +67,13 @@ public machine generic_carrier_base_matches(
     |content_contracts|::generic_carrier_base_matches(input)
 }
 
-public machine resolve_algebra_parameter(
+public machine resolve_algebra_parameter_into(
     nodes: @[|content_contracts|::AlgebraParamNode],
     arg_indices: @[u64],
     root: u64,
     machine_type_params: @[u64],
-    concrete_carrier_args: @[u64]
+    concrete_carrier_args: @[u64],
+    work: @mutable [u64]
 ) -> |content_contracts|::AlgebraParamResolveResult {
-    |content_contracts|::resolve_algebra_parameter(nodes, arg_indices, root, machine_type_params, concrete_carrier_args)
+    |content_contracts|::resolve_algebra_parameter_into(nodes, arg_indices, root, machine_type_params, concrete_carrier_args, work)
 }
