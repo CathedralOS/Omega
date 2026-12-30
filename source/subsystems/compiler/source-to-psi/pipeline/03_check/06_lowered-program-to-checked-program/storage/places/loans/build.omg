@@ -1,19 +1,29 @@
 // Build plan for Stage 06 storage loan occurrences, competing-borrow conflicts,
 // iterative DAG ancestry verification, loan origin resolution, formation,
-// and per-site activation/release/invalidation effects.
+// per-site activation/release/invalidation effects, unbounded projected-callable
+// loan-origin retention, retained-loan conflict verification, and WaveCheckTables
+// ancestry/completion pipeline.
 
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use loans_test.omg as test_mod;
 use sources_and_formation_test.omg as sources_and_formation_test_mod;
 use loans_verification_test.omg as loans_verification_test_mod;
+use loans_wave2_test.omg as wave2_test_mod;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_storage_loans" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/lowered-program" }), @vm_services[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../psi/types/structural/queries" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../psi/semantics/supply/module-analyses" }));
     _ = builder.tests.group::<|test_mod|::StorageLoansTests::run>();
     _ = builder.tests.group::<|sources_and_formation_test_mod|::SourcesAndFormationTests::run>();
     _ = builder.tests.group::<|loans_verification_test_mod|::LoansVerificationTests::run>();
+    _ = builder.tests.group::<|wave2_test_mod|::LoansWave2Tests::run>();
 }

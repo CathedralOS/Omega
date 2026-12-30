@@ -1,0 +1,1470 @@
+// Stage 06 loan ancestry verification, Kahn topological ancestor retention,
+// carried-loan and formed-loan verification wired directly to `WaveCheckTables`
+// (`ObligationTable` + `EdgeTable`), fixed-array store refinement, caller-storage
+// retention, and backward-CFG reference completion checks.
+//
+// 1:1 Omega port of:
+// - `source-rust/.../06_lowered-program-to-checked-program/src/storage/places/loans/ancestry.rs`
+//   (`is_resident_access_reborrow`, `parents`, `retain_ancestors`, `carried`,
+//    `borrow_header_ends`, `refine_proved_fixed_array_stores`, `formed`,
+//    `reference_results`, `retained_in_caller_storage`, `reference_completions`)
+//
+// Uses growable `DynamicBuffer` storage with ZERO fixed stack arrays and ZERO
+// 64-bit bitmask caps.
+
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use conflicts.omg as conf;
+use loans_verification.omg as lv;
+use sources_and_formation.omg as sf;
+
+public const PIPE_OK: u8 = 0u8;
+public const PIPE_ERR_MISSING_PARENT: u8 = 1u8;
+public const PIPE_ERR_ACCESS_EXCEEDS_PARENT: u8 = 2u8;
+public const PIPE_ERR_BACKING_NOT_CONTAINED: u8 = 3u8;
+public const PIPE_ERR_CYCLE: u8 = 4u8;
+public const PIPE_ERR_UNRETAINED_PARENT: u8 = 5u8;
+public const PIPE_ERR_MISSING_CARRIED_DISPOSITION: u8 = 6u8;
+public const PIPE_ERR_EXTRA_OR_DUP_DISPOSITION: u8 = 7u8;
+public const PIPE_ERR_UNCLAIMED_LOAN_OBLIGATION: u8 = 8u8;
+public const PIPE_ERR_LOCAL_ESCAPE_IN_CALLER_STORAGE: u8 = 9u8;
+public const PIPE_ERR_UNDISPOSED_AT_RETURN: u8 = 10u8;
+public const PIPE_ERR_FOREIGN_IDENTITY: u8 = 11u8;
+public const PIPE_ERR_VIOLATION: u8 = 12u8;
+public const PIPE_ERR_OUT_OF_MEMORY: u8 = 13u8;
+
+// `reference_results` defect kinds.
+public const RESULT_DEFECT_NONE: u8 = 0u8;
+public const RESULT_DEFECT_EXCEEDS_RETURN_ACCESS: u8 = 1u8;
+public const RESULT_DEFECT_LOCAL_STACK_RETURN: u8 = 2u8;
+public const RESULT_DEFECT_UNMATCHED_OBLIGATION_ID: u8 = 3u8;
+public const RESULT_DEFECT_UNKNOWN_REGION_TAG: u8 = 4u8;
+
+public data DynamicFormedLoan [copy] {
+    obligation: u64;
+    access: u64;
+    upgrades_shared: bool8;
+    lender_kind: u64;
+    parent_obligation: u64;
+    selected_start: u64;
+    selected_count: u64;
+    backing: |lv|::BackingSpec;
+    is_local_stack_backing: bool8;
+    is_resident_access_reborrow: bool8;
+    has_returned_result: bool8;
+    stored_in_caller_carrier: bool8;
+    is_duration_loan: bool8;
+    initial_live: bool8;
+    has_surviving_cohort: bool8;
+}
+
+public data ResidentAccessReborrowInput [copy] {
+    is_access_formation: bool8;
+    source_is_resident_reference: bool8;
+    lender_kind: u64;
+    preserves_source_schema: bool8;
+}
+
+public data CarriedLoanSpec [copy] {
+    edge_index: u64;
+    obligation: u64;
+    expected_fate_kind: u8;
+}
+
+public data BorrowHeaderCandidate [copy] {
+    header_id: u64;
+    loan_obligation: u64;
+    edge_id: u64;
+    action_ordinal: u32;
+    loan_ends_at_edge: bool8;
+    has_live_descendant: bool8;
+}
+
+public data FixedArrayStoreSpec [copy] {
+    store_operation: u64;
+    block_id: u64;
+    position: u64;
+    store_region: |lv|::LoanRegionFullSpec;
+    loan_region: |lv|::LoanRegionFullSpec;
+}
+
+public data CallerStorageCheckOutcome [copy] {
+    status: u8;
+    offending_obligation: u64;
+}
+
+public data CfgReturnEdge [copy] {
+    source_block: u64;
+    edge_index: u64;
+}
+
+public data BlockArrivalLoan [copy] {
+    block_id: u64;
+    loan_index: u64;
+}
+
+public data CfgBlockEdge [copy] {
+    from_block: u64;
+    to_block: u64;
+}
+
+public data PipeStepOutcome [copy] {
+    status: u8;
+    count: u64;
+    offending_id: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Section 1: `is_resident_access_reborrow` & `verify_reference_results_dynamic`
+// ---------------------------------------------------------------------------
+
+// 1:1 `ancestry.rs::is_resident_access_reborrow`.
+public machine is_resident_access_reborrow(
+    input: ResidentAccessReborrowInput
+) -> bool8
+    reaches none
+{
+    input.is_access_formation && input.source_is_resident_reference && input.preserves_source_schema && (input.lender_kind == |conf|::LENDER_LOAN
+        || input.lender_kind == |conf|::LENDER_INCOMING || input.lender_kind == |conf|::LENDER_SELECTED)
+}
+
+// 1:1 `ancestry.rs::reference_results`: separates program violations from foreign-identity IR defects.
+public machine classify_reference_result_defect(
+    defect_kind: u8
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        defect_kind == RESULT_DEFECT_NONE -> PIPE_OK,
+        defect_kind == RESULT_DEFECT_EXCEEDS_RETURN_ACCESS || defect_kind == RESULT_DEFECT_LOCAL_STACK_RETURN -> PIPE_ERR_VIOLATION,
+        defect_kind == RESULT_DEFECT_UNMATCHED_OBLIGATION_ID || defect_kind == RESULT_DEFECT_UNKNOWN_REGION_TAG -> PIPE_ERR_FOREIGN_IDENTITY,
+        _ -> PIPE_ERR_FOREIGN_IDENTITY
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Section 2: `verify_loan_parents_dynamic` (single-parent & selected-parent checks)
+// ---------------------------------------------------------------------------
+
+machine find_dynamic_loan_by_obligation(
+    loans: @[DynamicFormedLoan],
+    cursor: u64,
+    target_obligation: u64
+) -> u64
+    requires cursor <= loans.length
+    terminates by loans.length - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor < loans.length {
+        false -> |conf|::ABSENT_U64,
+        true ->
+            match loans[cursor].obligation == target_obligation {
+                true -> cursor,
+                false -> find_dynamic_loan_by_obligation(loans, cursor + 1u64, target_obligation)
+            }
+    };
+    outcome
+}
+
+machine verify_selected_parents_step(
+    child: DynamicFormedLoan,
+    selected_obligations: @[u64],
+    start_pos: u64,
+    count: u64,
+    offset: u64,
+    loans: @[DynamicFormedLoan],
+    segments: @[|conf|::PathSegment]
+) -> u8
+    requires start_pos <= selected_obligations.length && count <= selected_obligations.length - start_pos && offset <= count
+    terminates by count - offset
+    reaches none
+{
+    let outcome: u8 = match offset < count {
+        false -> PIPE_OK,
+        true -> {
+            let parent_obl: u64 = selected_obligations[start_pos + offset];
+            let parent_idx: u64 = find_dynamic_loan_by_obligation(loans, 0u64, parent_obl);
+            match parent_idx < loans.length {
+                false -> PIPE_ERR_MISSING_PARENT,
+                true -> {
+                    let parent: DynamicFormedLoan = loans[parent_idx];
+                    match !|conf|::access_permits_child(parent.access, child.access, child.upgrades_shared) {
+                        true -> PIPE_ERR_ACCESS_EXCEEDS_PARENT,
+                        false ->
+                            match !|lv|::backing_contains_reborrow(parent.backing, child.backing, segments) {
+                                true -> PIPE_ERR_BACKING_NOT_CONTAINED,
+                                false -> verify_selected_parents_step(child, selected_obligations, start_pos, count, offset + 1u64, loans, segments)
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_all_parents_step(
+    loans: @[DynamicFormedLoan],
+    cursor: u64,
+    selected_obligations: @[u64],
+    segments: @[|conf|::PathSegment]
+) -> PipeStepOutcome
+    requires cursor <= loans.length
+    terminates by loans.length - cursor
+    reaches none
+{
+    let outcome: PipeStepOutcome = match cursor < loans.length {
+        false -> PipeStepOutcome { status: PIPE_OK, count: loans.length, offending_id: 0u64 },
+        true -> {
+            let child: DynamicFormedLoan = loans[cursor];
+            let lender: u64 = child.lender_kind;
+            let step_status: u8 = match {
+                lender == |conf|::LENDER_OWNER || lender == |conf|::LENDER_INCOMING || lender == |conf|::LENDER_PROVIDER || lender == |sf|::LENDER_NATIVE_ADDRESS ->
+                    PIPE_OK,
+                lender == |conf|::LENDER_LOAN -> {
+                    let p_idx: u64 = find_dynamic_loan_by_obligation(loans, 0u64, child.parent_obligation);
+                    match p_idx < loans.length {
+                        false -> PIPE_ERR_MISSING_PARENT,
+                        true -> {
+                            let parent: DynamicFormedLoan = loans[p_idx];
+                            match !|conf|::access_permits_child(parent.access, child.access, child.upgrades_shared) {
+                                true -> PIPE_ERR_ACCESS_EXCEEDS_PARENT,
+                                false ->
+                                    match !|lv|::backing_contains_reborrow(parent.backing, child.backing, segments) {
+                                        true -> PIPE_ERR_BACKING_NOT_CONTAINED,
+                                        false -> PIPE_OK
+                                    }
+                            }
+                        }
+                    }
+                },
+                lender == |conf|::LENDER_SELECTED ->
+                    match child.selected_count > 0u64 && child.selected_start <= selected_obligations.length && child.selected_count <= selected_obligations.length - child.selected_start {
+                        false -> PIPE_ERR_MISSING_PARENT,
+                        true -> verify_selected_parents_step(child, selected_obligations, child.selected_start, child.selected_count, 0u64, loans, segments)
+                    },
+                _ -> PIPE_ERR_FOREIGN_IDENTITY
+            };
+            match step_status == PIPE_OK {
+                false -> PipeStepOutcome {
+                        status: step_status,
+                        count: cursor,
+                        offending_id: child.obligation
+                    },
+                true -> verify_all_parents_step(loans, cursor + 1u64, selected_obligations, segments)
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 `ancestry.rs::parents`: authenticates every loan's immediate lender,
+// access attenuation, and backing containment; fails closed on unknown lenders.
+public machine verify_loan_parents_dynamic(
+    loans: @[DynamicFormedLoan],
+    selected_obligations: @[u64],
+    segments: @[|conf|::PathSegment]
+) -> PipeStepOutcome
+    reaches none
+{
+    verify_all_parents_step(loans, 0u64, selected_obligations, segments)
+}
+
+// ---------------------------------------------------------------------------
+// Section 3: `retain_ancestors_dynamic` (Kahn topological DAG worklist in `DynamicBuffer`)
+// ---------------------------------------------------------------------------
+
+machine count_child_indegree_selected_step(
+    selected_obligations: @[u64],
+    start_pos: u64,
+    count: u64,
+    offset: u64,
+    loans: @[DynamicFormedLoan],
+    in_degree: @mutable [u64]
+) -> u8
+    requires start_pos <= selected_obligations.length && count <= selected_obligations.length - start_pos && offset <= count
+    requires in_degree.length >= loans.length
+    terminates by count - offset
+    reaches none
+{
+    let outcome: u8 = match offset < count {
+        false -> PIPE_OK,
+        true -> {
+            let parent_idx: u64 = find_dynamic_loan_by_obligation(loans, 0u64, selected_obligations[start_pos + offset]);
+            match parent_idx < loans.length {
+                false -> PIPE_ERR_MISSING_PARENT,
+                true -> {
+                    in_degree[parent_idx] = in_degree[parent_idx] +| 1u64;
+                    count_child_indegree_selected_step(selected_obligations, start_pos, count, offset + 1u64, loans, in_degree)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine build_kahn_indegrees_step(
+    loans: @[DynamicFormedLoan],
+    cursor: u64,
+    selected_obligations: @[u64],
+    in_degree: @mutable [u64],
+    retained: @mutable [bool8]
+) -> u8
+    requires cursor <= loans.length && in_degree.length >= loans.length && retained.length >= loans.length
+    terminates by loans.length - cursor
+    reaches none
+{
+    let outcome: u8 = match cursor < loans.length {
+        false -> PIPE_OK,
+        true -> {
+            let node: DynamicFormedLoan = loans[cursor];
+            retained[cursor] = node.initial_live || node.has_surviving_cohort;
+            let status: u8 = match {
+                node.lender_kind == |conf|::LENDER_LOAN -> {
+                    let parent_idx: u64 = find_dynamic_loan_by_obligation(loans, 0u64, node.parent_obligation);
+                    match parent_idx < loans.length {
+                        false -> PIPE_ERR_MISSING_PARENT,
+                        true -> {
+                            in_degree[parent_idx] = in_degree[parent_idx] +| 1u64;
+                            PIPE_OK
+                        }
+                    }
+                },
+                node.lender_kind == |conf|::LENDER_SELECTED ->
+                    match node.selected_count > 0u64 && node.selected_start <= selected_obligations.length && node.selected_count <= selected_obligations.length - node.selected_start {
+                        false -> PIPE_ERR_MISSING_PARENT,
+                        true -> count_child_indegree_selected_step(selected_obligations, node.selected_start, node.selected_count, 0u64, loans, in_degree)
+                    },
+                node.lender_kind == |conf|::LENDER_OWNER || node.lender_kind == |conf|::LENDER_INCOMING || node.lender_kind == |conf|::LENDER_PROVIDER || node.lender_kind == |sf|::LENDER_NATIVE_ADDRESS ->
+                    PIPE_OK,
+                _ -> PIPE_ERR_FOREIGN_IDENTITY
+            };
+            match status == PIPE_OK {
+                false -> status,
+                true -> build_kahn_indegrees_step(loans, cursor + 1u64, selected_obligations, in_degree, retained)
+            }
+        }
+    };
+    outcome
+}
+
+machine seed_kahn_zero_indegree_step(
+    in_degree: @[u64],
+    cursor: u64,
+    loan_count: u64,
+    queue_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    requires loan_count <= in_degree.length && cursor <= loan_count
+    terminates by loan_count - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor < loan_count {
+        false -> true,
+        true ->
+            match in_degree[cursor] == 0u64 {
+                false -> seed_kahn_zero_indegree_step(in_degree, cursor + 1u64, loan_count, queue_buf),
+                true ->
+                    match |dynamic_buffer|::push_in_place::<u64>(queue_buf, cursor) {
+                        false -> false,
+                        true -> seed_kahn_zero_indegree_step(in_degree, cursor + 1u64, loan_count, queue_buf)
+                    }
+            }
+    };
+    outcome
+}
+
+machine propagate_selected_retention_step(
+    selected_obligations: @[u64],
+    start_pos: u64,
+    count: u64,
+    offset: u64,
+    child_retained: bool8,
+    loans: @[DynamicFormedLoan],
+    in_degree: @mutable [u64],
+    retained: @mutable [bool8],
+    queue_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> u8
+    requires start_pos <= selected_obligations.length && count <= selected_obligations.length - start_pos && offset <= count
+    requires in_degree.length >= loans.length && retained.length >= loans.length
+    terminates by count - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match offset < count {
+        false -> PIPE_OK,
+        true -> {
+            let parent_idx: u64 = find_dynamic_loan_by_obligation(loans, 0u64, selected_obligations[start_pos + offset]);
+            match parent_idx < loans.length {
+                false -> PIPE_ERR_MISSING_PARENT,
+                true -> {
+                    retained[parent_idx] = retained[parent_idx] || child_retained;
+                    let deg: u64 = in_degree[parent_idx];
+                    let next_deg: u64 = match deg > 0u64 {
+                        true -> deg - 1u64,
+                        false -> 0u64
+                    };
+                    in_degree[parent_idx] = next_deg;
+                    let pushed_ok: bool8 = match deg > 0u64 && next_deg == 0u64 {
+                        false -> true,
+                        true -> |dynamic_buffer|::push_in_place::<u64>(queue_buf, parent_idx)
+                    };
+                    match pushed_ok {
+                        false -> PIPE_ERR_OUT_OF_MEMORY,
+                        true ->
+                            propagate_selected_retention_step(
+                                selected_obligations,
+                                start_pos,
+                                count,
+                                offset + 1u64,
+                                child_retained,
+                                loans,
+                                in_degree,
+                                retained,
+                                queue_buf
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_u64_queue_item(
+    queue_buf: @|dynamic_buffer|::DynamicBuffer<u64>,
+    head: u64,
+    fallback: u64
+) -> u64
+    reaches none
+{
+    let q_view: @[u64] = |dynamic_buffer|::as_slice::<u64>(queue_buf);
+    let outcome: u64 = match head < q_view.length {
+        true -> q_view[head],
+        false -> fallback
+    };
+    outcome
+}
+
+machine drain_kahn_worklist_step(
+    loans: @[DynamicFormedLoan],
+    selected_obligations: @[u64],
+    in_degree: @mutable [u64],
+    retained: @mutable [bool8],
+    queue_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    head: u64,
+    processed_count: u64,
+    fuel: u64
+) -> PipeStepOutcome
+    requires in_degree.length >= loans.length && retained.length >= loans.length
+    terminates by fuel
+    reaches |virtual_memory|::OsPageMemory
+{
+    let queue_len: u64 = |dynamic_buffer|::len::<u64>(queue_buf);
+    let outcome: PipeStepOutcome = match fuel == 0u64 || head >= queue_len {
+        true ->
+            match processed_count == loans.length {
+                true -> PipeStepOutcome { status: PIPE_OK, count: processed_count, offending_id: 0u64 },
+                false -> PipeStepOutcome {
+                        status: PIPE_ERR_CYCLE,
+                        count: processed_count,
+                        offending_id: 0u64
+                    }
+            },
+        false -> {
+            let child_idx: u64 = read_u64_queue_item(queue_buf, head, |conf|::ABSENT_U64);
+            match child_idx < loans.length {
+                false -> PipeStepOutcome {
+                        status: PIPE_ERR_FOREIGN_IDENTITY,
+                        count: processed_count,
+                        offending_id: 0u64
+                    },
+                true -> {
+                    let child: DynamicFormedLoan = loans[child_idx];
+                    let child_retained: bool8 = retained[child_idx];
+                    let step_status: u8 = match {
+                        child.lender_kind == |conf|::LENDER_LOAN -> {
+                            let parent_idx: u64 = find_dynamic_loan_by_obligation(loans, 0u64, child.parent_obligation);
+                            match parent_idx < loans.length {
+                                false -> PIPE_ERR_MISSING_PARENT,
+                                true -> {
+                                    retained[parent_idx] = retained[parent_idx] || child_retained;
+                                    let deg: u64 = in_degree[parent_idx];
+                                    let next_deg: u64 = match deg > 0u64 {
+                                        true -> deg - 1u64,
+                                        false -> 0u64
+                                    };
+                                    in_degree[parent_idx] = next_deg;
+                                    match deg > 0u64 && next_deg == 0u64 {
+                                        false -> PIPE_OK,
+                                        true ->
+                                            match |dynamic_buffer|::push_in_place::<u64>(queue_buf, parent_idx) {
+                                                true -> PIPE_OK,
+                                                false -> PIPE_ERR_OUT_OF_MEMORY
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        child.lender_kind == |conf|::LENDER_SELECTED ->
+                            match child.selected_start <= selected_obligations.length && child.selected_count <= selected_obligations.length - child.selected_start {
+                                false -> PIPE_ERR_MISSING_PARENT,
+                                true ->
+                                    propagate_selected_retention_step(
+                                        selected_obligations,
+                                        child.selected_start,
+                                        child.selected_count,
+                                        0u64,
+                                        child_retained,
+                                        loans,
+                                        in_degree,
+                                        retained,
+                                        queue_buf
+                                    )
+                            },
+                        child.lender_kind == |conf|::LENDER_OWNER || child.lender_kind == |conf|::LENDER_INCOMING || child.lender_kind == |conf|::LENDER_PROVIDER || child.lender_kind == |sf|::LENDER_NATIVE_ADDRESS ->
+                            PIPE_OK,
+                        _ -> PIPE_ERR_FOREIGN_IDENTITY
+                    };
+                    match step_status == PIPE_OK {
+                        false -> PipeStepOutcome {
+                                status: step_status,
+                                count: processed_count,
+                                offending_id: child.obligation
+                            },
+                        true ->
+                            drain_kahn_worklist_step(
+                                loans,
+                                selected_obligations,
+                                in_degree,
+                                retained,
+                                queue_buf,
+                                head +| 1u64,
+                                processed_count +| 1u64,
+                                fuel - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 `ancestry.rs::retain_ancestors`: Kahn topological propagation from child
+// loans up to all immediate single/selected parents in `DynamicBuffer`.
+// Fails closed with `PIPE_ERR_CYCLE` on cyclic ancestry and `PIPE_ERR_MISSING_PARENT`
+// on dangling parent obligation IDs.
+public machine retain_ancestors_dynamic(
+    loans: @[DynamicFormedLoan],
+    selected_obligations: @[u64],
+    out_retained: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+) -> PipeStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let loan_count: u64 = loans.length;
+    let outcome: PipeStepOutcome = match |dynamic_buffer|::resize_zeroed_in_place::<bool8>(out_retained, loan_count) {
+        false -> PipeStepOutcome {
+                status: PIPE_ERR_OUT_OF_MEMORY,
+                count: 0u64,
+                offending_id: 0u64
+            },
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(loan_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> PipeStepOutcome {
+                        status: PIPE_ERR_OUT_OF_MEMORY,
+                        count: 0u64,
+                        offending_id: 0u64
+                    },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as deg_init } -> {
+                    mutable deg_buf: |dynamic_buffer|::DynamicBuffer<u64> = move deg_init;
+                    let res: PipeStepOutcome = match |dynamic_buffer|::allocate::<u64>(loan_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> PipeStepOutcome {
+                                status: PIPE_ERR_OUT_OF_MEMORY,
+                                count: 0u64,
+                                offending_id: 0u64
+                            },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as q_init } -> {
+                            mutable queue_buf: |dynamic_buffer|::DynamicBuffer<u64> = move q_init;
+                            let deg_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable deg_buf);
+                            let ret_slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(out_retained);
+                            let build_status: u8 = build_kahn_indegrees_step(loans, 0u64, selected_obligations, deg_slice, ret_slice);
+                            let inner: PipeStepOutcome = match build_status == PIPE_OK {
+                                false -> PipeStepOutcome { status: build_status, count: 0u64, offending_id: 0u64 },
+                                true -> {
+                                    let deg_const: @[u64] = @deg_slice[..];
+                                    match seed_kahn_zero_indegree_step(deg_const, 0u64, loan_count, @mutable queue_buf) {
+                                        false -> PipeStepOutcome {
+                                                status: PIPE_ERR_OUT_OF_MEMORY,
+                                                count: 0u64,
+                                                offending_id: 0u64
+                                            },
+                                        true ->
+                                            drain_kahn_worklist_step(
+                                                loans,
+                                                selected_obligations,
+                                                deg_slice,
+                                                ret_slice,
+                                                @mutable queue_buf,
+                                                0u64,
+                                                0u64,
+                                                loan_count +| 1u64
+                                            )
+                                    }
+                                }
+                            };
+                            |dynamic_buffer|::release::<u64>(move queue_buf);
+                            inner
+                        }
+                    };
+                    |dynamic_buffer|::release::<u64>(move deg_buf);
+                    res
+                }
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Section 4: `verify_carried_loans_dynamic` & `verify_formed_loans_from_wave_tables`
+//            wired directly to `WaveCheckTables` (`ObligationTable` + `EdgeTable`)
+// ---------------------------------------------------------------------------
+
+machine find_disposition_on_edge_step(
+    dispositions: @[|lp_edges|::Disposition],
+    start_pos: u64,
+    count: u64,
+    offset: u64,
+    target_obligation: u64,
+    expected_fate_kind: u8
+) -> bool8
+    requires start_pos <= dispositions.length && count <= dispositions.length - start_pos && offset <= count
+    terminates by count - offset
+    reaches none
+{
+    let outcome: bool8 = match offset < count {
+        false -> false,
+        true -> {
+            let disp: |lp_edges|::Disposition = dispositions[start_pos + offset];
+            match disp.obligation == target_obligation && disp.fate.kind == expected_fate_kind {
+                true -> true,
+                false -> find_disposition_on_edge_step(dispositions, start_pos, count, offset + 1u64, target_obligation, expected_fate_kind)
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_carried_specs_step(
+    carried: @[CarriedLoanSpec],
+    cursor: u64,
+    edges_view: @[|lp_edges|::EdgeRow],
+    disps_view: @[|lp_edges|::Disposition]
+) -> PipeStepOutcome
+    requires cursor <= carried.length
+    terminates by carried.length - cursor
+    reaches none
+{
+    let outcome: PipeStepOutcome = match cursor < carried.length {
+        false -> PipeStepOutcome { status: PIPE_OK, count: carried.length, offending_id: 0u64 },
+        true -> {
+            let spec: CarriedLoanSpec = carried[cursor];
+            match spec.edge_index < edges_view.length {
+                false -> PipeStepOutcome {
+                        status: PIPE_ERR_FOREIGN_IDENTITY,
+                        count: cursor,
+                        offending_id: spec.obligation
+                    },
+                true -> {
+                    let edge: |lp_edges|::EdgeRow = edges_view[spec.edge_index];
+                    let start_pos: u64 = edge.disposition_start as u64;
+                    let count: u64 = edge.disposition_len as u64;
+                    match start_pos <= disps_view.length && count <= disps_view.length - start_pos {
+                        false -> PipeStepOutcome {
+                                status: PIPE_ERR_FOREIGN_IDENTITY,
+                                count: cursor,
+                                offending_id: spec.obligation
+                            },
+                        true ->
+                            match find_disposition_on_edge_step(disps_view, start_pos, count, 0u64, spec.obligation, spec.expected_fate_kind) {
+                                false -> PipeStepOutcome {
+                                        status: PIPE_ERR_MISSING_CARRIED_DISPOSITION,
+                                        count: cursor,
+                                        offending_id: spec.obligation
+                                    },
+                                true -> verify_carried_specs_step(carried, cursor + 1u64, edges_view, disps_view)
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 `ancestry.rs::carried`: verifies every carried loan specification is
+// accounted for with the exact expected fate in `WaveCheckTables.edges` AND
+// rejects duplicate obligation dispositions on touched edges!
+public machine verify_carried_loans_dynamic(
+    wave_tables: @|sym_tables|::WaveCheckTables,
+    carried: @[CarriedLoanSpec]
+) -> PipeStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let edges_view: @[|lp_edges|::EdgeRow] = |dynamic_buffer|::as_slice::<|lp_edges|::EdgeRow>(@wave_tables.edges.edges);
+    let disps_view: @[|lp_edges|::Disposition] = |dynamic_buffer|::as_slice::<|lp_edges|::Disposition>(@wave_tables.edges.dispositions);
+    let dup_check: PipeStepOutcome = check_edge_duplicates_step(edges_view, disps_view, 0u64);
+    let outcome: PipeStepOutcome = match dup_check.status == PIPE_OK {
+        false -> dup_check,
+        true -> verify_carried_specs_step(carried, 0u64, edges_view, disps_view)
+    };
+    outcome
+
+    machine check_edge_duplicates_step(
+        edges: @[|lp_edges|::EdgeRow],
+        disps: @[|lp_edges|::Disposition],
+        edge_cursor: u64
+    ) -> PipeStepOutcome
+        requires edge_cursor <= edges.length
+        terminates by edges.length - edge_cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res: PipeStepOutcome = match edge_cursor < edges.length {
+            false -> PipeStepOutcome { status: PIPE_OK, count: edges.length, offending_id: 0u64 },
+            true -> {
+                let edge: |lp_edges|::EdgeRow = edges[edge_cursor];
+                let start_pos: u64 = edge.disposition_start as u64;
+                let count: u64 = edge.disposition_len as u64;
+                match start_pos <= disps.length && count <= disps.length - start_pos {
+                    false -> PipeStepOutcome {
+                            status: PIPE_ERR_FOREIGN_IDENTITY,
+                            count: edge_cursor,
+                            offending_id: edge_cursor
+                        },
+                    true ->
+                        match count <= 1u64 {
+                            true -> check_edge_duplicates_step(edges, disps, edge_cursor + 1u64),
+                            false ->
+                                match |dynamic_buffer|::allocate_zeroed::<u64>(count *| 2u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed ->
+                                        PipeStepOutcome {
+                                            status: PIPE_ERR_OUT_OF_MEMORY,
+                                            count: edge_cursor,
+                                            offending_id: edge_cursor
+                                        },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as slots_init } -> {
+                                        mutable slots_buf: |dynamic_buffer|::DynamicBuffer<u64> = move slots_init;
+                                        let slots_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable slots_buf);
+                                        let edge_disps: @[|lp_edges|::Disposition] = @disps[start_pos..(start_pos + count)];
+                                        let dup_status: u8 = |lp_edges|::edge_has_duplicate_obligation_indexed(edge_disps, count, slots_mut);
+                                        |dynamic_buffer|::release::<u64>(move slots_buf);
+                                        match dup_status == |lp_edges|::DUP_STATUS_UNIQUE {
+                                            false ->
+                                                PipeStepOutcome {
+                                                    status: PIPE_ERR_EXTRA_OR_DUP_DISPOSITION,
+                                                    count: edge_cursor,
+                                                    offending_id: edge_cursor
+                                                },
+                                            true -> check_edge_duplicates_step(edges, disps, edge_cursor + 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        };
+        res
+    }
+}
+
+machine claim_formed_obligations_step(
+    formed: @[DynamicFormedLoan],
+    cursor: u64,
+    obls_view: @[|lp_obl|::ObligationRow],
+    claimed: @mutable [bool8]
+) -> PipeStepOutcome
+    requires cursor <= formed.length && claimed.length >= obls_view.length
+    terminates by formed.length - cursor
+    reaches none
+{
+    let outcome: PipeStepOutcome = match cursor < formed.length {
+        false -> PipeStepOutcome { status: PIPE_OK, count: formed.length, offending_id: 0u64 },
+        true -> {
+            let loan: DynamicFormedLoan = formed[cursor];
+            match loan.obligation >= 1u64 && loan.obligation - 1u64 < obls_view.length {
+                false -> PipeStepOutcome {
+                        status: PIPE_ERR_FOREIGN_IDENTITY,
+                        count: cursor,
+                        offending_id: loan.obligation
+                    },
+                true -> {
+                    let slot: u64 = loan.obligation - 1u64;
+                    let row: |lp_obl|::ObligationRow = obls_view[slot];
+                    match row.kind == |lp_obl|::OBL_LOAN {
+                        false -> PipeStepOutcome {
+                                status: PIPE_ERR_FOREIGN_IDENTITY,
+                                count: cursor,
+                                offending_id: loan.obligation
+                            },
+                        true ->
+                            match claimed[slot] {
+                                true -> PipeStepOutcome {
+                                        status: PIPE_ERR_EXTRA_OR_DUP_DISPOSITION,
+                                        count: cursor,
+                                        offending_id: loan.obligation
+                                    },
+                                false -> {
+                                    claimed[slot] = true;
+                                    claim_formed_obligations_step(formed, cursor + 1u64, obls_view, claimed)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_no_unclaimed_loans_step(
+    obls_view: @[|lp_obl|::ObligationRow],
+    claimed: @[bool8],
+    cursor: u64
+) -> PipeStepOutcome
+    requires cursor <= obls_view.length && claimed.length >= obls_view.length
+    terminates by obls_view.length - cursor
+    reaches none
+{
+    let outcome: PipeStepOutcome = match cursor < obls_view.length {
+        false -> PipeStepOutcome { status: PIPE_OK, count: obls_view.length, offending_id: 0u64 },
+        true ->
+            match obls_view[cursor].kind == |lp_obl|::OBL_LOAN && !claimed[cursor] {
+                true -> PipeStepOutcome {
+                        status: PIPE_ERR_UNCLAIMED_LOAN_OBLIGATION,
+                        count: cursor,
+                        offending_id: cursor +| 1u64
+                    },
+                false -> verify_no_unclaimed_loans_step(obls_view, claimed, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+// 1:1 `ancestry.rs::formed` wired directly to `WaveCheckTables.obligations`:
+// claims every `OBL_LOAN` row exactly once, rejects duplicate/non-loan claims
+// and any unclaimed `OBL_LOAN` rows in the wave table!
+public machine verify_formed_loans_from_wave_tables(
+    wave_tables: @|sym_tables|::WaveCheckTables,
+    formed: @[DynamicFormedLoan]
+) -> PipeStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let obls_view: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@wave_tables.obligations.rows);
+    let outcome: PipeStepOutcome = match |dynamic_buffer|::allocate_zeroed::<bool8>(obls_view.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PipeStepOutcome {
+                status: PIPE_ERR_OUT_OF_MEMORY,
+                count: 0u64,
+                offending_id: 0u64
+            },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as claimed_init } -> {
+            mutable claimed_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move claimed_init;
+            let claimed_mut: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable claimed_buf);
+            let claimed_res: PipeStepOutcome = claim_formed_obligations_step(formed, 0u64, obls_view, claimed_mut);
+            let res: PipeStepOutcome = match claimed_res.status == PIPE_OK {
+                false -> claimed_res,
+                true -> {
+                    let claimed_const: @[bool8] = @claimed_mut[..];
+                    let sweep: PipeStepOutcome = verify_no_unclaimed_loans_step(obls_view, claimed_const, 0u64);
+                    match sweep.status == PIPE_OK {
+                        false -> sweep,
+                        true -> PipeStepOutcome { status: PIPE_OK, count: formed.length, offending_id: 0u64 }
+                    }
+                }
+            };
+            |dynamic_buffer|::release::<bool8>(move claimed_buf);
+            res
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Section 5: `select_borrow_header_ends_dynamic` & `refine_proved_fixed_array_stores_dynamic`
+// ---------------------------------------------------------------------------
+
+machine select_header_ends_step(
+    candidates: @[BorrowHeaderCandidate],
+    cursor: u64,
+    out_ended: @mutable |dynamic_buffer|::DynamicBuffer<BorrowHeaderCandidate>
+) -> u8
+    requires cursor <= candidates.length
+    terminates by candidates.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match cursor < candidates.length {
+        false -> PIPE_OK,
+        true -> {
+            let item: BorrowHeaderCandidate = candidates[cursor];
+            match item.loan_ends_at_edge && !item.has_live_descendant {
+                false -> select_header_ends_step(candidates, cursor + 1u64, out_ended),
+                true ->
+                    match |dynamic_buffer|::push_in_place::<BorrowHeaderCandidate>(out_ended, item) {
+                        false -> PIPE_ERR_OUT_OF_MEMORY,
+                        true -> select_header_ends_step(candidates, cursor + 1u64, out_ended)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 `ancestry.rs::borrow_header_ends`.
+public machine select_borrow_header_ends_dynamic(
+    candidates: @[BorrowHeaderCandidate],
+    out_ended: @mutable |dynamic_buffer|::DynamicBuffer<BorrowHeaderCandidate>
+) -> PipeStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<BorrowHeaderCandidate>(out_ended);
+    let status: u8 = select_header_ends_step(candidates, 0u64, out_ended);
+    PipeStepOutcome {
+        status: status,
+        count: |dynamic_buffer|::len::<BorrowHeaderCandidate>(out_ended),
+        offending_id: 0u64
+    }
+}
+
+machine refine_stores_step(
+    stores: @[FixedArrayStoreSpec],
+    cursor: u64,
+    segments: @[|conf|::PathSegment],
+    window_query: |lv|::WindowElementQuery,
+    oracle_entries: @[|lv|::IndexProofEntry],
+    out_disjoint_flags: @mutable [bool8],
+    disjoint_count: u64
+) -> u64
+    requires cursor <= stores.length && out_disjoint_flags.length >= stores.length
+    terminates by stores.length - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor < stores.length {
+        false -> disjoint_count,
+        true -> {
+            let store: FixedArrayStoreSpec = stores[cursor];
+            let is_disjoint: bool8 = |lv|::proved_distinct_elements(
+                store.loan_region,
+                store.store_region,
+                segments,
+                store.block_id,
+                store.position,
+                window_query,
+                oracle_entries,
+                oracle_entries.length
+            );
+            out_disjoint_flags[cursor] = is_disjoint;
+            let next_count: u64 = match is_disjoint {
+                true -> disjoint_count +| 1u64,
+                false -> disjoint_count
+            };
+            refine_stores_step(stores, cursor + 1u64, segments, window_query, oracle_entries, out_disjoint_flags, next_count)
+        }
+    };
+    outcome
+}
+
+// 1:1 `ancestry.rs::refine_proved_fixed_array_stores`: marks every fixed-array
+// store proved disjoint from a live loan via `proved_distinct_elements`.
+public machine refine_proved_fixed_array_stores_dynamic(
+    stores: @[FixedArrayStoreSpec],
+    segments: @[|conf|::PathSegment],
+    window_query: |lv|::WindowElementQuery,
+    oracle_entries: @[|lv|::IndexProofEntry],
+    out_disjoint_flags: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+) -> PipeStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PipeStepOutcome = match |dynamic_buffer|::resize_zeroed_in_place::<bool8>(out_disjoint_flags, stores.length) {
+        false -> PipeStepOutcome {
+                status: PIPE_ERR_OUT_OF_MEMORY,
+                count: 0u64,
+                offending_id: 0u64
+            },
+        true -> {
+            let flags_slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(out_disjoint_flags);
+            let count: u64 = refine_stores_step(stores, 0u64, segments, window_query, oracle_entries, flags_slice, 0u64);
+            PipeStepOutcome { status: PIPE_OK, count: count, offending_id: 0u64 }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Section 6: `retained_in_caller_storage` & `verify_caller_storage_retention_dynamic`
+// ---------------------------------------------------------------------------
+
+machine push_selected_ancestors_step(
+    selected_obligations: @[u64],
+    start_pos: u64,
+    count: u64,
+    offset: u64,
+    loans: @[DynamicFormedLoan],
+    visited: @mutable [bool8],
+    worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> u8
+    requires start_pos <= selected_obligations.length && count <= selected_obligations.length - start_pos && offset <= count
+    requires visited.length >= loans.length
+    terminates by count - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match offset < count {
+        false -> PIPE_OK,
+        true -> {
+            let p_idx: u64 = find_dynamic_loan_by_obligation(loans, 0u64, selected_obligations[start_pos + offset]);
+            match p_idx < loans.length {
+                false -> PIPE_ERR_MISSING_PARENT,
+                true ->
+                    match visited[p_idx] {
+                        true -> push_selected_ancestors_step(selected_obligations, start_pos, count, offset + 1u64, loans, visited, worklist),
+                        false -> {
+                            visited[p_idx] = true;
+                            match |dynamic_buffer|::push_in_place::<u64>(worklist, p_idx) {
+                                false -> PIPE_ERR_OUT_OF_MEMORY,
+                                true -> push_selected_ancestors_step(selected_obligations, start_pos, count, offset + 1u64, loans, visited, worklist)
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine walk_caller_retention_ancestors_step(
+    loans: @[DynamicFormedLoan],
+    selected_obligations: @[u64],
+    visited: @mutable [bool8],
+    worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    head: u64,
+    fuel: u64
+) -> u8
+    requires visited.length >= loans.length
+    terminates by fuel
+    reaches |virtual_memory|::OsPageMemory
+{
+    let queue_len: u64 = |dynamic_buffer|::len::<u64>(worklist);
+    let outcome: u8 = match fuel == 0u64 || head >= queue_len {
+        true -> PIPE_OK,
+        false -> {
+            let current_idx: u64 = read_u64_queue_item(worklist, head, |conf|::ABSENT_U64);
+            match current_idx < loans.length {
+                false -> PIPE_ERR_FOREIGN_IDENTITY,
+                true -> {
+                    let current: DynamicFormedLoan = loans[current_idx];
+                    // Any local stack backing or local `LENDER_OWNER` ancestor cannot escape into caller storage!
+                    match current.is_local_stack_backing || current.lender_kind == |conf|::LENDER_OWNER {
+                        true -> PIPE_ERR_LOCAL_ESCAPE_IN_CALLER_STORAGE,
+                        false -> {
+                            let step_status: u8 = match {
+                                current.lender_kind == |conf|::LENDER_LOAN -> {
+                                    let p_idx: u64 = find_dynamic_loan_by_obligation(loans, 0u64, current.parent_obligation);
+                                    match p_idx < loans.length {
+                                        false -> PIPE_ERR_MISSING_PARENT,
+                                        true ->
+                                            match visited[p_idx] {
+                                                true -> PIPE_OK,
+                                                false -> {
+                                                    visited[p_idx] = true;
+                                                    match |dynamic_buffer|::push_in_place::<u64>(worklist, p_idx) {
+                                                        true -> PIPE_OK,
+                                                        false -> PIPE_ERR_OUT_OF_MEMORY
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                current.lender_kind == |conf|::LENDER_SELECTED ->
+                                    match current.selected_start <= selected_obligations.length && current.selected_count <= selected_obligations.length - current.selected_start {
+                                        false -> PIPE_ERR_MISSING_PARENT,
+                                        true ->
+                                            push_selected_ancestors_step(
+                                                selected_obligations,
+                                                current.selected_start,
+                                                current.selected_count,
+                                                0u64,
+                                                loans,
+                                                visited,
+                                                worklist
+                                            )
+                                    },
+                                current.lender_kind == |conf|::LENDER_INCOMING || current.lender_kind == |conf|::LENDER_PROVIDER || current.lender_kind == |sf|::LENDER_NATIVE_ADDRESS ->
+                                    PIPE_OK,
+                                _ -> PIPE_ERR_FOREIGN_IDENTITY
+                            };
+                            match step_status == PIPE_OK {
+                                false -> step_status,
+                                true -> walk_caller_retention_ancestors_step(loans, selected_obligations, visited, worklist, head +| 1u64, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 `ancestry.rs::retained_in_caller_storage` for a single loan index.
+public machine retained_in_caller_storage_dynamic(
+    loans: @[DynamicFormedLoan],
+    selected_obligations: @[u64],
+    loan_index: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match loan_index < loans.length {
+        false -> PIPE_ERR_FOREIGN_IDENTITY,
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<bool8>(loans.length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> PIPE_ERR_OUT_OF_MEMORY,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as vis_init } -> {
+                    mutable vis_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move vis_init;
+                    let res: u8 = match |dynamic_buffer|::allocate::<u64>(8u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> PIPE_ERR_OUT_OF_MEMORY,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as wl_init } -> {
+                            mutable wl_buf: |dynamic_buffer|::DynamicBuffer<u64> = move wl_init;
+                            let vis_slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable vis_buf);
+                            vis_slice[loan_index] = true;
+                            let inner: u8 = match |dynamic_buffer|::push_in_place::<u64>(@mutable wl_buf, loan_index) {
+                                false -> PIPE_ERR_OUT_OF_MEMORY,
+                                true ->
+                                    walk_caller_retention_ancestors_step(loans, selected_obligations, vis_slice, @mutable wl_buf, 0u64, loans.length +| 1u64)
+                            };
+                            |dynamic_buffer|::release::<u64>(move wl_buf);
+                            inner
+                        }
+                    };
+                    |dynamic_buffer|::release::<bool8>(move vis_buf);
+                    res
+                }
+            }
+    };
+    outcome
+}
+
+machine check_all_caller_stored_step(
+    loans: @[DynamicFormedLoan],
+    cursor: u64,
+    selected_obligations: @[u64]
+) -> CallerStorageCheckOutcome
+    requires cursor <= loans.length
+    terminates by loans.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CallerStorageCheckOutcome = match cursor < loans.length {
+        false -> CallerStorageCheckOutcome { status: PIPE_OK, offending_obligation: 0u64 },
+        true -> {
+            let loan: DynamicFormedLoan = loans[cursor];
+            match loan.stored_in_caller_carrier || loan.has_returned_result {
+                false -> check_all_caller_stored_step(loans, cursor + 1u64, selected_obligations),
+                true -> {
+                    let st: u8 = retained_in_caller_storage_dynamic(loans, selected_obligations, cursor);
+                    match st == PIPE_OK {
+                        false -> CallerStorageCheckOutcome { status: st, offending_obligation: loan.obligation },
+                        true -> check_all_caller_stored_step(loans, cursor + 1u64, selected_obligations)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Verifies every loan stored into caller-lent storage or returned from the machine
+// has NO local stack backing and NO `LENDER_OWNER` ancestor anywhere in its DAG.
+public machine verify_caller_storage_retention_dynamic(
+    loans: @[DynamicFormedLoan],
+    selected_obligations: @[u64]
+) -> CallerStorageCheckOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    check_all_caller_stored_step(loans, 0u64, selected_obligations)
+}
+
+// ---------------------------------------------------------------------------
+// Section 7: `verify_reference_completions_dynamic` (backward CFG reachability +
+//            return-edge disposition verification against `WaveCheckTables.edges`)
+// ---------------------------------------------------------------------------
+
+machine enqueue_cfg_predecessors_step(
+    cfg_edges: @[CfgBlockEdge],
+    cursor: u64,
+    target_block: u64,
+    block_count: u64,
+    can_reach_return: @mutable [bool8],
+    queue_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    requires cursor <= cfg_edges.length && can_reach_return.length >= block_count
+    terminates by cfg_edges.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor < cfg_edges.length {
+        false -> true,
+        true -> {
+            let edge: CfgBlockEdge = cfg_edges[cursor];
+            match edge.to_block == target_block && edge.from_block < block_count && !can_reach_return[edge.from_block] {
+                false -> enqueue_cfg_predecessors_step(cfg_edges, cursor + 1u64, target_block, block_count, can_reach_return, queue_buf),
+                true -> {
+                    can_reach_return[edge.from_block] = true;
+                    match |dynamic_buffer|::push_in_place::<u64>(queue_buf, edge.from_block) {
+                        false -> false,
+                        true -> enqueue_cfg_predecessors_step(cfg_edges, cursor + 1u64, target_block, block_count, can_reach_return, queue_buf)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine drain_return_reach_step(
+    cfg_edges: @[CfgBlockEdge],
+    block_count: u64,
+    can_reach_return: @mutable [bool8],
+    queue_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    head: u64,
+    fuel: u64
+) -> bool8
+    requires can_reach_return.length >= block_count
+    terminates by fuel
+    reaches |virtual_memory|::OsPageMemory
+{
+    let q_len: u64 = |dynamic_buffer|::len::<u64>(queue_buf);
+    let outcome: bool8 = match fuel == 0u64 || head >= q_len {
+        true -> true,
+        false -> {
+            let blk: u64 = read_u64_queue_item(queue_buf, head, block_count);
+            match blk < block_count {
+                false -> false,
+                true ->
+                    match enqueue_cfg_predecessors_step(cfg_edges, 0u64, blk, block_count, can_reach_return, queue_buf) {
+                        false -> false,
+                        true -> drain_return_reach_step(cfg_edges, block_count, can_reach_return, queue_buf, head +| 1u64, fuel - 1u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine seed_return_blocks_step(
+    return_edges: @[CfgReturnEdge],
+    cursor: u64,
+    block_count: u64,
+    can_reach_return: @mutable [bool8],
+    queue_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> u8
+    requires cursor <= return_edges.length && can_reach_return.length >= block_count
+    terminates by return_edges.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match cursor < return_edges.length {
+        false -> PIPE_OK,
+        true -> {
+            let ret: CfgReturnEdge = return_edges[cursor];
+            match ret.source_block < block_count {
+                false -> PIPE_ERR_FOREIGN_IDENTITY,
+                true ->
+                    match can_reach_return[ret.source_block] {
+                        true -> seed_return_blocks_step(return_edges, cursor + 1u64, block_count, can_reach_return, queue_buf),
+                        false -> {
+                            can_reach_return[ret.source_block] = true;
+                            match |dynamic_buffer|::push_in_place::<u64>(queue_buf, ret.source_block) {
+                                false -> PIPE_ERR_OUT_OF_MEMORY,
+                                true -> seed_return_blocks_step(return_edges, cursor + 1u64, block_count, can_reach_return, queue_buf)
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine loan_disposed_on_return_edge(
+    return_edges: @[CfgReturnEdge],
+    cursor: u64,
+    source_block: u64,
+    obligation: u64,
+    edges_view: @[|lp_edges|::EdgeRow],
+    disps_view: @[|lp_edges|::Disposition]
+) -> bool8
+    requires cursor <= return_edges.length
+    terminates by return_edges.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor < return_edges.length {
+        false -> false,
+        true -> {
+            let ret: CfgReturnEdge = return_edges[cursor];
+            let disposed_here: bool8 = match ret.source_block == source_block && ret.edge_index < edges_view.length {
+                false -> false,
+                true -> {
+                    let edge: |lp_edges|::EdgeRow = edges_view[ret.edge_index];
+                    let start_pos: u64 = edge.disposition_start as u64;
+                    let count: u64 = edge.disposition_len as u64;
+                    start_pos <= disps_view.length && count <= disps_view.length - start_pos && has_non_continuing_disposition_step(
+                        disps_view,
+                        start_pos,
+                        count,
+                        0u64,
+                        obligation
+                    )
+                }
+            };
+            match disposed_here {
+                true -> true,
+                false -> loan_disposed_on_return_edge(return_edges, cursor + 1u64, source_block, obligation, edges_view, disps_view)
+            }
+        }
+    };
+    outcome
+
+    machine has_non_continuing_disposition_step(
+        disps: @[|lp_edges|::Disposition],
+        start_pos: u64,
+        count: u64,
+        offset: u64,
+        target_obligation: u64
+    ) -> bool8
+        requires start_pos <= disps.length && count <= disps.length - start_pos && offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let found: bool8 = match offset < count {
+            false -> false,
+            true -> {
+                let disp: |lp_edges|::Disposition = disps[start_pos + offset];
+                let terminal_fate: bool8 = disp.fate.kind == |lp_edges|::FATE_CONSUMED || disp.fate.kind == |lp_edges|::FATE_CLEANED_UP || disp.fate.kind == |lp_edges|::FATE_DISCARDED;
+                match disp.obligation == target_obligation && terminal_fate {
+                    true -> true,
+                    false -> has_non_continuing_disposition_step(disps, start_pos, count, offset + 1u64, target_obligation)
+                }
+            }
+        };
+        found
+    }
+}
+
+machine verify_arrivals_at_returns_step(
+    arrivals: @[BlockArrivalLoan],
+    cursor: u64,
+    loans: @[DynamicFormedLoan],
+    can_reach_return: @[bool8],
+    return_edges: @[CfgReturnEdge],
+    edges_view: @[|lp_edges|::EdgeRow],
+    disps_view: @[|lp_edges|::Disposition]
+) -> PipeStepOutcome
+    requires cursor <= arrivals.length
+    terminates by arrivals.length - cursor
+    reaches none
+{
+    let outcome: PipeStepOutcome = match cursor < arrivals.length {
+        false -> PipeStepOutcome { status: PIPE_OK, count: arrivals.length, offending_id: 0u64 },
+        true -> {
+            let arrival: BlockArrivalLoan = arrivals[cursor];
+            match arrival.loan_index < loans.length && arrival.block_id < can_reach_return.length {
+                false -> PipeStepOutcome {
+                        status: PIPE_ERR_FOREIGN_IDENTITY,
+                        count: cursor,
+                        offending_id: arrival.loan_index
+                    },
+                true ->
+                    match !can_reach_return[arrival.block_id] {
+                        true -> verify_arrivals_at_returns_step(arrivals, cursor + 1u64, loans, can_reach_return, return_edges, edges_view, disps_view),
+                        false -> {
+                            let loan: DynamicFormedLoan = loans[arrival.loan_index];
+                            let accounted: bool8 = loan.has_returned_result || loan.stored_in_caller_carrier || loan_disposed_on_return_edge(
+                                return_edges,
+                                0u64,
+                                arrival.block_id,
+                                loan.obligation,
+                                edges_view,
+                                disps_view
+                            );
+                            match accounted {
+                                false -> PipeStepOutcome {
+                                        status: PIPE_ERR_UNDISPOSED_AT_RETURN,
+                                        count: cursor,
+                                        offending_id: loan.obligation
+                                    },
+                                true -> verify_arrivals_at_returns_step(arrivals, cursor + 1u64, loans, can_reach_return, return_edges, edges_view, disps_view)
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 `ancestry.rs::reference_completions`: computes backward CFG reachability
+// to return terminators in `DynamicBuffer`, and verifies every loan arriving at
+// a return-reaching block is returned, retained in caller storage, or explicitly
+// disposed on the return edge in `WaveCheckTables.edges`!
+public machine verify_reference_completions_dynamic(
+    wave_tables: @|sym_tables|::WaveCheckTables,
+    block_count: u64,
+    cfg_edges: @[CfgBlockEdge],
+    return_edges: @[CfgReturnEdge],
+    loans: @[DynamicFormedLoan],
+    arrivals: @[BlockArrivalLoan]
+) -> PipeStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PipeStepOutcome = match |dynamic_buffer|::allocate_zeroed::<bool8>(block_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PipeStepOutcome {
+                status: PIPE_ERR_OUT_OF_MEMORY,
+                count: 0u64,
+                offending_id: 0u64
+            },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as reach_init } -> {
+            mutable reach_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move reach_init;
+            let res: PipeStepOutcome = match |dynamic_buffer|::allocate::<u64>(return_edges.length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> PipeStepOutcome {
+                        status: PIPE_ERR_OUT_OF_MEMORY,
+                        count: 0u64,
+                        offending_id: 0u64
+                    },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as q_init } -> {
+                    mutable queue_buf: |dynamic_buffer|::DynamicBuffer<u64> = move q_init;
+                    let reach_mut: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable reach_buf);
+                    let seed_status: u8 = seed_return_blocks_step(return_edges, 0u64, block_count, reach_mut, @mutable queue_buf);
+                    let inner: PipeStepOutcome = match seed_status == PIPE_OK {
+                        false -> PipeStepOutcome { status: seed_status, count: 0u64, offending_id: 0u64 },
+                        true ->
+                            match drain_return_reach_step(cfg_edges, block_count, reach_mut, @mutable queue_buf, 0u64, block_count +| 1u64) {
+                                false -> PipeStepOutcome {
+                                        status: PIPE_ERR_OUT_OF_MEMORY,
+                                        count: 0u64,
+                                        offending_id: 0u64
+                                    },
+                                true -> {
+                                    let reach_const: @[bool8] = @reach_mut[..];
+                                    let edges_view: @[|lp_edges|::EdgeRow] = |dynamic_buffer|::as_slice::<|lp_edges|::EdgeRow>(@wave_tables.edges.edges);
+                                    let disps_view: @[|lp_edges|::Disposition] = |dynamic_buffer|::as_slice::<|lp_edges|::Disposition>(@wave_tables.edges.dispositions);
+                                    verify_arrivals_at_returns_step(arrivals, 0u64, loans, reach_const, return_edges, edges_view, disps_view)
+                                }
+                            }
+                    };
+                    |dynamic_buffer|::release::<u64>(move queue_buf);
+                    inner
+                }
+            };
+            |dynamic_buffer|::release::<bool8>(move reach_buf);
+            res
+        }
+    };
+    outcome
+}
