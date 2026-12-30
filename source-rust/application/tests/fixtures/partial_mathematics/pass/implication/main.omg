@@ -13,3 +13,11 @@ public let compose(
 public let via_helper(
     P: |proof|::Strict<0>, Q: |proof|::Strict<0>, p: P
 ): P = retain(P, Q, p);
+
+public let at_level<v: |proof|::Level>(
+    Goal: |proof|::Strict<v>, Other: |proof|::Strict<v>, evidence_of_goal: Goal
+): Goal = evidence_of_goal;
+
+public let at_point<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    holds: A -> |proof|::Strict<v>, F: |proof|::Strict<v>, x: A, h: holds(x)
+): holds(x) = at_level::<v>(holds(x), F, h);

@@ -1,13 +1,14 @@
 // Named implications are transparent definitions. Preserve the written result
 // separately from the body so Stage 06 must check the latter against the former.
 use super::*;
-use std::collections::BTreeMap;
 use symbol_resolved_trees::side_table::{IntrinsicDeclaration, SymbolId};
 use syntax_trees::item::{
     MathematicalDefinitionBody, MathematicalParameterHandle, MathematicalTypeHandle,
     MathematicalTypeNode,
 };
 use syntax_trees::types::TypeReferenceNode;
+mod parameters;
+use parameters::{Definition, Parameter};
 
 pub(in crate::side_table_lowering) fn append(
     context: &SideTableContext<'_>,
@@ -16,21 +17,28 @@ pub(in crate::side_table_lowering) fn append(
     collect_mathematics: bool,
 ) -> Checked<()> {
     let syntax = context.syntax;
-    let mut definitions = BTreeMap::new();
+    // Only earlier kernel declarations become available for applications.
+    // Keep parser order for emission and a sorted index for symbol lookups.
+    let mut definitions: Vec<_> = context
+        .resolved
+        .mathematical_definitions
+        .iter()
+        .map(|&(symbol, _)| (symbol, None))
+        .collect();
+    definitions.sort_unstable_by_key(|row| row.0);
+    let mut layouts = Vec::new();
+    let mut levels = Vec::new();
     for &(symbol, handle) in &context.resolved.mathematical_definitions {
         let definition = syntax.root_mathematical_definition(handle);
         let parameters = syntax.items.mathematical_parameters(definition.parameters);
-        // Only the non-generic telescope quantifying directly over strict
-        // propositions belongs here. Scalar predicates and type families
-        // have their own lowering paths.
-        if !definition.type_parameters.is_empty()
-            || !parameters.iter().any(|&parameter| {
-                let domain = syntax.items.mathematical_parameter(parameter).ty;
-                matches!(syntax.items.mathematical_type(domain),
+        // Quantification over strict propositions distinguishes these
+        // implications from ordinary scalar predicates.
+        if !parameters.iter().any(|&parameter| {
+            let domain = syntax.items.mathematical_parameter(parameter).ty;
+            matches!(syntax.items.mathematical_type(domain),
                     MathematicalTypeNode::Ordinary(reference)
                         if context.resolved.is_strict_type(context.dense_index, *reference))
-            })
-        {
+        }) {
             continue;
         }
         let (body, inner) = match definition.body {
@@ -47,14 +55,29 @@ pub(in crate::side_table_lowering) fn append(
             );
         }
         let mut binders = Vec::with_capacity(parameters.len() + inner.len());
+        levels.clear();
         let mut reader = Reader {
             context,
             definitions: &definitions,
+            levels: &mut levels,
+            layouts: &mut layouts,
             arena: &mut signature.arena,
         };
-        let domains = reader.domains(&mut binders, parameters).ok_or_else(|| {
+        let mut domains = Vec::new();
+        let layout = reader
+            .parameters(
+                &mut binders,
+                &mut domains,
+                syntax.items.type_parameters(definition.type_parameters),
+            )
+            .ok_or_else(|| {
+                Unserved::Type("named implication static parameters").at_machine(entry)
+            })?;
+        let level_arity = u32::try_from(reader.levels.len())
+            .map_err(|_| Unserved::Type("named implication level arity").at_machine(entry))?;
+        domains.extend(reader.domains(&mut binders, parameters).ok_or_else(|| {
             Unserved::Type("named implication parameter domain").at_machine(entry)
-        })?;
+        })?);
         let mut result = reader
             .ty(&mut binders, definition.result)
             .ok_or_else(|| Unserved::Type("named implication result").at_machine(entry))?;
@@ -82,10 +105,13 @@ pub(in crate::side_table_lowering) fn append(
         }
         let index = u32::try_from(signature.declarations.len())
             .map_err(|_| Unserved::Type("named implication declaration index").at_machine(entry))?;
-        definitions.insert(symbol, index);
+        let position = definitions
+            .binary_search_by_key(&symbol, |row| row.0)
+            .map_err(|_| Unserved::Type("named implication symbol").at_machine(entry))?;
+        definitions[position].1 = Some(Definition { index, layout });
         signature
             .declarations
-            .push(Declaration::definition(0, result, proof));
+            .push(Declaration::definition(level_arity, result, proof));
         signature.entries.push(SignatureEntry {
             name: definition.name.as_str(syntax).into(),
             kind: SignatureEntryKind::Function {
@@ -98,7 +124,9 @@ pub(in crate::side_table_lowering) fn append(
 }
 
 struct Reader<'scope, 'syntax> {
-    definitions: &'scope BTreeMap<SymbolId, u32>,
+    definitions: &'scope [(SymbolId, Option<Definition>)],
+    layouts: &'scope mut Vec<Parameter>,
+    levels: &'scope mut Vec<SymbolId>,
     context: &'scope SideTableContext<'syntax>,
     arena: &'scope mut mathematical_kernel::TermArena,
 }
@@ -124,22 +152,17 @@ impl Reader<'_, '_> {
     }
 
     fn variable(&mut self, binders: &[Option<SymbolId>], symbol: SymbolId) -> Option<TermHandle> {
-        // A reference to an earlier definition is a kernel constant. Do not
-        // make recursive or forward references available before their proof.
-        if let Some(&declaration) = self.definitions.get(&symbol) {
-            return Some(self.arena.insert(Term::Constant {
-                declaration,
-                levels: Vec::new(),
-            }));
-        }
-        let distance = binders
+        if let Some(distance) = binders
             .iter()
             .rev()
-            .position(|binder| *binder == Some(symbol))?;
-        Some(
-            self.arena
-                .insert(Term::Variable(u32::try_from(distance).ok()?)),
-        )
+            .position(|binder| *binder == Some(symbol))
+        {
+            return Some(
+                self.arena
+                    .insert(Term::Variable(u32::try_from(distance).ok()?)),
+            );
+        }
+        self.instantiate(binders, symbol, &[])
     }
 
     fn level(&self, reference: TypeReferenceHandle) -> Option<Level> {
@@ -164,24 +187,14 @@ impl Reader<'_, '_> {
                 let [argument] = application.arguments.as_ref() else {
                     return None;
                 };
-                if let Some(literal) = &argument.const_literal {
-                    return Some(Level::Constant(u32::try_from(literal.value_u64()?).ok()?));
-                }
-                argument.type_reference
+                return self.static_level(argument);
             }
             _ => return None,
         };
         if !argument.is_valid() {
             return None;
         }
-        let TypeReferenceNode::ConstExpression(expression) = references.type_reference(argument)
-        else {
-            return None;
-        };
-        let ExpressionNode::Integer(literal) = syntax.expressions.expression(*expression) else {
-            return None;
-        };
-        Some(Level::Constant(u32::try_from(literal.value_u64()?).ok()?))
+        self.reference_level(argument)
     }
 
     fn ty(
@@ -251,13 +264,19 @@ impl Reader<'_, '_> {
         match expressions.expression(handle) {
             ExpressionNode::Name {
                 members,
-                application: None,
-            } if expressions.identifier_path_members(*members).len() == 1 => self.variable(
-                binders,
-                context
+                application,
+            } if expressions.identifier_path_members(*members).len() == 1 => {
+                let symbol = context
                     .resolved
-                    .expression_symbol(context.dense_index, handle)?,
-            ),
+                    .expression_symbol(context.dense_index, handle)?;
+                match application {
+                    None => self.variable(binders, symbol),
+                    Some(app) if app.lifetime_arguments.is_empty() && !app.member.is_valid() => {
+                        self.instantiate(binders, symbol, &app.arguments)
+                    }
+                    _ => None,
+                }
+            }
             ExpressionNode::Call(_) => {
                 let call = expressions.call(handle);
                 if !call.callee.is_valid()
@@ -265,7 +284,6 @@ impl Reader<'_, '_> {
                     || call.is_runtime_invoke
                     || call.target_is_static
                     || !call.lifetime_arguments.is_empty()
-                    || !call.machine_arguments.is_empty()
                     || !call.evidence_arguments.is_empty()
                     || call
                         .operational_acknowledgement
@@ -273,7 +291,24 @@ impl Reader<'_, '_> {
                 {
                     return None;
                 }
-                let mut function = self.term(binders, call.callee)?;
+                let mut function = if call.machine_arguments.is_empty() {
+                    self.term(binders, call.callee)?
+                } else {
+                    let ExpressionNode::Name {
+                        members,
+                        application: None,
+                    } = expressions.expression(call.callee)
+                    else {
+                        return None;
+                    };
+                    if expressions.identifier_path_members(*members).len() != 1 {
+                        return None;
+                    }
+                    let symbol = context
+                        .resolved
+                        .expression_symbol(context.dense_index, call.callee)?;
+                    self.instantiate(binders, symbol, &call.machine_arguments)?
+                };
                 for &input in expressions.expression_handles(call.arguments) {
                     let argument = self.term(binders, input)?;
                     function = self.arena.insert(Term::Apply { function, argument });

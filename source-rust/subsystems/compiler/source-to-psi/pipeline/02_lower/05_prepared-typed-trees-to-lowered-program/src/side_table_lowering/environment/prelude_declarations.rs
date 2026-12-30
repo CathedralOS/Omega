@@ -419,6 +419,7 @@ impl BuildPreludeDeclarations {
                 | IntrinsicDeclaration::FloatSemantics
                 | IntrinsicDeclaration::FloatComparison
                 | IntrinsicDeclaration::Proposition
+                | IntrinsicDeclaration::UniverseLevel
                 | IntrinsicDeclaration::Identity
                 | IntrinsicDeclaration::Boolean
                 | IntrinsicDeclaration::Accessor
@@ -1050,6 +1051,7 @@ pub(super) fn preregister_appended_builtin_atomics(
             | IntrinsicDeclaration::FloatSemantics
             | IntrinsicDeclaration::FloatComparison
             | IntrinsicDeclaration::Proposition
+            | IntrinsicDeclaration::UniverseLevel
             | IntrinsicDeclaration::Identity
             | IntrinsicDeclaration::Boolean
             | IntrinsicDeclaration::Accessor

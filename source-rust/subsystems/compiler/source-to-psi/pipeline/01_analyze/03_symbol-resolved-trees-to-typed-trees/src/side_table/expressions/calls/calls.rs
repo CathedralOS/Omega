@@ -1253,6 +1253,7 @@ impl<'input> SideTableTyper<'input> {
                                 Some(
                                     IntrinsicDeclaration::Strict
                                         | IntrinsicDeclaration::Proposition
+                                        | IntrinsicDeclaration::UniverseLevel
                                         | IntrinsicDeclaration::Identity
                                         | IntrinsicDeclaration::TypeWitness
                                 )

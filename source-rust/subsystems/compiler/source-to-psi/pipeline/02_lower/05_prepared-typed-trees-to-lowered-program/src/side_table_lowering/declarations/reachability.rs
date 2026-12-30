@@ -1693,6 +1693,7 @@ pub(super) fn preregister_builtin_atomic_records(context: &mut SideTableContext<
             | Intrinsic::FloatSemantics
             | Intrinsic::FloatComparison
             | Intrinsic::Proposition
+            | Intrinsic::UniverseLevel
             | Intrinsic::Identity
             | Intrinsic::Boolean
             | Intrinsic::Accessor
