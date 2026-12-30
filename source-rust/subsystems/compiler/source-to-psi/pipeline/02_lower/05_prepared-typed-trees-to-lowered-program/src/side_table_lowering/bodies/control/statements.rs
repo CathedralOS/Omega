@@ -1105,9 +1105,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 )? {
                     return Ok(());
                 }
-                if self.try_lower_reflection_field_visit(call.expression, out)? {
-                    return Ok(());
-                }
                 let expression = self.lower_suspension_root(call.expression)?;
                 let is_tail_unit_call = is_tail
                     && !self.has_result
@@ -1146,9 +1143,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     is_tail,
                     out,
                 )? {
-                    return Ok(());
-                }
-                if self.try_lower_reflection_field_visit(expr_handle, out)? {
                     return Ok(());
                 }
                 let expression = if is_tail

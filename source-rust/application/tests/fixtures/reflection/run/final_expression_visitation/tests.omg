@@ -1,0 +1,126 @@
+use {omega}/language/core/types/reflect.omg;
+
+data Message [copy] {
+    # 4 case Empty;
+    # 19 case Value(# 7 amount: u64);
+}
+data Packet [copy] {
+    # 11 amount: u64;
+}
+
+machine selected(
+    total: @mutable u64,
+    info: @|reflect|::CaseInfo
+) {
+    $total = $total +% info.stable_number;
+}
+
+machine describe<Kind>(
+    total: @mutable u64,
+    info: @|reflect|::FieldInfo
+)
+    requires Kind == u64
+{
+    $total = $total +% info.stable_number;
+}
+
+machine read<Kind>(
+    total: @mutable u64,
+    info: @|reflect|::FieldInfo,
+    value: @Kind
+)
+    requires Kind == u64
+{
+    $total = $total +% $value;
+}
+
+machine increment<Kind>(
+    total: @mutable u64,
+    info: @|reflect|::FieldInfo,
+    value: @mutable Kind
+)
+    requires Kind == u64
+{
+    $value = $value +% info.stable_number;
+    $total = $total +% 1u64;
+}
+
+machine inspect(
+    total: @mutable u64
+) {
+    |reflect|::inspect_record_fields::<Packet, describe>(total)
+}
+
+machine observe(
+    packet: @Packet,
+    total: @mutable u64
+) {
+    |reflect|::visit_runtime_fields::<Packet, read>(packet, total)
+}
+
+machine modify(
+    packet: @mutable Packet,
+    total: @mutable u64
+) {
+    |reflect|::visit_runtime_fields_mut::<Packet, increment>(packet, total)
+}
+
+machine report(
+    message: @Message,
+    total: @mutable u64
+) {
+    |reflect|::visit_active_fields::<Message, selected, read>(message, total)
+}
+
+machine edit(
+    message: @mutable Message,
+    total: @mutable u64
+) {
+    |reflect|::visit_active_fields_mut::<Message, selected, increment>(message, total)
+}
+
+machine guarded(
+    enabled: bool8,
+    message: @Message,
+    total: @mutable u64
+) {
+    transition enabled {
+        true -> |reflect|::visit_active_fields::<Message,
+        selected, read>(message, total), false -> {}
+    }
+}
+
+public trait Visits {
+    machine run()
+        crashes? Trap;
+}
+
+machine visit()
+    satisfies Visits::run
+{
+    mutable total: u64;
+    mutable packet: Packet = Packet { amount: 3 };
+    let empty: Message = Message::Empty {};
+    mutable message: Message = Message::Value { amount: 5 };
+    inspect(@mutable total);
+    observe(@packet, @mutable total);
+    modify(@mutable packet, @mutable total);
+    guarded(false, @message, @mutable total);
+    guarded(true, @empty, @mutable total);
+    edit(@mutable message, @mutable total);
+    report(@message, @mutable total);
+    // Record visits add 11 + 3 + 1. Sum visits add 4 + (19 + 1) + (19 + 12).
+    transition total == 70 && packet.amount == 14 {
+        true -> done(),
+        false -> wrong()
+    }
+
+    machine done() {
+    }
+
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}

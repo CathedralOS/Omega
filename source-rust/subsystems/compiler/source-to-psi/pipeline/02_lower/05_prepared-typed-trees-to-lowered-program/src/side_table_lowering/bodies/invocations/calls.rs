@@ -187,6 +187,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         suspension_position: bool,
         source: SourceOrigin,
     ) -> Checked<Expression> {
+        // Statement calls and transition targets both pass here. Keep the
+        // generated callbacks inside the expression so a guarded target
+        // runs them only when that target is selected.
+        if result_type.is_none() {
+            let mut statements = Vec::new();
+            if self.try_lower_reflection_field_visit(handle, &mut statements)? {
+                return Ok(Expression::new(
+                    ExpressionKind::Block {
+                        statements: std::sync::Arc::from(statements),
+                        value: None,
+                    },
+                    None,
+                    source,
+                ));
+            }
+        }
         self.lower_call_row(
             handle,
             None,
