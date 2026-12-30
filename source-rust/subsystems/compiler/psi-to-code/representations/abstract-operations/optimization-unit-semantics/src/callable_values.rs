@@ -53,6 +53,9 @@ fn project<'a, Workers: FunctionRanges>(
         catalog,
     )
     .ok_or(INVALID_FLOW)?;
+    // Even without contracts, constant predicates and InvokeOwned edges
+    // still require checked control flow. The classifier selects minimal
+    // actual-place rows for ordinary machines.
     let ranges = prepared.ranges(reusable.as_mut(), invalidated_machines);
     let parts = Workers::map(ranges, |range| {
         let indices = range.indices.clone();
@@ -65,7 +68,9 @@ fn project<'a, Workers: FunctionRanges>(
         );
         (indices, result)
     });
-    drop(reusable);
+    if let Some(graph) = reusable {
+        crate::descriptor_results::release_reference_graph::<Workers>(graph.into_machines());
+    }
     let mut graph = Vec::with_capacity(functions.len());
     let mut bodies = Vec::with_capacity(functions.len());
     let mut package_initializers = Vec::new();
@@ -105,6 +110,9 @@ fn project<'a, Workers: FunctionRanges>(
         graph,
         bodies,
     };
+    if catalog.contracts.is_empty() {
+        return Ok(program);
+    }
     package_initializers.sort_unstable_by_key(|row| row.0);
     program.refine_local_package_arguments(&package_initializers);
     Ok(program)
@@ -203,7 +211,8 @@ fn project_range<'function>(
                 } = node.operation
                 {
                     for (field, actual) in instantiated.fields() {
-                        if let Some(reference) = actual.as_structural()
+                        if !control_only
+                            && let Some(reference) = actual.as_structural()
                             && type_index.find(reference).is_some_and(|ty| {
                                 matches!(
                                     ty.shape,

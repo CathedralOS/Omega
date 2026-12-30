@@ -310,7 +310,8 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
     .unwrap();
     let mut range = projection.range();
     for function in functions {
-        assert!(range.push(&geometry, function, false).unwrap().is_none());
+        let mut function = function;
+        range.push(&geometry, &mut function, false).unwrap();
     }
     let (rosters, abis) = projection.finish(vec![range.output]).unwrap();
     let ranges = std::mem::take(&mut consumed.proved_value_ranges);

@@ -525,15 +525,15 @@ impl<'a> Projection<'a> {
 }
 
 impl RangeProjector<'_> {
-    /// The worker hands off its only graph. Return an original only when
-    /// an independent validator requested the unmodified instruction rows.
+    /// Borrow the worker graph so it can reclaim consumed storage or
+    /// archive the original rows for independent validation.
     pub(crate) fn push(
         &mut self,
         geometry: &crate::preparation::native_geometry::NativeGeometry<'_>,
-        mut function: target_operations::TargetFunction,
+        function: &mut target_operations::TargetFunction,
         retain_original: bool,
-    ) -> Result<Option<target_operations::TargetFunction>, LegalizationError> {
-        self.output.uses.record(&function);
+    ) -> Result<(), LegalizationError> {
+        self.output.uses.record(function);
         let shared = self.projection;
         let checks = Some(RosterValidation {
             interrupts: &shared.interrupts,
@@ -545,7 +545,7 @@ impl RangeProjector<'_> {
                 shared.evidence,
                 shared.inputs.types,
                 geometry,
-                &function,
+                function,
                 shared.inputs.eliminate_invariants,
                 checks,
                 &mut self.dominance,
@@ -561,7 +561,7 @@ impl RangeProjector<'_> {
                 shared.evidence,
                 shared.inputs.types,
                 geometry,
-                &mut function,
+                function,
                 shared.inputs.eliminate_invariants,
                 checks,
                 &mut self.dominance,
@@ -569,9 +569,9 @@ impl RangeProjector<'_> {
         };
         self.output
             .abis
-            .push(super::close_function_abi(&function, shared.inputs.types)?);
+            .push(super::close_function_abi(function, shared.inputs.types)?);
         self.output.functions.push(projected);
-        Ok(retain_original.then_some(function))
+        Ok(())
     }
 }
 

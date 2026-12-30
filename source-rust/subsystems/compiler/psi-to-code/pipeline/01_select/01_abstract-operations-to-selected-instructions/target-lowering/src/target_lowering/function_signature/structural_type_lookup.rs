@@ -171,29 +171,37 @@ impl<'a> StructuralTypeLookup<'a> {
         verified: Option<&'a verified_optimization_input::AdmittedLoweringFacts>,
         borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
     ) -> Result<Self, NonDenseIdentities> {
-        Self::build(source, target, verified, borrowed_layouts, true)
+        let mut lookup = Self::build::<legalized_operations::function_ranges::SingleRange>(
+            source,
+            target,
+            verified,
+            borrowed_layouts,
+            None,
+        )?;
+        lookup.projections = Some(
+            legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
+                source,
+                source.storage_inputs(),
+                target,
+            )?,
+        );
+        Ok(lookup)
     }
 
-    pub(crate) fn new_without_projections(
+    pub(crate) fn build<Workers: legalized_operations::function_ranges::FunctionRanges>(
         source: &'a StructuralTypeCatalog,
         target: NativeTarget,
         verified: Option<&'a verified_optimization_input::AdmittedLoweringFacts>,
         borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
+        shared: Option<Arc<StructuralLayouts<'a>>>,
     ) -> Result<Self, NonDenseIdentities> {
-        Self::build(source, target, verified, borrowed_layouts, false)
-    }
-
-    fn build(
-        source: &'a StructuralTypeCatalog,
-        target: NativeTarget,
-        verified: Option<&'a verified_optimization_input::AdmittedLoweringFacts>,
-        borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
-        with_projections: bool,
-    ) -> Result<Self, NonDenseIdentities> {
-        let layouts = Arc::new(StructuralLayouts::with_storage_inputs(
-            source.iter(),
-            source.storage_inputs(),
-        )?);
+        let layouts = match shared {
+            Some(layouts) => layouts,
+            None => Arc::new(StructuralLayouts::with_storage_inputs(
+                source.iter(),
+                source.storage_inputs(),
+            )?),
+        };
         let leaf_types: Arc<[&'a StructuralTypeDeclaration]> = layouts
             .values()
             .copied()
@@ -209,26 +217,17 @@ impl<'a> StructuralTypeLookup<'a> {
             .into();
         let borrowed_layouts_sorted =
             borrowed_layouts.is_sorted_by_key(|layout| layout.structural_type);
-        let reference_bearing_types = Arc::new(compute_reference_bearing_types(&layouts));
-        let home_layouts = Arc::new(compute_home_layouts(&layouts));
-        let projections = if with_projections {
-            Some(
-                legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
-                    source,
-                    source.storage_inputs(),
-                    target,
-                )?,
-            )
-        } else {
-            None
-        };
+        let (reference_bearing_types, home_layouts) = Workers::join(
+            || Arc::new(compute_reference_bearing_types(&layouts)),
+            || Arc::new(compute_home_layouts(&layouts)),
+        );
         Ok(Self {
             layouts,
             leaf_types,
             reference_bearing_types,
             home_layouts,
             machine_signatures: RefCell::new(DenseIdMap::new()),
-            projections,
+            projections: None,
             catalog: source,
             borrowed_layouts,
             borrowed_layouts_sorted,
@@ -264,43 +263,16 @@ impl<'a> StructuralTypeLookup<'a> {
         }
     }
 
-    /// Capture immutable tables once. Each lowering worker shares `layouts`
-    /// via `Arc` and builds one worker-local `NativeGeometry` reused across
-    /// both target lowering and legalization.
-    pub(crate) fn worker_factory(
-        &self,
-        target: NativeTarget,
-    ) -> impl Fn() -> Result<Self, NonDenseIdentities> + Sync + Send + use<'a> {
-        let layouts = Arc::clone(&self.layouts);
-        let source = self.catalog;
-        let leaf_types = Arc::clone(&self.leaf_types);
-        let reference_bearing_types = Arc::clone(&self.reference_bearing_types);
-        let home_layouts = Arc::clone(&self.home_layouts);
-        let borrowed_layouts = self.borrowed_layouts;
-        let borrowed_layouts_sorted = self.borrowed_layouts_sorted;
-        let verified = self.verified;
-        let carriers = self.carriers;
-        move || {
-            Ok(Self {
-                layouts: Arc::clone(&layouts),
-                leaf_types: Arc::clone(&leaf_types),
-                reference_bearing_types: Arc::clone(&reference_bearing_types),
-                home_layouts: Arc::clone(&home_layouts),
-                machine_signatures: RefCell::new(DenseIdMap::new()),
-                projections: Some(
-                    legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
-                        source,
-                        source.storage_inputs(),
-                        target,
-                    )?,
-                ),
-                catalog: source,
-                borrowed_layouts,
-                borrowed_layouts_sorted,
-                carriers,
-                verified,
-            })
-        }
+    pub(crate) fn with_frozen_geometry(
+        mut self,
+        frozen: &'a legalized_operations::native_geometry::FrozenNativeGeometries,
+    ) -> Self {
+        self.projections = Some(
+            frozen
+                .get(self.catalog, self.catalog.storage_inputs())
+                .expect("frozen lowering catalog"),
+        );
+        self
     }
 
     #[inline]

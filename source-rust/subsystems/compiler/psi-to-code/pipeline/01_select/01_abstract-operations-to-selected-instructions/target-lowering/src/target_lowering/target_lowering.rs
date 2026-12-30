@@ -126,6 +126,7 @@ pub(crate) mod optimized {
         request: OptimizedTargetLoweringRequest<'_>,
         retain_original: bool,
         invalidated_machines: &[semantic_vocabulary::MachineId],
+        layouts: std::sync::Arc<calling_conventions::terminal_layout::StructuralLayouts<'_>>,
     ) -> Result<crate::TargetLoweringOutput, LoweringError> {
         let OptimizedTargetLoweringRequest {
             target,
@@ -205,6 +206,7 @@ pub(crate) mod optimized {
             input,
             target,
             super::coordination::TargetLoweringOptions {
+                layouts: Some(layouts),
                 settlement_bindings: &bindings,
                 installation: installation.as_ref(),
                 native_callbacks: lowering_facts.native_callbacks().callbacks(),
