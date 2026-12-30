@@ -191,7 +191,7 @@ impl<'a> CandidateWave<'a> {
             detail: "reference disposition lost its prepared descriptor graph".into(),
         })?;
         let flow = analysis
-            .flow_arc(machine.id)
+            .compact_flow_arc(machine.id)
             .map_err(|error| Error::from_graph(module, error))?;
         if self.has_caller[slot] {
             analysis.publish_summary(machine.id);
@@ -534,23 +534,22 @@ pub(super) fn analyze_block_graph(
         if range.start == range.end {
             range.start = successors.len();
         }
-        for edge in &step.successors {
-            let (target_id, target_ordinal) = edge.target;
+        step.for_each_successor_target(|(target_id, target_ordinal)| {
             if target_id == source_id {
                 if target_ordinal <= source_ordinal {
                     graph.flags[source] |= BLOCK_IN_CYCLE | BLOCK_UNSAFE;
                 }
-                continue;
+                return;
             }
             let Some(target) = graph.slot_of(target_id) else {
                 graph.is_acyclic = false;
-                continue;
+                return;
             };
             if target_ordinal != 0 {
                 graph.flags[target] |= BLOCK_UNSAFE;
             }
             successors.push(target);
-        }
+        });
         range.end = successors.len();
     }
     if !successors.is_empty() {
@@ -916,9 +915,7 @@ pub(super) fn build_dead_tail_cutoff(
             let last_pos = (block, entry.last_ordinal);
             let next_pos = (block, entry.last_ordinal.checked_add(1)?);
             let step = flow.get(&last_pos)?;
-            if step.successors.len() == 1
-                && step.successors[0].is_plain_fallthrough()
-                && step.successors[0].target == next_pos
+            if step.plain_fallthrough_target() == Some(next_pos)
                 && predecessors.count(next_pos) == 1
             {
                 Some(next_pos)

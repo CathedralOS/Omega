@@ -678,7 +678,11 @@ pub(super) fn lower_program(
     // `MachineScratch` per thread, never materialize a whole-program `Lowered`
     // buffer, and release each source `Body` as soon as its last reader finishes.
     let workers = worker_budget::current_workers();
-    let lower_wave = (workers * 32).max(1024);
+    let lower_wave = if body_count <= crate::KEEP_WARM_STORAGE_MACHINES {
+        body_count.max(1)
+    } else {
+        (workers * 32).max(1024)
+    };
     type Lane = (
         lower::places::contents::MachineScratch,
         Vec<usize>,
@@ -791,6 +795,7 @@ pub(super) fn lower_program(
                     lower_members(component)?
                 };
                 lowered.tables.has_body_law_contract = false;
+                lower::preapply_machine_qualifications_read_only(&mut lowered, &qualifications)?;
                 Ok(lowered)
             };
             let lower_slot = |scratch: &mut lower::places::contents::MachineScratch,
@@ -949,7 +954,6 @@ pub(super) fn lower_program(
         wave_start = wave_end;
     }
     drop(lanes);
-    drop(structural_type_index);
     drop(default_observations);
     drop(type_tree_has_requires);
     if let Some((_, _, out_slot)) = capture_tail.as_mut()
@@ -1059,19 +1063,22 @@ pub(super) fn lower_program(
         }
     }
     module.identities = std::mem::take(&mut qualifications.identities).build();
-    boundaries.publish(
+    boundaries.publish_into(
         diagnostic,
         declare::boundaries::BoundaryPublishInputs {
             signatures: signatures.machines,
             outcomes: &outcomes,
             records: &declared.records,
             callables,
+            structural_type_index: Some(&structural_type_index),
         },
+        &module.types.structural_types,
+        &mut module.identities,
+        &mut module.interfaces,
         &mut qualifications,
-        &mut module,
         prelude_ledger,
     )?;
-    callables.publish(
+    let next_callable_obligation = callables.publish_catalog_into(
         diagnostic,
         signatures.machines,
         &outcomes,
@@ -1079,8 +1086,14 @@ pub(super) fn lower_program(
         boundaries,
         &tables,
         &mut qualifications,
-        &mut module,
+        &module.machines,
+        &module.types.structural_types,
+        &mut module.identities,
+        &mut module.execution.callables,
+        Some(&structural_type_index),
     )?;
+    drop(structural_type_index);
+    callables.publish_refinement_obligations(diagnostic, next_callable_obligation, &mut module)?;
     module.execution.callables.declaration_envelopes = declaration_envelopes;
     let external_provider_candidates = Vec::new();
     let (static_schemas, static_conformances): (
@@ -1434,9 +1447,6 @@ pub(crate) fn finish_side_table_storage(
                 ),
             }
         };
-    if program.module.machines.len() >= 256 {
-        worker_budget::purge_phase_memory();
-    }
     let parallel = program.module.machines.len() > 1 && worker_budget::current_workers() > 1;
     let analyses =
         terminal_semantics::ModuleAnalyses::new_for_storage(&program.module, parallel)
@@ -1485,9 +1495,14 @@ pub(crate) fn finish_side_table_storage(
     }
     drop(retained_analyses);
     // Pack finalized machine columns once across disjoint wave chunks in
-    // parallel, trim the machine table, and rehome module declarations once.
-    program.module.pack_machine_columns_in_waves_with(
+    // parallel and trim the machine table. Only re-home module declarations
+    // (in parallel) and purge worker pages when the module exceeds the
+    // warm-storage budget.
+    let rehome_module_declarations =
+        program.module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
+    program.module.pack_machine_columns_in_waves_with_rehome(
         crate::MACHINE_WAVE,
+        rehome_module_declarations,
         |machines, chunk, pack_slice| {
             if parallel && machines.len() > chunk {
                 use worker_budget::prelude::*;
@@ -1498,10 +1513,22 @@ pub(crate) fn finish_side_table_storage(
                 }
             }
         },
+        |tasks| {
+            if parallel {
+                use worker_budget::prelude::*;
+                Vec::from(tasks).into_par_iter().for_each(|task| task.run());
+            } else {
+                for task in tasks {
+                    task.run();
+                }
+            }
+        },
     );
     if program.module.machines.len() >= 256 {
         program.tables.pack_for_checking();
-        worker_budget::purge_phase_memory();
+        if rehome_module_declarations {
+            worker_budget::purge_phase_memory();
+        }
     }
     Ok(captured_tail)
 }

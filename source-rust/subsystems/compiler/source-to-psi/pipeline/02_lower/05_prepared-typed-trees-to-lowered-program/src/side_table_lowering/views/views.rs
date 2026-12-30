@@ -529,7 +529,8 @@ impl BodyLowerer<'_, '_> {
         let member_name = path
             .last()
             .and_then(|member| member.as_str(self.context.syntax).rsplit("::").next());
-        if member_name == Some("view_mut") && library_member(self.context, path, ACCESS, "view_mut")
+        if member_name == Some("view_mut")
+            && library_member(&self.context, path, ACCESS, "view_mut")
         {
             if self.context.views.is_empty() {
                 return Ok(None);
@@ -545,7 +546,11 @@ impl BodyLowerer<'_, '_> {
                 return Err(fail());
             };
             if source_argument.application.is_some()
-                || placed(self.context, machine, view_argument.type_reference)? != Some(carrier)
+                || placed(
+                    self.context.as_mut_or_defer(machine)?,
+                    machine,
+                    view_argument.type_reference,
+                )? != Some(carrier)
             {
                 return Err(fail());
             }
@@ -626,16 +631,16 @@ impl BodyLowerer<'_, '_> {
             return Ok(None);
         }
         let accessor_kind = match member_name {
-            Some("read") if library_member(self.context, path, LAYOUT, "read") => {
+            Some("read") if library_member(&self.context, path, LAYOUT, "read") => {
                 Some(TerminalAccessorKind::Read)
             }
-            Some("write") if library_member(self.context, path, LAYOUT, "write") => {
+            Some("write") if library_member(&self.context, path, LAYOUT, "write") => {
                 Some(TerminalAccessorKind::Write)
             }
-            Some("take") if library_member(self.context, path, LAYOUT, "take") => {
+            Some("take") if library_member(&self.context, path, LAYOUT, "take") => {
                 Some(TerminalAccessorKind::Take)
             }
-            Some("swap") if library_member(self.context, path, LAYOUT, "swap") => {
+            Some("swap") if library_member(&self.context, path, LAYOUT, "swap") => {
                 Some(TerminalAccessorKind::Swap)
             }
             _ => None,
@@ -765,7 +770,7 @@ impl BodyLowerer<'_, '_> {
                     }),
                 }
             });
-            if !library_member(self.context, &accessor.path, LAYOUT, "Accessor")
+            if !library_member(&self.context, &accessor.path, LAYOUT, "Accessor")
                 || application.member.is_valid()
                 || !application.lifetime_arguments.is_empty()
                 || lowered_value

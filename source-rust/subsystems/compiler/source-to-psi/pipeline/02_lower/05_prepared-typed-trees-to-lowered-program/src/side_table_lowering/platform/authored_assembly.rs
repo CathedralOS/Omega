@@ -2191,7 +2191,9 @@ fn resolve_single_asm_service(
 ) -> Checked<(ServiceReachId, semantic_vocabulary::ServiceId)> {
     let service_name = service.name();
     let key = lowerer.context.resolve_assembly_service_key(service);
-    let service_id = lowerer.context.intern_service_key(key);
+    let service_id = lowerer
+        .context
+        .intern_service_key(lowerer.machine_id, key)?;
     let reach_id = ServiceReachId(service_id.get() as u32);
     if let Some(sig) = lowerer.signatures.get(lowerer.machine_id)
         && let crate::body::Ceiling::Authored(ref allowed) = sig.reaches
@@ -2564,7 +2566,7 @@ fn lower_asm_scalar_term(
         }
         ExpressionNode::Member(_) => {
             if let Some((root, path, field_type)) =
-                assembly_field_place(lowerer.context, env, handle)
+                assembly_field_place(&lowerer.context, env, handle)
                 && let Some(ScalarType::Integer(integer)) = field_type.scalar()
             {
                 return Ok((

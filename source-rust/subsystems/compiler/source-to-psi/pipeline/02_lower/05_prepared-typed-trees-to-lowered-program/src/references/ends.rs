@@ -76,9 +76,14 @@ type SumExpansion = (
     semantic_vocabulary::StructuralTypeId,
 );
 
+struct PlannedReferenceEnd {
+    end: terminal_semantics::plain_affine::ReferenceEnd,
+    canonical_path: Option<Vec<CanonicalStructuralPathSegment>>,
+}
+
 enum MachineEndPlan {
     Empty,
-    Ends(Box<[terminal_semantics::plain_affine::ReferenceEnd]>),
+    Ends(Box<[PlannedReferenceEnd]>),
     ExpandSum(SumExpansion),
     Refused(Refusal),
 }
@@ -106,7 +111,33 @@ fn plan_machine_reference_ends(
     // Installation needs only the ordered ends. Release ownership, cleanup
     // and graph rows here, before other machines finish planning.
     match plan {
-        Ok(plan) => Ok(MachineEndPlan::Ends(plan.reference_ends.into_boxed_slice())),
+        Ok(plan) => {
+            let types = walks.types();
+            let declared_types = &walks.module().types.structural_types;
+            let planned_ends: Vec<PlannedReferenceEnd> = plan
+                .reference_ends
+                .into_iter()
+                .map(|end| {
+                    let canonical_path = match types {
+                        Some(type_index) => terminal_semantics::canonical_inline_region(
+                            type_index,
+                            end.structural_type,
+                            &end.source.path,
+                        ),
+                        None => terminal_semantics::canonical_inline_region(
+                            declared_types.iter(),
+                            end.structural_type,
+                            &end.source.path,
+                        ),
+                    };
+                    PlannedReferenceEnd {
+                        end,
+                        canonical_path,
+                    }
+                })
+                .collect();
+            Ok(MachineEndPlan::Ends(planned_ends.into_boxed_slice()))
+        }
         Err(Error::MissingActiveCase {
             place,
             path,
@@ -193,7 +224,6 @@ pub(crate) fn install(
     let mut override_slots: Option<Vec<usize>> = None;
     let mut round_local_dirty: Vec<usize> = Vec::new();
     let mut round_summary_dirty: Vec<usize> = Vec::new();
-    let structural_types = std::cell::OnceCell::new();
     let mut relocated = Vec::new();
 
     // Reference-end installation only inserts `ReleaseReference` operations at
@@ -392,7 +422,7 @@ pub(crate) fn install(
                     let added = ends
                         .as_slice()
                         .iter()
-                        .take_while(|end| end.at.0 == block.id)
+                        .take_while(|planned| planned.end.at.0 == block.id)
                         .count();
                     if added == 0 {
                         continue;
@@ -414,8 +444,15 @@ pub(crate) fn install(
                             })?,
                         );
                         let mut revised_before = before;
-                        while ends.as_slice().first().is_some_and(|end| end.at == at) {
-                            let end = ends.next().expect("peeked reference end");
+                        while ends
+                            .as_slice()
+                            .first()
+                            .is_some_and(|planned| planned.end.at == at)
+                        {
+                            let PlannedReferenceEnd {
+                                end,
+                                canonical_path,
+                            } = ends.next().expect("peeked reference end");
                             let argument = end.source;
                             let id = semantic_vocabulary::OperationId::new(
                                 u64::try_from(
@@ -424,16 +461,7 @@ pub(crate) fn install(
                                 .expect("operation identity fits u64"),
                             )
                             .expect("nonzero operation identity");
-                            let path = terminal_semantics::canonical_inline_region(
-                                structural_types.get_or_init(|| {
-                                    terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-                                        &module.types.structural_types,
-                                    )
-                                }),
-                                end.structural_type,
-                                &argument.path,
-                            )
-                            .ok_or_else(|| {
+                            let path = canonical_path.ok_or_else(|| {
                                 identity_at(
                                     owner,
                                     Construct::Operation(id),

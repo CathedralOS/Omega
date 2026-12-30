@@ -97,7 +97,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if self.context.type_reference_type(definition.target_type) != Some(carrier) {
                     return None;
                 }
-                super::super::access::domain_symbol(self.context, definition)
+                super::super::access::domain_symbol(&self.context, definition)
                     .and_then(symbol_resolved_trees::side_table::SymbolId::new)
             });
         if let Some(access) = cast.form.recast_access() {
@@ -156,19 +156,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         candidates.next().is_none().then_some(domain)
                     })
                     .or_else(|| match carrier_for_access {
-                        Some(ty) => super::super::access::carrier_domain(self.context, ty, raw),
+                        Some(ty) => super::super::access::carrier_domain(&self.context, ty, raw),
                         None => self.context.domain_definition_by_name(raw),
                     });
                 let routed = match definition {
-                    Some(definition) => super::super::access::application_for_definition(
-                        self.context,
-                        self.machine_id,
-                        definition,
-                        carrier_for_access,
-                        true,
-                        cast.semantic_domain_arguments,
-                        self.spec_type_args,
-                    )?,
+                    Some(definition) => {
+                        let ctx = self.context.as_mut_or_defer(self.machine_id)?;
+                        super::super::access::application_for_definition(
+                            ctx,
+                            self.machine_id,
+                            definition,
+                            carrier_for_access,
+                            true,
+                            cast.semantic_domain_arguments,
+                            self.spec_type_args,
+                        )?
+                    }
                     None => crate::body::DomainSet::EMPTY,
                 };
                 for instance in routed.members() {
@@ -428,6 +431,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .intern_scalar_element_record(scalar, crate::body::Qualification::NONE);
                 let Some(application) = self
                     .context
+                    .as_mut_or_defer(self.machine_id)?
                     .scalar_applications
                     .iter_mut()
                     .find(|application| application.instance == instance)
@@ -576,7 +580,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             None => {
                 if let Some(ty) = self.context.type_reference_type(cast.target_type) {
                     let concrete =
-                        substitute_generic_param_type(self.context, ty, self.spec_type_args);
+                        substitute_generic_param_type(&self.context, ty, self.spec_type_args);
                     self.context
                         .lower_type(self.machine_id, concrete, self.spec_type_args)?
                 } else {
@@ -700,22 +704,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         candidates.next().is_none().then_some(domain)
                     })
                     .or_else(|| match carrier_for_access {
-                        Some(ty) => super::super::access::carrier_domain(self.context, ty, raw),
+                        Some(ty) => super::super::access::carrier_domain(&self.context, ty, raw),
                         None => self.context.domain_definition_by_name(raw),
                     });
                 let name = definition.map_or(raw, |definition| {
                     definition.name.as_str(self.context.syntax)
                 });
                 let routed = match definition {
-                    Some(definition) => super::super::access::application_for_definition(
-                        self.context,
-                        self.machine_id,
-                        definition,
-                        carrier_for_access,
-                        entry.kind != CastEntryKind::Remove,
-                        cast.semantic_domain_arguments,
-                        self.spec_type_args,
-                    )?,
+                    Some(definition) => {
+                        let ctx = self.context.as_mut_or_defer(self.machine_id)?;
+                        super::super::access::application_for_definition(
+                            ctx,
+                            self.machine_id,
+                            definition,
+                            carrier_for_access,
+                            entry.kind != CastEntryKind::Remove,
+                            cast.semantic_domain_arguments,
+                            self.spec_type_args,
+                        )?
+                    }
                     None => crate::body::DomainSet::EMPTY,
                 };
                 // A structural predicate can constrain a value without an
@@ -747,7 +754,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         carrier
                     };
                     let predicate = super::super::contracts::domain_predicate(
-                        self.context,
+                        &self.context,
                         self.machine_id,
                         domain,
                         carrier,
@@ -776,7 +783,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .format_schema_type_reference(domain.target_type),
                     };
                     let statement = super::super::contracts::format_domain_membership_statement(
-                        self.context,
+                        &self.context,
                         Some(domain),
                         Some(&label),
                         None,
@@ -794,7 +801,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if !cast.semantic_domain_arguments.is_empty()
                         && !definition.is_some_and(|definition| {
                             super::super::access::generic_type_domain_matches(
-                                self.context,
+                                &self.context,
                                 definition,
                                 cast.semantic_domain_arguments.len(),
                             )
@@ -822,7 +829,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     )
                             );
                         super::super::access::authorize_domain_removal(
-                            self.context,
+                            &self.context,
                             self.machine_id,
                             definition,
                             is_borrow,
@@ -835,7 +842,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if entry.kind == CastEntryKind::Remove
                         && matches!(carrier, ValueType::Scalar(..))
                         && let Some(plan) = definition.and_then(|definition| {
-                            super::super::access::domain_policy_plan(self.context, definition)
+                            super::super::access::domain_policy_plan(&self.context, definition)
                         })
                         && !plan.readers.is_empty()
                     {
@@ -868,7 +875,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let refinement = if entry.kind == CastEntryKind::Add
                         && let Some(child) = definition
                         && super::super::access::refinement_parent(
-                            self.context,
+                            &self.context,
                             self.machine_id,
                             child,
                         )?
@@ -889,7 +896,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 if matches!(carrier, ValueType::Record(..))
                                     && !qualification.domains.contains(domain)
                                     && super::super::access::has_no_issuers(
-                                        self.context,
+                                        &self.context,
                                         domain,
                                     ) =>
                             {
@@ -911,7 +918,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             CastEntryKind::Add
                                 if qualification.domains.contains(domain)
                                     && refinement.is_some_and(|child| {
-                                        super::super::access::domain_symbol(self.context, child)
+                                        super::super::access::domain_symbol(&self.context, child)
                                             .is_some_and(|symbol| symbol != domain.identity.0)
                                     }) =>
                             {
@@ -1029,7 +1036,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             };
                             let predicate =
                                 super::super::contracts::domain_predicate_with_arguments(
-                                    self.context,
+                                    &self.context,
                                     self.machine_id,
                                     child,
                                     predicate_carrier,
@@ -1054,7 +1061,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 {
                                     let predicate =
                                         super::super::contracts::domain_predicate_with_arguments(
-                                            self.context,
+                                            &self.context,
                                             self.machine_id,
                                             definition,
                                             effective_result.erased(),
@@ -1090,7 +1097,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .unwrap_or_default();
                             let stated_domain =
                                 super::super::contracts::format_domain_membership_statement(
-                                    self.context,
+                                    &self.context,
                                     definition,
                                     carrier_label.as_deref(),
                                     carrier
@@ -1163,7 +1170,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .result
                             .and_then(|carrier| {
                                 super::super::access::carrier_domain(
-                                    self.context,
+                                    &self.context,
                                     carrier,
                                     domain_name,
                                 )
@@ -1198,7 +1205,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         })
                         .unwrap_or_default();
                     let stated_domain = super::super::contracts::format_domain_membership_statement(
-                        self.context,
+                        &self.context,
                         domain_def,
                         Some(&carrier_label),
                         super::super::contracts::integer_carrier_width(scalar_type),
@@ -1226,7 +1233,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .result
                             .and_then(|carrier| {
                                 super::super::access::carrier_domain(
-                                    self.context,
+                                    &self.context,
                                     carrier,
                                     domain_name,
                                 )
@@ -1241,7 +1248,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .machine_decl(self.source)
                         .map(|decl| decl.type_parameters);
                     let predicate = super::super::contracts::domain_predicate_with_arguments(
-                        self.context,
+                        &self.context,
                         self.machine_id,
                         definition,
                         carrier.erased(),
@@ -1252,7 +1259,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if predicate != semantic_vocabulary::Proposition::Truth {
                         let stated_domain =
                             super::super::contracts::format_domain_membership_statement(
-                                self.context,
+                                &self.context,
                                 Some(definition),
                                 None,
                                 None,
@@ -1350,6 +1357,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     })?;
                 if let Some(application) = self
                     .context
+                    .as_mut_or_defer(self.machine_id)?
                     .scalar_applications
                     .iter_mut()
                     .find(|application| application.instance == instance)
@@ -1453,7 +1461,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 }
                             } else {
                                 let selected =
-                                    super::super::access::domain_symbol(self.context, current);
+                                    super::super::access::domain_symbol(&self.context, current);
                                 if let Some(app) =
                                     self.context.scalar_applications.iter().find(|app| {
                                         Some(app.declaration_symbol().raw()) == selected
@@ -1502,6 +1510,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if let Some(instance) = removed_instance
                         && let Some(application) = self
                             .context
+                            .as_mut_or_defer(self.machine_id)?
                             .scalar_applications
                             .iter_mut()
                             .find(|application| application.instance == instance)
@@ -1763,11 +1772,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         {
             (Some(symbol), Some(domain))
         } else if let Some(def) =
-            super::super::access::carrier_domain(self.context, elem_carrier, &raw)
+            super::super::access::carrier_domain(&self.context, elem_carrier, &raw)
                 .or_else(|| self.context.domain_definition_by_name(&raw))
         {
             let symbol = direct_symbol.or_else(|| {
-                super::super::access::domain_symbol(self.context, def)
+                super::super::access::domain_symbol(&self.context, def)
                     .and_then(symbol_resolved_trees::side_table::SymbolId::new)
             });
             (symbol, Some(def))
@@ -1785,7 +1794,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             && definition
                 .access_policy
                 .as_deref()
-                .and_then(|policy| super::super::access::policy_plan(self.context, policy))
+                .and_then(|policy| super::super::access::policy_plan(&self.context, policy))
                 .is_some_and(|plan| plan.auto_cleanup.is_some() || !plan.consumers.is_empty())
         {
             return Err(crate::reject(
@@ -1799,15 +1808,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
         // Resolve the exact element domain instance(s) on the element carrier.
         let mut instances: Vec<crate::body::DomainInstance> = Vec::new();
-        let routed = super::super::access::application_for_definition(
-            self.context,
-            self.machine_id,
-            definition,
-            Some(elem_carrier),
-            entry.kind != CastEntryKind::Remove,
-            cast.semantic_domain_arguments,
-            self.spec_type_args,
-        )?;
+        let routed = {
+            let ctx = self.context.as_mut_or_defer(self.machine_id)?;
+            super::super::access::application_for_definition(
+                ctx,
+                self.machine_id,
+                definition,
+                Some(elem_carrier),
+                entry.kind != CastEntryKind::Remove,
+                cast.semantic_domain_arguments,
+                self.spec_type_args,
+            )?
+        };
         if !routed.is_empty() {
             instances.extend(routed.members());
         } else if let Some(scalar) = elem_scalar {
@@ -1829,7 +1841,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     && definition.access_policy.is_none()
                     && definition.alias.is_none()
                     && let Some(symbol) =
-                        super::super::access::domain_symbol(self.context, definition)
+                        super::super::access::domain_symbol(&self.context, definition)
                     && self
                         .context
                         .domain_target_matches_scalar(definition, symbol, scalar)
@@ -1838,7 +1850,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .literal_arguments(cast.semantic_domain_arguments)
                 {
                     let clauses = super::super::contracts::lower_domain_entry_clauses(
-                        self.context,
+                        &self.context,
                         self.machine_id,
                         self.spec_type_args,
                         definition,
@@ -1867,16 +1879,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 declaration,
                                 identity: semantic_vocabulary::SemanticDomainId(ordinal),
                             };
-                            self.context.scalar_applications.push(
-                                crate::qualifications::ScalarApplication {
+                            self.context
+                                .as_mut_or_defer(self.machine_id)?
+                                .scalar_applications
+                                .push(crate::qualifications::ScalarApplication {
                                     borrowed_carriers: Vec::new(),
                                     instance,
                                     name: std::sync::Arc::from(name),
                                     arguments,
                                     carrier: scalar,
                                     clauses,
-                                },
-                            );
+                                });
                             instance
                         };
                         instances.push(instance);

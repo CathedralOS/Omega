@@ -246,21 +246,40 @@ impl Exposure<'_> {
     }
 
     fn expose_successors(&mut self, slot: usize, all: bool) -> Option<()> {
-        for edge in &self.flow[slot].1.successors {
-            if !all && edge.effects.is_empty() {
-                continue;
+        match self.flow[slot].1.flow_successors() {
+            crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target_pos) => {
+                if !all {
+                    return Some(());
+                }
+                let target = if self
+                    .flow
+                    .get(slot + 1)
+                    .is_some_and(|row| row.0 == target_pos)
+                {
+                    slot + 1
+                } else {
+                    self.slot(target_pos)?
+                };
+                self.work.enqueue_slot(target);
             }
-            // Straight-line operation sequences occupy adjacent flow rows.
-            let target = if self
-                .flow
-                .get(slot + 1)
-                .is_some_and(|row| row.0 == edge.target)
-            {
-                slot + 1
-            } else {
-                self.slot(edge.target)?
-            };
-            self.work.enqueue_slot(target);
+            crate::descriptor_lifetimes::FlowSuccessors::Edges(edges) => {
+                for edge in edges {
+                    if !all && edge.effects.is_empty() {
+                        continue;
+                    }
+                    // Straight-line operation sequences occupy adjacent flow rows.
+                    let target = if self
+                        .flow
+                        .get(slot + 1)
+                        .is_some_and(|row| row.0 == edge.target)
+                    {
+                        slot + 1
+                    } else {
+                        self.slot(edge.target)?
+                    };
+                    self.work.enqueue_slot(target);
+                }
+            }
         }
         Some(())
     }

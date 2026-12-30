@@ -270,13 +270,17 @@ impl Components {
         }
     }
 
-    pub(super) fn component_count(&self) -> usize {
+    pub(crate) fn component_count(&self) -> usize {
         self.components.len()
     }
 
-    pub(super) fn component_members(&self, component: usize) -> (&[MachineId], bool) {
+    pub(crate) fn component_members(&self, component: usize) -> (&[MachineId], bool) {
         let entry = &self.components[component];
         (&self.members[entry.members.clone()], entry.cyclic)
+    }
+
+    pub(crate) fn component_of(&self, machine: usize) -> usize {
+        self.machine_components[machine]
     }
 
     pub(super) fn retains_full_loop(&self, machine: MachineId) -> bool {

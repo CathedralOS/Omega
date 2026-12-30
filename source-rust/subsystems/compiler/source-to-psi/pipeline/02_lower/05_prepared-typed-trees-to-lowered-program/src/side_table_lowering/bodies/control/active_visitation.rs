@@ -76,7 +76,7 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
                     };
                     if position == 1 {
                         !super::super::access::library_member(
-                            self.context,
+                            &self.context,
                             std::slice::from_ref(name),
                             &["language", "core", "types", "reflect"],
                             required,
@@ -231,7 +231,7 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
                     .context
                     .type_reference_type(field.type_reference)
                     .ok_or_else(invalid)?;
-                let concrete = substitute_generic_param_type(self.context, raw, applied);
+                let concrete = substitute_generic_param_type(&self.context, raw, applied);
                 let value_type = self
                     .context
                     .records

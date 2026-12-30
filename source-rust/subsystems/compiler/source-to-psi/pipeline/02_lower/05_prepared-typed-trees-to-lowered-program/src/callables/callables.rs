@@ -199,6 +199,7 @@ impl CallableNamespace {
     /// Copy the reader's contracts into the module using the ordinary
     /// signature lowering. The rows only name obligations here; the checker
     /// must supply their proof evidence records before it can publish an artifact.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn publish(
         &self,
         context: MachineId,
@@ -210,6 +211,41 @@ impl CallableNamespace {
         qualifications: &mut crate::qualifications::Qualifications,
         module: &mut TerminalModule,
     ) -> Checked<()> {
+        let next_obligation = self.publish_catalog_into(
+            context,
+            signatures,
+            outcomes,
+            records,
+            boundaries,
+            tables,
+            qualifications,
+            &module.machines,
+            &module.types.structural_types,
+            &mut module.identities,
+            &mut module.execution.callables,
+            None,
+        )?;
+        self.publish_refinement_obligations(context, next_obligation, module)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn publish_catalog_into(
+        &self,
+        context: MachineId,
+        signatures: &IdTable<MachineId, Signature>,
+        outcomes: &IdTable<MachineId, crate::Outcome>,
+        records: &crate::lower::places::Records<'_>,
+        boundaries: &crate::declare::boundaries::BoundaryNamespace,
+        tables: &CheckTables,
+        qualifications: &mut crate::qualifications::Qualifications,
+        machines: &[terminal_psi::TerminalMachine],
+        structural_types: &[terminal_psi::StructuralTypeDeclaration],
+        identities: &mut terminal_psi::TerminalIdentityTable,
+        callables_out: &mut TerminalCallableCatalog,
+        shared_type_index: Option<
+            &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        >,
+    ) -> Checked<u64> {
         let foreign = |reason: &str| crate::publication::identity(context, reason);
         let refuse = |reason: &str| Refusal {
             source_span: None,
@@ -218,7 +254,7 @@ impl CallableNamespace {
             detail: Box::from(reason),
             obligation: None,
         };
-        if module.execution.callables != TerminalCallableCatalog::default() {
+        if *callables_out != TerminalCallableCatalog::default() {
             return Err(foreign("callable catalog was already published"));
         }
         let mut next_obligation = tables
@@ -238,14 +274,17 @@ impl CallableNamespace {
                 .ok_or_else(|| foreign("callable obligation identity overflow"))?;
             Ok(id)
         };
-        qualifications.identities = std::mem::take(&mut module.identities).into_builder();
-        let machine_count = u64::try_from(module.machines.len())
+        qualifications.identities = std::mem::take(identities).into_builder();
+        let machine_count = u64::try_from(machines.len())
             .map_err(|_| foreign("callable contract namespace exceeds its identity width"))?;
         let mut catalog = TerminalCallableCatalog {
             contracts: Vec::with_capacity(self.contracts.len()),
             descriptors: Vec::with_capacity(self.descriptors.len()),
             ..TerminalCallableCatalog::default()
         };
+        let mut local_type_index: Option<
+            terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        > = None;
         for (id, contract) in self.contracts.iter() {
             let header = crate::lower::signature_header(
                 context,
@@ -268,13 +307,17 @@ impl CallableNamespace {
                         .result
                         .structural()
                         .ok_or_else(|| refuse("expected a structural callable result"))?;
-                    let type_index =
-                        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-                            &module.types.structural_types,
-                        );
+                    let type_index = match shared_type_index {
+                        Some(index) => index,
+                        None => local_type_index.get_or_insert_with(|| {
+                            terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+                                structural_types,
+                            )
+                        }),
+                    };
                     let leaves = |root, multiplicity| {
                         terminal_semantics::borrowed_result_leaves(
-                            &type_index,
+                            type_index,
                             root,
                             multiplicity,
                             usize::MAX,
@@ -414,7 +457,8 @@ impl CallableNamespace {
                     .map(|envelope| {
                         // Each machine resolves its own applied reach rows.
                         let mut envelope = envelope.lower(machine)?;
-                        conditional_termination(module, machine, &mut envelope).map_err(refuse)?;
+                        conditional_termination(machines, machine, &mut envelope)
+                            .map_err(refuse)?;
                         Ok(TerminalMachineEnvelope { machine, envelope })
                     })
                     .transpose()
@@ -457,8 +501,37 @@ impl CallableNamespace {
                 refinement_evidence: Vec::new(),
             });
         }
-        module.identities = std::mem::take(&mut qualifications.identities).build();
-        module.execution.callables = catalog;
+        *identities = std::mem::take(&mut qualifications.identities).build();
+        *callables_out = catalog;
+        drop(obligation);
+        Ok(next_obligation)
+    }
+
+    pub(crate) fn publish_refinement_obligations(
+        &self,
+        context: MachineId,
+        mut next_obligation: u64,
+        module: &mut TerminalModule,
+    ) -> Checked<()> {
+        let foreign = |reason: &str| crate::publication::identity(context, reason);
+        let refuse = |reason: &str| Refusal {
+            source_span: None,
+            reason: RefusalReason::Unsupported,
+            site: terminal_check_tables::RefusalSite::Machine(context, Construct::Machine),
+            detail: Box::from(reason),
+            obligation: None,
+        };
+        if self.descriptors.is_empty() {
+            return Ok(());
+        }
+        let mut obligation = || {
+            let id = ObligationId::new(next_obligation)
+                .ok_or_else(|| foreign("callable obligation identity is zero"))?;
+            next_obligation = next_obligation
+                .checked_add(1)
+                .ok_or_else(|| foreign("callable obligation identity overflow"))?;
+            Ok(id)
+        };
         for (id, _) in self.descriptors.iter() {
             let selected = module
                 .execution
@@ -493,11 +566,15 @@ impl CallableNamespace {
 /// callable value of it carries the same condition (termination.md,
 /// "Opaque progress profiles").
 fn conditional_termination(
-    module: &TerminalModule,
+    machines: &[terminal_psi::TerminalMachine],
     machine: MachineId,
     envelope: &mut terminal_psi::TerminalCallableEnvelope,
 ) -> Result<(), &'static str> {
-    let Some(contract) = module.machine(machine).map(|body| &body.contract) else {
+    let body = machines
+        .get((machine.get() - 1) as usize)
+        .filter(|candidate| candidate.id == machine)
+        .or_else(|| machines.iter().find(|candidate| candidate.id == machine));
+    let Some(contract) = body.map(|body| &body.contract) else {
         return Ok(());
     };
     progress_termination(

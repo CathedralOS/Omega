@@ -466,9 +466,6 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
             crate::MachineNames::pack_wave(wave);
         }
     }
-    if bodies.len() >= 256 {
-        worker_budget::purge_phase_memory();
-    }
 
     let mut deferred_const_declarations = Vec::new();
     let deferred_consts = std::mem::take(&mut context.deferred_const_initializers);
@@ -681,6 +678,7 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
         root_item_set.insert((handle.arena_index(), handle.generation()), ());
     }
     let mut declarations = Vec::with_capacity(signatures.len());
+    let mut member_path_scratch = String::with_capacity(128);
     for plan in &context.machine_plans {
         let machine = context.machine_decl(plan.source).ok_or_else(|| {
             Unserved::Machine("planned machine has no source declaration")
@@ -765,44 +763,52 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
             )
         });
 
+        let member_path = match (&nominal, plan.source) {
+            (
+                Some(owner),
+                context::MachineSource::ConformanceMember { .. } | context::MachineSource::Item(_),
+            ) if machine.type_parameters.is_empty()
+                && context.plan_type_args(plan).is_empty()
+                && context.plan_type_arg_refs(Some(*plan)).is_empty()
+                && context.plan_const_overrides(plan).is_empty() =>
+            {
+                use std::fmt::Write;
+                member_path_scratch.clear();
+                let _ = write!(
+                    member_path_scratch,
+                    "side_table::{}#{}",
+                    owner.identity(Some(state)),
+                    machine.name.source_span().span.start
+                );
+                Some(std::sync::Arc::from(member_path_scratch.as_str()))
+            }
+            (Some(owner), context::MachineSource::Item(_))
+                if !machine.type_parameters.is_empty()
+                    && machine.type_parameters.len() == context.plan_type_args(plan).len()
+                    && context.plan_const_overrides(plan).is_empty() =>
+            {
+                access::scalar_application(&context, context.plan_type_args(plan)).map(
+                    |arguments| {
+                        use std::fmt::Write;
+                        member_path_scratch.clear();
+                        let _ = write!(
+                            member_path_scratch,
+                            "side_table::{}#{}",
+                            owner.identity(Some(state)),
+                            machine.name.source_span().span.start
+                        );
+                        std::sync::Arc::from(access::applied_path(&member_path_scratch, &arguments))
+                    },
+                )
+            }
+            _ => None,
+        };
+
         declarations.push(PlannedDeclaration {
             // A separately compiled provider has different local MachineIds.
             // Use the qualified declaration and source position for a concrete
             // member. Instantiations still require their specialization identity.
-            member_path: match (&nominal, plan.source) {
-                (
-                    Some(owner),
-                    context::MachineSource::ConformanceMember { .. }
-                    | context::MachineSource::Item(_),
-                ) if machine.type_parameters.is_empty()
-                    && context.plan_type_args(plan).is_empty()
-                    && context.plan_type_arg_refs(Some(*plan)).is_empty()
-                    && context.plan_const_overrides(plan).is_empty() =>
-                {
-                    Some(std::sync::Arc::from(format!(
-                        "side_table::{}#{}",
-                        owner.identity(Some(state)),
-                        machine.name.source_span().span.start
-                    )))
-                }
-                (Some(owner), context::MachineSource::Item(_))
-                    if !machine.type_parameters.is_empty()
-                        && machine.type_parameters.len() == context.plan_type_args(plan).len()
-                        && context.plan_const_overrides(plan).is_empty() =>
-                {
-                    access::scalar_application(&context, context.plan_type_args(plan)).map(
-                        |arguments| {
-                            let path = format!(
-                                "side_table::{}#{}",
-                                owner.identity(Some(state)),
-                                machine.name.source_span().span.start
-                            );
-                            std::sync::Arc::from(access::applied_path(&path, &arguments))
-                        },
-                    )
-                }
-                _ => None,
-            },
+            member_path,
             scalar,
             origin: Some(crate::SourceOrigin::of(machine.name.source_span())),
             machine: plan.machine_id,
@@ -1022,9 +1028,6 @@ pub(in crate::side_table_lowering) fn finish_extracted_side_table_bodies_interna
     drop(record_declarations);
     drop(declarations);
     drop(binder_crash_relaxations);
-    if elaboration.module.machines.len() >= 256 {
-        worker_budget::purge_phase_memory();
-    }
     let matched_prelude = if has_prelude_snapshot {
         prelude_reuse.declarations
     } else {

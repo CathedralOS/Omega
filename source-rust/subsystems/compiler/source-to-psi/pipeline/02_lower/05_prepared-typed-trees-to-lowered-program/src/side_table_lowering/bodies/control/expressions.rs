@@ -1,5 +1,5 @@
 // Support for `bodies`: main expression lowering dispatch translating frozen
-// `ExpressionNode`s and Stage 02–04 side-tables into `crate::body::Expression`.
+// `ExpressionNode`s and Stage 02â€“04 side-tables into `crate::body::Expression`.
 
 use super::*;
 
@@ -183,7 +183,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .record_metadata_for(record_id)
                         .and_then(|meta| meta.owner);
                     super::super::access::authorize_data_whole_access(
-                        self.context,
+                        &self.context,
                         self.machine_id,
                         owner,
                         true,
@@ -197,7 +197,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             && let syntax_trees::item::Item::Domain(definition) =
                                 self.context.syntax.items.item(handle)
                             && let Some(plan) =
-                                super::super::access::domain_policy_plan(self.context, definition)
+                                super::super::access::domain_policy_plan(&self.context, definition)
                             && (plan.observations.iter().any(|(_, demand)| demand.is_none())
                                 || plan.readers.iter().any(|(_, readers)| readers.is_empty()))
                         {
@@ -215,18 +215,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
         }
         if let Some(target_ty) = expected_scalar {
-            let is_untyped_literal = |expr_handle: ExpressionHandle| match self
-                .context
-                .syntax
-                .expressions
-                .expression(expr_handle)
-            {
-                ExpressionNode::Integer(lit) => lit.landing().is_none(),
-                ExpressionNode::Float(spelling) => spelling
-                    .literal(self.context.syntax)
-                    .is_some_and(|lit| lit.landing().is_none()),
-                _ => false,
-            };
+            let syntax = self.context.syntax;
+            let is_untyped_literal =
+                |expr_handle: ExpressionHandle| match syntax.expressions.expression(expr_handle) {
+                    ExpressionNode::Integer(lit) => lit.landing().is_none(),
+                    ExpressionNode::Float(spelling) => spelling
+                        .literal(syntax)
+                        .is_some_and(|lit| lit.landing().is_none()),
+                    _ => false,
+                };
             if is_untyped_literal(binary.left) && left.result != Some(target_ty) {
                 self.coerce_literal_expression(binary.left, &mut left, target_ty);
             }
@@ -947,7 +944,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     None => {
                         if let Some(ty) = self.context.type_reference_type(type_ref) {
                             let concrete = substitute_generic_param_type(
-                                self.context,
+                                &self.context,
                                 ty,
                                 self.spec_type_args,
                             );
@@ -967,7 +964,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .record_metadata_for(record_id)
                         .and_then(|meta| meta.owner);
                     super::super::access::authorize_data_construction(
-                        self.context,
+                        &self.context,
                         self.machine_id,
                         owner,
                         source,
@@ -1943,7 +1940,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     })?
                     .clone();
                 super::super::access::authorize_data_construction(
-                    self.context,
+                    &self.context,
                     self.machine_id,
                     metadata.owner,
                     source,
@@ -2557,7 +2554,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         SourceOrigin::of(member.member.source_span())
                     };
                     super::super::access::authorize_data_field_access(
-                        self.context,
+                        &self.context,
                         self.machine_id,
                         metadata.owner,
                         &member_name,
@@ -2649,7 +2646,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     SourceOrigin::of(member.member.source_span())
                 };
                 super::super::access::authorize_data_field_access(
-                    self.context,
+                    &self.context,
                     self.machine_id,
                     metadata.owner,
                     &member_name,

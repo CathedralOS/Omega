@@ -876,7 +876,29 @@ impl CheckTables {
     /// clean coordinator pages so Stage 05 worker pages can be purged before
     /// Stage 06 checking begins.
     pub fn pack_for_checking(&mut self) {
-        self.pack_for_checking_with_wave_hook(|_| {});
+        const PARALLEL_PACK_CHUNK: usize = 256;
+        self.machines.rehome_exact();
+        rehome_vec(&mut self.evidence_field_citations);
+
+        let machines = self.machines.values_mut();
+        let parallel = machines.len() > PARALLEL_PACK_CHUNK && worker_budget::current_workers() > 1;
+        let pack_chunk = |wave: &mut [MachineTables]| {
+            let mut shared_places = arena::FlatFnvMap::default();
+            let mut value_state = machine_values::MachineValueRehomeState::default();
+            Self::pack_checking_wave(wave, &mut shared_places, &mut value_state);
+        };
+        if parallel {
+            use worker_budget::prelude::*;
+            machines
+                .par_chunks_mut(PARALLEL_PACK_CHUNK)
+                .for_each(pack_chunk);
+        } else {
+            let mut shared_places = arena::FlatFnvMap::default();
+            let mut value_state = machine_values::MachineValueRehomeState::default();
+            for wave in machines.chunks_mut(PARALLEL_PACK_CHUNK) {
+                Self::pack_checking_wave(wave, &mut shared_places, &mut value_state);
+            }
+        }
     }
 
     /// Like [`Self::pack_for_checking`], invoking `on_wave` after each wave so
@@ -895,49 +917,59 @@ impl CheckTables {
             .chunks_mut(PLACE_PACK_WAVE)
             .enumerate()
         {
-            if wave.iter().all(|machine| {
-                machine.roots.is_packed()
-                    && machine.obligations.is_packed()
-                    && machine.edges.is_packed()
-                    && machine.invocations.is_packed()
-                    && machine.collection_contracts.is_packed()
-            }) {
-                continue;
+            if Self::pack_checking_wave(wave, &mut shared_places, &mut value_state) {
+                on_wave(wave_index);
             }
-            PlaceRows::pack_wave(wave, &mut shared_places);
-            CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.roots));
-            CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.obligations));
-            if !wave.iter().all(|machine| machine.edges.is_packed()) {
-                terminal_psi::pack_slab_ranges(
-                    wave.iter_mut()
-                        .flat_map(|machine| machine.edges.values_mut())
-                        .map(|edge| &mut edge.dispositions),
-                );
-                CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.edges));
-            }
-            if !wave.iter().all(|machine| machine.invocations.is_packed()) {
-                terminal_psi::pack_slab_ranges(
-                    wave.iter_mut()
-                        .flat_map(|machine| machine.invocations.values_mut())
-                        .map(|invocation| &mut invocation.actuals),
-                );
-                terminal_psi::pack_slab_ranges(
-                    wave.iter_mut()
-                        .flat_map(|machine| machine.invocations.values_mut())
-                        .map(|invocation| &mut invocation.requirements),
-                );
-                CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.invocations));
-            }
-            CheckingRows::pack_wave(
-                wave.iter_mut()
-                    .map(|machine| &mut machine.collection_contracts),
-            );
-            for machine in wave.iter_mut() {
-                machine.values.rehome_preserving_sharing(&mut value_state);
-                machine.rehome_auxiliary_vecs();
-            }
-            on_wave(wave_index);
         }
+    }
+
+    fn pack_checking_wave(
+        wave: &mut [MachineTables],
+        shared_places: &mut arena::FlatFnvMap<(u64, u64), PlaceRows>,
+        value_state: &mut machine_values::MachineValueRehomeState,
+    ) -> bool {
+        if wave.iter().all(|machine| {
+            machine.roots.is_packed()
+                && machine.obligations.is_packed()
+                && machine.edges.is_packed()
+                && machine.invocations.is_packed()
+                && machine.collection_contracts.is_packed()
+        }) {
+            return false;
+        }
+        PlaceRows::pack_wave(wave, shared_places);
+        CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.roots));
+        CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.obligations));
+        if !wave.iter().all(|machine| machine.edges.is_packed()) {
+            terminal_psi::pack_slab_ranges(
+                wave.iter_mut()
+                    .flat_map(|machine| machine.edges.values_mut())
+                    .map(|edge| &mut edge.dispositions),
+            );
+            CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.edges));
+        }
+        if !wave.iter().all(|machine| machine.invocations.is_packed()) {
+            terminal_psi::pack_slab_ranges(
+                wave.iter_mut()
+                    .flat_map(|machine| machine.invocations.values_mut())
+                    .map(|invocation| &mut invocation.actuals),
+            );
+            terminal_psi::pack_slab_ranges(
+                wave.iter_mut()
+                    .flat_map(|machine| machine.invocations.values_mut())
+                    .map(|invocation| &mut invocation.requirements),
+            );
+            CheckingRows::pack_wave(wave.iter_mut().map(|machine| &mut machine.invocations));
+        }
+        CheckingRows::pack_wave(
+            wave.iter_mut()
+                .map(|machine| &mut machine.collection_contracts),
+        );
+        for machine in wave.iter_mut() {
+            machine.values.rehome_preserving_sharing(value_state);
+            machine.rehome_auxiliary_vecs();
+        }
+        true
     }
 }
 
@@ -1017,5 +1049,49 @@ mod tests {
             tables.crash_routes(m(99), std::slice::from_ref(&trap)),
             std::slice::from_ref(&trap)
         );
+    }
+
+    #[test]
+    fn pack_for_checking_parallel_matches_single_worker_across_waves() {
+        let mut baseline = CheckTables::default();
+        for index in 0..600u64 {
+            let mut machine = MachineTables::default();
+            let block = semantic_vocabulary::BlockId::new(1).unwrap();
+            let op = semantic_vocabulary::OperationId::new(index + 1).unwrap();
+            let value = semantic_vocabulary::ValueId::new(1).unwrap();
+            let obligation = machine.obligations.push(crate::obligations::ObligationRow {
+                kind: crate::obligations::ObligationKind::IntegerWidthPositive { parameter: value },
+                created_at: crate::ProgramPoint::BlockEntry(block),
+            });
+            machine.invocations.push(crate::edges::InvocationRow {
+                site: semantic_vocabulary::InvocationSite::Operation(op),
+                callee: crate::edges::Callee::Declared(
+                    semantic_vocabulary::TargetMachineCallable::Machine(MachineId::new(1).unwrap()),
+                ),
+                required_contract: None,
+                actuals: vec![crate::edges::Actual::Value(value)].into(),
+                requirements: vec![obligation].into(),
+            });
+            let _ = baseline.machines.push(machine);
+        }
+        let mut parallel = baseline.clone();
+
+        worker_budget::ExecutionBudget::with_workers(1)
+            .expect("single worker budget")
+            .run(|| baseline.pack_for_checking());
+        worker_budget::ExecutionBudget::with_workers(16)
+            .expect("sixteen worker budget")
+            .run(|| parallel.pack_for_checking());
+
+        assert_eq!(baseline.machines.len(), 600);
+        assert_eq!(parallel.machines.len(), 600);
+        for (left, right) in baseline.machines.iter().zip(parallel.machines.iter()) {
+            assert_eq!(left.0, right.0);
+            assert_eq!(left.1.obligations.len(), right.1.obligations.len());
+            assert_eq!(left.1.invocations.len(), right.1.invocations.len());
+            for (l_inv, r_inv) in left.1.invocations.iter().zip(right.1.invocations.iter()) {
+                assert_eq!(l_inv, r_inv);
+            }
+        }
     }
 }

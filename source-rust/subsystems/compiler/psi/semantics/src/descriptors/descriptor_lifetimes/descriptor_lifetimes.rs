@@ -78,6 +78,16 @@ pub enum ActivationAccess {
     Resume,
 }
 
+/// Compact view of a [`DescriptorFlowStep`]'s outgoing control edges.
+/// Non-terminator operations store their single plain fallthrough inline with
+/// zero heap allocation; terminators and externally constructed steps use
+/// `Edges`.
+#[derive(Clone, Copy)]
+pub enum FlowSuccessors<'a> {
+    Fallthrough(DescriptorPosition),
+    Edges(&'a [DescriptorFlowEdge]),
+}
+
 #[derive(Clone, Default)]
 pub struct DescriptorFlowStep {
     pub activation_access: Option<(semantic_vocabulary::OperationId, ActivationAccess)>,
@@ -114,11 +124,118 @@ pub struct DescriptorFlowStep {
     /// Actual outer borrows local to this invocation. All descriptor contents
     /// behind those addresses retain the call's ordinary escape account.
     pub invocation_addresses: Vec<DescriptorLocation>,
-    pub successors: Vec<DescriptorFlowEdge>, // Outgoing control edges from this position.
+    pub successors: Vec<DescriptorFlowEdge>, // Outgoing non-fallthrough control edges (terminators and external builders).
+    /// Zero-alloc plain fallthrough target for non-terminator operations (no
+    /// edge ID, effects, definitions, parameters, bindings, or borrowed header ends).
+    pub fallthrough: Option<DescriptorPosition>,
 }
 
 impl DescriptorFlowStep {
+    #[inline]
+    pub fn set_fallthrough(&mut self, target: DescriptorPosition) {
+        self.successors.clear();
+        self.fallthrough = Some(target);
+    }
+
+    #[inline]
+    pub fn flow_successors(&self) -> FlowSuccessors<'_> {
+        if self.successors.is_empty()
+            && let Some(target) = self.fallthrough
+        {
+            FlowSuccessors::Fallthrough(target)
+        } else {
+            FlowSuccessors::Edges(&self.successors)
+        }
+    }
+
+    #[inline]
+    pub fn successor_count(&self) -> usize {
+        match self.flow_successors() {
+            FlowSuccessors::Fallthrough(_) => 1,
+            FlowSuccessors::Edges(edges) => edges.len(),
+        }
+    }
+
+    #[inline]
+    pub fn has_successors(&self) -> bool {
+        self.successor_count() != 0
+    }
+
+    #[inline]
+    pub fn plain_fallthrough_target(&self) -> Option<DescriptorPosition> {
+        match self.flow_successors() {
+            FlowSuccessors::Fallthrough(target) => Some(target),
+            FlowSuccessors::Edges([edge]) if edge.is_plain_fallthrough() => Some(edge.target),
+            FlowSuccessors::Edges(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn successor_target(&self, ordinal: usize) -> Option<DescriptorPosition> {
+        match self.flow_successors() {
+            FlowSuccessors::Fallthrough(target) => (ordinal == 0).then_some(target),
+            FlowSuccessors::Edges(edges) => edges.get(ordinal).map(|edge| edge.target),
+        }
+    }
+
+    #[inline]
+    pub fn for_each_successor_target(&self, mut visit: impl FnMut(DescriptorPosition)) {
+        match self.flow_successors() {
+            FlowSuccessors::Fallthrough(target) => visit(target),
+            FlowSuccessors::Edges(edges) => {
+                for edge in edges {
+                    visit(edge.target);
+                }
+            }
+        }
+    }
+
+    /// Expands an inline `fallthrough` into a single-element `successors`
+    /// vector for external callers that read `step.successors` directly.
+    pub fn materialize_fallthrough(&mut self) {
+        if let Some(target) = self.fallthrough.take()
+            && self.successors.is_empty()
+        {
+            self.successors.push(DescriptorFlowEdge {
+                borrowed_header_ends: Default::default(),
+                edge: None,
+                effects: Vec::new(),
+                definitions: Vec::new(),
+                target,
+                parameters: Vec::new(),
+                bindings: Vec::new(),
+            });
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_pure_fallthrough_step(&self) -> bool {
+        self.fallthrough.is_some()
+            && self.successors.is_empty()
+            && self.definitions.is_empty()
+            && self.consumed.is_empty()
+            && self.derivations.is_empty()
+            && self.value_transfers.is_empty()
+            && self.scalar_value_stores.is_empty()
+            && self.authority_derivations.is_empty()
+            && self.inputs.is_empty()
+            && self.invocation_addresses.is_empty()
+    }
+
     pub(crate) fn compact(&mut self) {
+        if self.is_pure_fallthrough_step()
+            && self.definitions.capacity() == 0
+            && self.consumed.capacity() == 0
+            && self.derivations.capacity() == 0
+            && self.value_transfers.capacity() == 0
+            && self.scalar_value_stores.capacity() == 0
+            && self.authority_derivations.capacity() == 0
+            && self.inputs.capacity() == 0
+            && self.invocation_addresses.capacity() == 0
+            && self.successors.capacity() == 0
+        {
+            return;
+        }
         self.definitions.shrink_to_fit();
         self.consumed.shrink_to_fit();
         self.derivations.shrink_to_fit();

@@ -187,6 +187,7 @@ pub struct DescriptorAnalysis<'a> {
     )>, // Only populated when `slot_kind.tracks_references()` and the module has package sites.
     storage_queries: StorageQueries, // Cleared alongside snapshots by `release_storage_snapshots`.
     flows: PreparedFlowTable,
+    hydrated_flows: PreparedFlowTable,
     result_calls: ResultCallIndexTable,
 }
 
@@ -345,6 +346,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            hydrated_flows: PreparedFlowTable::default(),
             result_calls: ResultCallIndexTable::default(),
         }
     }
@@ -392,6 +394,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            hydrated_flows: PreparedFlowTable::default(),
             result_calls: ResultCallIndexTable::default(),
         }
     }
@@ -433,6 +436,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            hydrated_flows: PreparedFlowTable::default(),
             result_calls: ResultCallIndexTable::default(),
         }
     }
@@ -533,6 +537,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            hydrated_flows: PreparedFlowTable::default(),
             result_calls: ResultCallIndexTable::default(),
         }
     }
@@ -553,6 +558,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            hydrated_flows: PreparedFlowTable::default(),
             result_calls: ResultCallIndexTable::default(),
         }
     }
@@ -573,6 +579,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            hydrated_flows: PreparedFlowTable::default(),
             result_calls: ResultCallIndexTable::default(),
         }
     }
@@ -591,6 +598,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            hydrated_flows: PreparedFlowTable::default(),
             result_calls: ResultCallIndexTable::default(),
         }
     }
@@ -700,6 +708,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            hydrated_flows: PreparedFlowTable::default(),
             result_calls: ResultCallIndexTable::default(),
         }
     }
@@ -724,7 +733,8 @@ impl<'a> DescriptorAnalysis<'a> {
         identity: MachineId,
         flow: std::sync::Arc<PreparedFlow>,
     ) {
-        self.flows.install(identity, flow);
+        self.flows.install(identity, std::sync::Arc::clone(&flow));
+        self.hydrated_flows.install(identity, flow);
     }
 
     /// Completed call summaries still describe this graph. Release all
@@ -734,6 +744,7 @@ impl<'a> DescriptorAnalysis<'a> {
         self.dataflow.snapshots.clear();
         self.storage_queries.machines.clear();
         self.flows.clear();
+        self.hydrated_flows.clear();
         self.result_calls.rows.clear();
     }
 

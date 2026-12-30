@@ -499,7 +499,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return false;
                 };
                 matches!(
-                    super::super::access::domain_policy_plan(self.context, def)
+                    super::super::access::domain_policy_plan(&self.context, def)
                         .map(|plan| plan.issuance),
                     Some(super::super::access::Issuance::Only(_))
                 )
@@ -707,9 +707,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         };
         let mut const_bindings = Vec::new();
         let width_param_name =
-            super::super::contracts::domain_width_param_name(self.context, domain_def);
+            super::super::contracts::domain_width_param_name(&self.context, domain_def);
         if let Some(binding) = super::super::contracts::domain_width_const_binding(
-            self.context,
+            &self.context,
             domain_def,
             scalar_type,
         ) {
@@ -759,7 +759,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
         }
         let clauses = super::super::contracts::lower_domain_entry_clauses(
-            self.context,
+            &self.context,
             self.machine_id,
             self.spec_type_args,
             domain_def,

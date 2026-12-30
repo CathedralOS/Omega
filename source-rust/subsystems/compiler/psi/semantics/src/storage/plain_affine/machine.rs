@@ -300,11 +300,16 @@ impl<'s> MachineAffine<'s> {
             return self.general_machine_plan(with_claims);
         };
         let plan = self.general_machine_plan(with_claims)?;
+        let has_invoking_cleanup = plan.cleanup.iter().any(|(_, actions)| {
+            actions
+                .iter()
+                .any(|action| matches!(action, TerminalAffineCleanupAction::InvokeOwned(_)))
+        });
         if !summary.has_boundary()
             && !summary.has_dynamic_call()
-            && plan.cleanup.is_empty()
+            && plan.unavailable.is_empty()
+            && !has_invoking_cleanup
             && plan.borrowed_header_ends.is_empty()
-            && !with_claims
             && let Some(Ok(rows)) = self.graph.get()
             && let Some(analyses) = self.analyses
             && rows.view().machine_ids().all(|id| {

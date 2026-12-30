@@ -340,32 +340,59 @@ pub(super) fn payload_contract_at_cut(
                     {
                         let mut single_target = None;
                         let mut multiple_or_complex = false;
-                        for (ordinal, edge) in step.successors.iter().enumerate() {
-                            if !relevant.includes_edge(current, ordinal)
-                                || previous_relevant
-                                    .as_ref()
-                                    .is_some_and(|previous| previous.contains(edge.target))
-                            {
-                                continue;
+                        match step.flow_successors() {
+                            crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target) => {
+                                if relevant.includes_edge(current, 0)
+                                    && !previous_relevant
+                                        .as_ref()
+                                        .is_some_and(|previous| previous.contains(target))
+                                {
+                                    let edge_predicate = machine
+                                        .payload_edge_predicates
+                                        .get(&current)
+                                        .and_then(|rows| rows.first())
+                                        .and_then(Option::as_ref);
+                                    let is_plain_edge = edge_predicate.is_none()
+                                        && !(target.1 == 0
+                                            && machine
+                                                .payload_scalar_parameters
+                                                .contains_key(&target.0));
+                                    if !is_plain_edge {
+                                        multiple_or_complex = true;
+                                    } else {
+                                        single_target = Some(target);
+                                    }
+                                }
                             }
-                            let edge_predicate = machine
-                                .payload_edge_predicates
-                                .get(&current)
-                                .and_then(|rows| rows.get(ordinal))
-                                .and_then(Option::as_ref);
-                            let is_plain_edge = edge_predicate.is_none()
-                                && edge.parameters.is_empty()
-                                && edge.bindings.is_empty()
-                                && edge.derivations().next().is_none()
-                                && !(edge.target.1 == 0
-                                    && machine
-                                        .payload_scalar_parameters
-                                        .contains_key(&edge.target.0));
-                            if !is_plain_edge || single_target.is_some() {
-                                multiple_or_complex = true;
-                                break;
+                            crate::descriptor_lifetimes::FlowSuccessors::Edges(edges) => {
+                                for (ordinal, edge) in edges.iter().enumerate() {
+                                    if !relevant.includes_edge(current, ordinal)
+                                        || previous_relevant
+                                            .as_ref()
+                                            .is_some_and(|previous| previous.contains(edge.target))
+                                    {
+                                        continue;
+                                    }
+                                    let edge_predicate = machine
+                                        .payload_edge_predicates
+                                        .get(&current)
+                                        .and_then(|rows| rows.get(ordinal))
+                                        .and_then(Option::as_ref);
+                                    let is_plain_edge = edge_predicate.is_none()
+                                        && edge.parameters.is_empty()
+                                        && edge.bindings.is_empty()
+                                        && edge.derivations().next().is_none()
+                                        && !(edge.target.1 == 0
+                                            && machine
+                                                .payload_scalar_parameters
+                                                .contains_key(&edge.target.0));
+                                    if !is_plain_edge || single_target.is_some() {
+                                        multiple_or_complex = true;
+                                        break;
+                                    }
+                                    single_target = Some(edge.target);
+                                }
                             }
-                            single_target = Some(edge.target);
                         }
                         if !multiple_or_complex {
                             if let Some(target) = single_target {
@@ -970,6 +997,183 @@ pub(super) fn payload_contract_at_cut(
                 }
                 if cut == PayloadMembershipCut::NormalCompletion && current == position {
                     completed = Some(after.clone());
+                }
+                if let crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target) =
+                    step.flow_successors()
+                {
+                    if relevant.includes_edge(current, 0)
+                        && !previous_relevant
+                            .as_ref()
+                            .is_some_and(|previous| previous.contains(target))
+                    {
+                        let mut arrival = std::mem::take(&mut after);
+                        let edge_predicate = machine
+                            .payload_edge_predicates
+                            .get(&current)
+                            .and_then(|rows| rows.first())
+                            .and_then(Option::as_ref);
+                        let edge_is_identity = edge_predicate.is_none()
+                            && !(target.1 == 0
+                                && machine.payload_scalar_parameters.contains_key(&target.0));
+                        if let Some(predicate) = edge_predicate {
+                            Arc::make_mut(&mut arrival.scalar_requirements).extend(
+                                super::scalar_contracts::scalar_conjuncts(std::slice::from_ref(
+                                    predicate,
+                                ))
+                                .into_iter()
+                                .map(|premise| premises.intern(premise)),
+                            );
+                            canonicalize_snapshot(&mut arrival.scalar_requirements);
+                            if !closable_domains.is_empty()
+                                && (arrival.values.has_closable_carrier
+                                    || arrival.values.has_unsorted_qualifications)
+                                && arrival.values.entries.values().any(|contract| {
+                                    payload_predicates::closure_may_change_with_domain_index(
+                                        type_index,
+                                        domains,
+                                        domain_index,
+                                        closable_domains,
+                                        contract,
+                                    )
+                                })
+                            {
+                                let shared_requirements = arrival.shared_requirements.clone();
+                                for contract in arrival.values_mut().entries_mut() {
+                                    if !payload_predicates::closure_may_change_with_domain_index(
+                                        type_index,
+                                        domains,
+                                        domain_index,
+                                        closable_domains,
+                                        contract,
+                                    ) {
+                                        continue;
+                                    }
+                                    payload_predicates::close_with_shared_requirements_with_domain_index(
+                                        type_index,
+                                        domains,
+                                        domain_index,
+                                        closable_domains,
+                                        Arc::make_mut(contract),
+                                        &shared_requirements,
+                                        Some(predicate),
+                                    );
+                                }
+                            }
+                            if arrival.values.entries.values().any(|contract| {
+                                !contract.scalar_requirements.contains(predicate)
+                                    && !arrival
+                                        .shared_requirements
+                                        .iter()
+                                        .any(|premise| premise.as_ref() == predicate)
+                            }) {
+                                let shared_requirements = arrival.shared_requirements.clone();
+                                for contract in arrival.values_mut().values_mut_for_requirements() {
+                                    if !contract.scalar_requirements.contains(predicate)
+                                        && !shared_requirements
+                                            .iter()
+                                            .any(|premise| premise.as_ref() == predicate)
+                                    {
+                                        Arc::make_mut(contract)
+                                            .scalar_requirements
+                                            .push(predicate.clone());
+                                    }
+                                }
+                            }
+                        }
+                        if target.1 == 0
+                            && let Some(parameters) =
+                                machine.payload_scalar_parameters.get(&target.0)
+                        {
+                            let incoming_requirements = arrival.scalar_requirements.clone();
+                            retire_scalar_instances(&mut arrival, parameters);
+                            if let Some(bindings) =
+                                machine.payload_scalar_bindings.get(&(current, 0))
+                            {
+                                let rebound = premises
+                                    .arrival_requirements(
+                                        &incoming_requirements,
+                                        bindings,
+                                        parameters,
+                                    )
+                                    .map_err(|detail| {
+                                        failure = detail;
+                                    })
+                                    .ok()?;
+                                if !contains_rebound_premises(
+                                    &arrival.scalar_requirements,
+                                    &rebound,
+                                ) {
+                                    Arc::make_mut(&mut arrival.scalar_requirements).extend(rebound);
+                                }
+                                canonicalize_snapshot(&mut arrival.scalar_requirements);
+                            }
+                        }
+                        if !edge_is_identity {
+                            if edge_predicate.is_some()
+                                && arrival.values.has_contract_scalar_requirements
+                                && arrival.values.entries.values().any(|contract| {
+                                    contract
+                                        .scalar_requirements
+                                        .windows(2)
+                                        .any(|pair| pair[0] >= pair[1])
+                                })
+                            {
+                                for contract in arrival.values_mut().entries_mut() {
+                                    if contract
+                                        .scalar_requirements
+                                        .windows(2)
+                                        .any(|pair| pair[0] >= pair[1])
+                                    {
+                                        let contract = Arc::make_mut(contract);
+                                        if !contract.scalar_requirements.is_sorted() {
+                                            contract.scalar_requirements.sort_unstable();
+                                        }
+                                        contract.scalar_requirements.dedup();
+                                    }
+                                }
+                            }
+                            arrival.publish_requirements();
+                            if !closable_domains.is_empty()
+                                && (arrival.values.has_closable_carrier
+                                    || arrival.values.has_unsorted_qualifications)
+                                && arrival.values.entries.values().any(|contract| {
+                                    payload_predicates::closure_may_change_with_domain_index(
+                                        type_index,
+                                        domains,
+                                        domain_index,
+                                        closable_domains,
+                                        contract,
+                                    )
+                                })
+                            {
+                                let shared_requirements = arrival.shared_requirements.clone();
+                                for contract in arrival.values_mut().entries_mut() {
+                                    if !payload_predicates::closure_may_change_with_domain_index(
+                                        type_index,
+                                        domains,
+                                        domain_index,
+                                        closable_domains,
+                                        contract,
+                                    ) {
+                                        continue;
+                                    }
+                                    payload_predicates::close_with_shared_requirements_with_domain_index(
+                                        type_index,
+                                        domains,
+                                        domain_index,
+                                        closable_domains,
+                                        Arc::make_mut(contract),
+                                        &shared_requirements,
+                                        None,
+                                    );
+                                }
+                            }
+                        }
+                        if snapshots.insert_or_meet(incoming, target, arrival) {
+                            pending.push(target);
+                        }
+                    }
+                    continue;
                 }
                 let mut successors = step
                     .successors

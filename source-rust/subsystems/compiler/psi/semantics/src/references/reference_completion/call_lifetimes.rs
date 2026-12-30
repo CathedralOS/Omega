@@ -406,7 +406,7 @@ fn retain_stored_effect_loans(
             "stored reference effect differs from its input contract",
         ));
     }
-    let flow = analysis.flow_arc(caller.id)?;
+    let flow = analysis.compact_flow_arc(caller.id)?;
     let is_view = |shape: &StructuralTypeShape| {
         matches!(
             shape,
@@ -972,7 +972,7 @@ fn reference_call_lifetimes_with_index(
         )
         .map_err(refuse)?
     };
-    let flow = analysis.flow_arc(caller.id)?;
+    let flow = analysis.compact_flow_arc(caller.id)?;
     let mut resolved_summary = None;
     let slots = match slots {
         Some(slots) => slots,

@@ -117,6 +117,12 @@ impl<'m> ModuleWalks<'m> {
         self.module
     }
 
+    pub(crate) fn types(
+        &self,
+    ) -> Option<&terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'m>> {
+        self.analyses.as_ref().map(ModuleAnalyses::types)
+    }
+
     /// The affine walks of `machine`. They read the machine's
     /// borrowed-storage closure and callee summaries from the round's bundle.
     pub(crate) fn affine(
@@ -325,11 +331,15 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
             std::collections::BinaryHeap::new();
         let mut emitted: Vec<bool> = Vec::new();
         while !pending.is_empty() {
-            let waves = carried
-                .as_ref()
-                .map(|bundle| bundle.tiles())
-                .unwrap_or(&Default::default())
-                .bottom_up_slot_waves_from_tiles(module, &pending, crate::PLAN_WAVE);
+            let waves = if evict_between_waves {
+                carried
+                    .as_ref()
+                    .map(|bundle| bundle.tiles())
+                    .unwrap_or(&Default::default())
+                    .bottom_up_slot_waves_from_tiles(module, &pending, crate::PLAN_WAVE)
+            } else {
+                vec![pending.clone()]
+            };
             for wave in waves {
                 wave_plans.clear();
                 wave_plans.resize_with(wave.len(), || None);
@@ -497,21 +507,30 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     }
 
     let all_slots: Vec<usize> = (0..count).collect();
-    let waves = carried
-        .as_ref()
-        .map(|bundle| bundle.tiles())
-        .unwrap_or(&Default::default())
-        .bottom_up_slot_waves_from_tiles(module, &all_slots, crate::PLAN_WAVE);
+    let waves = if evict_between_waves {
+        carried
+            .as_ref()
+            .map(|bundle| bundle.tiles())
+            .unwrap_or(&Default::default())
+            .bottom_up_slot_waves_from_tiles(module, &all_slots, crate::PLAN_WAVE)
+    } else {
+        vec![all_slots]
+    };
+    let initial_wave_capacity = if evict_between_waves {
+        crate::PLAN_WAVE
+    } else {
+        count
+    };
     let mut mutated: arena::IdSet<MachineId> = arena::IdSet::new();
     let mut any_mutated = false;
     let mut local_dirty = local_only_dirty.to_vec();
     let mut local_is_cleanup_only = false;
     let mut summary_dirty = summary_changed_dirty.to_vec();
-    let mut wave_plans: Vec<Option<Plan>> = Vec::with_capacity(crate::PLAN_WAVE);
-    let mut from_settled: Vec<bool> = Vec::with_capacity(crate::PLAN_WAVE);
+    let mut wave_plans: Vec<Option<Plan>> = Vec::with_capacity(initial_wave_capacity);
+    let mut from_settled: Vec<bool> = Vec::with_capacity(initial_wave_capacity);
     let mut stale_positions: Vec<usize> = Vec::new();
     let mut slot_to_wave_pos: Vec<u32> = vec![u32::MAX; count];
-    let mut apply_order: Vec<usize> = Vec::with_capacity(crate::PLAN_WAVE);
+    let mut apply_order: Vec<usize> = Vec::with_capacity(initial_wave_capacity);
     let mut dep_edges: Vec<(u32, u32)> = Vec::new();
     let mut edge_counts: Vec<u32> = Vec::new();
     let mut edge_offsets: Vec<u32> = Vec::new();

@@ -3,7 +3,6 @@
 
 use super::storage_and_writes::record_owned_consumption;
 use super::*;
-use crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge;
 use terminal_psi::{RecordFieldValue, element_view_establish_pair_pattern};
 
 impl FlowAdapter<'_> {
@@ -39,29 +38,20 @@ impl FlowAdapter<'_> {
                         .insert(position, ScalarIdList::Single(result.id));
                 }
             }
-            let mut step = DescriptorFlowStep {
-                successors: Vec::with_capacity(1),
+            let step = DescriptorFlowStep {
+                fallthrough: Some((block.id, position.1 + 1)),
                 ..Default::default()
             };
-            step.successors.push(DescriptorFlowEdge {
-                borrowed_header_ends: Default::default(),
-                edge: None,
-                effects: Vec::new(),
-                definitions: Vec::new(),
-                target: (block.id, position.1 + 1),
-                parameters: Vec::new(),
-                bindings: Vec::new(),
-            });
             if self.graph.flow.insert(position, step).is_some() {
                 return None;
             }
             return Some(());
         }
 
-        // An operation falls through to exactly one position. Only
-        // terminators need space for a variable number of successors.
+        // An operation falls through inline to the next position with zero heap
+        // allocation. Only terminators allocate `DescriptorFlowEdge` rows.
         let mut step = DescriptorFlowStep {
-            successors: Vec::with_capacity(1),
+            fallthrough: Some((block.id, position.1 + 1)),
             ..Default::default()
         };
         self.record_scalar_observations(position, operation, &mut step)?;
@@ -722,15 +712,7 @@ impl FlowAdapter<'_> {
         ) {
             step.authority_derivations = step.derivations.clone();
         }
-        step.successors.push(DescriptorFlowEdge {
-            borrowed_header_ends: Default::default(),
-            edge: None,
-            effects: Vec::new(),
-            definitions: Vec::new(),
-            target: (block.id, position.1 + 1),
-            parameters: Vec::new(),
-            bindings: Vec::new(),
-        });
+        step.fallthrough = Some((block.id, position.1 + 1));
         if self.graph.flow.insert(position, step).is_some() {
             return None;
         }

@@ -126,7 +126,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let is_borrowed = self
                     .context
                     .effective_expression_type(self.active_spec, local.initial_value)
-                    .map(|ty| substitute_generic_param_type(self.context, ty, self.spec_type_args))
+                    .map(|ty| substitute_generic_param_type(&self.context, ty, self.spec_type_args))
                     .is_some_and(|ty| self.context.reference_access(ty).is_some())
                     || {
                         let mut place = &subject;
@@ -228,7 +228,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             StatementNode::LocalData(local_handle) => {
                 let local = syntax.statements.local_data(*local_handle);
-                if super::super::indexed::family(self.context, local.type_reference).is_some() {
+                if super::super::indexed::family(&self.context, local.type_reference).is_some() {
                     if local.relevance != language_core::BindingRelevance::Erased
                         || local.is_mutable
                         || !local.initial_value.is_valid()
@@ -238,13 +238,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         )
                         .at_machine(self.machine_id));
                     }
-                    let applied = self.evidence.initialize(
-                        self.context,
-                        self.scope,
-                        self.machine_id,
-                        local.type_reference,
-                        local.initial_value,
-                    )?;
+                    let applied = {
+                        let ctx = self.context.as_mut_or_defer(self.machine_id)?;
+                        self.evidence.initialize(
+                            ctx,
+                            self.scope,
+                            self.machine_id,
+                            local.type_reference,
+                            local.initial_value,
+                        )?
+                    };
                     let symbol = self
                         .context
                         .resolved
@@ -283,7 +286,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .at_machine(self.machine_id)
                     })?;
                 let concrete_type_id =
-                    substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args);
+                    substitute_generic_param_type(&self.context, raw_type_id, self.spec_type_args);
                 let is_ref = self.context.reference_access(concrete_type_id).is_some();
                 let is_recast_init = is_ref
                     && local.initial_value.is_valid()
@@ -349,7 +352,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 // state's borrowed local names lazily on the first `let`.
                 let local_name_str = local.name.as_str(self.context.syntax);
                 let borrowed = self.borrowed_local_names.get_or_insert_with(|| {
-                    collect_borrowed_local_names(self.context, self.statement_handles)
+                    collect_borrowed_local_names(&self.context, self.statement_handles)
                 });
                 let binding_is_borrowed = borrowed.contains(&local_name_str);
                 let declared_referent_type = value_type;
@@ -515,7 +518,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         && expected.domains != actual.domains
                     {
                         let carrier = super::super::contracts::carrier_name_for_type_reference(
-                            self.context,
+                            &self.context,
                             local.type_reference,
                         )
                         .unwrap_or_else(|| "value".to_owned());
@@ -830,7 +833,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                             if !def.facts.is_empty() && def.type_parameters.is_empty() {
                                 let predicate = super::super::contracts::domain_predicate(
-                                    self.context,
+                                    &self.context,
                                     self.machine_id,
                                     def,
                                     value_type,
@@ -839,7 +842,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     self.context.format_schema_type_reference(def.target_type);
                                 let statement =
                                     super::super::contracts::format_domain_membership_statement(
-                                        self.context,
+                                        &self.context,
                                         Some(def),
                                         Some(&label),
                                         None,
@@ -926,7 +929,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .record_metadata_for(record_id)
                         .and_then(|meta| meta.owner);
                     super::super::access::authorize_data_whole_access(
-                        self.context,
+                        &self.context,
                         self.machine_id,
                         owner,
                         false,

@@ -1217,6 +1217,39 @@ fn run_forward_may_pass(
             continue;
         }
         let targets = index.edge_targets_for(pos_idx as usize);
+        if let super::FlowSuccessors::Fallthrough(target) = step.flow_successors() {
+            if target != birth
+                && !same_block_max
+                    .is_some_and(|(block, max_ord)| target.0 != block || target.1 > max_ord)
+            {
+                let edge_birth = start == DescriptorStart::OnEdgeTo(target) && position == birth;
+                let mut kept = if after.is_empty() {
+                    LocSet::EMPTY
+                } else if cutoff.is_some() {
+                    after.filter_bits(|id| !scratch.loc_table.stops_after(id, position))
+                } else {
+                    after.clone()
+                };
+                if edge_birth {
+                    kept.insert(desc_id);
+                }
+                if !kept.is_empty() {
+                    let target_idx = targets[0];
+                    if target_idx != u32::MAX {
+                        if index.pred_edges_for(target_idx as usize).len() > 1 {
+                            needs_must_pass = true;
+                            scratch.push_must_seed(target_idx);
+                        }
+                        if scratch.established_mut(target_idx).union_with(&kept) {
+                            scratch.enqueue_pos(index, target_idx);
+                        }
+                    } else {
+                        overflow_entry_mut(&mut overflow, target).union_with(&kept);
+                    }
+                }
+            }
+            continue;
+        }
         for (edge, &target_idx) in step.successors.iter().zip(targets) {
             if edge.target == birth {
                 continue;
@@ -1353,7 +1386,7 @@ fn run_must_refinement_pass(
             let single_id = existing_bits.trailing_zeros();
             let single_rbit = scratch.loc_table.loc_meta[single_id as usize].0;
             let all_agree = predecessors.iter().all(|&(pred_idx, edge)| {
-                if !edge.is_plain_fallthrough() {
+                if edge.is_some_and(|edge| !edge.is_plain_fallthrough()) {
                     return false;
                 }
                 let pred_slot = &scratch.pos_slots[pred_idx as usize];
@@ -1436,46 +1469,59 @@ fn run_must_refinement_pass(
                 }
                 let mut transported = if after.is_empty() {
                     LocSet::EMPTY
-                } else if edge.is_plain_fallthrough() {
-                    if cutoff.is_some() {
-                        after.filter_bits(|id| !scratch.loc_table.stops_after(id, pred_pos))
-                    } else {
-                        after
-                    }
                 } else {
-                    let filtered = if cutoff.is_some() {
-                        after.filter_bits(|id| !scratch.loc_table.stops_after(id, pred_pos))
-                    } else {
-                        after
-                    };
-                    if filtered.is_empty() {
-                        LocSet::EMPTY
-                    } else if edge.effects.is_empty() && edge.bindings.is_empty() {
-                        transport_edge_loc_set(
-                            edge,
-                            &scratch.loc_table.locs,
-                            filtered,
-                            invalidate_containers,
-                        )
-                    } else if edge.effects.is_empty() {
-                        transport_edge_with_bindings_loc_set(
-                            edge,
-                            &mut scratch.loc_table,
-                            &mut scratch.candidates,
-                            cutoff,
-                            filtered,
-                            invalidate_containers,
-                            false,
-                        )
-                    } else {
-                        let set = filtered.to_flat_set(&scratch.loc_table.locs);
-                        let moved = edge.transport_locations(&set, invalidate_containers, false);
-                        let mut mask = LocSet::EMPTY;
-                        for loc in moved {
-                            let id = scratch.loc_table.intern(loc, cutoff);
-                            mask.insert(id);
+                    match edge {
+                        None => {
+                            if cutoff.is_some() {
+                                after.filter_bits(|id| !scratch.loc_table.stops_after(id, pred_pos))
+                            } else {
+                                after
+                            }
                         }
-                        mask
+                        Some(edge) if edge.is_plain_fallthrough() => {
+                            if cutoff.is_some() {
+                                after.filter_bits(|id| !scratch.loc_table.stops_after(id, pred_pos))
+                            } else {
+                                after
+                            }
+                        }
+                        Some(edge) => {
+                            let filtered = if cutoff.is_some() {
+                                after.filter_bits(|id| !scratch.loc_table.stops_after(id, pred_pos))
+                            } else {
+                                after
+                            };
+                            if filtered.is_empty() {
+                                LocSet::EMPTY
+                            } else if edge.effects.is_empty() && edge.bindings.is_empty() {
+                                transport_edge_loc_set(
+                                    edge,
+                                    &scratch.loc_table.locs,
+                                    filtered,
+                                    invalidate_containers,
+                                )
+                            } else if edge.effects.is_empty() {
+                                transport_edge_with_bindings_loc_set(
+                                    edge,
+                                    &mut scratch.loc_table,
+                                    &mut scratch.candidates,
+                                    cutoff,
+                                    filtered,
+                                    invalidate_containers,
+                                    false,
+                                )
+                            } else {
+                                let set = filtered.to_flat_set(&scratch.loc_table.locs);
+                                let moved =
+                                    edge.transport_locations(&set, invalidate_containers, false);
+                                let mut mask = LocSet::EMPTY;
+                                for loc in moved {
+                                    let id = scratch.loc_table.intern(loc, cutoff);
+                                    mask.insert(id);
+                                }
+                                mask
+                            }
+                        }
                     }
                 };
                 if start == DescriptorStart::OnEdgeTo(position) && Some(pred_idx) == birth_index {

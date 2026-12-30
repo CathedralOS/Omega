@@ -194,11 +194,14 @@ impl<'a> DescriptorDataflow<'a> {
         };
         // Skip specializing machines whose entry block is a loop header; backedges
         // into entry can re-enter with different state than the call-site Boolean.
-        if body
-            .flow
-            .values()
-            .any(|step| step.successors.iter().any(|edge| edge.target == body.entry))
-        {
+        if body.flow.values().any(|step| match step.flow_successors() {
+            crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target) => {
+                target == body.entry
+            }
+            crate::descriptor_lifetimes::FlowSuccessors::Edges(edges) => {
+                edges.iter().any(|edge| edge.target == body.entry)
+            }
+        }) {
             return general;
         }
 

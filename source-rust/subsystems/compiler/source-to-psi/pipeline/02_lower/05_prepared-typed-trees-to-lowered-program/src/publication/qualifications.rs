@@ -1523,28 +1523,23 @@ impl Qualifications {
             .ok_or_else(|| foreign("semantic domain identity overflow"))
     }
 
-    /// Records scalar return and cast-completion qualification entries for
-    /// `machine` so the checker can verify each domain against its issuer rules.
-    pub fn complete(
-        &mut self,
+    /// Computes scalar return and cast-completion qualification entries for
+    /// `machine` without mutating `self`, so workers can evaluate them in parallel.
+    pub fn compute_return_qualifications(
+        &self,
         machine: &terminal_psi::TerminalMachine,
-        coercions_start: usize,
-    ) -> Checked<()> {
+        coercions: &[terminal_psi::ScalarQualificationCoercion],
+    ) -> Checked<Vec<terminal_psi::ScalarReturnQualification>> {
         use terminal_psi::{
             ScalarReturnOrigin, ScalarReturnQualification, ScalarReturnSite, Terminator,
         };
-        let coercions = self
-            .catalog
-            .coercions
-            .get(coercions_start..)
-            .ok_or_else(|| identity(machine.id, "qualification slice is outside its producer"))?;
         if coercions.is_empty()
             && machine
                 .result
                 .scalar_ref()
                 .is_none_or(|result| result.qualifications.is_empty())
         {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let mut returns = Vec::new();
         if !coercions.is_empty() {
@@ -1645,6 +1640,29 @@ impl Qualifications {
         {
             returns.sort_unstable_by_key(|row| (row.machine, row.edge, row.domain));
         }
+        Ok(returns)
+    }
+
+    pub fn append_return_qualifications(
+        &mut self,
+        returns: Vec<terminal_psi::ScalarReturnQualification>,
+    ) {
+        self.catalog.returns.extend(returns);
+    }
+
+    /// Records scalar return and cast-completion qualification entries for
+    /// `machine` so the checker can verify each domain against its issuer rules.
+    pub fn complete(
+        &mut self,
+        machine: &terminal_psi::TerminalMachine,
+        coercions_start: usize,
+    ) -> Checked<()> {
+        let coercions = self
+            .catalog
+            .coercions
+            .get(coercions_start..)
+            .ok_or_else(|| identity(machine.id, "qualification slice is outside its producer"))?;
+        let returns = self.compute_return_qualifications(machine, coercions)?;
         self.catalog.returns.extend(returns);
         Ok(())
     }
@@ -1839,6 +1857,56 @@ impl Qualifications {
             }
         }
         Ok(predicates)
+    }
+
+    /// Resolves an already-interned scalar qualification set without mutating `self`.
+    /// Returns `Ok(None)` when a new policy domain or qualification set must be interned
+    /// serially in deterministic machine order.
+    pub fn lookup_scalar_read_only(
+        &self,
+        machine: MachineId,
+        carrier: ScalarType,
+        qualification: Qualification,
+    ) -> Checked<Option<ScalarQualificationSetId>> {
+        let foreign = |detail| identity(machine, detail);
+        if qualification.is_none() {
+            return Ok(Some(ScalarQualificationSetId::ZERO));
+        }
+        let sentinel = ScalarDomainId::new(1).ok_or_else(|| foreign("scalar domain sentinel"))?;
+        let mut domains = [sentinel; DomainSet::CAPACITY + 1];
+        let mut len = 0usize;
+        for symbol in qualification.domains.members() {
+            let id = self.scalar_domain_id(symbol).ok_or_else(|| {
+                foreign("scalar qualification has no retained domain declaration")
+            })?;
+            if self
+                .scalar_domain_row(id)
+                .is_none_or(|domain| domain.carrier != carrier)
+            {
+                return Err(foreign("scalar qualification has another carrier"));
+            }
+            domains[len] = id;
+            len += 1;
+        }
+        if let Some(policy) = qualification.policy {
+            let Some(&(_, _, id)) = self
+                .policies
+                .iter()
+                .find(|(ty, declared, _)| *ty == carrier && *declared == policy)
+            else {
+                let ScalarType::Integer(_) = carrier else {
+                    return Err(foreign("arithmetic policy on a noninteger carrier"));
+                };
+                return Ok(None);
+            };
+            domains[len] = id;
+            len += 1;
+        }
+        let resolved = &mut domains[..len];
+        if resolved.len() > 1 && !resolved.is_sorted() {
+            resolved.sort_unstable();
+        }
+        Ok(self.find_scalar_set_id(resolved))
     }
 
     pub fn scalar(

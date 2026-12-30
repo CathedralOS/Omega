@@ -986,7 +986,9 @@ fn borrowed_loan_sources_with_resolve<'a>(
             Ok(source) => return Ok(BorrowedLoanSources::Single(source)),
             Err(reason) => reason,
         };
-        let flow = analysis.flow_arc(machine.id).map_err(|_| unresolved)?;
+        let flow = analysis
+            .compact_flow_arc(machine.id)
+            .map_err(|_| unresolved)?;
         let selected = |incoming, literals: &[_]| {
             crate::descriptor_lifetimes::joined_loan_authority(
                 &flow,

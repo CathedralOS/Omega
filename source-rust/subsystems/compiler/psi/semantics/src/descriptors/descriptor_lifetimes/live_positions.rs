@@ -701,17 +701,29 @@ fn run_live_positions_with_scratch(
             if let Some(birth_idx) = index.position_index(birth) {
                 let step = index.steps[birth_idx as usize];
                 let targets = index.edge_targets_for(birth_idx as usize);
-                for (edge, &target_idx) in step.successors.iter().zip(targets) {
-                    if target_idx == u32::MAX {
-                        continue;
-                    }
-                    if edge.is_plain_fallthrough() {
-                        let loc_idx = scratch.intern_loc_ref(descriptor, cutoff);
-                        scratch.intern_occ(target_idx, loc_idx);
-                    } else {
-                        for name in edge.forward(descriptor) {
-                            let loc_idx = scratch.intern_loc(name, cutoff);
+                match step.flow_successors() {
+                    super::FlowSuccessors::Fallthrough(_) => {
+                        if let Some(&target_idx) = targets.first()
+                            && target_idx != u32::MAX
+                        {
+                            let loc_idx = scratch.intern_loc_ref(descriptor, cutoff);
                             scratch.intern_occ(target_idx, loc_idx);
+                        }
+                    }
+                    super::FlowSuccessors::Edges(edges) => {
+                        for (edge, &target_idx) in edges.iter().zip(targets) {
+                            if target_idx == u32::MAX {
+                                continue;
+                            }
+                            if edge.is_plain_fallthrough() {
+                                let loc_idx = scratch.intern_loc_ref(descriptor, cutoff);
+                                scratch.intern_occ(target_idx, loc_idx);
+                            } else {
+                                for name in edge.forward(descriptor) {
+                                    let loc_idx = scratch.intern_loc(name, cutoff);
+                                    scratch.intern_occ(target_idx, loc_idx);
+                                }
+                            }
                         }
                     }
                 }
@@ -748,10 +760,7 @@ fn run_live_positions_with_scratch(
         let targets = index.edge_targets_for(position_index as usize);
         // Fast path: single plain fallthrough edge with no matching derivations
         // (most steps in a basic block) avoids populating `scratch.outputs`.
-        if !has_derivations
-            && let [edge] = step.successors.as_slice()
-            && edge.is_plain_fallthrough()
-        {
+        if !has_derivations && step.plain_fallthrough_target().is_some() {
             let target_idx = targets[0];
             if survives_step && target_idx != u32::MAX {
                 let stopped = scratch.locs[loc_idx as usize].cutoff_stop.is_some_and(
@@ -792,6 +801,28 @@ fn run_live_positions_with_scratch(
             scratch.derived = derived;
         }
         let out_count = scratch.outputs.len();
+        if let super::FlowSuccessors::Fallthrough(_) = step.flow_successors() {
+            if let Some(&target_idx) = targets.first()
+                && target_idx != u32::MAX
+            {
+                for out_i in 0..out_count {
+                    let out_loc = scratch.outputs[out_i];
+                    if scratch.locs[out_loc as usize].cutoff_stop.is_some_and(
+                        |(stop_block, stop_ordinal)| {
+                            position.0 == stop_block && position.1 >= stop_ordinal
+                        },
+                    ) {
+                        continue;
+                    }
+                    let next_occ = scratch.intern_occ(target_idx, out_loc);
+                    let edge_index = scratch.pred_edges.len() as u32;
+                    let next_head = &mut scratch.occurrences[next_occ as usize].pred_head;
+                    scratch.pred_edges.push((occ_id, *next_head));
+                    *next_head = edge_index;
+                }
+            }
+            continue;
+        }
         for (edge, &target_idx) in step.successors.iter().zip(targets) {
             if target_idx == u32::MAX {
                 continue;

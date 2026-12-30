@@ -2116,15 +2116,15 @@ impl<'a> DescriptorDataflow<'a> {
                 if machine.case_successors.contains_key(position) {
                     continue;
                 }
-                for edge in &step.successors {
+                step.for_each_successor_target(|target| {
                     if let Ok(target_index) =
-                        rows.binary_search_by_key(&edge.target, |(candidate, _)| *candidate)
+                        rows.binary_search_by_key(&target, |(candidate, _)| *candidate)
                         && !reachable[target_index]
                     {
                         reachable[target_index] = true;
                         queue.push(target_index);
                     }
-                }
+                });
             }
             reachable
         };
@@ -2192,17 +2192,25 @@ impl<'a> DescriptorDataflow<'a> {
             if machine.case_successors.contains_key(position) {
                 continue;
             }
-            for edge in &step.successors {
+            let mut found_target = false;
+            step.for_each_successor_target(|target| {
+                if found_target {
+                    return;
+                }
                 if let Ok(next_index) =
-                    rows.binary_search_by_key(&edge.target, |(candidate, _)| *candidate)
+                    rows.binary_search_by_key(&target, |(candidate, _)| *candidate)
                     && !reachable[next_index]
                 {
                     if next_index == target_index {
-                        return true;
+                        found_target = true;
+                        return;
                     }
                     reachable[next_index] = true;
                     queue.push(next_index);
                 }
+            });
+            if found_target {
+                return true;
             }
         }
         false
@@ -2523,14 +2531,31 @@ impl<'a> DescriptorDataflow<'a> {
                             let Ok(order_rank) = u32::try_from(order_idx) else {
                                 return false;
                             };
-                            rows[row_index as usize].1.successors.iter().all(|edge| {
-                                rows.binary_search_by_key(&edge.target, |(position, _)| *position)
+                            match rows[row_index as usize].1.flow_successors() {
+                                crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(
+                                    target,
+                                ) => rows
+                                    .binary_search_by_key(&target, |(position, _)| *position)
                                     .ok()
                                     .is_some_and(|target_row| {
                                         let target_rank = row_rank[target_row];
                                         target_rank != u32::MAX && target_rank > order_rank
+                                    }),
+                                crate::descriptor_lifetimes::FlowSuccessors::Edges(edges) => {
+                                    edges.iter().all(|edge| {
+                                        rows.binary_search_by_key(&edge.target, |(position, _)| {
+                                            *position
+                                        })
+                                        .ok()
+                                        .is_some_and(
+                                            |target_row| {
+                                                let target_rank = row_rank[target_row];
+                                                target_rank != u32::MAX && target_rank > order_rank
+                                            },
+                                        )
                                     })
-                            })
+                                }
+                            }
                         });
                 if !strictly_acyclic
                     || !machine.case_constructors.is_empty()

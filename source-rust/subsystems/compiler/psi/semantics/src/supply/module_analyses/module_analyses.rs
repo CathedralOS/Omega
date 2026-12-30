@@ -2279,6 +2279,116 @@ impl<'m> ModuleAnalyses<'m> {
         Self::from_reusable_split(module, carried, &[], mutated_slots)
     }
 
+    /// Rebind detached caches after `publish_results` updated only
+    /// `machine.contract.result.reference_sources` on `mutated_slots` (never
+    /// blocks, operations, or terminators). Preserves `tiles`, `CallFences`,
+    /// `dynamic_slots`, `membership_headers`, and `shared_dispositions`, while
+    /// invalidating adapted descriptor rows and summaries only for
+    /// `mutated_slots`, their direct callers (whose `adapt_direct_call` reads
+    /// callee `reference_sources`), and transitive summary dependents.
+    pub fn from_reusable_result_headers(
+        module: &'m TerminalModule,
+        mut carried: ReusableModuleAnalyses,
+        mutated_slots: &[usize],
+    ) -> Result<Self, DescriptorGraphError> {
+        if mutated_slots.is_empty() {
+            return Self::from_reusable_immutable(module, carried);
+        }
+        if !carried.matches(module) {
+            return Self::new(module);
+        }
+        if carried.tiles.get(0).is_none() {
+            return Self::from_reusable_split(module, carried, &[], mutated_slots);
+        }
+        let machine_count = module.machines.len();
+        let mut is_mutated = vec![false; machine_count];
+        for &slot in mutated_slots {
+            if slot < machine_count {
+                is_mutated[slot] = true;
+            }
+        }
+        let mut affected_slots: Vec<usize> = Vec::with_capacity(mutated_slots.len());
+        for (slot, &mutated) in is_mutated.iter().enumerate() {
+            if mutated {
+                affected_slots.push(slot);
+                continue;
+            }
+            let calls_mutated = carried
+                .tiles
+                .callees(slot)
+                .iter()
+                .any(|&callee| is_mutated[callee as usize]);
+            let unresolved = carried
+                .tiles
+                .get(slot)
+                .is_some_and(|row| row.unresolved_call);
+            if calls_mutated || unresolved {
+                affected_slots.push(slot);
+            }
+        }
+        let zeroed_cases =
+            ZeroedCases::from_reusable(&module.types.structural_types, carried.zeroed_cases);
+        for family in &mut carried.rows {
+            if let Some(family) = family.get_mut() {
+                family.invalidate_slots(&affected_slots);
+            }
+        }
+        let descriptor_summaries = OnceLock::new();
+        if let Some(reusable_summaries) = carried.descriptor_summaries
+            && let Some(family) =
+                carried.rows[kind_index(DescriptorSlotKind::BorrowedStorage)].get()
+        {
+            let machine_slots = &carried.machine_slots;
+            let _ = descriptor_summaries.set(ModuleSummaries::from_reusable_split(
+                module,
+                family.identity,
+                reusable_summaries,
+                &[],
+                &affected_slots,
+                |id| {
+                    let slot = machine_slots.slot(id)?;
+                    if let Some(callees) = family.callees_by_slot.get(slot)?.get() {
+                        return callees.as_ref().ok().map(Arc::as_ref);
+                    }
+                    let row = family.by_slot.get(slot)?.get()?.as_ref().ok()?;
+                    Some(row.callees.as_ref())
+                },
+            ));
+        }
+        let fences = crate::plain_affine::CallFences::from_reusable(module, carried.fences, &[]);
+        Ok(Self {
+            tracks_native_addresses: carried.tracks_native_addresses,
+            module,
+            nominal_calls: &[],
+            machine_slots: carried.machine_slots,
+            qualification_changes: OnceLock::new(),
+            zeroed_cases,
+            tiles: carried.tiles,
+            dynamic_slots: carried.dynamic_slots,
+            clause_operations: carried.clause_operations,
+            rows: carried.rows,
+            descriptor_summaries,
+            fences,
+            type_permissions: carried.type_permissions,
+            claim_catalogue: carried.claim_catalogue,
+            callable_values: carried.callable_values,
+            package_sites: carried.package_sites,
+            assembly_disposals: carried.assembly_disposals,
+            layout_properties: carried.layout_properties,
+            callee_may_store: carried.callee_may_store,
+            has_access_storage_or_missing_child: carried.has_access_storage_or_missing_child,
+            access_carrier_types: carried.access_carrier_types,
+            claim_roster: carried.claim_roster,
+            unsafe_write_services: carried.unsafe_write_services,
+            domain_index: carried.domain_index,
+            boundary_providers: OnceLock::new(),
+            ingress_scalar_premises: carried.ingress_scalar_premises,
+            membership_headers: carried.membership_headers,
+            shared_dispositions: carried.shared_dispositions,
+            domain_allows_whole_restoration: carried.domain_allows_whole_restoration,
+        })
+    }
+
     /// Rebind detached caches where `local_only_slots` only altered local
     /// ownership/reference positions (such as `ReleaseReference` or non-invoking
     /// cleanup rosters) without changing any caller-visible summary, while
@@ -2329,7 +2439,11 @@ impl<'m> ModuleAnalyses<'m> {
         let any_mutated = !local_only_slots.is_empty() || !summary_changed_slots.is_empty();
         let zeroed_cases =
             ZeroedCases::from_reusable(&module.types.structural_types, carried.zeroed_cases);
-        if carried.tiles.get(0).is_some() {
+        // Non-invoking `DiscardRoot`/`RetireHome` cleanup roster edits never
+        // alter tile flags, direct callees, block masks, or scalar premises.
+        if carried.tiles.get(0).is_some()
+            && !(patch_cleanup_in_place && summary_changed_slots.is_empty())
+        {
             let dirty: Vec<_> = local_only_slots
                 .iter()
                 .chain(summary_changed_slots)
@@ -3942,5 +4056,294 @@ mod immutable_reuse_tests {
             ModuleAnalyses::from_reusable_immutable(&duplicate, reusable_for_duplicate),
             Err(DescriptorGraphError::MissingOrAmbiguousMachine(id)) if id == machine_id(1)
         ));
+    }
+
+    #[test]
+    fn from_reusable_result_headers_invalidates_producers_and_callers_keeping_tiles_and_unrelated_warm()
+     {
+        let mut module = TerminalModule::for_entry(machine_id(1));
+        module.machines = vec![
+            tests::machine(1, vec![unit_call(1, 2)]),
+            tests::machine(2, Vec::new()),
+            tests::machine(3, Vec::new()),
+        ];
+        let analyses = ModuleAnalyses::new_for_storage(&module, false).unwrap();
+        let rows_all = analyses
+            .descriptor_closure(
+                DescriptorSlotKind::BorrowedStorage,
+                [machine_id(1), machine_id(3)],
+            )
+            .unwrap();
+        let mut flow = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &rows_all);
+        flow.publish_summary(machine_id(1));
+        flow.publish_summary(machine_id(2));
+        flow.publish_summary(machine_id(3));
+        assert!(analyses.holds_summary(machine_id(1)));
+        assert!(analyses.holds_summary(machine_id(2)));
+        assert!(analyses.holds_summary(machine_id(3)));
+        assert!(analyses.tile_summary(0).is_some());
+        assert!(analyses.tile_summary(1).is_some());
+        assert!(analyses.tile_summary(2).is_some());
+
+        // Mutating machine 2's result header (slot 1) must invalidate slot 1
+        // and its direct caller (slot 0), while keeping unrelated slot 2's
+        // summary and all storage tiles warm.
+        let rebound =
+            ModuleAnalyses::from_reusable_result_headers(&module, analyses.into_reusable(), &[1])
+                .unwrap();
+        assert!(rebound.tile_summary(0).is_some());
+        assert!(rebound.tile_summary(1).is_some());
+        assert!(rebound.tile_summary(2).is_some());
+        assert!(!rebound.holds_summary(machine_id(2)));
+        assert!(!rebound.holds_summary(machine_id(1)));
+        assert!(rebound.holds_summary(machine_id(3)));
+    }
+
+    #[test]
+    fn plan_for_publication_warms_write_frames_for_claims_and_refuses_invoking_and_boundary() {
+        use semantic_vocabulary::{PlaceId, StructuralPlaceKind, StructuralTypeId};
+        use terminal_psi::{
+            BoundaryParameterKind, OperationResult, StructuralAccess, StructuralMultiplicity,
+            StructuralParameterDeclaration, StructuralPlaceDeclaration, StructuralRecordStorage,
+            StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+        };
+
+        let make_record =
+            |raw: u64, nominal_cleanup: Option<MachineId>| StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                id: StructuralTypeId::new(raw).unwrap(),
+                identity: TerminalIdentityIndex(raw as u32),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Affine,
+                no_code_affine_cleanup: nominal_cleanup.is_none(),
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: nominal_cleanup.map(|cleanup_id| {
+                    terminal_psi::NominalCleanupSelection {
+                        declaration: terminal_psi::NominalDeclarationIdentity::new(
+                            TerminalIdentityIndex(raw as u32),
+                        ),
+                        cleanup_machine: Some(cleanup_id),
+                        authorized_consumers: vec![cleanup_id],
+                    }
+                }),
+                quotient_carrier: None,
+                scalar_restriction: None,
+                requires: Vec::new(),
+                shape: StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: StructuralRecordStorage::Packed,
+                },
+            };
+        let make_ref = |raw: u64, referent: u64| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(raw).unwrap(),
+            identity: TerminalIdentityIndex(raw as u32),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            quotient_carrier: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape: StructuralTypeShape::Reference {
+                referent: StructuralTypeId::new(referent).unwrap(),
+                access: StructuralAccess::SharedBorrow,
+            },
+        };
+        let attach_borrowed_param = |machine: &mut terminal_psi::TerminalMachine, ref_type: u64| {
+            let place = PlaceId::new(1).unwrap();
+            machine.contract.structural_parameters = vec![StructuralParameterDeclaration {
+                place,
+                position: 0,
+                structural_type: StructuralTypeId::new(ref_type).unwrap(),
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::SharedBorrow,
+                qualifications: Vec::new().into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+            }];
+            machine.contract.parameter_order = vec![BoundaryParameterKind::Structural];
+            machine.structural_places = vec![StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }]
+            .into();
+        };
+        let attach_owned_param = |machine: &mut terminal_psi::TerminalMachine, rec_type: u64| {
+            let place = PlaceId::new(2).unwrap();
+            machine
+                .contract
+                .structural_parameters
+                .push(StructuralParameterDeclaration {
+                    place,
+                    position: 1,
+                    structural_type: StructuralTypeId::new(rec_type).unwrap(),
+                    multiplicity: StructuralMultiplicity::Affine,
+                    access: StructuralAccess::Owned,
+                    qualifications: Vec::new().into(),
+                    projected_qualifications: Vec::new().into(),
+                    additional_input_qualifications: Vec::new().into(),
+                });
+            machine
+                .contract
+                .parameter_order
+                .push(BoundaryParameterKind::Structural);
+            let mut places = machine.structural_places.to_vec();
+            places.push(StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::Parameter { position: 1 },
+            });
+            machine.structural_places = places.into();
+        };
+
+        // Case 1 (positive): non-invoking `DiscardRoot` affine param + borrowed param +
+        // `with_claims == true` MUST pre-warm `precise_write_frame`.
+        let mut clean_module = TerminalModule::for_entry(machine_id(1));
+        clean_module.types.structural_types = vec![make_record(1, None), make_ref(2, 1)];
+        let mut clean_root = tests::machine(1, vec![unit_call(1, 2)]);
+        attach_borrowed_param(&mut clean_root, 2);
+        attach_owned_param(&mut clean_root, 1);
+        clean_module.machines = vec![clean_root, tests::machine(2, Vec::new())];
+        let clean_analyses = ModuleAnalyses::new_for_storage(&clean_module, false).unwrap();
+        let clean_plan = clean_analyses
+            .affine(machine_id(1))
+            .unwrap()
+            .plan_for_publication(true)
+            .unwrap();
+        assert!(clean_plan.unavailable.is_empty());
+        assert!(
+            clean_analyses
+                .descriptor_summaries
+                .get()
+                .and_then(|summaries| summaries.precise_write_frame(machine_id(1)))
+                .is_some(),
+            "clean non-invoking machine with `with_claims == true` should pre-warm precise write frame"
+        );
+
+        // Case 2 (negative): owned affine param with nominal cleanup (`InvokeOwned`)
+        // MUST NOT pre-warm `precise_write_frame` inside `plan_for_publication`.
+        let mut invoking_module = TerminalModule::for_entry(machine_id(1));
+        invoking_module.types.structural_types =
+            vec![make_record(1, Some(machine_id(2))), make_ref(2, 1)];
+        let mut invoking_root = tests::machine(1, Vec::new());
+        attach_borrowed_param(&mut invoking_root, 2);
+        attach_owned_param(&mut invoking_root, 1);
+        let mut cleanup_fn = tests::machine(2, Vec::new());
+        let cleanup_place = PlaceId::new(1).unwrap();
+        cleanup_fn.contract.structural_parameters = vec![StructuralParameterDeclaration {
+            place: cleanup_place,
+            position: 0,
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            multiplicity: StructuralMultiplicity::Affine,
+            access: StructuralAccess::Owned,
+            qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+        }];
+        cleanup_fn.contract.parameter_order = vec![BoundaryParameterKind::Structural];
+        cleanup_fn.structural_places = vec![StructuralPlaceDeclaration {
+            id: cleanup_place,
+            kind: StructuralPlaceKind::Parameter { position: 0 },
+        }]
+        .into();
+        invoking_module.machines = vec![invoking_root, cleanup_fn];
+        let invoking_analyses = ModuleAnalyses::new_for_storage(&invoking_module, false).unwrap();
+        let invoking_plan = invoking_analyses
+            .affine(machine_id(1))
+            .unwrap()
+            .plan_for_publication(true)
+            .unwrap();
+        assert!(
+            invoking_plan.cleanup.iter().any(|(_, actions)| {
+                actions.iter().any(|action| {
+                    matches!(
+                        action,
+                        terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                    )
+                })
+            }),
+            "setup must produce an InvokeOwned cleanup action"
+        );
+        assert!(
+            invoking_analyses
+                .descriptor_summaries
+                .get()
+                .and_then(|summaries| summaries.precise_write_frame(machine_id(1)))
+                .is_none(),
+            "InvokeOwned cleanup must not pre-warm precise write frame"
+        );
+
+        // Case 3 (negative): boundary-calling machine (`has_boundary == true`)
+        // MUST NOT pre-warm `precise_write_frame`.
+        let mut boundary_module = TerminalModule::for_entry(machine_id(1));
+        boundary_module.types.structural_types = vec![make_record(1, None), make_ref(2, 1)];
+        let boundary_id = semantic_vocabulary::BoundaryMachineId::new(1).expect("boundary id");
+        boundary_module.interfaces.boundary_machines.push(
+            terminal_psi::BoundaryMachineDeclaration {
+                id: boundary_id,
+                declaration: None,
+                numeric_intrinsic: None,
+                role: terminal_psi::BoundaryDeclarationRole::Callable,
+                kind: terminal_psi::BoundaryRequirementKind::Machine,
+                completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+                unconditional_termination: true,
+                identity: TerminalIdentityIndex(0),
+                owner: terminal_psi::NominalDeclarationIdentity::new(TerminalIdentityIndex(0)),
+                attachment: None,
+                parameter_order: Vec::new(),
+                scalar_parameters: Vec::new(),
+                crash_routes: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: terminal_psi::BoundaryMachineResult::Unit,
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+                requires: Vec::new(),
+                normal_qualifications: Vec::new(),
+                scalar_domain_requirements: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                scalar_requires: Vec::new(),
+                scalar_ensures: Vec::new(),
+                reference_outputs: Vec::new(),
+                program_local_root_introductions: Vec::new(),
+                content_guarantees: Vec::new(),
+                fixed_service_reach: Vec::new(),
+                service_reach_is_installation_bound: false,
+                owning_service: None,
+                published_service_ceiling: Vec::new(),
+                published_synchronous_entries: Vec::new(),
+            },
+        );
+        let boundary_call = Operation::unsuspended(
+            OperationId::new(1).expect("nonzero op"),
+            OperationResult::Unit,
+            OperationKind::BoundaryCall {
+                boundary: boundary_id,
+                arguments: Vec::new().into(),
+                structural_arguments: Vec::new().into(),
+                completion_receipts: Vec::new().into(),
+                requirement_obligations: Vec::new().into(),
+            },
+        );
+        let mut boundary_root = tests::machine(1, vec![boundary_call]);
+        attach_borrowed_param(&mut boundary_root, 2);
+        boundary_module.machines = vec![boundary_root];
+        let boundary_analyses = ModuleAnalyses::new_for_storage(&boundary_module, false).unwrap();
+        let _ = boundary_analyses
+            .affine(machine_id(1))
+            .unwrap()
+            .plan_for_publication(true)
+            .unwrap();
+        assert!(
+            boundary_analyses
+                .descriptor_summaries
+                .get()
+                .and_then(|summaries| summaries.precise_write_frame(machine_id(1)))
+                .is_none(),
+            "boundary-calling machine must not pre-warm precise write frame"
+        );
     }
 }

@@ -375,13 +375,13 @@ pub(crate) fn validate_graph(
     while let Some((index, next_successor)) = pending.last_mut() {
         let row = *index;
         let (_, step) = &rows[row];
-        let Some(edge) = step.successors.get(*next_successor) else {
+        let Some(target_pos) = step.successor_target(*next_successor) else {
             order_rows.push(row as u32);
             pending.pop();
             continue;
         };
         *next_successor += 1;
-        let target = lookup_row(rows, &block_offsets, &edge.target)?;
+        let target = lookup_row(rows, &block_offsets, &target_pos)?;
         if enter(target) {
             pending.push((target, 0));
         }
@@ -405,7 +405,7 @@ pub(crate) fn validate_graph(
     }
     for (position, predicates) in &machine.case_successors {
         let row = lookup_row(rows, &block_offsets, position)?;
-        if predicates.len() != rows[row].1.successors.len() {
+        if predicates.len() != rows[row].1.successor_count() {
             return None;
         }
         for (predicate, _) in predicates {

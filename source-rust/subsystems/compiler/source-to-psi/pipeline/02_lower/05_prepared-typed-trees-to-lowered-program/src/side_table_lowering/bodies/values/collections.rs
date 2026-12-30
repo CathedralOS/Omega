@@ -178,7 +178,8 @@ impl BodyLowerer<'_, '_> {
                 qualification,
                 length,
             } => {
-                let base_elem = element_value_type_for_record(self.context, element, qualification);
+                let base_elem =
+                    element_value_type_for_record(&self.context, element, qualification);
                 let elem_result = match (base_elem, result_type) {
                     (Some(base_ty), Some(rt @ ValueType::Scalar(_, qual)))
                         if qual != crate::body::Qualification::NONE
@@ -221,7 +222,8 @@ impl BodyLowerer<'_, '_> {
                 qualification,
                 ..
             } => {
-                let base_elem = element_value_type_for_record(self.context, element, qualification);
+                let base_elem =
+                    element_value_type_for_record(&self.context, element, qualification);
                 let elem_result = match (base_elem, result_type) {
                     (Some(base_ty), Some(rt @ ValueType::Scalar(_, qual)))
                         if qual != crate::body::Qualification::NONE

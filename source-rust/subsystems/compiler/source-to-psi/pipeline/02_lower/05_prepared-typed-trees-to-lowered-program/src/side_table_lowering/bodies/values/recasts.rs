@@ -316,7 +316,7 @@ impl BodyLowerer<'_, '_> {
                 }
                 _ => {
                     let is_byte_array =
-                        element_value_type_for_record(self.context, element, qualification)
+                        element_value_type_for_record(&self.context, element, qualification)
                             == Some(ValueType::plain(ScalarType::Integer(
                                 IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
                             )));
@@ -621,7 +621,7 @@ impl BodyLowerer<'_, '_> {
             } => *viewed == element && *held == qualification && same_access(*access),
             StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }) => {
                 same_access(*access)
-                    && element_value_type_for_record(self.context, element, qualification)
+                    && element_value_type_for_record(&self.context, element, qualification)
                         == Some(ValueType::plain(ScalarType::Integer(
                             IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
                         )))

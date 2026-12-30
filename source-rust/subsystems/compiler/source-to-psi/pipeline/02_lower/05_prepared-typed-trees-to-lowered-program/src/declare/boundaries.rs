@@ -8,7 +8,6 @@ use terminal_psi::{
     BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
     BoundaryStructuralResultDeclaration, CheckedBoundaryCallable, CheckedBoundaryExecution,
     StructuralDomainRequirement, TerminalCallableTermination, TerminalMachineResult,
-    TerminalModule,
 };
 
 use crate::{Outcome, Signature};
@@ -19,6 +18,8 @@ pub struct BoundaryPublishInputs<'a> {
     pub outcomes: &'a IdTable<MachineId, Outcome>,
     pub records: &'a crate::lower::places::Records<'a>,
     pub callables: &'a crate::callables::CallableNamespace,
+    pub structural_type_index:
+        Option<&'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,12 +93,14 @@ impl BoundaryNamespace {
         })
     }
 
-    pub fn publish(
+    pub fn publish_into(
         &self,
         context: MachineId,
         inputs: BoundaryPublishInputs<'_>,
+        structural_types: &[terminal_psi::StructuralTypeDeclaration],
+        identities: &mut terminal_psi::TerminalIdentityTable,
+        interfaces: &mut terminal_psi::ProgramInterfaces,
         qualifications: &mut crate::qualifications::Qualifications,
-        module: &mut TerminalModule,
         prelude_ledger: Option<&crate::elaboration::prelude_storage::FinishedPreludeStorageLedger>,
     ) -> Checked<()> {
         let BoundaryPublishInputs {
@@ -105,6 +108,7 @@ impl BoundaryNamespace {
             outcomes,
             records,
             callables,
+            structural_type_index,
         } = inputs;
         let foreign = |detail: &str| crate::publication::identity(context, detail);
         let refusal = |detail: &str| Refusal {
@@ -114,7 +118,7 @@ impl BoundaryNamespace {
             detail: Box::from(detail),
             obligation: None,
         };
-        if !module.interfaces.boundary_machines.is_empty() {
+        if !interfaces.boundary_machines.is_empty() {
             return Err(foreign("boundary declarations were already published"));
         }
         if self.rows.is_empty() {
@@ -137,31 +141,38 @@ impl BoundaryNamespace {
             if let Some(ledger) = prelude_ledger
                 && let Some((added_identities, declarations)) = ledger.lookup_published_boundaries(
                     &self.rows,
-                    &module.types.structural_types,
+                    structural_types,
                     &qualifications.domain_sources,
-                    &module.interfaces.services,
-                    &module.identities,
+                    &interfaces.services,
+                    identities,
                 )
             {
-                let mut builder = std::mem::take(&mut module.identities).into_builder();
+                let mut builder = std::mem::take(identities).into_builder();
                 for text in added_identities.iter() {
                     let _ = builder.intern(text);
                 }
-                module.identities = builder.build();
-                module.interfaces.boundary_machines = declarations.to_vec();
+                *identities = builder.build();
+                interfaces.boundary_machines = declarations.to_vec();
                 return Ok(());
             }
-            Some(module.identities.clone())
+            Some(identities.clone())
         } else {
             None
         };
-        let hoisted_type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-            &module.types.structural_types,
-        );
+        let owned_type_index;
+        let hoisted_type_index = match structural_type_index {
+            Some(index) => index,
+            None => {
+                owned_type_index =
+                    terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+                        structural_types,
+                    );
+                &owned_type_index
+            }
+        };
         let commitment_types =
-            super::commitment_types::CommitmentTypes::new(&module.types.structural_types)
-                .map_err(foreign)?;
-        qualifications.identities = std::mem::take(&mut module.identities).into_builder();
+            super::commitment_types::CommitmentTypes::new(structural_types).map_err(foreign)?;
+        qualifications.identities = std::mem::take(identities).into_builder();
         for (id, source) in self.rows.iter() {
             let envelope = source.envelope.lower(context)?;
             let header = crate::lower::signature_header(
@@ -203,8 +214,7 @@ impl BoundaryNamespace {
                 let owner = terminal_psi::NominalDeclarationIdentity::new(
                     qualifications.identities.intern(&accessor.owner_identity),
                 );
-                module
-                    .interfaces
+                interfaces
                     .boundary_machines
                     .push(BoundaryMachineDeclaration {
                         id,
@@ -337,7 +347,7 @@ impl BoundaryNamespace {
                     // conservatively retain the union of all lenders carried by both inputs.
                     let leaves = |root, multiplicity| {
                         terminal_semantics::borrowed_result_leaves(
-                            &hoisted_type_index,
+                            hoisted_type_index,
                             root,
                             multiplicity,
                             4096,
@@ -373,7 +383,7 @@ impl BoundaryNamespace {
                     // keeps their loans live while the result is used.
                     let leaves = |root, multiplicity| {
                         terminal_semantics::borrowed_result_leaves(
-                            &hoisted_type_index,
+                            hoisted_type_index,
                             root,
                             multiplicity,
                             4096,
@@ -436,7 +446,7 @@ impl BoundaryNamespace {
                     // input carries a borrow (lifetimes.md, "Returned views").
                     Some(
                         elided_boundary_result_lifetimes(
-                            &hoisted_type_index,
+                            hoisted_type_index,
                             header.structural_parameters.as_slice(),
                             output,
                         )
@@ -466,7 +476,7 @@ impl BoundaryNamespace {
                 Vec::new()
             } else {
                 side_table_declared_reference_outputs(
-                    &module.types.structural_types,
+                    structural_types,
                     &header.structural_parameters,
                 )
                 .map_err(refusal)?
@@ -481,7 +491,7 @@ impl BoundaryNamespace {
             if !header.proof.termination_premises.is_empty() {
                 return Err(refusal("boundary termination under a progress premise"));
             }
-            module.interfaces.boundary_machines.push(BoundaryMachineDeclaration {
+            interfaces.boundary_machines.push(BoundaryMachineDeclaration {
                 id,
                 identity: checked.source.callable,
                 owner: checked.source.machine.clone(),
@@ -531,7 +541,7 @@ impl BoundaryNamespace {
                 published_synchronous_entries: envelope.invocations.iter().filter_map(|entry| entry.service().copied()).collect(),
             });
         }
-        module.identities = std::mem::take(&mut qualifications.identities).build();
+        *identities = std::mem::take(&mut qualifications.identities).build();
         if let (Some(ledger), Some(pre_identities)) = (prelude_ledger, pre_identities_snapshot) {
             let mut added_identities = Vec::new();
             let mut identity_index = 1u32;
@@ -541,9 +551,8 @@ impl BoundaryNamespace {
             {
                 identity_index += 1;
             }
-            while let Some(text) = module
-                .identities
-                .text(terminal_psi::TerminalIdentityIndex(identity_index))
+            while let Some(text) =
+                identities.text(terminal_psi::TerminalIdentityIndex(identity_index))
             {
                 added_identities.push(std::sync::Arc::from(text));
                 identity_index += 1;
@@ -551,13 +560,13 @@ impl BoundaryNamespace {
             ledger.record_published_boundaries(
                 crate::elaboration::prelude_storage::PublishedBoundaryContext {
                     rows: &self.rows,
-                    structural_types: &module.types.structural_types,
+                    structural_types,
                     domain_sources: &qualifications.domain_sources,
-                    services: &module.interfaces.services,
+                    services: &interfaces.services,
                 },
                 pre_identities,
                 added_identities,
-                &module.interfaces.boundary_machines,
+                &interfaces.boundary_machines,
             );
         }
         Ok(())

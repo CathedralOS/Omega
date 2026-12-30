@@ -95,10 +95,6 @@ impl CrashCauseSet {
         }
     }
 
-    fn new() -> Self {
-        Self(0)
-    }
-
     fn clear(&mut self) {
         self.0 = 0;
     }
@@ -249,11 +245,8 @@ impl CaseProgress {
     }
 }
 
-struct Walk<'b> {
-    signatures: Signatures<'b>,
-    callables: &'b crate::callables::CallableNamespace,
-    inhabitation: &'b terminal_semantics::inhabitation::Inhabitation,
-    reached: IdTable<MachineId, Reached>,
+#[derive(Default)]
+struct WalkScratch {
     /// Every cause a path of the body being walked may crash with.
     causes: CrashCauseSet,
     /// What the calls of the body being walked contribute on each axis, in
@@ -264,6 +257,22 @@ struct Walk<'b> {
     /// from the enclosing machine, even though the block itself does not fall
     /// through to its enclosing expression.
     returned_normally: bool,
+}
+
+struct BodyWalk<'a, 'b> {
+    signatures: Signatures<'b>,
+    callables: &'b crate::callables::CallableNamespace,
+    inhabitation: &'b terminal_semantics::inhabitation::Inhabitation,
+    reached: &'a IdTable<MachineId, Reached>,
+    scratch: &'a mut WalkScratch,
+}
+
+struct Walk<'b> {
+    signatures: Signatures<'b>,
+    callables: &'b crate::callables::CallableNamespace,
+    inhabitation: &'b terminal_semantics::inhabitation::Inhabitation,
+    reached: IdTable<MachineId, Reached>,
+    scratch: WalkScratch,
     #[cfg(test)]
     visits: usize,
 }
@@ -314,18 +323,15 @@ impl<'b> Walk<'b> {
             callables,
             inhabitation,
             reached,
-            causes: CrashCauseSet::new(),
-            contributed: Default::default(),
-            operational: [false; 2],
-            returned_normally: false,
+            scratch: WalkScratch::default(),
             #[cfg(test)]
             visits: 0,
         })
     }
 
-    /// Settles every row, one call component at a time with callees first.
-    /// Inside a cycle a member is walked again only when a callee in the same
-    /// component changed its row since the member was last walked.
+    /// Settles every row in callee-first topological levels so independent
+    /// acyclic components at the same level evaluate in parallel while cyclic
+    /// components iterate to their least fixed point.
     fn settle(
         &mut self,
         bodies: &IdTable<MachineId, Body>,
@@ -338,50 +344,229 @@ impl<'b> Walk<'b> {
             Refused,
         }
 
-        // Components partition the machine table. Each cycle starts with
-        // every member pending. Acyclic members need only a single visit.
+        let comp_count = components.component_count();
+        if comp_count == 0 {
+            return Ok(());
+        }
+        let workers = worker_budget::current_workers();
         let mut states = Vec::new();
         let mut refusal: Option<(MachineId, Refusal)> = None;
-        for (members, cyclic) in components.callee_first() {
-            if cyclic && states.is_empty() {
-                states.resize(bodies.len(), VisitState::Pending);
-            }
-            let mut pending = members.len();
-            while pending > 0 {
-                for &machine in members {
-                    if pending == 0 {
-                        break;
+
+        if workers <= 1 || bodies.len() < 32 {
+            // Single-worker or small-module path: walk components directly in
+            // callee-first order without level bucketing overhead.
+            for (members, cyclic) in components.callee_first() {
+                if cyclic && states.is_empty() {
+                    states.resize(bodies.len(), VisitState::Pending);
+                }
+                let mut pending = members.len();
+                while pending > 0 {
+                    for &machine in members {
+                        if pending == 0 {
+                            break;
+                        }
+                        let member = index(machine);
+                        if cyclic {
+                            if states[member] != VisitState::Pending {
+                                continue;
+                            }
+                            states[member] = VisitState::Settled;
+                        }
+                        pending -= 1;
+                        let body = terminal_check_tables::row(
+                            bodies,
+                            machine,
+                            machine,
+                            Construct::Machine,
+                        )?;
+                        match self.visit(machine, body) {
+                            Ok(true) if cyclic => {
+                                for caller in components.callers(member) {
+                                    if components.same_component(caller, member)
+                                        && states[caller] == VisitState::Settled
+                                    {
+                                        states[caller] = VisitState::Pending;
+                                        pending += 1;
+                                    }
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                if cyclic {
+                                    states[member] = VisitState::Refused;
+                                }
+                                if refusal.as_ref().is_none_or(|(first, _)| machine < *first) {
+                                    refusal = Some((machine, error));
+                                }
+                            }
+                        }
                     }
-                    let member = index(machine);
-                    if cyclic {
+                }
+            }
+            if let Some((_, error)) = refusal {
+                return Err(error);
+            }
+            return Ok(());
+        }
+
+        // Compute callee-first topological levels over components: every callee
+        // in another component has strictly smaller level than its caller.
+        let mut level = vec![0u32; comp_count];
+        let mut max_level = 0u32;
+        for comp in (0..comp_count).rev() {
+            let next_level = level[comp] + 1;
+            let (members, _) = components.component_members(comp);
+            for &machine in members {
+                for caller in components.callers(index(machine)) {
+                    let caller_comp = components.component_of(caller);
+                    if caller_comp != comp && next_level > level[caller_comp] {
+                        level[caller_comp] = next_level;
+                        if next_level > max_level {
+                            max_level = next_level;
+                        }
+                    }
+                }
+            }
+        }
+        let level_count = max_level as usize + 1;
+        let mut level_counts = vec![0usize; level_count];
+        for &comp_level in &level {
+            level_counts[comp_level as usize] += 1;
+        }
+        let mut level_offsets = vec![0usize; level_count + 1];
+        for idx in 0..level_count {
+            level_offsets[idx + 1] = level_offsets[idx] + level_counts[idx];
+        }
+        let mut level_components = vec![0usize; comp_count];
+        let mut cursors = level_offsets[..level_count].to_vec();
+        for comp in (0..comp_count).rev() {
+            let comp_level = level[comp] as usize;
+            let slot = cursors[comp_level];
+            cursors[comp_level] += 1;
+            level_components[slot] = comp;
+        }
+
+        let mut acyclic_machines: Vec<MachineId> = Vec::new();
+        let mut cyclic_comps: Vec<usize> = Vec::new();
+        for comp_level in 0..level_count {
+            acyclic_machines.clear();
+            cyclic_comps.clear();
+            let slice = &level_components[level_offsets[comp_level]..level_offsets[comp_level + 1]];
+            for &comp in slice {
+                let (members, cyclic) = components.component_members(comp);
+                if cyclic {
+                    cyclic_comps.push(comp);
+                } else {
+                    acyclic_machines.extend_from_slice(members);
+                }
+            }
+            if acyclic_machines.len() >= 16 {
+                // Every acyclic machine at this level depends only on strictly
+                // lower levels whose rows in `self.reached` are already settled.
+                for &machine in &acyclic_machines {
+                    let _ =
+                        terminal_check_tables::row(bodies, machine, machine, Construct::Machine)?;
+                }
+                let signatures = self.signatures;
+                let callables = self.callables;
+                let inhabitation = self.inhabitation;
+                let reached_ref = &self.reached;
+                let chunk_results: Vec<Vec<(MachineId, Checked<Reached>)>> = {
+                    use worker_budget::prelude::*;
+                    acyclic_machines
+                        .par_chunks(32)
+                        .map(|chunk| {
+                            let mut scratch = WalkScratch::default();
+                            let mut out = Vec::with_capacity(chunk.len());
+                            for &machine in chunk {
+                                let body = bodies
+                                    .get(machine)
+                                    .expect("validated machine body in level");
+                                let mut body_walk = BodyWalk {
+                                    signatures,
+                                    callables,
+                                    inhabitation,
+                                    reached: reached_ref,
+                                    scratch: &mut scratch,
+                                };
+                                out.push((machine, body_walk.compute_reached(machine, body)));
+                            }
+                            out
+                        })
+                        .collect()
+                };
+                for chunk in chunk_results {
+                    for (machine, result) in chunk {
+                        #[cfg(test)]
+                        {
+                            self.visits += 1;
+                        }
+                        match result {
+                            Ok(found) => {
+                                *self
+                                    .reached
+                                    .get_mut(machine)
+                                    .expect("walked machine has a reached row") = found;
+                            }
+                            Err(error) => {
+                                if refusal.as_ref().is_none_or(|(first, _)| machine < *first) {
+                                    refusal = Some((machine, error));
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                for &machine in &acyclic_machines {
+                    let body =
+                        terminal_check_tables::row(bodies, machine, machine, Construct::Machine)?;
+                    if let Err(error) = self.visit(machine, body)
+                        && refusal.as_ref().is_none_or(|(first, _)| machine < *first)
+                    {
+                        refusal = Some((machine, error));
+                    }
+                }
+            }
+            for &comp in &cyclic_comps {
+                let (members, _) = components.component_members(comp);
+                if states.is_empty() {
+                    states.resize(bodies.len(), VisitState::Pending);
+                }
+                let mut pending = members.len();
+                while pending > 0 {
+                    for &machine in members {
+                        if pending == 0 {
+                            break;
+                        }
+                        let member = index(machine);
                         if states[member] != VisitState::Pending {
                             continue;
                         }
                         states[member] = VisitState::Settled;
-                    }
-                    pending -= 1;
-                    let body =
-                        terminal_check_tables::row(bodies, machine, machine, Construct::Machine)?;
-                    match self.visit(machine, body) {
-                        Ok(true) if cyclic => {
-                            for caller in components.callers(member) {
-                                if components.same_component(caller, member)
-                                    && states[caller] == VisitState::Settled
-                                {
-                                    states[caller] = VisitState::Pending;
-                                    pending += 1;
+                        pending -= 1;
+                        let body = terminal_check_tables::row(
+                            bodies,
+                            machine,
+                            machine,
+                            Construct::Machine,
+                        )?;
+                        match self.visit(machine, body) {
+                            Ok(true) => {
+                                for caller in components.callers(member) {
+                                    if components.same_component(caller, member)
+                                        && states[caller] == VisitState::Settled
+                                    {
+                                        states[caller] = VisitState::Pending;
+                                        pending += 1;
+                                    }
                                 }
                             }
-                        }
-                        Ok(_) => {}
-                        // Keep the previous row and continue only to select
-                        // the lowest refusing machine.
-                        Err(error) => {
-                            if cyclic {
+                            Ok(false) => {}
+                            Err(error) => {
                                 states[member] = VisitState::Refused;
-                            }
-                            if refusal.as_ref().is_none_or(|(first, _)| machine < *first) {
-                                refusal = Some((machine, error));
+                                if refusal.as_ref().is_none_or(|(first, _)| machine < *first) {
+                                    refusal = Some((machine, error));
+                                }
                             }
                         }
                     }
@@ -401,54 +586,56 @@ impl<'b> Walk<'b> {
         {
             self.visits += 1;
         }
-        self.causes.clear();
-        for row in &mut self.contributed {
-            row.services.clear();
-            row.open = false;
-        }
-        self.operational = [false; 2];
-        self.returned_normally = false;
-        let declared_empty = crate::body::inhabitation::excludes_result(
-            self.inhabitation,
-            self.signatures.get(machine.into(), machine)?.result,
-        );
-        let kind = self
-            .reached
-            .get(machine)
-            .ok_or_else(|| crate::publication::identity(machine, "callee outside the module"))?
-            .kind;
-        let completes_normally = match kind {
-            BodyKind::Requirement { returns } => !declared_empty && returns,
-            BodyKind::Local | BodyKind::External => {
-                // Always walk the body for its other effects. Only its
-                // normal-completion inference is private to the unit.
-                let completes =
-                    self.statements(machine, &body.statements, false)? || self.returned_normally;
-                !declared_empty && (completes || kind == BodyKind::External)
-            }
+        let mut found = {
+            let mut body_walk = BodyWalk {
+                signatures: self.signatures,
+                callables: self.callables,
+                inhabitation: self.inhabitation,
+                reached: &self.reached,
+                scratch: &mut self.scratch,
+            };
+            body_walk.compute_reached(machine, body)?
         };
-        for row in &mut self.contributed {
-            row.services.sort_unstable();
-            row.services.dedup();
-        }
         let slot = self
             .reached
             .get_mut(machine)
             .expect("walked machine has a reached row");
-        let mut found = Reached {
-            kind,
-            operational: self.operational,
-            completes_normally,
-            causes: self.causes,
-            contributed: std::mem::take(&mut self.contributed),
-        };
         let changed = *slot != found;
         if changed {
             std::mem::swap(slot, &mut found);
         }
         // Keep the displaced or unchanged buffers for the next body walk.
-        self.contributed = found.contributed;
+        self.scratch.contributed = found.contributed;
         Ok(changed)
+    }
+
+    #[cfg(test)]
+    fn statements(
+        &mut self,
+        machine: MachineId,
+        statements: &[Statement],
+        in_block: bool,
+    ) -> Checked<bool> {
+        let mut body_walk = BodyWalk {
+            signatures: self.signatures,
+            callables: self.callables,
+            inhabitation: self.inhabitation,
+            reached: &self.reached,
+            scratch: &mut self.scratch,
+        };
+        body_walk.statements(machine, statements, in_block)
+    }
+
+    #[cfg(test)]
+    fn expression(&mut self, machine: MachineId, expression: &Expression) -> Checked<bool> {
+        let mut body_walk = BodyWalk {
+            signatures: self.signatures,
+            callables: self.callables,
+            inhabitation: self.inhabitation,
+            reached: &self.reached,
+            scratch: &mut self.scratch,
+        };
+        body_walk.expression(machine, expression)
     }
 
     /// Materialize guarded routes only once the effects have settled.
@@ -493,6 +680,48 @@ impl<'b> Walk<'b> {
             });
         }
         Ok(table)
+    }
+}
+
+impl BodyWalk<'_, '_> {
+    fn compute_reached(&mut self, machine: MachineId, body: &Body) -> Checked<Reached> {
+        self.scratch.causes.clear();
+        for row in &mut self.scratch.contributed {
+            row.services.clear();
+            row.open = false;
+        }
+        self.scratch.operational = [false; 2];
+        self.scratch.returned_normally = false;
+        let declared_empty = crate::body::inhabitation::excludes_result(
+            self.inhabitation,
+            self.signatures.get(machine.into(), machine)?.result,
+        );
+        let kind = self
+            .reached
+            .get(machine)
+            .ok_or_else(|| crate::publication::identity(machine, "callee outside the module"))?
+            .kind;
+        let completes_normally = match kind {
+            BodyKind::Requirement { returns } => !declared_empty && returns,
+            BodyKind::Local | BodyKind::External => {
+                // Always walk the body for its other effects. Only its
+                // normal-completion inference is private to the unit.
+                let completes = self.statements(machine, &body.statements, false)?
+                    || self.scratch.returned_normally;
+                !declared_empty && (completes || kind == BodyKind::External)
+            }
+        };
+        for row in &mut self.scratch.contributed {
+            row.services.sort_unstable();
+            row.services.dedup();
+        }
+        Ok(Reached {
+            kind,
+            operational: self.scratch.operational,
+            completes_normally,
+            causes: self.scratch.causes,
+            contributed: std::mem::take(&mut self.scratch.contributed),
+        })
     }
 
     /// Whether the statements can fall through to a normal completion or
@@ -613,7 +842,7 @@ impl<'b> Walk<'b> {
                         normal |= self.target(machine, target)?;
                     }
                     if in_block {
-                        self.returned_normally |= normal;
+                        self.scratch.returned_normally |= normal;
                         return Ok(false);
                     }
                     return Ok(normal);
@@ -623,7 +852,7 @@ impl<'b> Walk<'b> {
                         && !self.expression(machine, guard)?
                     {
                         if in_block {
-                            self.returned_normally |= normal;
+                            self.scratch.returned_normally |= normal;
                             return Ok(false);
                         }
                         return Ok(normal);
@@ -631,7 +860,7 @@ impl<'b> Walk<'b> {
                     normal |= self.target(machine, target)?;
                     if guard.closes_dispatch() {
                         if in_block {
-                            self.returned_normally |= normal;
+                            self.scratch.returned_normally |= normal;
                             return Ok(false);
                         }
                         return Ok(normal);
@@ -650,7 +879,7 @@ impl<'b> Walk<'b> {
             }
             Target::Unit => Ok(true),
             Target::Crash(cause) => {
-                self.causes.insert(*cause);
+                self.scratch.causes.insert(*cause);
                 Ok(false)
             }
         }
@@ -718,7 +947,9 @@ impl<'b> Walk<'b> {
                 }
                 for &service in services.iter() {
                     if let Some(id) = ServiceId::new(u64::from(service.0)) {
-                        self.contributed[Axis::Reach as usize].services.push(id);
+                        self.scratch.contributed[Axis::Reach as usize]
+                            .services
+                            .push(id);
                     }
                 }
                 Ok(true)
@@ -892,7 +1123,7 @@ impl<'b> Walk<'b> {
                 let completes =
                     self.expression(machine, left)? && self.expression(machine, right)?;
                 if *policy == Some(crate::body::Policy::Trapping) {
-                    self.causes.insert(CrashCause::Trap);
+                    self.scratch.causes.insert(CrashCause::Trap);
                 }
                 Ok(completes)
             }
@@ -933,6 +1164,7 @@ impl<'b> Walk<'b> {
                             })?;
                         let signature = &contract.signature;
                         for (contributes, published) in self
+                            .scratch
                             .operational
                             .iter_mut()
                             .zip([contract.envelope.suspends, contract.envelope.blocks])
@@ -940,9 +1172,10 @@ impl<'b> Walk<'b> {
                             *contributes |= published;
                         }
                         match &signature.crashes {
-                            CrashCeiling::Authored(routes) => {
-                                self.causes.extend(routes.iter().map(|bucket| bucket.cause))
-                            }
+                            CrashCeiling::Authored(routes) => self
+                                .scratch
+                                .causes
+                                .extend(routes.iter().map(|bucket| bucket.cause)),
                             CrashCeiling::DeclaredNone => {}
                             CrashCeiling::Inferred => {
                                 return Err(crate::publication::identity(
@@ -958,7 +1191,7 @@ impl<'b> Walk<'b> {
                                     "selected call has an open operational ceiling",
                                 ));
                             };
-                            self.contributed[axis as usize]
+                            self.scratch.contributed[axis as usize]
                                 .services
                                 .extend_from_slice(row);
                         }
@@ -976,6 +1209,7 @@ impl<'b> Walk<'b> {
                             machine,
                         )?;
                         for (contributes, published) in self
+                            .scratch
                             .operational
                             .iter_mut()
                             .zip(signature.operational.published([false; 2]))
@@ -988,7 +1222,9 @@ impl<'b> Walk<'b> {
                                 "boundary call has no published crash contract",
                             )
                         })?;
-                        self.causes.extend(routes.iter().map(|route| route.cause));
+                        self.scratch
+                            .causes
+                            .extend(routes.iter().map(|route| route.cause));
                         for axis in Axis::ALL {
                             let Ceiling::Authored(row) = signature.ceiling(axis) else {
                                 return Err(crate::publication::identity(
@@ -996,7 +1232,7 @@ impl<'b> Walk<'b> {
                                     "boundary call has an open operational ceiling",
                                 ));
                             };
-                            self.contributed[axis as usize]
+                            self.scratch.contributed[axis as usize]
                                 .services
                                 .extend_from_slice(row);
                         }
@@ -1029,7 +1265,7 @@ impl<'b> Walk<'b> {
                     )
                     && !terminal_semantics::inhabitation::predicates_are_false(&signature.ensures);
                 let published = signature.operational.published(reached.operational);
-                for (contributes, published) in self.operational.iter_mut().zip(published) {
+                for (contributes, published) in self.scratch.operational.iter_mut().zip(published) {
                     *contributes |= published;
                 }
                 let physical = if required_contract.is_some()
@@ -1047,7 +1283,7 @@ impl<'b> Walk<'b> {
                         Ceiling::Inferred => physical.ceiling(axis),
                         authored => authored,
                     };
-                    self.contributed[axis as usize].include(
+                    self.scratch.contributed[axis as usize].include(
                         ceiling,
                         &reached.contributed[axis as usize],
                         requirement,
@@ -1056,7 +1292,9 @@ impl<'b> Walk<'b> {
                 if required_contract.is_some()
                     && let Some(routes) = signature.declared_crash_routes()
                 {
-                    self.causes.extend(routes.iter().map(|route| route.cause));
+                    self.scratch
+                        .causes
+                        .extend(routes.iter().map(|route| route.cause));
                 } else {
                     match &physical.crashes {
                         CrashCeiling::Authored(routes) => {
@@ -1065,10 +1303,14 @@ impl<'b> Walk<'b> {
                                     .retained_crash_routes(*callee, routes, |cause| {
                                         reached.causes.contains(&cause)
                                     });
-                            self.causes.extend(retained.map(|route| route.cause));
+                            self.scratch
+                                .causes
+                                .extend(retained.map(|route| route.cause));
                         }
                         CrashCeiling::Inferred => {
-                            self.causes.union(reached.causes.inferred(requirement));
+                            self.scratch
+                                .causes
+                                .union(reached.causes.inferred(requirement));
                         }
                         CrashCeiling::DeclaredNone => {}
                     }
@@ -1178,10 +1420,10 @@ mod tests {
                 source: source(),
             };
             assert!(walk.statements(machine, &[dispatch], false).unwrap());
-            assert!(walk.causes.contains(&CrashCause::Trap));
-            assert!(!walk.causes.contains(&CrashCause::Abort));
+            assert!(walk.scratch.causes.contains(&CrashCause::Trap));
+            assert!(!walk.scratch.causes.contains(&CrashCause::Abort));
 
-            walk.causes.clear();
+            walk.scratch.causes.clear();
             let matched = expression(ExpressionKind::Match {
                 subjects: std::sync::Arc::from([MatchOperand {
                     capture: arena::Handle::from_arena_index(1),
@@ -1204,8 +1446,8 @@ mod tests {
                 default: None,
             });
             assert!(walk.expression(machine, &matched).unwrap());
-            assert!(walk.causes.contains(&CrashCause::Trap));
-            assert!(!walk.causes.contains(&CrashCause::Abort));
+            assert!(walk.scratch.causes.contains(&CrashCause::Trap));
+            assert!(!walk.scratch.causes.contains(&CrashCause::Abort));
         }
     }
 

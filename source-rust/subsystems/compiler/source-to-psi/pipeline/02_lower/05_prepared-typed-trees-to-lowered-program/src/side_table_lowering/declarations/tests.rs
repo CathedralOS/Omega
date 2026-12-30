@@ -1591,3 +1591,116 @@ fn unreachable_machine_does_not_perturb_live_generic_specialization_order() {
     assert_eq!(deferred_second, cold_second);
     assert_eq!(cold_module, deferred_module);
 }
+
+#[test]
+fn parallel_stage05a_body_lowering_matches_single_worker_bit_for_bit() {
+    use crate::side_table_lowering::test_inputs::{
+        make_binary, make_call_with_arguments, make_name_expression,
+    };
+
+    let mut syntax = SyntaxTrees::new(SourceId(0));
+    let helper_count = 40usize;
+    let mut helper_items = Vec::with_capacity(helper_count);
+    let mut type_bindings = Vec::new();
+    let mut expr_bindings = Vec::new();
+    for idx in 0..helper_count {
+        let param_ty = make_named_type(&mut syntax, "u64");
+        let ret_ty = make_named_type(&mut syntax, "u64");
+        let params = push_generated_parameters(&mut syntax, &[("input", param_ty)]);
+        let arg_expr = make_name_expression(&mut syntax, &["input"]);
+        let lit_expr = integer(&mut syntax, (idx as i64) + 1);
+        let sum_expr = make_binary(&mut syntax, BinaryOperator::Add, arg_expr, lit_expr);
+        let body = expression_body(&mut syntax, sum_expr);
+        let item = push_bare_machine(
+            &mut syntax,
+            make_identifier_in(&format!("helper_{idx}"), SourceId(0), idx * 10 + 1),
+            HandleSpan::empty(),
+            params,
+            ret_ty,
+            body,
+        );
+        type_bindings.push((param_ty, TypeId::U64));
+        type_bindings.push((ret_ty, TypeId::U64));
+        expr_bindings.push((arg_expr, TypeId::U64));
+        expr_bindings.push((lit_expr, TypeId::U64));
+        expr_bindings.push((sum_expr, TypeId::U64));
+        helper_items.push(item);
+    }
+
+    let entry_ret = make_named_type(&mut syntax, "u64");
+    type_bindings.push((entry_ret, TypeId::U64));
+    let mut entry_calls = Vec::with_capacity(helper_count);
+    let mut acc_expr = integer(&mut syntax, 0);
+    expr_bindings.push((acc_expr, TypeId::U64));
+    for idx in 0..helper_count {
+        let helper_name = format!("helper_{idx}");
+        let callee_expr = make_name_expression(&mut syntax, &[&helper_name]);
+        let call_expr = make_call_with_arguments(
+            &mut syntax,
+            callee_expr,
+            make_identifier_in(&helper_name, SourceId(0), 1000 + idx * 10),
+            &[acc_expr],
+        );
+        expr_bindings.push((call_expr, TypeId::U64));
+        entry_calls.push((callee_expr, call_expr));
+        acc_expr = call_expr;
+    }
+    let entry_body = expression_body(&mut syntax, acc_expr);
+    let entry_item = push_bare_machine(
+        &mut syntax,
+        make_identifier_in("entry", SourceId(0), 5000),
+        HandleSpan::empty(),
+        HandleSpan::empty(),
+        entry_ret,
+        entry_body,
+    );
+
+    let mut bundle = SideTableBundle::new(&syntax, helper_count + 4);
+    let entry_sym = SymbolId::new(1).expect("entry sym");
+    bundle.bind_item(entry_item, entry_sym);
+    for (idx, &item) in helper_items.iter().enumerate() {
+        let sym = SymbolId::new((idx as u32) + 2).expect("helper sym");
+        bundle.bind_item(item, sym);
+        let _ = bundle.register_monomorphic(sym);
+    }
+    let entry_spec = bundle
+        .register_monomorphic(entry_sym)
+        .expect("entry monomorphic spec");
+    bundle.bind_types(&type_bindings);
+    bundle.bind_expression_types(&expr_bindings);
+    for (idx, &(callee_expr, call_expr)) in entry_calls.iter().enumerate() {
+        let target_sym = SymbolId::new((idx as u32) + 2).expect("target sym");
+        bundle.bind_expression_symbol(callee_expr, target_sym);
+        bundle.bind_expression_symbol(call_expr, target_sym);
+    }
+
+    let serial = worker_budget::ExecutionBudget::with_workers(1)
+        .expect("single worker budget")
+        .run(|| {
+            bundle
+                .lower_compilation(
+                    &syntax,
+                    Some(entry_spec),
+                    super::super::SideTableLoweringRequest::default(),
+                )
+                .expect("1w lowering succeeds")
+        });
+    let parallel = worker_budget::ExecutionBudget::with_workers(16)
+        .expect("sixteen worker budget")
+        .run(|| {
+            bundle
+                .lower_compilation(
+                    &syntax,
+                    Some(entry_spec),
+                    super::super::SideTableLoweringRequest::default(),
+                )
+                .expect("16w lowering succeeds")
+        });
+
+    assert_eq!(serial.elaboration.module.machines.len(), helper_count + 1);
+    assert_eq!(serial.elaboration.module, parallel.elaboration.module);
+    assert_eq!(
+        serial.elaboration.tables.machines.len(),
+        parallel.elaboration.tables.machines.len()
+    );
+}

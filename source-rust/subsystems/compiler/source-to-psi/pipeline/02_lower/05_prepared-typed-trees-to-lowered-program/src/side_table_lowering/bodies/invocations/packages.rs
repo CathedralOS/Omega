@@ -140,6 +140,7 @@ impl BodyLowerer<'_, '_> {
         }
         let mut cloned = original;
         cloned.identity = std::sync::Arc::from(new_identity);
+        let _ = self.context.as_mut_or_defer(self.machine_id)?;
         let substitute_qualification = |context: &mut SideTableContext<'_>,
                                         value_type: &mut ValueType,
                                         rec_changed: bool| {
@@ -241,7 +242,11 @@ impl BodyLowerer<'_, '_> {
                         field.value_type = ValueType::Record(substituted_rec, qual, regions);
                         rec_changed = substituted_rec != field_rec;
                     }
-                    substitute_qualification(self.context, &mut field.value_type, rec_changed);
+                    substitute_qualification(
+                        self.context.as_mut_or_defer(self.machine_id)?,
+                        &mut field.value_type,
+                        rec_changed,
+                    );
                 }
                 *fields = std::sync::Arc::from(updated);
             }
@@ -258,7 +263,11 @@ impl BodyLowerer<'_, '_> {
                             field.value_type = ValueType::Record(substituted_rec, qual, regions);
                             rec_changed = substituted_rec != field_rec;
                         }
-                        substitute_qualification(self.context, &mut field.value_type, rec_changed);
+                        substitute_qualification(
+                            self.context.as_mut_or_defer(self.machine_id)?,
+                            &mut field.value_type,
+                            rec_changed,
+                        );
                     }
                     case.fields = std::sync::Arc::from(updated_fields);
                 }
@@ -274,22 +283,26 @@ impl BodyLowerer<'_, '_> {
             | StorageShape::AtomicCell(..)
             | StorageShape::PrimitiveScalar { .. } => {}
         }
-        crate::body::expressions::mutate_arc_slice(&mut cloned.erased, |erased_list| {
-            for erased in erased_list {
-                substitute_qualification(self.context, &mut erased.value_type, false);
-                let mut updated_type = erased.type_identity.as_ref().to_owned();
-                let mut type_changed = false;
-                for (formal_id, actual_id) in &replacements {
-                    if updated_type.contains(formal_id.as_ref()) {
-                        updated_type = updated_type.replace(formal_id.as_ref(), actual_id.as_ref());
-                        type_changed = true;
+        {
+            let ctx = self.context.as_mut_or_defer(self.machine_id)?;
+            crate::body::expressions::mutate_arc_slice(&mut cloned.erased, |erased_list| {
+                for erased in erased_list {
+                    substitute_qualification(ctx, &mut erased.value_type, false);
+                    let mut updated_type = erased.type_identity.as_ref().to_owned();
+                    let mut type_changed = false;
+                    for (formal_id, actual_id) in &replacements {
+                        if updated_type.contains(formal_id.as_ref()) {
+                            updated_type =
+                                updated_type.replace(formal_id.as_ref(), actual_id.as_ref());
+                            type_changed = true;
+                        }
+                    }
+                    if type_changed {
+                        erased.type_identity = std::sync::Arc::from(updated_type);
                     }
                 }
-                if type_changed {
-                    erased.type_identity = std::sync::Arc::from(updated_type);
-                }
-            }
-        });
+            });
+        }
         if !cloned.requires.is_empty() {
             struct WitnessLayoutRemap<'a, 'b> {
                 context: &'a mut SideTableContext<'b>,
@@ -377,7 +390,7 @@ impl BodyLowerer<'_, '_> {
                 }
             }
             let mut remap = WitnessLayoutRemap {
-                context: self.context,
+                context: self.context.as_mut_or_defer(self.machine_id)?,
                 machine_id: self.machine_id,
                 binders,
                 opened,
@@ -392,9 +405,9 @@ impl BodyLowerer<'_, '_> {
                 }
             });
         }
+        let ctx = self.context.as_mut_or_defer(self.machine_id)?;
         let substituted_instance =
-            self.context
-                .data_instances
+            ctx.data_instances
                 .find_by_record(record_id)
                 .map(|(owner_symbol, params)| {
                     let args: Vec<_> = params
@@ -403,12 +416,12 @@ impl BodyLowerer<'_, '_> {
                         .collect();
                     (owner_symbol, args)
                 });
-        let new_id = self.context.records.push(cloned);
-        if let Some(meta) = self.context.record_metadata.get(record_id).cloned() {
-            self.context.record_metadata.push(meta);
+        let new_id = ctx.records.push(cloned);
+        if let Some(meta) = ctx.record_metadata.get(record_id).cloned() {
+            ctx.record_metadata.push(meta);
         }
         if let Some((owner_symbol, args)) = substituted_instance {
-            self.context.data_instances.push(owner_symbol, args, new_id);
+            ctx.data_instances.push(owner_symbol, args, new_id);
         }
         Ok(Some(new_id))
     }
@@ -724,7 +737,7 @@ impl BodyLowerer<'_, '_> {
                 }
             }
             let mut remap = SignaturePlaceRemap {
-                context: self.context,
+                context: self.context.as_mut_or_defer(self.machine_id)?,
                 machine_id: self.machine_id,
                 binders,
                 resolved,
@@ -1032,7 +1045,11 @@ impl BodyLowerer<'_, '_> {
             .map(|argument| argument.ok_or_else(invalid))
             .collect::<Checked<_>>()?;
         for &witness_record in &resolved {
-            if let Some(rec) = self.context.records.get_mut(witness_record)
+            if let Some(rec) = self
+                .context
+                .as_mut_or_defer(self.machine_id)?
+                .records
+                .get_mut(witness_record)
                 && !rec.declaration_identity.is_type_application()
                 && !rec.identity.starts_with("named(")
                 && !rec.identity.starts_with("generic(")
@@ -1165,6 +1182,7 @@ impl BodyLowerer<'_, '_> {
                     .type_symbol(self.context.dense_index, argument)
                     .ok_or_else(invalid)?;
                 self.context
+                    .as_mut_or_defer(self.machine_id)?
                     .bind_symbol_record(symbol.raw(), *witnesses.next().ok_or_else(invalid)?);
             }
         }
@@ -1222,13 +1240,9 @@ impl BodyLowerer<'_, '_> {
             use application_identity::type_identity::encoding::{atom, compound};
             use application_identity::type_identity::vocabulary::{Label, TypeForm};
             let mut witnesses = Vec::with_capacity(binders.len());
+            let ctx = self.context.as_mut_or_defer(self.machine_id)?;
             for &binder in binders {
-                let mut fresh = self
-                    .context
-                    .records
-                    .get(binder)
-                    .ok_or_else(invalid)?
-                    .clone();
+                let mut fresh = ctx.records.get(binder).ok_or_else(invalid)?.clone();
                 let raw_inner = match &fresh.declaration_identity {
                     crate::body::RecordIdentity::Named(name) => name.as_ref(),
                     crate::body::RecordIdentity::Generic(_)
@@ -1240,14 +1254,9 @@ impl BodyLowerer<'_, '_> {
                     std::sync::Arc::from(compound(TypeForm::Named, [atom(Label::Name, &opened)]));
                 fresh.declaration_identity =
                     crate::body::RecordIdentity::Named(std::sync::Arc::from(opened));
-                witnesses.push(self.context.records.push(fresh));
-                self.context.record_metadata.push(
-                    self.context
-                        .record_metadata
-                        .get(binder)
-                        .ok_or_else(invalid)?
-                        .clone(),
-                );
+                witnesses.push(ctx.records.push(fresh));
+                ctx.record_metadata
+                    .push(ctx.record_metadata.get(binder).ok_or_else(invalid)?.clone());
             }
             let number = u32::try_from(self.scope.openings.len()).map_err(|_| invalid())?;
             let opening = FieldOpening {
@@ -1358,6 +1367,7 @@ impl BodyLowerer<'_, '_> {
         };
         if !self
             .context
+            .as_mut_or_defer(self.machine_id)?
             .field_openings
             .record_projection(self.machine_id, source, opening)
         {

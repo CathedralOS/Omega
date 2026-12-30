@@ -137,7 +137,7 @@ pub(super) fn try_lower_designated_build_statement(
     let Some(call) = syntax.expressions.call_if_present(expression_handle) else {
         return Ok(false);
     };
-    let Some(operation) = designated_call(lowerer.context, expression_handle) else {
+    let Some(operation) = designated_call(&lowerer.context, expression_handle) else {
         return Ok(false);
     };
     let operation_name = call.target.as_str(syntax);
@@ -371,12 +371,16 @@ pub(super) fn emit_root_binding(
     out: &mut Vec<Statement>,
 ) -> Checked<()> {
     let delegated = implementation_operand.is_valid();
-    lowerer.context.root_bindings.push(SideTableRootBinding {
-        machine: lowerer.machine_id,
-        slot_path: std::sync::Arc::from(slot_path.as_str()),
-        implementation_path: std::sync::Arc::from(implementation_path.as_str()),
-        span: call_span,
-    });
+    lowerer
+        .context
+        .as_mut_or_defer(lowerer.machine_id)?
+        .root_bindings
+        .push(SideTableRootBinding {
+            machine: lowerer.machine_id,
+            slot_path: std::sync::Arc::from(slot_path.as_str()),
+            implementation_path: std::sync::Arc::from(implementation_path.as_str()),
+            span: call_span,
+        });
     let builder_expression = if receiver_handle.is_valid() {
         Some(lowerer.selection_receiver(receiver_handle)?)
     } else {
@@ -388,13 +392,13 @@ pub(super) fn emit_root_binding(
         None
     };
 
-    let prepare_boundary = binding_boundary(lowerer.context, Selection::Prepare);
+    let prepare_boundary = binding_boundary(&lowerer.context, Selection::Prepare);
     let commit = if delegated {
         Selection::BindDescription
     } else {
         Selection::Bind
     };
-    let commit_boundary = binding_boundary(lowerer.context, commit);
+    let commit_boundary = binding_boundary(&lowerer.context, commit);
 
     if let (Some(builder_expression), Some(prepare_boundary), Some(commit_boundary)) =
         (builder_expression, prepare_boundary, commit_boundary)
@@ -403,14 +407,18 @@ pub(super) fn emit_root_binding(
             u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
                 Unserved::Call("too many lowered Build selections").at_machine(lowerer.machine_id)
             })?;
-        lowerer.context.build_selections.push(
-            terminal_check_tables::program::LoweredBuildSelection::Entry {
-                source_span: call_span,
-                slot: slot_path.into_boxed_str(),
-                implementation: implementation_path.into_boxed_str(),
-                delegated,
-            },
-        );
+        lowerer
+            .context
+            .as_mut_or_defer(lowerer.machine_id)?
+            .build_selections
+            .push(
+                terminal_check_tables::program::LoweredBuildSelection::Entry {
+                    source_span: call_span,
+                    slot: slot_path.into_boxed_str(),
+                    implementation: implementation_path.into_boxed_str(),
+                    delegated,
+                },
+            );
         let designated = Some(DesignatedOperands {
             selecting: lowerer.machine_id,
             readiness: None,
@@ -604,17 +612,21 @@ pub(super) fn try_lower_designated_build_expression(
         let operand_span = syntax.expressions.source_span(operand);
         let selection_index = u32::try_from(lowerer.context.build_selections.len())
             .map_err(|_| missing("too many Build selections"))?;
-        lowerer.context.build_selections.push(
-            terminal_check_tables::program::LoweredBuildSelection::Description {
-                operation,
-                boundary,
-                source_span,
-                selecting_machine,
-                operand_span,
-                path: path.into_boxed_str(),
-                operand: description_operand,
-            },
-        );
+        lowerer
+            .context
+            .as_mut_or_defer(lowerer.machine_id)?
+            .build_selections
+            .push(
+                terminal_check_tables::program::LoweredBuildSelection::Description {
+                    operation,
+                    boundary,
+                    source_span,
+                    selecting_machine,
+                    operand_span,
+                    path: path.into_boxed_str(),
+                    operand: description_operand,
+                },
+            );
         let recording = DesignatedOperands {
             selecting: lowerer.machine_id,
             readiness: None,
@@ -628,13 +640,13 @@ pub(super) fn try_lower_designated_build_expression(
             source,
         )));
     }
-    if designated_call(lowerer.context, expression_handle) != Some(BuildCall::Service) {
+    if designated_call(&lowerer.context, expression_handle) != Some(BuildCall::Service) {
         return Ok(None);
     }
-    let Some(prepare_boundary) = binding_boundary(lowerer.context, Selection::Prepare) else {
+    let Some(prepare_boundary) = binding_boundary(&lowerer.context, Selection::Prepare) else {
         return Ok(None);
     };
-    let Some(describe_boundary) = binding_boundary(lowerer.context, Selection::DescribeService)
+    let Some(describe_boundary) = binding_boundary(&lowerer.context, Selection::DescribeService)
     else {
         return Ok(None);
     };
@@ -657,12 +669,16 @@ pub(super) fn try_lower_designated_build_expression(
     let selection_index = u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
         Unserved::Call("too many lowered Build selections").at_machine(lowerer.machine_id)
     })?;
-    lowerer.context.build_selections.push(
-        terminal_check_tables::program::LoweredBuildSelection::DescribeService {
-            source_span: call_span,
-            service_path: service_path.into_boxed_str(),
-        },
-    );
+    lowerer
+        .context
+        .as_mut_or_defer(lowerer.machine_id)?
+        .build_selections
+        .push(
+            terminal_check_tables::program::LoweredBuildSelection::DescribeService {
+                source_span: call_span,
+                service_path: service_path.into_boxed_str(),
+            },
+        );
     let designated = Some(DesignatedOperands {
         selecting: lowerer.machine_id,
         readiness: None,
@@ -789,6 +805,7 @@ fn designated_selection(
         .map_err(|_| Unserved::Call("too many lowered Build selections").at_machine(machine))?;
     lowerer
         .context
+        .as_mut_or_defer(machine)?
         .build_selections
         .push(LoweredBuildSelection::Declaration {
             source_span: span,
@@ -1349,7 +1366,9 @@ fn specialized_protocol(
     operation: Selection,
     carrier: TypeId,
 ) -> Option<semantic_vocabulary::BoundaryMachineId> {
-    let context = &mut *lowerer.context;
+    let Ok(context) = lowerer.context.as_mut_or_defer(lowerer.machine_id) else {
+        return None;
+    };
     let owner = language_core::build_protocol::SELECTION_PROTOCOL;
     let method = operation.requirement_name();
     let syntax = context.syntax;
@@ -1471,7 +1490,7 @@ fn lower_enum_exclusion(
     if !call.machine_arguments.is_empty() {
         return Err(invalid("Build enum exclusion takes no static operands"));
     }
-    let (vocabulary, symbol) = exclusion_encoder(lowerer.context, operation)
+    let (vocabulary, symbol) = exclusion_encoder(&lowerer.context, operation)
         .ok_or_else(|| invalid("missing or ambiguous installed Build exclusion encoder"))?;
     let encoder = lowerer
         .context
@@ -1584,17 +1603,21 @@ fn lower_simple_selection(
     argument: Option<Expression>,
 ) -> Checked<Expression> {
     let prepare_boundary =
-        binding_boundary(lowerer.context, Selection::Prepare).ok_or_else(|| {
+        binding_boundary(&lowerer.context, Selection::Prepare).ok_or_else(|| {
             Unserved::Call("missing BuildBindingOperations::prepare boundary")
                 .at_machine(lowerer.machine_id)
         })?;
-    let commit_boundary = binding_boundary(lowerer.context, action).ok_or_else(|| {
+    let commit_boundary = binding_boundary(&lowerer.context, action).ok_or_else(|| {
         Unserved::Call("missing Build selection commit boundary").at_machine(lowerer.machine_id)
     })?;
     let selection_index = u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
         Unserved::Call("too many lowered Build selections").at_machine(lowerer.machine_id)
     })?;
-    lowerer.context.build_selections.push(selection);
+    lowerer
+        .context
+        .as_mut_or_defer(lowerer.machine_id)?
+        .build_selections
+        .push(selection);
     let designated = Some(DesignatedOperands {
         selecting: lowerer.machine_id,
         readiness: None,
@@ -1753,9 +1776,10 @@ fn lower_targeted_selection(
                 .context
                 .effective_expression_type(None, *argument)
                 .ok_or_else(|| invalid("missing native locator type"))?;
-            let locator = native_locator(lowerer.context, operation, carrier).ok_or_else(|| {
-                invalid("native selection requires a matching closed bundled locator")
-            })?;
+            let locator =
+                native_locator(&lowerer.context, operation, carrier).ok_or_else(|| {
+                    invalid("native selection requires a matching closed bundled locator")
+                })?;
             let selection = if operation == BuildOperation::NativeBinding {
                 Selection::BindNative
             } else {
@@ -1771,7 +1795,7 @@ fn lower_targeted_selection(
     };
     let commit = match value.as_ref() {
         Some((carrier, _)) => specialized_protocol(lowerer, selection, *carrier),
-        None => binding_boundary(lowerer.context, selection),
+        None => binding_boundary(&lowerer.context, selection),
     }
     .ok_or_else(|| invalid("missing Build binding boundary"))?;
     let preparation = if selection == Selection::RegisterTestGroup {
@@ -1779,7 +1803,7 @@ fn lower_targeted_selection(
     } else {
         Selection::Prepare
     };
-    let prepare = binding_boundary(lowerer.context, preparation)
+    let prepare = binding_boundary(&lowerer.context, preparation)
         .ok_or_else(|| invalid("missing Build binding preparation"))?;
     let readiness_service = if operation == BuildOperation::ProviderReadiness {
         let [subject, _] = &call.machine_arguments[..] else {
@@ -1787,6 +1811,7 @@ fn lower_targeted_selection(
                 "provider readiness requires a service and a backing",
             ));
         };
+        let machine_id = lowerer.machine_id;
         let context = &mut lowerer.context;
         let symbol = context
             .resolved
@@ -1799,7 +1824,10 @@ fn lower_targeted_selection(
         {
             return Err(invalid("provider readiness requires a boundary trait"));
         }
-        Some(context.intern_service_key(super::context::ServiceKey::Declaration(symbol)))
+        Some(
+            context
+                .intern_service_key(machine_id, super::context::ServiceKey::Declaration(symbol))?,
+        )
     } else {
         None
     };

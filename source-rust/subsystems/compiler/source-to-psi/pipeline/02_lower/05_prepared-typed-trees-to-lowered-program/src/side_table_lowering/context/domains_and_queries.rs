@@ -1472,6 +1472,69 @@ impl<'a> SideTableContext<'a> {
         Ok(())
     }
 
+    pub(in super::super) fn lookup_layout_observation(
+        &self,
+        machine_id: MachineId,
+        subject: StructuralTypeId,
+        measurement: terminal_psi::LayoutMeasurement,
+    ) -> Checked<Option<semantic_vocabulary::ScalarApplicationId>> {
+        self.check_extent_providers(machine_id, subject)?;
+        let target = ScalarAppEntry::LayoutObservation(subject, measurement);
+        let Some(existing_index) = self
+            .layout_observations
+            .iter()
+            .position(|&entry| entry == target)
+        else {
+            return Ok(None);
+        };
+        u64::try_from(existing_index + 1)
+            .ok()
+            .and_then(semantic_vocabulary::ScalarApplicationId::new)
+            .map(Some)
+            .ok_or_else(|| {
+                Unserved::Call("scalar application identity overflow").at_machine(machine_id)
+            })
+    }
+
+    pub(crate) fn lookup_deferred_const_scalar_application(
+        &self,
+        machine_id: MachineId,
+        const_symbol_id: u32,
+    ) -> Checked<Option<semantic_vocabulary::ScalarApplicationId>> {
+        let Some(&(_, _, obs_index)) = self
+            .deferred_const_initializers
+            .iter()
+            .find(|&&(sym, _, _)| sym == const_symbol_id)
+        else {
+            return Ok(None);
+        };
+        u64::try_from(obs_index + 1)
+            .ok()
+            .and_then(semantic_vocabulary::ScalarApplicationId::new)
+            .map(Some)
+            .ok_or_else(|| {
+                Unserved::Call("scalar application identity overflow").at_machine(machine_id)
+            })
+    }
+
+    pub(crate) fn lookup_scalar_element_record(
+        &self,
+        scalar_type: ScalarType,
+        qualification: Qualification,
+    ) -> Option<StructuralTypeId> {
+        if qualification.is_none() {
+            self.scalar_element_records
+                .iter()
+                .find(|(existing_scalar, _)| *existing_scalar == scalar_type)
+                .map(|&(_, existing_id)| existing_id)
+        } else {
+            self.derived_records.get(DerivedRecordKey::PrimitiveScalar {
+                scalar_type,
+                qualification,
+            })
+        }
+    }
+
     pub(in super::super) fn intern_layout_observation(
         &mut self,
         machine_id: MachineId,
