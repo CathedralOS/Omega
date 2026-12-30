@@ -16295,6 +16295,906 @@ public machine test_atomic_and_layout_storage_zero_lowering_twins()
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
 }
 
+public machine test_static_selection_layout_storage_and_darwin_alias_zero_twins()
+    satisfies SpecializedZeroLocalTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |syntax_lowerer|::init_lowered_program(@mutable program);
+
+    // Core symbols modeling `c_layout.omg` + `filesystem_abi.omg` (`DarwinTimespec`, `DarwinStat`, `DarwinFileTimes`)
+    // plus fail-closed twins (`NonZero`, `FakeStorage`, `Sneaky`, `MemberProj`, `ConstrainedPort`, `LinearTimes`).
+    let sym_u64: u32 = |support|::declare_named_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_BUILTIN_TYPE, 0u32, "u64", true, 0u32, 0u64, 3u64);
+    let sym_timespec: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        0u32,
+        "DarwinTimespec",
+        true,
+        0u32,
+        4u64,
+        18u64
+    );
+    let sym_ts_sec: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_FIELD,
+        sym_timespec,
+        "seconds",
+        true,
+        0u32,
+        19u64,
+        26u64
+    );
+    let sym_nonzero: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        0u32,
+        "NonZero",
+        true,
+        0u32,
+        27u64,
+        34u64
+    );
+    let sym_layout_storage: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        0u32,
+        "LayoutStorage",
+        true,
+        0u32,
+        35u64,
+        48u64
+    );
+    let sym_fake_storage: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        0u32,
+        "FakeStorage",
+        true,
+        0u32,
+        49u64,
+        60u64
+    );
+    let sym_policy: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_CONFORMANCE,
+        0u32,
+        "CAbiPolicy",
+        true,
+        0u32,
+        61u64,
+        71u64
+    );
+    let sym_domain_port: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DOMAIN,
+        0u32,
+        "ConstrainedPort",
+        true,
+        0u32,
+        72u64,
+        87u64
+    );
+
+    let sym_clayout: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        0u32,
+        "CLayout",
+        true,
+        0u32,
+        88u64,
+        95u64
+    );
+    let sym_clayout_t: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        sym_clayout,
+        "T",
+        false,
+        0u32,
+        96u64,
+        97u64
+    );
+    let sym_clayout_tr: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        0u32,
+        "CLayoutTypeRef",
+        true,
+        0u32,
+        98u64,
+        112u64
+    );
+    let sym_clayout_tr_t: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        sym_clayout_tr,
+        "T",
+        false,
+        0u32,
+        113u64,
+        114u64
+    );
+    let sym_sneaky: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        0u32,
+        "Sneaky",
+        true,
+        0u32,
+        115u64,
+        121u64
+    );
+    let _sym_sneaky_t: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        sym_sneaky,
+        "T",
+        false,
+        0u32,
+        122u64,
+        123u64
+    );
+    let sym_member_proj: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        0u32,
+        "MemberProj",
+        true,
+        0u32,
+        124u64,
+        134u64
+    );
+    let sym_member_proj_t: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        sym_member_proj,
+        "T",
+        false,
+        0u32,
+        135u64,
+        136u64
+    );
+
+    let sym_darwin_file_times: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        0u32,
+        "DarwinFileTimes",
+        true,
+        0u32,
+        137u64,
+        152u64
+    );
+    let sym_darwin_stat: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        0u32,
+        "DarwinStat",
+        true,
+        0u32,
+        153u64,
+        163u64
+    );
+    let sym_bad_times: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        0u32,
+        "BadTimes",
+        true,
+        0u32,
+        164u64,
+        172u64
+    );
+    let sym_sneaky_times: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        0u32,
+        "SneakyTimes",
+        true,
+        0u32,
+        173u64,
+        184u64
+    );
+    let sym_linear_times: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        0u32,
+        "LinearTimes",
+        true,
+        0u32,
+        185u64,
+        196u64
+    );
+
+    let sym_count: u64 = resolved.symbol_count as u64;
+    |support|::require_ok(|resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, sym_count));
+    |support|::require_ok(|typed_syntax_side_table|::ensure_symbol_len(@mutable typed, sym_count));
+    |support|::require_ok(|prepared_syntax_side_table|::ensure_sym_len(@mutable prepared, sym_count));
+    |support|::require_ok(|resolved_syntax_side_table|::ensure_static_sym_len(@mutable resolved, 40u64));
+    |support|::require_ok(tables.expressions.static_arguments.length >= 40u64 && resolved.static_syms.length >= 40u64);
+
+    |resolved_syntax_side_table|::layout_types_set(@mutable resolved, (sym_layout_storage -| 1u32) as u64, |resolved_syntax_side_table|::LAYOUT_STORAGE);
+    |support|::set_symbol_type(@mutable typed, sym_u64, |typed_syntax_side_table|::TYPE_U64);
+
+    let timespec_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, sym_timespec, 0u32, 0u32);
+    let nonzero_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, sym_nonzero, 0u32, 0u32);
+    let policy_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, sym_policy, 0u32, 0u32);
+    |support|::set_symbol_type(@mutable typed, sym_timespec, timespec_ty);
+    |support|::set_symbol_type(@mutable typed, sym_ts_sec, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_symbol_type(@mutable typed, sym_nonzero, nonzero_ty);
+    |support|::set_symbol_type(@mutable typed, sym_policy, policy_ty);
+    |support|::set_symbol_type(@mutable typed, sym_domain_port, |typed_syntax_side_table|::TYPE_U64);
+
+    let ls_ok_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, timespec_ty));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, policy_ty));
+    let ls_ok_ty: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        sym_layout_storage,
+        ls_ok_start,
+        2u32
+    );
+
+    let ls_bad_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, nonzero_ty));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, policy_ty));
+    let ls_bad_ty: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        sym_layout_storage,
+        ls_bad_start,
+        2u32
+    );
+
+    let fake_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, timespec_ty));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, policy_ty));
+    let fake_ty: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        sym_fake_storage,
+        fake_start,
+        2u32
+    );
+
+    let good_times_ty: u32 = |typed_syntax_side_table|::intern_array(
+        @mutable typed.pool,
+        ls_ok_ty,
+        |typed_syntax_side_table|::FixedArrayLength::Literal { value: 2u64 }
+    );
+    let bad_times_ty: u32 = |typed_syntax_side_table|::intern_array(
+        @mutable typed.pool,
+        ls_bad_ty,
+        |typed_syntax_side_table|::FixedArrayLength::Literal { value: 2u64 }
+    );
+    |support|::set_symbol_type(@mutable typed, sym_darwin_file_times, good_times_ty);
+    |support|::set_symbol_type(@mutable typed, sym_darwin_stat, ls_ok_ty);
+    |support|::set_symbol_type(@mutable typed, sym_bad_times, bad_times_ty);
+    |support|::set_symbol_type(@mutable typed, sym_sneaky_times, good_times_ty);
+    |support|::set_symbol_type(@mutable typed, sym_linear_times, good_times_ty);
+
+    // Record `DarwinTimespec` (zeroable: single `u64` field) and `NonZero` (non-zeroable).
+    |type_references|::tref_nodes_set(@mutable tables.type_references, 0u64, |type_references|::TypeReferenceNode::Named { .. });
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 0u64, sym_u64);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_U64);
+    // Slot 1: Named `T` for CLayoutTypeRef
+    |type_references|::tref_nodes_set(@mutable tables.type_references, 1u64, |type_references|::TypeReferenceNode::Named { .. });
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 1u64, sym_clayout_tr_t);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_NONE);
+    tables.type_references.count = 2u64;
+
+    |syntax_trees|::tables_data_members_set(
+        @mutable tables,
+        0u64,
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { type_reference: |support|::make_handle(0u64), .. }
+        }
+    );
+    tables.data_member_count = 1u64;
+    |prepared_syntax_side_table|::sym_field_count_set(@mutable prepared, (sym_timespec -| 1u32) as u64, 1u32);
+    |prepared_syntax_side_table|::sym_field_offset_set(@mutable prepared, (sym_ts_sec -| 1u32) as u64, 0u32);
+    mutable ls_def: |declarations|::DataDefinition = |declarations|::DataDefinition { supply_mode: |semantics|::SUPPLY_BOUNDARY_OPAQUE, .. };
+    ls_def.generics.type_parameters.count = 2u32;
+    |storage|::lower(@tables, @resolved, @typed, @prepared, ls_def, sym_layout_storage, @mutable program);
+    |storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, ls_def, sym_layout_storage, 0u64, @mutable program);
+    |storage|::lower(@tables, @resolved, @typed, @prepared, ls_def, sym_fake_storage, @mutable program);
+    |storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, ls_def, sym_fake_storage, 0u64, @mutable program);
+    let ts_decl: |declarations|::DataDefinition = |declarations|::DataDefinition {
+        supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+        members: |support|::make_span(0u64, 1u64),
+        ..
+    };
+    |storage|::lower(@tables, @resolved, @typed, @prepared, ts_decl, sym_timespec, @mutable program);
+    |storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, ts_decl, sym_timespec, 0u64, @mutable program);
+
+    // Static argument slots (0..24):
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        0u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 0u64, sym_clayout_t);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        1u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 1u64, sym_policy);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        2u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { arguments: |support|::make_span(0u64, 2u64), .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 2u64, sym_layout_storage);
+
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        3u64,
+        |expression_values|::StaticMachineArgument::TypeReference { type_reference: |support|::make_handle(1u64) }
+    );
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        4u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 4u64, sym_policy);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        5u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { arguments: |support|::make_span(3u64, 2u64), .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 5u64, sym_layout_storage);
+
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        6u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 6u64, sym_timespec);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        7u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 7u64, sym_policy);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        8u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { arguments: |support|::make_span(6u64, 2u64), .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 8u64, sym_layout_storage);
+
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        9u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 9u64, sym_member_proj_t);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        10u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 10u64, sym_policy);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        11u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication {
+                member: |support|::make_handle(1u64),
+                arguments: |support|::make_span(9u64, 2u64),
+                ..
+            },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 11u64, sym_layout_storage);
+
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        12u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { arguments: |support|::make_span(6u64, 1u64), .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 12u64, sym_clayout);
+
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        13u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 13u64, sym_nonzero);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        14u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { arguments: |support|::make_span(13u64, 1u64), .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 14u64, sym_clayout);
+
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        15u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { arguments: |support|::make_span(6u64, 1u64), .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 15u64, sym_sneaky);
+
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        16u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 16u64, sym_darwin_file_times);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        17u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 17u64, sym_darwin_stat);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        18u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 18u64, sym_bad_times);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        19u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 19u64, sym_sneaky_times);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        20u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 20u64, sym_linear_times);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        21u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 21u64, sym_domain_port);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        22u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { arguments: |support|::make_span(21u64, 1u64), .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 22u64, sym_clayout);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        23u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication { arguments: |support|::make_span(6u64, 2u64), .. },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 23u64, sym_fake_storage);
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        24u64,
+        |expression_values|::StaticMachineArgument::Name {
+            application: |expression_values|::StaticSymbolApplication {
+                lifetime_arguments: |support|::make_span(0u64, 1u64),
+                arguments: |support|::make_span(6u64, 1u64),
+                ..
+            },
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 24u64, sym_clayout);
+    tables.expressions.static_count = 25u32;
+
+    // Type references (slots 2..20):
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        2u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(2u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 2u64, sym_layout_storage);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 2u64, |typed_syntax_side_table|::TYPE_NONE);
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        3u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(5u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 3u64, sym_layout_storage);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 3u64, |typed_syntax_side_table|::TYPE_NONE);
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        4u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(8u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 4u64, sym_layout_storage);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 4u64, ls_ok_ty);
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        5u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(11u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 5u64, sym_layout_storage);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 5u64, ls_ok_ty);
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        6u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(12u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 6u64, sym_clayout);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 6u64, ls_ok_ty);
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        7u64,
+        |type_references|::TypeReferenceNode::FixedArray {
+            element_type: |support|::make_handle(6u64),
+            length: |type_references|::FixedArrayLength::Literal { value: 2u64 }
+        }
+    );
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 7u64, good_times_ty);
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        8u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(14u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 8u64, sym_clayout);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 8u64, ls_bad_ty);
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        9u64,
+        |type_references|::TypeReferenceNode::FixedArray {
+            element_type: |support|::make_handle(8u64),
+            length: |type_references|::FixedArrayLength::Literal { value: 2u64 }
+        }
+    );
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 9u64, bad_times_ty);
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        10u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(15u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 10u64, sym_sneaky);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 10u64, ls_ok_ty);
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        11u64,
+        |type_references|::TypeReferenceNode::FixedArray {
+            element_type: |support|::make_handle(10u64),
+            length: |type_references|::FixedArrayLength::Literal { value: 2u64 }
+        }
+    );
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 11u64, good_times_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        12u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(16u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 12u64, sym_darwin_file_times);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 12u64, good_times_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        13u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(17u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 13u64, sym_darwin_stat);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 13u64, ls_ok_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        14u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(18u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 14u64, sym_bad_times);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 14u64, bad_times_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        15u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(19u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 15u64, sym_sneaky_times);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 15u64, good_times_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        16u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(20u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 16u64, sym_linear_times);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 16u64, good_times_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        17u64,
+        |type_references|::TypeReferenceNode::ConstructorCarrier { selection: |support|::make_handle(12u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 17u64, sym_clayout);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 17u64, ls_ok_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        18u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(22u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 18u64, sym_clayout);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 18u64, ls_ok_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        19u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(23u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 19u64, sym_fake_storage);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 19u64, fake_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        20u64,
+        |type_references|::TypeReferenceNode::StaticSelection { selection: |support|::make_handle(24u64) }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 20u64, sym_clayout);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 20u64, ls_ok_ty);
+    tables.type_references.count = 21u64;
+
+    // Authenticate LayoutStorage alias templates & enqueue transparent Darwin aliases
+    |storage|::retain_alias_candidate(
+        @tables,
+        @resolved,
+        @typed,
+        |declarations|::TypeAliasDefinition {
+            generics: |declarations|::GenericParameters { type_parameters: |support|::make_span(0u64, 1u64), .. },
+            expansion: |support|::make_handle(2u64),
+            ..
+        },
+        sym_clayout,
+        @mutable program
+    );
+    |storage|::retain_alias_candidate(
+        @tables,
+        @resolved,
+        @typed,
+        |declarations|::TypeAliasDefinition {
+            generics: |declarations|::GenericParameters { type_parameters: |support|::make_span(0u64, 1u64), .. },
+            expansion: |support|::make_handle(3u64),
+            ..
+        },
+        sym_clayout_tr,
+        @mutable program
+    );
+    |storage|::retain_alias_candidate(
+        @tables,
+        @resolved,
+        @typed,
+        |declarations|::TypeAliasDefinition {
+            generics: |declarations|::GenericParameters { type_parameters: |support|::make_span(0u64, 1u64), .. },
+            expansion: |support|::make_handle(4u64),
+            ..
+        },
+        sym_sneaky,
+        @mutable program
+    );
+    |storage|::retain_alias_candidate(
+        @tables,
+        @resolved,
+        @typed,
+        |declarations|::TypeAliasDefinition {
+            generics: |declarations|::GenericParameters { type_parameters: |support|::make_span(0u64, 1u64), .. },
+            expansion: |support|::make_handle(5u64),
+            ..
+        },
+        sym_member_proj,
+        @mutable program
+    );
+    |storage|::retain_alias_candidate(
+        @tables,
+        @resolved,
+        @typed,
+        |declarations|::TypeAliasDefinition { expansion: |support|::make_handle(7u64), .. },
+        sym_darwin_file_times,
+        @mutable program
+    );
+    |storage|::retain_alias_candidate(
+        @tables,
+        @resolved,
+        @typed,
+        |declarations|::TypeAliasDefinition { expansion: |support|::make_handle(6u64), .. },
+        sym_darwin_stat,
+        @mutable program
+    );
+    |storage|::retain_alias_candidate(
+        @tables,
+        @resolved,
+        @typed,
+        |declarations|::TypeAliasDefinition { expansion: |support|::make_handle(9u64), .. },
+        sym_bad_times,
+        @mutable program
+    );
+    |storage|::retain_alias_candidate(
+        @tables,
+        @resolved,
+        @typed,
+        |declarations|::TypeAliasDefinition { expansion: |support|::make_handle(11u64), .. },
+        sym_sneaky_times,
+        @mutable program
+    );
+    |storage|::retain_alias_candidate(
+        @tables,
+        @resolved,
+        @typed,
+        |declarations|::TypeAliasDefinition {
+            asserted_multiplicity: |declarations|::MultiplicityAssertion::Asserted { multiplicity: |semantics|::MULTIPLICITY_LINEAR },
+            expansion: |support|::make_handle(7u64),
+            ..
+        },
+        sym_linear_times,
+        @mutable program
+    );
+    |storage|::close_records(@typed, @mutable program);
+
+    // Template authentication checks
+    |support|::require_ok(|lowered_program|::permits_default_application(@program, sym_clayout));
+    |support|::require_ok(|lowered_program|::permits_default_application(@program, sym_clayout_tr));
+    |support|::require_ok(!|lowered_program|::permits_default_application(@program, sym_sneaky));
+    |support|::require_ok(!|lowered_program|::permits_default_application(@program, sym_member_proj));
+
+    // Positive twins: `|darwin|::DarwinFileTimes`, `|darwin|::DarwinStat`, `[|c_layout|::CLayout<DarwinTimespec>; 2]`,
+    // `|c_layout|::CLayout<DarwinTimespec>` (StaticSelection & ConstructorCarrier), and `|layout|::LayoutStorage<DarwinTimespec, CAbiPolicy>`.
+    |support|::require_ok(|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(12u64),
+        good_times_ty,
+        good_times_ty,
+        8u64
+    ));
+    |support|::require_ok(|syntax_lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, |support|::make_handle(13u64), ls_ok_ty, ls_ok_ty, 8u64));
+    |support|::require_ok(|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(7u64),
+        good_times_ty,
+        good_times_ty,
+        8u64
+    ));
+    |support|::require_ok(|syntax_lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, |support|::make_handle(6u64), ls_ok_ty, ls_ok_ty, 8u64));
+    |support|::require_ok(|syntax_lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, |support|::make_handle(17u64), ls_ok_ty, ls_ok_ty, 8u64));
+    |support|::require_ok(|syntax_lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, |support|::make_handle(4u64), ls_ok_ty, ls_ok_ty, 8u64));
+
+    // Fail-closed negative twins
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(14u64),
+        bad_times_ty,
+        bad_times_ty,
+        8u64
+    ));
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(15u64),
+        good_times_ty,
+        good_times_ty,
+        8u64
+    ));
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(16u64),
+        good_times_ty,
+        good_times_ty,
+        8u64
+    ));
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, |support|::make_handle(10u64), ls_ok_ty, ls_ok_ty, 8u64));
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(11u64),
+        good_times_ty,
+        good_times_ty,
+        8u64
+    ));
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(8u64),
+        ls_bad_ty,
+        ls_bad_ty,
+        8u64
+    ));
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, |support|::make_handle(18u64), ls_ok_ty, ls_ok_ty, 8u64));
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, |support|::make_handle(19u64), fake_ty, fake_ty, 8u64));
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, |support|::make_handle(5u64), ls_ok_ty, ls_ok_ty, 8u64));
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, |support|::make_handle(20u64), ls_ok_ty, ls_ok_ty, 8u64));
+
+    |machine_declarations|::clause_page_release(move clauses);
+    |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+}
+
 public machine test_boundary_value_cast_domain_twins()
     satisfies BoundaryContractAndCallLowerTests::run
     reaches |virtual_memory|::OsPageMemory

@@ -268,40 +268,130 @@ public machine retain_alias_candidate(
             }
     };
 
+    machine is_own_generic_param(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        alias_owner: u32,
+        param_sym: u64
+    ) -> bool8 {
+        param_sym > 0u64 && param_sym <= resolved.symbol_count && param_sym <= resolved.symbol_kind.length && param_sym <= resolved.symbol_parent.length
+            && |symbols|::symbol_kind_get(resolved, param_sym - 1u64) == |symbols|::KIND_GENERIC_PARAM && |symbols|::symbol_parent_get(
+            resolved,
+            param_sym - 1u64
+        ) == alias_owner
+    }
+
+    machine is_plain_generic_param_type_ref(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        alias_owner: u32,
+        arg0_ref: u64
+    ) -> bool8 {
+        let outcome: bool8 = match arg0_ref > 0u64 && arg0_ref <= tables.type_references.count && arg0_ref <= tables.type_references.nodes.length
+                && arg0_ref <= resolved.type_syms.length && (|references|::tref_nodes_get(@tables.type_references, arg0_ref - 1u64) in |references|::TypeReferenceNode::Named) {
+            false -> false,
+            true -> is_own_generic_param(resolved, alias_owner, |symbols|::type_syms_get(resolved, arg0_ref - 1u64) as u64)
+        };
+        outcome
+    }
+
+    machine static_selection_layout_storage_template(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        alias_owner: u32,
+        target_ref: u64,
+        selection: |relocation|::PageHandle,
+        generation: u32
+    ) -> bool8 {
+        let sel_index: u64 = selection.arena_index as u64;
+        let outcome: bool8 = match generation == 0u32 || selection.generation != generation || sel_index == 0u64 || sel_index >(tables.expressions.static_count as u64)
+                || sel_index > tables.expressions.static_arguments.length {
+            true -> false,
+            false ->
+                match |exprs|::expr_static_arguments_get(@tables.expressions, sel_index - 1u64) {
+                    |exprs|::StaticMachineArgument::Name { application,.. } -> {
+                        let static_sym: u32 = match sel_index <= resolved.static_syms.length {
+                            true -> |symbols|::static_syms_get(resolved, sel_index - 1u64),
+                            false -> 0u32
+                        };
+                        let target_sym: u32 = match static_sym != 0u32 {
+                            true -> static_sym,
+                            false ->
+                                match target_ref > 0u64 && target_ref <= resolved.type_syms.length {
+                                    true -> |symbols|::type_syms_get(resolved, target_ref - 1u64),
+                                    false -> 0u32
+                                }
+                        };
+                        let first_arg_slot: u64 = application.arguments.start.arena_index as u64;
+                        match application.member.arena_index == 0u32 && application.lifetime_arguments.count == 0u32 && application.arguments.count == 2u32
+                                && |symbols|::layout_type(resolved, target_sym) == |symbols|::LAYOUT_STORAGE && application.arguments.start.generation == generation
+                                && first_arg_slot > 0u64 && first_arg_slot <= (tables.expressions.static_count as u64) && first_arg_slot <= tables.expressions.static_arguments.length {
+                            false -> false,
+                            true ->
+                                match |exprs|::expr_static_arguments_get(@tables.expressions, first_arg_slot - 1u64) {
+                                    |exprs|::StaticMachineArgument::Name { application as arg0_app,.. } ->
+                                        arg0_app.member.arena_index == 0u32 && arg0_app.arguments.count == 0u32 && arg0_app.lifetime_arguments.count == 0u32
+                                            && first_arg_slot <= resolved.static_syms.length && is_own_generic_param(
+                                            resolved,
+                                            alias_owner,
+                                            |symbols|::static_syms_get(resolved, first_arg_slot - 1u64) as u64
+                                        ),
+                                    |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
+                                        type_reference.generation == generation && is_plain_generic_param_type_ref(
+                                            tables,
+                                            resolved,
+                                            alias_owner,
+                                            type_reference.arena_index as u64
+                                        ),
+                                    |exprs|::StaticMachineArgument::ConstLiteral { .. } -> false,
+                                    |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> false
+                                }
+                        }
+                    },
+                    |exprs|::StaticMachineArgument::TypeReference { .. } -> false,
+                    |exprs|::StaticMachineArgument::ConstLiteral { .. } -> false,
+                    |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> false
+                }
+        };
+        outcome
+    }
+
     machine plain_layout_storage_alias_template(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         alias_owner: u32,
         expansion_ref: u64
     ) -> bool8 {
-        let outcome: bool8 = match expansion_ref == 0u64 || expansion_ref > tables.type_references.nodes.length || expansion_ref > resolved.type_syms.length {
+        let generation: u32 = tables.text.sources[0].generation;
+        let resolved_ref: u64 = unwrap_static_selection_ref(tables, expansion_ref, generation);
+        let outcome: bool8 = match resolved_ref == 0u64 || resolved_ref > tables.type_references.nodes.length || resolved_ref > resolved.type_syms.length {
             true -> false,
             false ->
-                match |references|::tref_nodes_get(@tables.type_references, expansion_ref - 1u64) {
+                match |references|::tref_nodes_get(@tables.type_references, resolved_ref - 1u64) {
                     |references|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } -> {
-                        let target_sym: u32 = |symbols|::type_syms_get(resolved, expansion_ref - 1u64);
+                        let target_sym: u32 = |symbols|::type_syms_get(resolved, resolved_ref - 1u64);
                         let first_arg_slot: u64 = arguments.start.arena_index as u64;
                         match lifetime_arguments.count == 0u32 && arguments.count == 2u32 && |symbols|::layout_type(resolved, target_sym) == |symbols|::LAYOUT_STORAGE
                                 && first_arg_slot > 0u64 && first_arg_slot <= tables.type_references.argument_count && first_arg_slot <= tables.type_references.arguments.length {
                             false -> false,
                             true -> {
                                 let arg0_ref: u64 = |references|::tref_arguments_get(@tables.type_references, first_arg_slot - 1u64).arena_index as u64;
-                                match arg0_ref > 0u64 && arg0_ref <= tables.type_references.count && arg0_ref <= tables.type_references.nodes.length
-                                        && arg0_ref <= resolved.type_syms.length && (|references|::tref_nodes_get(@tables.type_references, arg0_ref - 1u64) in |references|::TypeReferenceNode::Named) {
-                                    false -> false,
-                                    true -> {
-                                        let param_sym: u64 = |symbols|::type_syms_get(resolved, arg0_ref - 1u64) as u64;
-                                        param_sym > 0u64 && param_sym <= resolved.symbol_count && param_sym <= resolved.symbol_kind.length && param_sym <= resolved.symbol_parent.length
-                                            && |symbols|::symbol_kind_get(resolved, param_sym - 1u64) == |symbols|::KIND_GENERIC_PARAM && |symbols|::symbol_parent_get(
-                                            resolved,
-                                            param_sym - 1u64
-                                        ) == alias_owner
-                                    }
-                                }
+                                is_plain_generic_param_type_ref(tables, resolved, alias_owner, arg0_ref)
                             }
                         }
                     },
-                    _ -> false
+                    |references|::TypeReferenceNode::StaticSelection { selection } ->
+                        static_selection_layout_storage_template(tables, resolved, alias_owner, resolved_ref, selection, generation),
+                    |references|::TypeReferenceNode::ConstructorCarrier { selection } ->
+                        static_selection_layout_storage_template(tables, resolved, alias_owner, resolved_ref, selection, generation),
+                    |references|::TypeReferenceNode::Unit -> false,
+                    |references|::TypeReferenceNode::Callable { .. } -> false,
+                    |references|::TypeReferenceNode::Constrained { .. } -> false,
+                    |references|::TypeReferenceNode::Named { .. } -> false,
+                    |references|::TypeReferenceNode::SomeOpening { .. } -> false,
+                    |references|::TypeReferenceNode::Reference { .. } -> false,
+                    |references|::TypeReferenceNode::Slice { .. } -> false,
+                    |references|::TypeReferenceNode::ConstExpression { .. } -> false,
+                    |references|::TypeReferenceNode::FixedArray { .. } -> false
                 }
         };
         outcome
@@ -1995,7 +2085,7 @@ machine follow_alias_chain(
     }
 }
 
-machine plain_default_static_arguments(
+public machine plain_default_static_arguments(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     arguments: |relocation|::PageHandleSpan
