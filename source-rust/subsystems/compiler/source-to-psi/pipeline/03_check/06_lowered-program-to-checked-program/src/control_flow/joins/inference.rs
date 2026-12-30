@@ -451,6 +451,11 @@ pub(super) fn infer<'a>(
         let join = &lowered.blocks[candidate.position];
         let snapshots = &plan.snapshots[candidate.snapshots.clone()];
         let byte_predicates = storage.byte_arrival_predicates(join)?;
+        let indexed_inputs = if candidate.cyclic && candidate.all_arrivals_bound {
+            storage.indexed_input_candidates(join.id, tables)?
+        } else {
+            Vec::new()
+        };
         let view_extents = if candidate.all_arrivals_bound {
             view_roots.extents_for(lowered, tables, join, snapshots)
         } else {
@@ -464,6 +469,7 @@ pub(super) fn infer<'a>(
         if join.parameters.is_empty()
             && snapshots.is_empty()
             && byte_predicates.is_empty()
+            && indexed_inputs.is_empty()
             && view_extents.is_empty()
             && monotone_bounds.is_empty()
         {
@@ -671,12 +677,17 @@ pub(super) fn infer<'a>(
                 .recurrence
                 .then(|| recurrence_input_invariant(lowered, join, &mut order_trial))
                 .flatten();
-            if recurrence.is_none() && view_extents.is_empty() && monotone_bounds.is_empty() {
+            if recurrence.is_none()
+                && view_extents.is_empty()
+                && monotone_bounds.is_empty()
+                && indexed_inputs.is_empty()
+            {
                 continue;
             }
             connective(
                 recurrence
                     .into_iter()
+                    .chain(indexed_inputs)
                     .chain(view_extents)
                     .chain(monotone_bounds)
                     .collect(),
@@ -691,6 +702,7 @@ pub(super) fn infer<'a>(
             connective(
                 std::iter::once(joined)
                     .chain(byte_predicates)
+                    .chain(indexed_inputs)
                     .chain(view_extents)
                     .chain(monotone_bounds)
                     .chain(shared_literal_bounds)

@@ -120,6 +120,53 @@ impl<'s, 'a> AtJoin<'s, 'a> {
 }
 
 impl<'a> AtJoin<'_, 'a> {
+    /// A snapshot can select a cell using a proof-only parameter. Erased
+    /// arguments have their own telescope and may be literal terms, so the
+    /// runtime argument renaming alone cannot name the incoming cell.
+    fn incoming_selector(&self, selector: ValueId) -> Result<ScalarTerm, crate::Unbound> {
+        let inputs = &self.inputs;
+        let storage = inputs.storage;
+        let actual = self
+            .renaming
+            .iter()
+            .find(|(from, _)| *from == selector)
+            .map_or(selector, |(_, to)| *to);
+        let row = inputs
+            .tables
+            .values
+            .checked(actual, storage.machine, inputs.concerns)
+            .map_err(crate::Unbound::Refused)?;
+        if actual == selector
+            && let Construct::Edge(edge) = inputs.concerns
+            && let ValueOrigin::BlockParameter { block, .. } = row.origin
+            && let Some(position) = storage
+                .block(block)
+                .map_err(crate::Unbound::Refused)?
+                .erased_scalar_formals
+                .iter()
+                .position(|formal| formal.id == selector)
+        {
+            let (target, _, _) = storage
+                .arrival(edge, inputs.concerns)
+                .map_err(crate::Unbound::Refused)?;
+            if block == target {
+                return storage
+                    .arrival_erased(edge, inputs.concerns)
+                    .map_err(crate::Unbound::Refused)?
+                    .get(position)
+                    .filter(|term| term.scalar_type() == row.scalar_type)
+                    .cloned()
+                    .ok_or_else(|| {
+                        crate::Unbound::Refused(storage.foreign(
+                            inputs.concerns,
+                            "the erased snapshot selector lacks a matching arrival argument",
+                        ))
+                    });
+            }
+        }
+        Ok(ScalarTerm::value(actual, row.scalar_type))
+    }
+
     /// Rebind the root and each index of the destination snapshot together.
     pub(in crate::storage::places) fn incoming_snapshot(
         &self,
@@ -131,23 +178,12 @@ impl<'a> AtJoin<'_, 'a> {
         let last_referent = path.iter().rposition(|step| *step == Segment::Referent);
         for (offset, &step) in path.iter().enumerate() {
             let segment = if let Segment::RuntimeIndex { selector } = step {
-                let actual = self
-                    .renaming
-                    .iter()
-                    .find(|(from, _)| *from == selector)
-                    .map_or(selector, |(_, to)| *to);
-                let row = self
-                    .inputs
-                    .tables
-                    .values
-                    .checked(actual, self.inputs.storage.machine, self.inputs.concerns)
-                    .map_err(crate::Unbound::Refused)?;
                 let crosses_referent = last_referent.is_some_and(|last| last > offset);
                 index_segment(
                     self.inputs.storage,
                     self.inputs.tables,
                     &leaf,
-                    &ScalarTerm::value(actual, row.scalar_type),
+                    &self.incoming_selector(selector)?,
                     self.inputs
                         .storage
                         .block_point(self.inputs.block, self.inputs.up_to)

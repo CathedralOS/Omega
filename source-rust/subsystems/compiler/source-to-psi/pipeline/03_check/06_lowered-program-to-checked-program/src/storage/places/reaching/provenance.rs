@@ -4,6 +4,52 @@
 use super::super::*;
 
 impl<'a> Storage<'a> {
+    /// Propose preservation only for a demanded indexed cell with both a
+    /// header snapshot and an invocation snapshot of the same backing path.
+    /// As with forwarded lengths, the join checker must prove the candidate
+    /// on every incoming edge before an exit can rely on it.
+    pub(crate) fn indexed_input_candidates(
+        &self,
+        block: BlockId,
+        tables: &MachineTables,
+    ) -> Checked<Vec<Proposition>> {
+        let mut candidates = Vec::new();
+        let concerns = Construct::Block(block);
+        for (leaf, current) in &self.observations[index(block.get())].at_entry {
+            if !leaf
+                .segments
+                .iter()
+                .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
+            {
+                continue;
+            }
+            let Some(place) = self.interned(tables, leaf, concerns)? else {
+                continue;
+            };
+            let Some(&Some(input)) = self.boundaries.entry.get(index(place.get())) else {
+                continue;
+            };
+            let carrier = tables
+                .values
+                .checked(*current, self.machine, concerns)?
+                .scalar_type;
+            if input != *current
+                && matches!(carrier, ScalarType::Integer(_))
+                && tables
+                    .values
+                    .checked(input, self.machine, concerns)?
+                    .scalar_type
+                    == carrier
+            {
+                candidates.push(Proposition::Equal(
+                    ScalarTerm::value(*current, carrier),
+                    ScalarTerm::value(input, carrier),
+                ));
+            }
+        }
+        Ok(candidates)
+    }
+
     /// The case a sum holds where it still holds what it held at a storage
     /// boundary and nothing structural says which case that is: the case its
     /// names at that boundary stand for, when stage 05 named them. The query
@@ -38,12 +84,73 @@ impl<'a> Storage<'a> {
         action: impl FnOnce(&terminal_semantics::plain_affine::IndexRelations) -> R,
     ) -> R {
         let relations = self.index_relations.get_or_init(|| {
-            terminal_semantics::plain_affine::IndexRelations::with_module(
+            terminal_semantics::plain_affine::IndexRelations::with_arrival_obligations(
                 self.lowered,
-                Some(self.module),
+                self.module,
             )
         });
         action(relations)
+    }
+
+    /// A header's snapshot is indexed by its own scalar parameters. A later
+    /// contract may instead name an invocation input forwarded unchanged to
+    /// that header. Match at the snapshot point, never using a fact established
+    /// only after it, and keep all non-index path components exact.
+    pub(in crate::storage::places) fn observed_at_header(
+        &self,
+        block: BlockId,
+        leaf: &Lineage,
+        budget: &Reaching,
+    ) -> Option<ValueId> {
+        use terminal_semantics::plain_affine::IndexRelation;
+        let observations = &self.observations[index(block.get())];
+        if let Some(value) = observations.entry_value(leaf) {
+            return Some(value);
+        }
+        if observations.at_entry.is_empty()
+            || !leaf
+                .segments
+                .iter()
+                .any(|part| matches!(part, Segment::RuntimeIndex { .. }))
+        {
+            return None;
+        }
+        let (use_block, _) = self.graph.locate(budget.used?).ok()?;
+        let start = observations
+            .at_entry
+            .partition_point(|(path, _)| path.root < leaf.root);
+        self.with_index_relations(|relations| {
+            budget.crossed_entries.with_bool_slice(|crossed| {
+                observations.at_entry[start..]
+                    .iter()
+                    .take_while(|(path, _)| path.root == leaf.root)
+                    .find_map(|(path, value)| {
+                        if path.segments.len() != leaf.segments.len() {
+                            return None;
+                        }
+                        for (stored, requested) in path.segments.iter().zip(&leaf.segments) {
+                            for segment in [stored, requested] {
+                                if let Segment::RuntimeIndex { selector } = segment
+                                    && !relations
+                                        .same_evaluation(*selector, block, use_block, crossed)
+                                {
+                                    return None;
+                                }
+                            }
+                            if stored != requested
+                                && relations.relation(
+                                    block,
+                                    backing_index_selector(stored)?,
+                                    backing_index_selector(requested)?,
+                                ) != IndexRelation::Equal
+                            {
+                                return None;
+                            }
+                        }
+                        Some(*value)
+                    })
+            })
+        })
     }
 
     pub(in crate::storage::places) fn row_disjoint_from_watched(
