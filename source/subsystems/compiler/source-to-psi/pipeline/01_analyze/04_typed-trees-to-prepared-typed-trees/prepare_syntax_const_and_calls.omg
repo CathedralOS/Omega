@@ -3234,6 +3234,8 @@ public machine target_generic_param_is_value(
 
 // Use the resolved symbol for plain arguments and the complete Stage 03 type
 // for structured arguments. An applied data name alone loses its children.
+// Return the length of the resolved prefix. The call site must reject a short
+// prefix before inferring any omitted arguments.
 public machine extract_call_static_type_args(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -3490,16 +3492,7 @@ public machine extract_call_static_type_args(
                 };
                 match !consistent || invalid_application || const_expr_failed || (resolved_argument_symbol == |resolved_syntax_side_table|::SYMBOL_NONE
                         && structured == |typed_syntax_side_table|::TYPE_NONE && !is_valid_constant_argument && compiled_const_root == 0u32) {
-                    true -> {
-                        |prepared_syntax_side_table|::record_refusal(
-                            prepared,
-                            |prepared_syntax_side_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
-                            0u64,
-                            0u64,
-                            0u32
-                        );
-                        offset
-                    },
+                    true -> offset,
                     false -> {
                         type_args_out[offset] = match structured == |typed_syntax_side_table|::TYPE_NONE && !is_valid_constant_argument && compiled_const_root == 0u32 {
                             true -> resolved_argument_symbol,

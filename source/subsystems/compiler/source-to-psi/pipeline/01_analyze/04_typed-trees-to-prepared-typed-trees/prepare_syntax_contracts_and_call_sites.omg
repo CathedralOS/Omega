@@ -2563,9 +2563,19 @@ machine prepare_generic_call_site(
                                 ),
                             false -> 0u64
                         };
-                        match can_infer_trailing && |prepared_syntax_side_table|::is_ok(prepared) && explicit_own == (supplied_static_count as u64)
-                                && explicit_own < (expected_generic_count as u64) {
-                            true ->
+                        match {
+                            !|prepared_syntax_side_table|::is_ok(prepared) -> explicit_own,
+                            explicit_own != (supplied_static_count as u64) -> {
+                                |prepared_syntax_side_table|::record_refusal(
+                                    prepared,
+                                    |prepared_syntax_side_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                                    span_start,
+                                    span_end,
+                                    target_sym
+                                );
+                                explicit_own
+                            },
+                            can_infer_trailing && explicit_own < (expected_generic_count as u64) ->
                                 |static_args|::infer_trailing_static_arguments(
                                     tables,
                                     resolved,
@@ -2581,7 +2591,7 @@ machine prepare_generic_call_site(
                                     @mutable has_consts[captured..],
                                     @mutable const_vals[captured..]
                                 ),
-                            false -> explicit_own
+                            _ -> explicit_own
                         }
                     },
                     _ ->
