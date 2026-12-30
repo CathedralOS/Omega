@@ -1,0 +1,11 @@
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public let retain(
+    Premise: |proof|::Strict<0>, Other: |proof|::Strict<0>,
+    witness: Premise
+): Premise = witness;
+
+public let compose(
+    First: |proof|::Strict<0>, Middle: |proof|::Strict<0>, Last: |proof|::Strict<0>,
+    step: First -> Middle, finish: Middle -> Last, initial: First
+): Last = finish(step(initial));

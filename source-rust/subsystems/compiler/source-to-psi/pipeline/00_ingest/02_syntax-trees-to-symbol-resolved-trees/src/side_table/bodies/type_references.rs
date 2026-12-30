@@ -59,7 +59,7 @@ fn resolve_mathematical_type_inner(
                     None,
                 );
                 let name_id = symbols.intern_identifier(ast, binder_ident);
-                symbols.insert_symbol(
+                let symbol = symbols.insert_symbol(
                     SideTableSymbolKind::Parameter,
                     Some(block_scope),
                     name_id,
@@ -67,6 +67,8 @@ fn resolve_mathematical_type_inner(
                     false,
                     None,
                 );
+                sink.side_table
+                    .bind_parameter_symbol(binder_ident.source_span(), symbol);
                 block_scope
             } else {
                 scope

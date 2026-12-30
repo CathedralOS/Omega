@@ -579,6 +579,9 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
         }
         structural_laws::append(&context, sources, output)?;
     }
+    // Mathematical definitions need a judgment even with no law or runtime caller.
+    // Append after indexed and quotient declarations, whose prefixes are fixed.
+    structural_laws::implications::append(&context, &mut mathematics, entry, collect_mathematics)?;
 
     // Translation cliff: emit canonical Terminal Psi and drop all frontend side-tables.
     let domains = access::declarations(&mut context, &signatures, entry)?;

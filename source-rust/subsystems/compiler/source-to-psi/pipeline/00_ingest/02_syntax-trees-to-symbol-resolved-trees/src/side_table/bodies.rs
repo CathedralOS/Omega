@@ -763,7 +763,7 @@ pub(super) fn resolve_all_bodies_pausable(
             let parameter = ast.items.mathematical_parameter(param_handle);
             resolve_mathematical_type(ast, sink, symbols, scope, source_id, parameter.ty);
             let parameter_name = symbols.intern_identifier(ast, &parameter.name);
-            symbols.insert_symbol(
+            let symbol = symbols.insert_symbol(
                 SideTableSymbolKind::GenericConstParam,
                 Some(scope),
                 parameter_name,
@@ -771,6 +771,8 @@ pub(super) fn resolve_all_bodies_pausable(
                 false,
                 None,
             );
+            sink.side_table
+                .bind_parameter_symbol(parameter.name.source_span(), symbol);
         }
         resolve_mathematical_type(ast, sink, symbols, scope, source_id, definition.result);
         match definition.body {
@@ -797,7 +799,7 @@ pub(super) fn resolve_all_bodies_pausable(
                         binder.ty,
                     );
                     let binder_name = symbols.intern_identifier(ast, &binder.name);
-                    symbols.insert_symbol(
+                    let symbol = symbols.insert_symbol(
                         SideTableSymbolKind::Parameter,
                         Some(arrow_scope),
                         binder_name,
@@ -805,6 +807,8 @@ pub(super) fn resolve_all_bodies_pausable(
                         false,
                         None,
                     );
+                    sink.side_table
+                        .bind_parameter_symbol(binder.name.source_span(), symbol);
                 }
                 resolve_expression(ast, sink, symbols, arrow_scope, source_id, body, false);
             }
