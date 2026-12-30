@@ -128,6 +128,14 @@ fn generic_dispatch() {
 }
 
 #[test]
+fn generic_dispatch_result() {
+    check_twins(
+        "generic_dispatch_result",
+        "the machine's result expects `Element` but got `u32`",
+    );
+}
+
+#[test]
 fn activation() {
     check_twins("activation", "grants shared access only");
 }

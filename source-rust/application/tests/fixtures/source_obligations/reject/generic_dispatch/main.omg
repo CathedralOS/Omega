@@ -5,7 +5,7 @@ data Choice<Element> [copy]
     case Number(payload: u32);
     case Flag(payload: bool8);
 }
-machine extract<Element>(choice: Choice<Element>) -> Element {
+machine extract<Element>(choice: Choice<Element>) -> u32 {
     transition choice { Choice::Number { payload } -> payload }
 }
 machine main() {
