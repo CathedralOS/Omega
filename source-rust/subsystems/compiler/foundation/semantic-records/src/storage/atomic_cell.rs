@@ -13,7 +13,7 @@ pub enum AtomicCellType {
 impl AtomicCellType {
     pub fn from_scalar(scalar: ScalarType) -> Option<Self> {
         match scalar {
-            ScalarType::Boolean => Some(Self::Boolean),
+            ScalarType::BooleanBits(crate::BooleanWidth::BYTE) => Some(Self::Boolean),
             ScalarType::BooleanBits(_) => None,
             ScalarType::Integer(integer) => Self::Integer(integer)
                 .is_supported()
@@ -24,7 +24,7 @@ impl AtomicCellType {
 
     pub const fn scalar_type(self) -> ScalarType {
         match self {
-            Self::Boolean => ScalarType::Boolean,
+            Self::Boolean => ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
             Self::Integer(integer) => ScalarType::Integer(integer),
             Self::BoundedInteger(bounds) => ScalarType::Integer(bounds.integer_type()),
         }
@@ -48,7 +48,7 @@ impl AtomicCellType {
     // target-independent across fixed 8/16/32/64-bit widths (plus `u128` CAS).
     pub fn is_supported(self) -> bool {
         match self.scalar_type() {
-            ScalarType::Boolean => true,
+            ScalarType::BooleanBits(crate::BooleanWidth::BYTE) => true,
             ScalarType::BooleanBits(_) => false,
             ScalarType::Integer(integer) => {
                 self.is_compare_exchange_only()

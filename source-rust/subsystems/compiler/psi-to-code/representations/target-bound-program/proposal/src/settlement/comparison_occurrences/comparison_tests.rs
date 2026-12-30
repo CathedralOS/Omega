@@ -45,7 +45,10 @@ fn comparison_module(operand_type: ScalarType, kind: OperationKind) -> TerminalM
                     required_contract: None,
                     suspension_crossing: None,
                     id: OperationId::new(1).unwrap(),
-                    result: OperationResult::Scalar(value(3, ScalarType::Boolean)),
+                    result: OperationResult::Scalar(value(
+                        3,
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    )),
                     kind,
                 }]
                 .into(),
@@ -205,7 +208,10 @@ fn integer_rows_preserve_builtin_omission_and_exact_selected_negation() {
         required_contract: None,
         suspension_crossing: None,
         id: OperationId::new(2).unwrap(),
-        result: OperationResult::Scalar(value(4, ScalarType::Boolean)),
+        result: OperationResult::Scalar(value(
+            4,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )),
         kind: OperationKind::BooleanNot {
             operand: ValueId::new(3).unwrap(),
         },

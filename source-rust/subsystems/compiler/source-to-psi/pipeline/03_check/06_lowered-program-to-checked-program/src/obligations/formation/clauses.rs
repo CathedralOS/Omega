@@ -370,7 +370,7 @@ impl ClauseBindings for Scope<'_, '_> {
         };
         self.observe(
             Observation::BytePredicate(version, index, path.into_owned(), predicate),
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         )
     }
 
@@ -408,7 +408,7 @@ impl ClauseBindings for Scope<'_, '_> {
         };
         let ScalarTerm::Value { id, .. } = self.observe(
             Observation::Case(version, index, path.into_owned(), case),
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         )?
         else {
             return Err(BindingError::Malformed(

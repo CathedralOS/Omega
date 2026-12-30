@@ -117,7 +117,9 @@ impl InternalUnitScalarArgumentSourceRecord {
             | Self::SelectedCall { scalar_type, .. } => scalar_type,
             Self::Parameter { scalar_type, .. } => scalar_type,
             Self::IntegerImmediate { scalar_type, .. } => ScalarType::Integer(scalar_type),
-            Self::BooleanImmediate { .. } => ScalarType::Boolean,
+            Self::BooleanImmediate { .. } => {
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            }
             Self::Home(home) => home.scalar_type,
         }
     }

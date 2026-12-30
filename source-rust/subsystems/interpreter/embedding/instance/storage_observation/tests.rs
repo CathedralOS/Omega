@@ -34,7 +34,9 @@ fn instance(
             descriptor_cleanup: false,
             has_erased_lifetimes: false,
             nominal_cleanup: None,
-            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             scalar_restriction: None,
             requires: Vec::new(),
         });
@@ -534,7 +536,11 @@ fn projected_host_tokens_are_reserved_before_local_allocation() {
 #[test]
 fn entry_and_result_observe_typed_storage_and_reject_unknown_coordinates() {
     for value in [false, true] {
-        let mut instance = instance(TerminalScalarValue::Boolean(value)).unwrap();
+        let mut instance = instance(TerminalScalarValue::BooleanBits(
+            value,
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ))
+        .unwrap();
         assert_eq!(
             instance
                 .observe_storage(crate::TerminalObservationRoot::ArgumentAtHostCall(0), &[])
@@ -561,8 +567,11 @@ fn entry_and_result_observe_typed_storage_and_reject_unknown_coordinates() {
         ));
         let expected =
             TerminalStorageObservationValue::Storage(crate::TerminalStorageContents::Scalar {
-                value: TerminalScalarValue::Boolean(value),
-                stored_scalar: ScalarType::Boolean,
+                value: TerminalScalarValue::BooleanBits(
+                    value,
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
+                stored_scalar: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             });
         assert_eq!(
             instance

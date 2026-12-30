@@ -23,7 +23,7 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
     let mut names = TerminalIdentityTableBuilder::default();
     let mut primitive = sum_type(2, names.intern("Scalar"), &mut names, &[]);
     primitive.shape = terminal_psi::StructuralTypeShape::PrimitiveScalar(
-        semantic_vocabulary::ScalarType::Boolean,
+        semantic_vocabulary::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
     );
     let types = vec![
         sum_type(1, names.intern("Choice"), &mut names, &[]),

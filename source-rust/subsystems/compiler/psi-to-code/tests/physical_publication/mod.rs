@@ -654,7 +654,7 @@ fn check_published_plan(output: &target_lowering::TargetLoweringOutput, entry: M
     let wide =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     assert_eq!(result.scalar_type, wide);
-    result.scalar_type = ClosedScalarType::Boolean;
+    result.scalar_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     assert!(
         matches!(
             verify(&reseal(narrowed)),

@@ -1143,7 +1143,7 @@ impl Lowering<'_> {
         canonical::equal(
             ScalarTerm::Value {
                 id: condition,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             },
             ScalarTerm::Boolean(taken),
             self.id,
@@ -1628,7 +1628,9 @@ impl Lowering<'_> {
                         subject_type,
                         tested,
                         expected,
-                        Some(ScalarType::Boolean),
+                        Some(ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        )),
                         pattern.source,
                     )?
                     else {
@@ -1725,7 +1727,7 @@ impl Lowering<'_> {
         let formal = ValueId::new(1).expect("first scalar formal");
         self.establish_predicates(
             condition,
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualification,
             &[self.decision(formal, true)?],
             &[],

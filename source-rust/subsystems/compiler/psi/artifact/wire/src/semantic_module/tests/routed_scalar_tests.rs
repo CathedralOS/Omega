@@ -268,7 +268,10 @@ fn scalar_boundary_result_retains_membership_and_rejects_detached_types() {
         };
         match mutation {
             0 => declared.qualifications = ScalarQualificationSetId::new(99),
-            1 => declared.scalar_type = ScalarType::Boolean,
+            1 => {
+                declared.scalar_type =
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            }
             2 => declared.qualifications = ScalarQualificationSetId::ZERO,
             _ => {
                 let OperationResult::Scalar(actual) =
@@ -428,7 +431,7 @@ fn routed_scalar_result_rejects_detached_or_forged_transport() {
                 .proposition = Proposition::Equal(
                 ScalarTerm::Value {
                     id: ValueId::new(1).unwrap(),
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 },
                 ScalarTerm::Boolean(true),
             );

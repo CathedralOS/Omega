@@ -797,7 +797,9 @@ pub(in crate::wasm::lower) fn lower_operation(
                     .value_scalars
                     .get(&element_value)
                     .copied()
-                    .unwrap_or(ScalarType::Boolean);
+                    .unwrap_or(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ));
                 let vt = scalar_to_val_type(sc, context.is_memory64);
                 let vloc = context.get_value_local(element_value, vt);
                 context.record_place_ptr(result.place, output_instructions);
@@ -1260,7 +1262,9 @@ pub(in crate::wasm::lower) fn lower_operation(
                 .value_scalars
                 .get(value)
                 .copied()
-                .unwrap_or(ScalarType::Boolean);
+                .unwrap_or(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ));
             let vt = scalar_to_val_type(sc, context.is_memory64);
             let vloc = context.get_value_local(*value, vt);
             context.push_value_as_i64(*index, output_instructions);

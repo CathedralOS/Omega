@@ -484,7 +484,9 @@ fn byte_record_requires_every_field_to_accept_arbitrary_bytes() {
         byte_record(StructuralFieldType::BoundedInteger(std::sync::Arc::new(
             digit,
         ))),
-        byte_record(StructuralFieldType::Scalar(ScalarType::Boolean)),
+        byte_record(StructuralFieldType::Scalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ))),
         constrained_record,
     ] {
         let result = prepare(module);

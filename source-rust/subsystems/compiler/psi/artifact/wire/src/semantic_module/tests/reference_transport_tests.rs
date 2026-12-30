@@ -288,8 +288,12 @@ fn inline_carrier_module(byte_field: bool) -> TerminalModule {
         )
     } else {
         (
-            StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Boolean),
-            StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::Boolean),
+            StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+            StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         )
     };
     let mut carrier = plain_structural_type(1, 1, shape);

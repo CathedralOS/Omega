@@ -163,10 +163,14 @@ fn closed_leaf(
                 Err(_) => None,
             }
         }
-        Proposition::Equal(left, right) if left.scalar_type() == ScalarType::Boolean => left
-            .boolean_value()
-            .zip(right.boolean_value())
-            .map(|(left, right)| left == right),
+        Proposition::Equal(left, right)
+            if left.scalar_type()
+                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) =>
+        {
+            left.boolean_value()
+                .zip(right.boolean_value())
+                .map(|(left, right)| left == right)
+        }
         semantic_vocabulary::ordered_comparison_operands!(left, right) => {
             if left.scalar_type() != right.scalar_type() {
                 return Ok(None);

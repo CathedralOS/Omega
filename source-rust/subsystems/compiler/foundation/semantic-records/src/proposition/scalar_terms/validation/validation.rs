@@ -152,7 +152,7 @@ impl ScalarTerm {
                     })
                 }
             }
-            Self::Boolean(_) => Ok(ScalarType::Boolean),
+            Self::Boolean(_) => Ok(ScalarType::BooleanBits(crate::BooleanWidth::BYTE)),
             Self::IeeeFloatLiteral(value) => Ok(ScalarType::IeeeFloat(value.format())),
             Self::DeclarationApplication { .. }
             | Self::StructuralRead { .. }
@@ -199,11 +199,11 @@ impl ScalarTerm {
                     })
                 }
             }
-            Self::Boolean(_) => Ok(ScalarType::Boolean),
+            Self::Boolean(_) => Ok(ScalarType::BooleanBits(crate::BooleanWidth::BYTE)),
             Self::IeeeFloatLiteral(value) => Ok(ScalarType::IeeeFloat(value.format())),
             Self::BooleanField { root, version, .. } => {
                 context.check_field_place(*root, Some(*version))?;
-                Ok(ScalarType::Boolean)
+                Ok(ScalarType::BooleanBits(crate::BooleanWidth::BYTE))
             }
             Self::IntegerField {
                 root,
@@ -231,7 +231,7 @@ impl ScalarTerm {
             }
             Self::ByteSequencePredicate { root, .. } => {
                 context.check_field_place(*root, None)?;
-                Ok(ScalarType::Boolean)
+                Ok(ScalarType::BooleanBits(crate::BooleanWidth::BYTE))
             }
             Self::WideInteger { scalar_type, value } => {
                 if !scalar_type.admits_big(value) || scalar_type.compact_literal(value).is_some() {
@@ -312,7 +312,7 @@ impl ScalarTerm {
                 if !matches!(operand_type, ScalarType::BooleanBits(_)) {
                     return Err(PropositionError::BooleanNotTypeMismatch(operand_type));
                 }
-                Ok(ScalarType::Boolean)
+                Ok(ScalarType::BooleanBits(crate::BooleanWidth::BYTE))
             }
             Self::IntegerExactCast {
                 source_type,
@@ -341,7 +341,7 @@ impl ScalarTerm {
                         right: right_type,
                     });
                 }
-                Ok(ScalarType::Boolean)
+                Ok(ScalarType::BooleanBits(crate::BooleanWidth::BYTE))
             }
             Self::IntegerEqual {
                 scalar_type,
@@ -361,7 +361,7 @@ impl ScalarTerm {
                 let left_type = left.validate_leaf_or_bounded(context, next)?;
                 let right_type = right.validate_leaf_or_bounded(context, next)?;
                 validate_integer_comparison_operand_types(*scalar_type, left_type, right_type)?;
-                Ok(ScalarType::Boolean)
+                Ok(ScalarType::BooleanBits(crate::BooleanWidth::BYTE))
             }
             Self::IeeeFloatBits { format, operand } => {
                 let operand_type = operand.validate_leaf_or_bounded(context, next)?;

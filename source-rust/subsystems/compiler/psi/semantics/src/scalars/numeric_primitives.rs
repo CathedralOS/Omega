@@ -324,7 +324,7 @@ fn ensures_with_path_check(
         let result = Proposition::Equal(
             ScalarTerm::value(
                 ValueId::new(2).expect("fixed scalar result"),
-                ScalarType::Boolean,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             ),
             ScalarTerm::Boolean(true),
         );
@@ -352,7 +352,7 @@ fn ensures_with_path_check(
     let result = Proposition::Equal(
         ScalarTerm::value(
             ValueId::new(3).expect("fixed scalar result"),
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         ),
         ScalarTerm::Boolean(true),
     );
@@ -631,7 +631,9 @@ pub fn result_scalar_type(meaning: NumericIntrinsic) -> Result<ScalarType, &'sta
         .signature()
         .ok_or("numeric primitive has no scalar signature")?;
     match signature.result {
-        NumericResult::Boolean => Ok(ScalarType::Boolean),
+        NumericResult::Boolean => Ok(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
         NumericResult::Primitive(carrier) => {
             ScalarType::from_numeric_type(carrier).ok_or("numeric primitive has no scalar result")
         }

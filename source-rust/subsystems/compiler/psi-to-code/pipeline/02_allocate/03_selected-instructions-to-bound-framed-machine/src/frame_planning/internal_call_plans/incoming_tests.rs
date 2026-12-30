@@ -28,7 +28,9 @@ fn an_opaque_borrowed_word_retains_its_incoming_pointer() {
         incoming_location(
             StructuralAccess::SharedBorrow,
             &placement,
-            &terminal_psi::StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)
+            &terminal_psi::StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))
         )
         .is_err()
     );
@@ -53,7 +55,9 @@ fn owned_indirect_location_keeps_owned_copy_meaning() {
         incoming_location(
             StructuralAccess::Owned,
             &placement,
-            &terminal_psi::StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)
+            &terminal_psi::StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))
         )
         .unwrap(),
         StructuralSourceLocation::IncomingIndirectPointer { register }
@@ -69,7 +73,9 @@ fn owned_indirect_location_keeps_owned_copy_meaning() {
         incoming_location(
             StructuralAccess::Owned,
             &placement,
-            &terminal_psi::StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)
+            &terminal_psi::StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))
         )
         .unwrap(),
         StructuralSourceLocation::IncomingIndirectStackPointer {
@@ -82,7 +88,9 @@ fn owned_indirect_location_keeps_owned_copy_meaning() {
         incoming_location(
             StructuralAccess::Owned,
             &placement,
-            &terminal_psi::StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)
+            &terminal_psi::StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))
         )
         .is_err()
     );

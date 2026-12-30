@@ -281,8 +281,11 @@ public ConstantReading satisfies Reading {{ machine value({formal}) -> i32 reach
             let terminal_psi::StructuralTypeShape::Record { fields, .. } = &mut schema.shape else {
                 panic!("Packet has a record schema");
             };
-            fields[0].field_type =
-                terminal_psi::StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::Boolean);
+            fields[0].field_type = terminal_psi::StructuralFieldType::Scalar(
+                semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
+            );
             let schema_error = reopen(altered).unwrap_err();
             assert!(
                 schema_error

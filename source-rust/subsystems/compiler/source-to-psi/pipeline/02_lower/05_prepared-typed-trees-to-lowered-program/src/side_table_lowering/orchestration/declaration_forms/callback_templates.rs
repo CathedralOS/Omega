@@ -676,14 +676,18 @@ pub(super) fn lower_open_callback_template_forms(
                     continue;
                 };
                 values.push(semantic_vocabulary::ClauseValue {
-                    carrier: semantic_vocabulary::ClauseCarrier::Scalar(ScalarType::Boolean),
+                    carrier: semantic_vocabulary::ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                     operand: semantic_vocabulary::ClauseOperand::Application {
                         declaration: contracts::callback_result_relation_declaration(*binder_sym),
                         arguments: (0..arg_count).collect(),
                     },
                 });
                 values.push(semantic_vocabulary::ClauseValue {
-                    carrier: semantic_vocabulary::ClauseCarrier::Scalar(ScalarType::Boolean),
+                    carrier: semantic_vocabulary::ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                     operand: semantic_vocabulary::ClauseOperand::Scalar(
                         semantic_vocabulary::ScalarTerm::Boolean(true),
                     ),

@@ -491,8 +491,8 @@ fn description_contents(
     };
     let boolean = |value: bool| {
         Some(TerminalStorageContents::Scalar {
-            value: TerminalScalarValue::Boolean(value),
-            stored_scalar: ScalarType::Boolean,
+            value: TerminalScalarValue::BooleanBits(value, semantic_vocabulary::BooleanWidth::BYTE),
+            stored_scalar: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         })
     };
     let mut values = match answer {

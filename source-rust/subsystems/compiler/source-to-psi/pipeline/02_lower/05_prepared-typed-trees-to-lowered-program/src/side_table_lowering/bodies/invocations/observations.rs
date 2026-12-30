@@ -455,7 +455,9 @@ impl BodyLowerer<'_, '_> {
                     base: self.byte_argument(view, ReferenceAccess::Shared)?,
                     predicate,
                 },
-                Some(ValueType::plain(ScalarType::Boolean)),
+                Some(ValueType::plain(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ))),
             ),
             (CoreObservation::LoadLittleEndian(bits), &[view, offset]) => (
                 ExpressionKind::ByteWordLoad {

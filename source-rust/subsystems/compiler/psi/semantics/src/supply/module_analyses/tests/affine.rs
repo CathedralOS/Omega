@@ -427,7 +427,7 @@ fn large_body_keeps_callees_and_conditional_reference_premises() {
         .parameters
         .push(terminal_psi::ValueDeclaration {
             id: ValueId::new(1).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
         });
     root.contract.result = terminal_psi::TerminalMachineResult::Structural(
@@ -469,13 +469,16 @@ fn large_body_keeps_callees_and_conditional_reference_premises() {
 #[test]
 fn default_obligations_follow_the_referent_of_a_borrowed_parameter() {
     let mut module = affine_module();
-    module.types.structural_types[0].shape =
-        StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Boolean);
+    module.types.structural_types[0].shape = StructuralTypeShape::PrimitiveScalar(
+        semantic_vocabulary::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let read = terminal_psi::Operation::unsuspended(
         semantic_vocabulary::OperationId::new(1).unwrap(),
         terminal_psi::OperationResult::Scalar(terminal_psi::ValueDeclaration {
             id: semantic_vocabulary::ValueId::new(1).unwrap(),
-            scalar_type: semantic_vocabulary::ScalarType::Boolean,
+            scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
         }),
         terminal_psi::OperationKind::PrimitiveScalarRead {
@@ -500,7 +503,9 @@ fn primitive_scalar_read_keeps_affine_local_live_across_edge_in_tiled_liveness()
     let mut module = TerminalModule::for_entry(id(ROOT));
     let primitive_type = declared_type(
         RECORD,
-        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
     );
     module.types.structural_types = vec![primitive_type];
 
@@ -509,7 +514,7 @@ fn primitive_scalar_read_keeps_affine_local_live_across_edge_in_tiled_liveness()
         OperationId::new(1).unwrap(),
         terminal_psi::OperationResult::Scalar(terminal_psi::ValueDeclaration {
             id: ValueId::new(1).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
         }),
         terminal_psi::OperationKind::BooleanConstant { value: false },
@@ -538,7 +543,7 @@ fn primitive_scalar_read_keeps_affine_local_live_across_edge_in_tiled_liveness()
         OperationId::new(3).unwrap(),
         terminal_psi::OperationResult::Scalar(terminal_psi::ValueDeclaration {
             id: ValueId::new(2).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
         }),
         terminal_psi::OperationKind::PrimitiveScalarRead {

@@ -474,7 +474,7 @@ mod tests {
         let scalar_row = RuntimeDomainMembership::Scalar {
             subject: ScalarTerm::Value {
                 id: val_id,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             },
             domain: ScalarDomainId::new(1).unwrap(),
         };
@@ -487,7 +487,7 @@ mod tests {
 
         let scalar_formal = ValueDeclaration {
             id: val_id,
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
         };
         let structural_formal = StructuralParameterDeclaration {

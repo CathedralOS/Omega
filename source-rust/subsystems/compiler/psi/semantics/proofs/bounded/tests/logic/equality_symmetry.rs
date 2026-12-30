@@ -24,7 +24,9 @@ fn fixture(scalar_type: ScalarType) -> (PropositionContext, Proposition, ProofNo
 
 #[test]
 fn scalar_symmetry_does_not_turn_a_different_relation_into_equality() {
-    let (context, _, mut proof) = fixture(ScalarType::Boolean);
+    let (context, _, mut proof) = fixture(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
     let ProofRule::EqualitySymmetry { equality } = &mut proof.rule else {
         unreachable!()
     };

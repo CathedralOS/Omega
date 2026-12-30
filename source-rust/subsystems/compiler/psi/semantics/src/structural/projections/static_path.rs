@@ -149,7 +149,14 @@ fn runtime_index_bounds_keep_only_representable_comparisons() {
     );
     assert_eq!(bound(IntegerType::parameterized(Signed, width), 8), None);
     assert_eq!(bound(IntegerType::address(64).unwrap(), 8), None);
-    assert_eq!(runtime_index_bound(index, ScalarType::Boolean, 8), None);
+    assert_eq!(
+        runtime_index_bound(
+            index,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            8
+        ),
+        None
+    );
 }
 
 pub fn structural_paths_select_same_location(

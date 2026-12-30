@@ -1335,7 +1335,7 @@ mod tests {
             id::<OperationId>(5),
             OperationResult::Scalar(ValueDeclaration {
                 id: id::<ValueId>(3),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: Default::default(),
             }),
             OperationKind::IntegerEqual {

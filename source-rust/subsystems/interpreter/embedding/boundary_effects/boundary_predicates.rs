@@ -458,7 +458,10 @@ impl ArgumentObservations<'_, '_, '_> {
                     && *root == result_place
                     && path.is_empty()
                 {
-                    Some(TerminalScalarValue::Boolean(predicate.holds_for(bytes)))
+                    Some(TerminalScalarValue::BooleanBits(
+                        predicate.holds_for(bytes),
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ))
                 } else {
                     let Some(position) = self.observed_argument(*root)? else {
                         return Ok(());
@@ -480,8 +483,9 @@ impl ArgumentObservations<'_, '_, '_> {
                     );
                     source.access = terminal_psi::StructuralAccess::SharedBorrow;
                     let bytes = self.execution.observed_byte_sequence(&source)?;
-                    Some(TerminalScalarValue::Boolean(
+                    Some(TerminalScalarValue::BooleanBits(
                         predicate.holds_for(bytes.bytes()),
+                        semantic_vocabulary::BooleanWidth::BYTE,
                     ))
                 }
             }
@@ -490,9 +494,11 @@ impl ArgumentObservations<'_, '_, '_> {
                 path,
                 scalar_type,
             } => self.read_extent(*root, path, *scalar_type)?,
-            ScalarTerm::BooleanField { root, path, .. } => {
-                self.read(*root, path, ScalarType::Boolean)?
-            }
+            ScalarTerm::BooleanField { root, path, .. } => self.read(
+                *root,
+                path,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )?,
             ScalarTerm::IntegerField {
                 version: _,
                 root,

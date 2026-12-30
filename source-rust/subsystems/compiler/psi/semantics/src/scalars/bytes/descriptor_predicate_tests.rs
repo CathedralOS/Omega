@@ -102,7 +102,7 @@ fn fixture(second_arrival: u64) -> TerminalModule {
     let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
     contract.parameters.push(ValueDeclaration {
         id: ValueId::new(1).unwrap(),
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         qualifications: Default::default(),
     });
     contract.structural_parameters = vec![

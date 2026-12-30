@@ -97,7 +97,7 @@ pub fn atomic_storage_integer_type_closed(
     // Booleans live in an 8-bit unsigned slot and disallow arithmetic RMW;
     // 128-bit cells require explicit event support; address integers are excluded.
     match logical_type {
-        ClosedScalarType::Boolean
+        ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
             if !matches!(event, AtomicAccessEvent::ReadModifyWrite { .. }) =>
         {
             semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 8).ok()

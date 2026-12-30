@@ -61,7 +61,7 @@ fn straight_line_length_does_not_change_observations_or_retained_states() {
     let parameter = ValueDeclaration {
         id: ValueId::new(1).unwrap(),
         qualifications: set,
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
     };
     for length in [4, 512] {
         let operations = (1..=length)
@@ -273,7 +273,7 @@ fn scalar_successor_module() -> TerminalModule {
     let set = ScalarQualificationSetId::new(1);
     let source = ValueDeclaration {
         id: ValueId::new(1).unwrap(),
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         qualifications: ScalarQualificationSetId::ZERO,
     };
     let destination = ValueDeclaration {

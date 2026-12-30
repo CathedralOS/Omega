@@ -1581,7 +1581,10 @@ mod cascade_tests {
 
     #[test]
     fn trimmed_arms_keep_only_positional_hints() {
-        let flag = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Boolean);
+        let flag = ScalarTerm::value(
+            ValueId::new(1).unwrap(),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
         let arm = |truth| Proposition::Equal(flag.clone(), ScalarTerm::Boolean(truth));
         let nested = Proposition::Disjunction(vec![arm(true); 4096]);
         let original = Proposition::Disjunction(vec![

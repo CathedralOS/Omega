@@ -19,7 +19,9 @@ fn exact_inline_carrier_changes_field_identity() {
             relevance: terminal_psi::BindingRelevance::Relevant,
             storage: None,
             field_type: terminal_psi::StructuralFieldType::Scalar(
-                semantic_vocabulary::ScalarType::Boolean,
+                semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
             ),
             inline_carrier: identity.map(|identity| StructuralTypeId::new(identity).unwrap()),
         };

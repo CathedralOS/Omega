@@ -361,7 +361,7 @@ fn retained_element_view_reads_use_the_exact_descriptor_index_and_leaf() {
 
     for scalar in [
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
-        ScalarType::Boolean,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         ScalarType::boolean_storage_type(16).unwrap(),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
     ] {

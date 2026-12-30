@@ -226,7 +226,7 @@ fn boolean(id: u64) -> AbstractOperation {
     O::BooleanConstant {
         psi_operation: operation(id),
         result: value(id),
-        result_type: ScalarType::Boolean,
+        result_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         value: true,
     }
 }
@@ -287,7 +287,7 @@ fn static_calls_preserve_actuals_positions_and_dead_blocks_across_flow_reuse() {
             2,
             vec![AbstractParameter {
                 value: value(1),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             }],
             Vec::new(),
         )),
@@ -501,7 +501,9 @@ fn callable_projection_preserves_transitive_callee_descriptor_flows() {
                     declaration_identity: bias_ident,
                     relevance: BindingRelevance::Relevant,
                     storage: None,
-                    field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+                    field_type: StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                     inline_carrier: None,
                 },
             ],
@@ -578,7 +580,7 @@ fn callable_projection_preserves_transitive_callee_descriptor_flows() {
                 opened_callable: None,
                 value: AbstractResult {
                     value: value(4),
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 },
                 range_obligation: None,
             },

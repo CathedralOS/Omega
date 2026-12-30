@@ -351,11 +351,16 @@ mod tests {
         fields.push(plain_structural_field(
             1,
             1,
-            StructuralFieldType::Scalar(ScalarType::Boolean),
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         ));
         let machine = &mut module.machines[0];
         let value = ValueId::new(1).unwrap();
-        machine.parameters.push(plain_value(1, ScalarType::Boolean));
+        machine.parameters.push(plain_value(
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ));
         machine.parameter_order.push(BoundaryParameterKind::Scalar);
         assert_eq!(validated_move(&module), Ok(()));
         module.machines[0].blocks[0].operations.insert(

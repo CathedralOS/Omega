@@ -580,8 +580,11 @@ mod tests {
     #[test]
     fn runtime_positions_skip_leading_consecutive_and_trailing_erased_formals() {
         let mut signature = Signature::unread();
-        signature.parameters =
-            std::sync::Arc::from([ValueType::plain(semantic_vocabulary::ScalarType::Boolean); 6]);
+        signature.parameters = std::sync::Arc::from(
+            [ValueType::plain(semantic_vocabulary::ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )); 6],
+        );
         signature.erased = std::sync::Arc::from([0, 2, 3, 5]);
         for (runtime, source) in [1, 4].into_iter().enumerate() {
             assert_eq!(signature.source_parameter_position(runtime), Some(source));
@@ -596,8 +599,11 @@ mod tests {
     #[test]
     fn parameter_positions_require_a_complete_erasure_map() {
         let mut signature = Signature::unread();
-        signature.parameters =
-            std::sync::Arc::from([ValueType::plain(semantic_vocabulary::ScalarType::Boolean); 4]);
+        signature.parameters = std::sync::Arc::from(
+            [ValueType::plain(semantic_vocabulary::ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )); 4],
+        );
         signature.result = Some(ValueType::record(
             semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
         ));
@@ -626,11 +632,19 @@ mod tests {
     #[test]
     fn formal_positions_and_values_keep_separate_proof_and_runtime_ranges() {
         use semantic_vocabulary::{ScalarType, StructuralTypeId};
-        let scalar = ValueType::plain(ScalarType::Boolean);
+        let scalar = ValueType::plain(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ));
         let record = ValueType::record(StructuralTypeId::new(1).unwrap());
         let reference = |position, width| Borrowed {
             position,
-            proof_fields: std::sync::Arc::from(vec![(None, ScalarType::Boolean); width]),
+            proof_fields: std::sync::Arc::from(vec![
+                (
+                    None,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                );
+                width
+            ]),
             access: language_core::ReferenceAccess::Shared,
             referent: BorrowedReferent::Value,
             regions: Regions::NONE,

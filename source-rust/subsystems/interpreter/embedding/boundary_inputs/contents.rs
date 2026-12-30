@@ -1242,8 +1242,13 @@ mod tests {
                         Path::FixedIndex(field as u64),
                     ],
                     contents: TerminalStorageContents::Scalar {
-                        value: crate::TerminalScalarValue::Boolean(true),
-                        stored_scalar: semantic_vocabulary::ScalarType::Boolean,
+                        value: crate::TerminalScalarValue::BooleanBits(
+                            true,
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
+                        stored_scalar: semantic_vocabulary::ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                     },
                 });
             }
@@ -1426,7 +1431,10 @@ mod tests {
         assert!(stage(&values[..5]).is_err());
         let staged = stage(&values).unwrap();
         values[3].contents = TerminalStorageContents::Scalar {
-            value: crate::TerminalScalarValue::Boolean(true),
+            value: crate::TerminalScalarValue::BooleanBits(
+                true,
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
             stored_scalar: scalar,
         };
         assert!(stage(&values).is_err());

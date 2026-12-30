@@ -554,7 +554,7 @@ pub(super) fn describe(
                 && matches!(
                     proposition,
                     Proposition::Equal(subject @ ScalarTerm::Value { .. }, definition)
-                        if (matches!(subject.scalar_type(), ScalarType::Boolean | ScalarType::Integer(_))
+                        if (matches!(subject.scalar_type(), ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) | ScalarType::Integer(_))
                             || matches!(definition, ScalarTerm::IeeeFloatLiteral(_))
                             // A float read back from storage is the stored
                             // value's exact bits, so it may take that name.
@@ -654,7 +654,8 @@ pub(super) fn describe(
                     || !available_value(lowered, tables, dominating_bindings, join.id, *value))
                     && (matches!(
                         subject.scalar_type(),
-                        ScalarType::Boolean | ScalarType::Integer(_)
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                            | ScalarType::Integer(_)
                     ) || entry_content(definition)) =>
             {
                 equations.push(proposition)
@@ -792,7 +793,7 @@ pub(super) fn describe(
     let acyclic = !graph.in_cycle(join.id)?;
     let boolean_join = acyclic
         && join.parameters.len() == 1
-        && join.parameters[0].scalar_type == ScalarType::Boolean
+        && join.parameters[0].scalar_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
         // Only an immediate branch keeps this definition in scope. An inner
         // result forwarded to an outer diamond must carry its alternatives
         // across the merge, where the inner guard no longer dominates.
@@ -909,7 +910,10 @@ pub(super) fn describe(
                             && part.any_value_id(|value| {
                                 fixed_values.binary_search(&value).is_err()
                                     && tables.values.get(value).is_some_and(|row| {
-                                        row.scalar_type == ScalarType::Boolean
+                                        row.scalar_type
+                                            == ScalarType::BooleanBits(
+                                                semantic_vocabulary::BooleanWidth::BYTE,
+                                            )
                                             && matches!(
                                                 row.origin,
                                                 ValueOrigin::BlockParameter { .. }
@@ -1073,7 +1077,8 @@ pub(super) fn describe(
             // The decided literal then states that comparison's outcome.
             Proposition::Equal(result @ ScalarTerm::Value { id: result_id, .. }, meaning)
                 if matches!(justification, Justification::CalleeGuarantee { .. })
-                    && result.scalar_type() == ScalarType::Boolean =>
+                    && result.scalar_type()
+                        == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) =>
             {
                 if in_scope_indexed(
                     lowered,
@@ -1096,7 +1101,8 @@ pub(super) fn describe(
                             },
                             literal @ ScalarTerm::Boolean(_),
                         ) = known
-                            && *scalar_type == ScalarType::Boolean
+                            && *scalar_type
+                                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
                         {
                             rows.push((*subject_id, literal));
                         }
@@ -1691,11 +1697,14 @@ mod dominance_row_index_tests {
         let destination = ValueId::new(2).unwrap();
         let binding = |value| {
             Proposition::Equal(
-                ScalarTerm::value(value, ScalarType::Boolean),
+                ScalarTerm::value(
+                    value,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ),
                 ScalarTerm::StructuralRead {
                     root: semantic_vocabulary::PlaceId::new(1).unwrap(),
                     path: Vec::new(),
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 },
             )
         };
@@ -1735,7 +1744,7 @@ mod dominance_row_index_tests {
                 id,
                 OperationResult::Scalar(ValueDeclaration {
                     id: val,
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: ScalarQualificationSetId::ZERO,
                 }),
                 OperationKind::BooleanConstant { value: true },
@@ -1872,14 +1881,20 @@ mod dominance_row_index_tests {
         // Intermediate subexpressions need no decoded storage of their own.
         for raw in 3..=256 {
             tables.propositions.intern(Proposition::Equal(
-                ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Boolean),
+                ScalarTerm::value(
+                    ValueId::new(raw).unwrap(),
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ),
                 ScalarTerm::Boolean(false),
             ));
         }
         // Strengthening replaces the fact, even though the row and its
         // dominance position stay the same on the following arrival.
         let binding = Proposition::Equal(
-            ScalarTerm::value(value_1, ScalarType::Boolean),
+            ScalarTerm::value(
+                value_1,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ScalarTerm::Boolean(true),
         );
         let strengthened = tables.propositions.intern_ref(&binding);
@@ -1947,7 +1962,10 @@ mod dominance_row_index_tests {
 
         let flag_id = ValueId::new(8).unwrap();
         let count_id = ValueId::new(12).unwrap();
-        let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
+        let flag = ScalarTerm::value(
+            flag_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
         let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
         let count = ScalarTerm::value(count_id, ScalarType::Integer(u64_ty));
         let num = |value: u128| ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(value)).unwrap();

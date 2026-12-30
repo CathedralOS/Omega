@@ -272,7 +272,10 @@ fn exact_citations_use_the_current_local_premise() {
 fn exact_citations_still_require_formed_headers_and_existing_indices() {
     let context = PropositionContext::default();
     let missing = value_id(99);
-    let value = ScalarTerm::value(missing, ScalarType::Boolean);
+    let value = ScalarTerm::value(
+        missing,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let malformed = prop_eq(value.clone(), value);
     let truth = truth_proof();
     let truth_prop = Proposition::Truth;

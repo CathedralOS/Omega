@@ -1100,7 +1100,7 @@ mod no_normal_result_tests {
     fn boolean(raw: u64) -> ValueDeclaration {
         ValueDeclaration {
             id: ValueId::new(raw).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: Default::default(),
         }
     }
@@ -1108,7 +1108,7 @@ mod no_normal_result_tests {
     fn boolean_term(raw: u64) -> ScalarTerm {
         ScalarTerm::Value {
             id: ValueId::new(raw).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         }
     }
 
@@ -1279,7 +1279,7 @@ mod no_normal_result_tests {
         invoke_no_normal_mut(&mut caller).1[0] = ScalarTerm::StructuralRead {
             root: semantic_vocabulary::PlaceId::new(1).unwrap(),
             path: Vec::new(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         };
         assert!(validate_caller(&module, &caller, &query).is_err());
         invoke_no_normal_mut(&mut caller).1[0] = ScalarTerm::BooleanNot {

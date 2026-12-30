@@ -130,7 +130,10 @@ mod tests {
             StructuralTypeId::new(1).unwrap(),
             Vec::new(),
             1,
-            [Ok(TerminalScalarValue::Boolean(true))],
+            [Ok(TerminalScalarValue::BooleanBits(
+                true,
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ))],
             None,
         )
         .unwrap()
@@ -177,7 +180,10 @@ mod tests {
             StructuralTypeId::new(1).unwrap(),
             Vec::new(),
             1,
-            [Ok(TerminalScalarValue::Boolean(true))],
+            [Ok(TerminalScalarValue::BooleanBits(
+                true,
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ))],
             Some(&account),
         )
         .unwrap();
@@ -235,8 +241,14 @@ mod tests {
             Vec::new(),
             2,
             [
-                Ok(TerminalScalarValue::Boolean(true)),
-                Ok(TerminalScalarValue::Boolean(false)),
+                Ok(TerminalScalarValue::BooleanBits(
+                    true,
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+                Ok(TerminalScalarValue::BooleanBits(
+                    false,
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             ],
             None,
         )
@@ -251,11 +263,17 @@ mod tests {
         );
         assert_eq!(
             arrays.get(&place).unwrap().element(0).unwrap(),
-            Some(TerminalScalarValue::Boolean(true))
+            Some(TerminalScalarValue::BooleanBits(
+                true,
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))
         );
         assert_eq!(
             arrays.get(&place).unwrap().element(1).unwrap(),
-            Some(TerminalScalarValue::Boolean(false))
+            Some(TerminalScalarValue::BooleanBits(
+                false,
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))
         );
     }
 }

@@ -1465,7 +1465,9 @@ fn a_saved_callback_survives_a_field_write_that_preserves_its_package_witness() 
     };
     fields.push(declaration(
         4,
-        StructuralFieldType::Scalar(ScalarType::Boolean),
+        StructuralFieldType::Scalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
     ));
     program.execution.packages.sites.remove(1);
     let ops = &mut program.machines[0].blocks[0].operations;
@@ -1474,7 +1476,7 @@ fn a_saved_callback_survives_a_field_write_that_preserves_its_package_witness() 
         Operation::unsuspended(
             operation_id(2),
             OperationResult::Scalar(ValueDeclaration {
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 ..value(2)
             }),
             O::BooleanConstant { value: true },
@@ -1524,7 +1526,7 @@ fn a_saved_callback_at_a_join_requires_both_paths_to_keep_the_same_package() {
     let mut last_store = first_store.clone();
     last_store.id = operation_id(4);
     machine.parameters.push(ValueDeclaration {
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         ..value(2)
     });
     machine.parameter_order.push(BoundaryParameterKind::Scalar);
@@ -1701,7 +1703,12 @@ fn a_consuming_descriptor_replays_its_nominal_owner_and_custody() {
         let mut resident = declaration(id * 2, StructuralFieldType::Structural(ty(5)));
         resident.identity = storage;
         resident.declaration_identity = storage_declaration;
-        let mut handle = declaration(id * 2 + 1, StructuralFieldType::Scalar(ScalarType::Boolean));
+        let mut handle = declaration(
+            id * 2 + 1,
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        );
         handle.identity = names.intern("provider");
         handle.declaration_identity = provider;
         row.requires.push(semantic_vocabulary::Proposition::Equal(
@@ -1860,8 +1867,9 @@ fn a_consuming_descriptor_replays_its_nominal_owner_and_custody() {
     primitive.types.structural_types[concrete].identity = byte_owner;
     primitive.types.structural_domains[2].identity = byte_resident;
     assert!(admitted(&primitive));
-    primitive.types.structural_types[3].shape =
-        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+    primitive.types.structural_types[3].shape = StructuralTypeShape::PrimitiveScalar(
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     assert!(!admitted(&primitive));
     let mut changed = program.clone();
     changed.types.structural_domains[2].identity = wrong_placement;

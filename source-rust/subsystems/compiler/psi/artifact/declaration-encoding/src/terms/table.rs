@@ -898,7 +898,10 @@ mod tests {
     }
 
     fn negations(depth: usize) -> ScalarTerm {
-        let mut term = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Boolean);
+        let mut term = ScalarTerm::value(
+            ValueId::new(1).unwrap(),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
         for _ in 0..depth {
             term = ScalarTerm::boolean_not(term).unwrap();
         }

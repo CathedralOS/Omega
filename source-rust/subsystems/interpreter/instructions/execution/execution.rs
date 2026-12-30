@@ -1206,7 +1206,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                                     .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
                                         "CPU feature query requires observations for its ISA",
                                     ))?;
-                                self.store_scalar(operation, TerminalScalarValue::Boolean(supported))?
+                                self.store_scalar(operation, TerminalScalarValue::BooleanBits(supported, semantic_vocabulary::BooleanWidth::BYTE))?
                             }
                             OperationKind::FixedArrayLength { .. } => {
                                 let machine = self.program.machine(self.current_machine)?;

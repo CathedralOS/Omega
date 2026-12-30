@@ -9,7 +9,13 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => StructuralCaseMembership { source, ref path, case });
         let active_case = self.observe_structural_case(source, path)?;
-        self.store_scalar(operation, TerminalScalarValue::Boolean(active_case == case))
+        self.store_scalar(
+            operation,
+            TerminalScalarValue::BooleanBits(
+                active_case == case,
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
+        )
     }
 
     pub(crate) fn observed_field_cell_in(
@@ -113,7 +119,12 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => BooleanStructuralField { source, ref path, field });
         self.require_boolean_result(operation)?;
-        let value = self.read_observed_field(source, path, field, ScalarType::Boolean)?;
+        let value = self.read_observed_field(
+            source,
+            path,
+            field,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )?;
         self.store_scalar(operation, value)
     }
 
@@ -217,13 +228,13 @@ impl TerminalExecution<'_> {
                 );
             }
         }
-        let value =
-            self.scalar_field_contents(&cell)?
-                .ok_or(if scalar_type == ScalarType::Boolean {
-                    TerminalInterpretError::StructuralBooleanFieldMissing { source, field }
-                } else {
-                    TerminalInterpretError::StructuralScalarFieldMissing { source, field }
-                })?;
+        let value = self.scalar_field_contents(&cell)?.ok_or(
+            if scalar_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) {
+                TerminalInterpretError::StructuralBooleanFieldMissing { source, field }
+            } else {
+                TerminalInterpretError::StructuralScalarFieldMissing { source, field }
+            },
+        )?;
         if value.scalar_type() != scalar_type {
             return Err(malformed());
         }

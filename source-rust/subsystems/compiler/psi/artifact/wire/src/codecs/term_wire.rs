@@ -994,7 +994,9 @@ pub(crate) mod proof_term_wire {
                         type_identity: "Primitive".into(),
                         term: semantic_vocabulary::ScalarTerm::Value {
                             id: semantic_vocabulary::ValueId::new(1).unwrap(),
-                            scalar_type: semantic_vocabulary::ScalarType::Boolean,
+                            scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ),
                         },
                     },
                     MathematicalArgument::Formal { position: 0 },

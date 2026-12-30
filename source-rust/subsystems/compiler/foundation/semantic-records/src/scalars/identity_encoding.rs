@@ -13,7 +13,7 @@ pub fn encode_scalar_type<B>(
     encode_integer: impl FnOnce(&mut B, IntegerType),
 ) {
     match scalar_type {
-        ScalarType::Boolean => push_u8(bytes, 1),
+        ScalarType::BooleanBits(crate::BooleanWidth::BYTE) => push_u8(bytes, 1),
         ScalarType::BooleanBits(width) => {
             push_u8(bytes, 5);
             for byte in width.bits().to_le_bytes() {

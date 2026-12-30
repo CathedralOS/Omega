@@ -101,7 +101,10 @@ fn build_recursive_factorial_module() -> TerminalModule {
 
     let factorial_input = val_decl(1, i64_ty());
     let one = val_decl(2, i64_ty());
-    let base_condition = val_decl(3, ScalarType::Boolean);
+    let base_condition = val_decl(
+        3,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let base_result = val_decl(4, i64_ty());
     let decremented_input = val_decl(5, i64_ty());
     let recursive_result = val_decl(6, i64_ty());

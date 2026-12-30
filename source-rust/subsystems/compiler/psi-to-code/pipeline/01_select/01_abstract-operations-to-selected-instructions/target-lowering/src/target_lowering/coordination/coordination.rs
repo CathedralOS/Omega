@@ -629,7 +629,7 @@ fn direct_slab_invariant_elimination_matches_borrowed_and_seals_deterministic_re
 
     let names = terminal_psi::TerminalIdentityTableBuilder::default();
     let scalar_type = ScalarType::Integer(u64_type());
-    let bool_type = ScalarType::Boolean;
+    let bool_type = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     // Entry block jumps into a two-block loop carrying an invariant scalar
     // parameter (`val(2)` always bound to entry parameter `val(1)`) and a
     // varying induction parameter (`val(3)`).

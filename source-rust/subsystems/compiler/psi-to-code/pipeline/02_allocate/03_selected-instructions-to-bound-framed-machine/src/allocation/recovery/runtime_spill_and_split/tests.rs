@@ -2881,7 +2881,7 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
                         1,
                         8,
                         59,
-                        ClosedScalarType::Boolean,
+                        ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                         0,
                         bool_load,
                         boolean_parameter,
@@ -2965,11 +2965,23 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
                 )
             };
             let virtual_registers = vec![
-                fixture.gpr_parameter_typed(boolean_parameter, ScalarType::Boolean, 59, 2, 0, 2),
+                fixture.gpr_parameter_typed(
+                    boolean_parameter,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    59,
+                    2,
+                    0,
+                    2,
+                ),
                 fixture.gpr_parameter_typed(i8_param, signed8, 60, 2, 1, 2),
                 fixture.gpr_parameter(u64_param, 61, 2, 2, 2),
                 abi_transport(boolean_address, unsigned(64), 1, 0),
-                struct_obs(bool_load, ScalarType::Boolean, 2, 8),
+                struct_obs(
+                    bool_load,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    2,
+                    8,
+                ),
                 abi_transport(i8_addr, unsigned(64), 3, 0),
                 struct_obs(i8_raw, signed8, 4, 9),
                 abi_transport(i8_ext, signed8, 5, 9),

@@ -86,7 +86,7 @@ fn forwarded_graph(intervening: Vec<Operation>, forwarded: u64) -> DescriptorMac
         psi_operation: OperationId::new(1).unwrap(),
         result: AbstractResult {
             value: ValueId::new(1).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         },
         source: PlaceId::new(1).unwrap(),
         path: Vec::new(),
@@ -99,7 +99,7 @@ fn forwarded_graph(intervening: Vec<Operation>, forwarded: u64) -> DescriptorMac
         bindings: vec![ValueBinding {
             parameter: ValueId::new(2).unwrap(),
             argument: ValueId::new(forwarded).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         }],
         structural_bindings: Vec::new(),
         cleanup_actions: Vec::new(),
@@ -116,7 +116,7 @@ fn forwarded_graph(intervening: Vec<Operation>, forwarded: u64) -> DescriptorMac
             structural_parameters: Vec::new(),
             parameters: vec![AbstractParameter {
                 value: ValueId::new(2).unwrap(),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             }],
             operations: vec![Operation::Conditional {
                 condition: ValueId::new(2).unwrap(),
@@ -342,7 +342,9 @@ fn forwarded_case_membership_preserves_both_edge_polarities() {
 fn forwarded_negated_case_membership_reverses_edge_polarities() {
     let graph = forwarded_graph(
         vec![Operation::BooleanNot {
-            result_type: semantic_vocabulary::ScalarType::Boolean,
+            result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
             psi_operation: OperationId::new(2).unwrap(),
             result: ValueId::new(3).unwrap(),
             operand: ValueId::new(1).unwrap(),

@@ -239,7 +239,9 @@ mod tests {
                         id: StructuralFieldId::new(field).unwrap(),
                         identity: identities.intern(&format!("field_{field}")),
                         relevance: language_core::BindingRelevance::Relevant,
-                        field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+                        field_type: StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        )),
                         storage: None,
                     }],
                 }],

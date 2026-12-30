@@ -1409,7 +1409,9 @@ mod tests {
             boundary_settlements: Vec::new(),
             virtual_registers: vec![test_vreg(
                 0,
-                semantic_vocabulary::ScalarType::Boolean,
+                semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
                 RegisterClassId(0),
                 VirtualRegisterOrigin::InstructionScratch {
                     instruction: SelectedInstructionId(instruction_id),

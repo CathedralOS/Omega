@@ -1450,7 +1450,7 @@ mod tests {
                 OperationId::new(1).unwrap(),
                 OperationResult::Scalar(ValueDeclaration {
                     id: v_flag,
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: ScalarQualificationSetId::ZERO,
                 }),
                 O::BooleanConstant { value: true },

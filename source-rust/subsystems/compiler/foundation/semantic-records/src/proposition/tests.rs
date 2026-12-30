@@ -260,14 +260,19 @@ fn ordered_comparisons_require_one_exact_integer_type() {
         Proposition::LessThan(boolean.clone(), boolean)
             .validate()
             .expect_err("booleans are unordered"),
-        PropositionError::OrderedComparisonRequiresIntegers(ScalarType::Boolean)
+        PropositionError::OrderedComparisonRequiresIntegers(ScalarType::BooleanBits(
+            crate::BooleanWidth::BYTE
+        ))
     );
 }
 
 #[test]
 fn boolean_not_is_typed_and_reduces_closed_terms() {
     let negated = ScalarTerm::boolean_not(ScalarTerm::boolean(false)).unwrap();
-    assert_eq!(negated.scalar_type(), ScalarType::Boolean);
+    assert_eq!(
+        negated.scalar_type(),
+        ScalarType::BooleanBits(crate::BooleanWidth::BYTE)
+    );
     assert_eq!(negated.boolean_value(), Some(true));
     assert_eq!(
         ScalarTerm::boolean_not(
@@ -289,7 +294,10 @@ fn boolean_equality_is_typed_and_reduces_closed_terms() {
         ScalarTerm::boolean_equal(ScalarTerm::boolean(false), ScalarTerm::boolean(false)).unwrap();
     let unequal =
         ScalarTerm::boolean_equal(ScalarTerm::boolean(false), ScalarTerm::boolean(true)).unwrap();
-    assert_eq!(equal.scalar_type(), ScalarType::Boolean);
+    assert_eq!(
+        equal.scalar_type(),
+        ScalarType::BooleanBits(crate::BooleanWidth::BYTE)
+    );
     assert_eq!(equal.boolean_value(), Some(true));
     assert_eq!(unequal.boolean_value(), Some(false));
 
@@ -313,7 +321,10 @@ fn integer_equality_is_typed_and_reduces_closed_terms() {
     };
     let equal = ScalarTerm::integer_equal(u8_type, integer(255), integer(255)).unwrap();
     let unequal = ScalarTerm::integer_equal(u8_type, integer(0), integer(255)).unwrap();
-    assert_eq!(equal.scalar_type(), ScalarType::Boolean);
+    assert_eq!(
+        equal.scalar_type(),
+        ScalarType::BooleanBits(crate::BooleanWidth::BYTE)
+    );
     assert_eq!(equal.boolean_value(), Some(true));
     assert_eq!(unequal.boolean_value(), Some(false));
 
@@ -335,7 +346,10 @@ fn integer_ordering_is_typed_and_respects_signedness() {
     let less = ScalarTerm::integer_less_than(u8_type, unsigned(1), unsigned(255)).unwrap();
     let less_or_equal =
         ScalarTerm::integer_less_or_equal(u8_type, unsigned(255), unsigned(255)).unwrap();
-    assert_eq!(less.scalar_type(), ScalarType::Boolean);
+    assert_eq!(
+        less.scalar_type(),
+        ScalarType::BooleanBits(crate::BooleanWidth::BYTE)
+    );
     assert_eq!(less.boolean_value(), Some(true));
     assert_eq!(less_or_equal.boolean_value(), Some(true));
 
@@ -548,7 +562,7 @@ fn proposition_context_rejects_value_type_reinterpretation() {
     let context = PropositionContext::from_value_types([(id, ScalarType::Integer(i32_type))])
         .expect("value context");
     let proposition = Proposition::Equal(
-        ScalarTerm::value(id, ScalarType::Boolean),
+        ScalarTerm::value(id, ScalarType::BooleanBits(crate::BooleanWidth::BYTE)),
         ScalarTerm::boolean(true),
     );
     assert!(matches!(
@@ -1686,7 +1700,10 @@ fn wrapping_and_saturating_binary_terms_share_the_operand_carrier_rule() {
     let byte = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let wide = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let operand = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(byte));
-    let mismatched = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Boolean);
+    let mismatched = ScalarTerm::value(
+        ValueId::new(2).unwrap(),
+        ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
+    );
     let constructors: [fn(
         IntegerType,
         ScalarTerm,
@@ -1708,7 +1725,7 @@ fn wrapping_and_saturating_binary_terms_share_the_operand_carrier_rule() {
         ScalarTerm::wrapping_integer_add(byte, mismatched.clone(), operand.clone()),
         Err(PropositionError::IntegerOperandTypeMismatch {
             expected: ScalarType::Integer(byte),
-            left: ScalarType::Boolean,
+            left: ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
             right: ScalarType::Integer(byte),
         })
     );
@@ -1721,7 +1738,7 @@ fn wrapping_and_saturating_binary_terms_share_the_operand_carrier_rule() {
         .validate(),
         Err(PropositionError::IntegerOperandTypeMismatch {
             expected: ScalarType::Integer(byte),
-            left: ScalarType::Boolean,
+            left: ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
             right: ScalarType::Integer(byte),
         })
     );
@@ -1732,7 +1749,10 @@ fn integer_comparisons_share_the_operand_rule_and_error() {
     let byte = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     let signed = IntegerType::new(IntegerSign::Signed, 8).unwrap();
     let operand = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(byte));
-    let bool_operand = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Boolean);
+    let bool_operand = ScalarTerm::value(
+        ValueId::new(2).unwrap(),
+        ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
+    );
     let peer = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(signed));
     let constructors: [fn(
         IntegerType,
@@ -1750,7 +1770,7 @@ fn integer_comparisons_share_the_operand_rule_and_error() {
             constructor(byte, bool_operand.clone(), operand.clone()),
             Err(PropositionError::IntegerOperandTypeMismatch {
                 expected: ScalarType::Integer(byte),
-                left: ScalarType::Boolean,
+                left: ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
                 right: ScalarType::Integer(byte),
             })
         );
@@ -1764,7 +1784,7 @@ fn integer_comparisons_share_the_operand_rule_and_error() {
         .validate(),
         Err(PropositionError::IntegerOperandTypeMismatch {
             expected: ScalarType::Integer(byte),
-            left: ScalarType::Boolean,
+            left: ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
             right: ScalarType::Integer(byte),
         })
     );
@@ -1785,8 +1805,11 @@ fn finite_math_embedding_preserves_policy_and_nested_value_context() {
     let context =
         PropositionContext::from_value_types([(value, ScalarType::Integer(byte))]).unwrap();
     assert_eq!(context.validate(&proposition), Ok(()));
-    let wrong_context =
-        PropositionContext::from_value_types([(value, ScalarType::Boolean)]).unwrap();
+    let wrong_context = PropositionContext::from_value_types([(
+        value,
+        ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
+    )])
+    .unwrap();
     assert!(wrong_context.validate(&proposition).is_err());
     let mut visited = Vec::new();
     assert!(proposition.visit_value_ids(|identity| visited.push(identity)));
@@ -1821,7 +1844,10 @@ fn byte_predicate_observations_retain_exact_subject_without_asserting_truth() {
         Segment::FixedIndex(3),
     ];
     let term = ScalarTerm::byte_sequence_predicate(Predicate::ValidUtf8, root, path.clone());
-    assert_eq!(term.scalar_type(), ScalarType::Boolean);
+    assert_eq!(
+        term.scalar_type(),
+        ScalarType::BooleanBits(crate::BooleanWidth::BYTE)
+    );
     assert_eq!(term.boolean_value(), None);
     assert_eq!(term.integer_value(), None);
     assert_eq!(term.validate(), Ok(()));
@@ -2140,7 +2166,7 @@ fn proof_term_leaf_and_deep_nested_paths_preserve_validation_order_and_visits() 
     let value_2 = ValueId::new(2).unwrap();
     let leaf_scalar = ProofTerm::Scalar(ScalarTerm::Value {
         id: value_1,
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
     });
     assert_eq!(leaf_scalar.validate(), Ok(()));
     assert_eq!(leaf_scalar.clone(), leaf_scalar);
@@ -2162,7 +2188,7 @@ fn proof_term_leaf_and_deep_nested_paths_preserve_validation_order_and_visits() 
     // Build a deep nested construction + array tree to exercise iterative drop/clone/eq/cmp/validate.
     let mut deep = ProofTerm::Scalar(ScalarTerm::Value {
         id: value_2,
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
     });
     for depth in 0..64u32 {
         deep = if depth % 2 == 0 {
@@ -2216,9 +2242,9 @@ fn proposition_context_dedup_conflicts_and_deep_term_validation() {
     let context = PropositionContext::from_value_types_and_places(
         [
             (value_3, ScalarType::Integer(u32_ty)),
-            (value_1, ScalarType::Boolean),
+            (value_1, ScalarType::BooleanBits(crate::BooleanWidth::BYTE)),
             (value_2, ScalarType::Integer(u32_ty)),
-            (value_1, ScalarType::Boolean),
+            (value_1, ScalarType::BooleanBits(crate::BooleanWidth::BYTE)),
         ],
         [
             (place_2, StructuralPlaceKind::Parameter { position: 1 }),
@@ -2232,13 +2258,13 @@ fn proposition_context_dedup_conflicts_and_deep_term_validation() {
     assert_eq!(
         PropositionContext::from_value_types([
             (value_2, ScalarType::Integer(u32_ty)),
-            (value_1, ScalarType::Boolean),
-            (value_2, ScalarType::Boolean),
+            (value_1, ScalarType::BooleanBits(crate::BooleanWidth::BYTE)),
+            (value_2, ScalarType::BooleanBits(crate::BooleanWidth::BYTE)),
         ]),
         Err(PropositionError::ConflictingValueType {
             id: value_2,
             first: ScalarType::Integer(u32_ty),
-            second: ScalarType::Boolean,
+            second: ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
         })
     );
 

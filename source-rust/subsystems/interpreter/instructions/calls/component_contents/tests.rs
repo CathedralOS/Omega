@@ -53,7 +53,9 @@ impl Fixture {
             &mut identities,
             11,
             "flag",
-            StructuralFieldType::Scalar(ScalarType::Boolean),
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         );
         let payload = field(
             &mut identities,
@@ -90,7 +92,9 @@ impl Fixture {
                 &mut identities,
                 3,
                 "bool",
-                StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             ),
         ];
         Self {
@@ -127,8 +131,11 @@ fn scalar(path: Vec<Path>) -> TerminalBoundaryStorageValue {
     TerminalBoundaryStorageValue {
         path,
         contents: TerminalStorageContents::Scalar {
-            value: crate::TerminalScalarValue::Boolean(true),
-            stored_scalar: ScalarType::Boolean,
+            value: crate::TerminalScalarValue::BooleanBits(
+                true,
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
+            stored_scalar: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         },
     }
 }

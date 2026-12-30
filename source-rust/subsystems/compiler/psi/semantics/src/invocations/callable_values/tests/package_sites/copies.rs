@@ -303,7 +303,7 @@ fn exclusive_branches_can_observe_an_unchanged_input_and_its_copy() {
     machine.structural_places.retain(|p| p.id != place(5));
     program.execution.packages.sites.truncate(2);
     let mut flag = value(1);
-    flag.scalar_type = ScalarType::Boolean;
+    flag.scalar_type = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     machine.parameters.push(flag);
     machine.parameter_order.push(BoundaryParameterKind::Scalar);
     let arm = |id| SuccessorEdge {

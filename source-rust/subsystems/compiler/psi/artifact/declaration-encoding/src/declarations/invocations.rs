@@ -234,7 +234,9 @@ mod tests {
                             ResolvedStructuralPathSegment::FixedRange { start: 1, end: 6 },
                             ResolvedStructuralPathSegment::RepresentationView {
                                 structural_type: StructuralTypeId::new(13).unwrap(),
-                                stored_scalar: Some(semantic_vocabulary::ScalarType::Boolean),
+                                stored_scalar: Some(semantic_vocabulary::ScalarType::BooleanBits(
+                                    semantic_vocabulary::BooleanWidth::BYTE,
+                                )),
                             },
                         ],
                     }],

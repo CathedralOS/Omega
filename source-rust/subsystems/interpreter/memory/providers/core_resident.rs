@@ -1966,7 +1966,7 @@ mod tests {
                 opaque_identity: id,
                 path: Vec::new(),
             },
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         }
     }
 

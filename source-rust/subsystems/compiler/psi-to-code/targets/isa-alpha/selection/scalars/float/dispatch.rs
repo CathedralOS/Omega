@@ -273,7 +273,7 @@ impl Selector<'_> {
                 )?;
                 self.check_scalar_type(
                     destination,
-                    ClosedScalarType::Boolean,
+                    ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     "Alpha IEEE float predicate result must be Boolean",
                 )?;
                 self.emit_split_ieee_float(Value(argument), format, TEMP1, TEMP2, None);

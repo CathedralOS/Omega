@@ -820,7 +820,9 @@ pub(crate) mod tests {
                 3 => {
                     fields[0].contents = TerminalStorageContents::Scalar {
                         value: value.clone(),
-                        stored_scalar: ScalarType::Boolean,
+                        stored_scalar: ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                     };
                 }
                 4 => fields[1].path = vec![Path::Field(scalar_field)],

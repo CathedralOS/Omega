@@ -227,7 +227,9 @@ fn exact_inline_carrier_changes_field_identity() {
             identity: terminal_psi::TerminalIdentityIndex(1),
             relevance: BindingRelevance::Relevant,
             storage: None,
-            field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+            field_type: StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             inline_carrier: identity
                 .map(|identity| semantic_vocabulary::StructuralTypeId::new(identity).unwrap()),
         };
@@ -255,7 +257,10 @@ fn refined_field_identity_retains_carrier_predicate_operator_and_literal() {
         (carrier, Proposition::LessOrEqual(zero, subject.clone())),
         (carrier, Proposition::LessThan(one, subject)),
         (carrier, Proposition::Truth),
-        (ScalarType::Boolean, Proposition::Truth),
+        (
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            Proposition::Truth,
+        ),
     ];
     let identities = fields.map(|(carrier, predicate)| {
         let field = StructuralFieldDeclaration {

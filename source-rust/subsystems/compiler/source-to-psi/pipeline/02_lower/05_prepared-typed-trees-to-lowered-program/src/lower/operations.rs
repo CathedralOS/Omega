@@ -1671,7 +1671,13 @@ impl Lowering<'_> {
         if strict != Strict::NotEqual {
             return self.emit(operation, result, kind);
         }
-        let equal = self.emit(operation, Some(ScalarType::Boolean), kind)?;
+        let equal = self.emit(
+            operation,
+            Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+            kind,
+        )?;
         self.negate_equality(equal, result, source)
     }
 

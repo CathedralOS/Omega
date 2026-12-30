@@ -966,7 +966,14 @@ mod tests {
         let handle = TerminalScalarBackingHandle::from_external_rc(home.clone());
         assert!(ScalarCell::resident(word(91), handle.clone()).is_err());
         let mut resident = ScalarCell::resident(word(37), handle).unwrap();
-        assert!(resident.write(TerminalScalarValue::Boolean(true)).is_err());
+        assert!(
+            resident
+                .write(TerminalScalarValue::BooleanBits(
+                    true,
+                    semantic_vocabulary::BooleanWidth::BYTE
+                ))
+                .is_err()
+        );
         assert_eq!(home.read().unwrap(), word(37));
         home.faulted.set(true);
         assert!(matches!(
@@ -1041,7 +1048,10 @@ mod tests {
                 .is_err()
         );
         replacement
-            .insert(root.clone(), TerminalScalarValue::Boolean(true))
+            .insert(
+                root.clone(),
+                TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE),
+            )
             .unwrap();
         assert!(
             replacement
@@ -1092,7 +1102,13 @@ mod tests {
         assert!(
             rows.extend_cells_batch(vec![
                 (2u32, ScalarCell::Local(word(2))),
-                (1u32, ScalarCell::Local(TerminalScalarValue::Boolean(true))),
+                (
+                    1u32,
+                    ScalarCell::Local(TerminalScalarValue::BooleanBits(
+                        true,
+                        semantic_vocabulary::BooleanWidth::BYTE
+                    ))
+                ),
             ])
             .is_err()
         );

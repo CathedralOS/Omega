@@ -12,7 +12,7 @@ use crate::wire::{Reader, Writer};
 #[inline]
 pub fn encode_scalar_type(writer: &mut Writer, scalar_type: ScalarType) -> Result<(), CodecError> {
     match scalar_type {
-        ScalarType::Boolean => writer.u8(1),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => writer.u8(1),
         ScalarType::BooleanBits(width) => {
             writer.u8(5);
             writer.u16(width.bits());
@@ -160,7 +160,7 @@ pub fn decode_scalar_type(reader: &mut Reader<'_>) -> Result<ScalarType, CodecEr
         return Ok(ScalarType::Integer(integer));
     }
     Ok(match reader.u8()? {
-        1 => ScalarType::Boolean,
+        1 => ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         2 => ScalarType::Integer(decode_integer_type(reader)?),
         3 => ScalarType::IeeeFloat(decode_ieee_float_format(reader)?),
         4 => ScalarType::Callable(
@@ -170,7 +170,9 @@ pub fn decode_scalar_type(reader: &mut Reader<'_>) -> Result<ScalarType, CodecEr
         5 => {
             let width = reader.u16()?;
             ScalarType::boolean_storage_type(u64::from(width))
-                .filter(|&carrier| carrier != ScalarType::Boolean)
+                .filter(|&carrier| {
+                    carrier != ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                })
                 .ok_or(CodecError::InvalidTag("BooleanWidth", 5))?
         }
         tag => return Err(CodecError::InvalidTag("ScalarType", tag)),

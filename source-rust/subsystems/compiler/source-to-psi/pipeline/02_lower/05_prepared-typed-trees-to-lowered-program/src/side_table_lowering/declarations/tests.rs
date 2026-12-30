@@ -1191,7 +1191,12 @@ fn boolean_application_uses_its_own_specialized_width() {
             .lower_type(machine, result, &[wide, width])
             .unwrap()
             .unwrap();
-        assert_eq!(lowered.scalar(), Some(ScalarType::Boolean));
+        assert_eq!(
+            lowered.scalar(),
+            Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))
+        );
     }
     assert!(context.lower_type(machine, result, &[eight, wide]).is_err());
     assert!(context.lower_type(machine, result, &[]).is_err());

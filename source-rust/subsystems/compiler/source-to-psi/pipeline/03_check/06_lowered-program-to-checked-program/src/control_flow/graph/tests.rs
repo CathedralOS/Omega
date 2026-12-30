@@ -410,7 +410,7 @@ fn operation_order_and_normal_successor_availability_are_preserved() {
                 OperationId::new(raw).unwrap(),
                 OperationResult::Scalar(ValueDeclaration {
                     id: ValueId::new(raw).unwrap(),
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: ScalarQualificationSetId::ZERO,
                 }),
                 OperationKind::BooleanConstant { value: true },

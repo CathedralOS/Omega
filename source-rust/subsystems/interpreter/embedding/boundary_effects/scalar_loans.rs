@@ -448,7 +448,7 @@ impl TerminalExecution<'_> {
                     self.captured_scalar_restriction(&fragment.storage, access, source_owner)?
                 {
                     let unrestricted = matches!(restriction,
-                    StructuralFieldType::Scalar(scalar) if scalar != semantic_vocabulary::ScalarType::Boolean)
+                    StructuralFieldType::Scalar(scalar) if scalar != semantic_vocabulary::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE))
                         || matches!(restriction, StructuralFieldType::IeeeFloat(_));
                     if access != StructuralAccess::SharedBorrow && !unrestricted {
                         return Err(TerminalInterpretError::UnsupportedSemanticVariant(

@@ -1471,10 +1471,22 @@ fn scalar_representation_view_handles_boolean_byte_and_rejects_invalid_pairs() {
 
     // Positive twins: bool -> u8, bool -> i8, u8 -> bool, i8 -> bool.
     for (from, to) in [
-        (ClosedScalarType::Boolean, u8_ty),
-        (ClosedScalarType::Boolean, i8_ty),
-        (u8_ty, ClosedScalarType::Boolean),
-        (i8_ty, ClosedScalarType::Boolean),
+        (
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            u8_ty,
+        ),
+        (
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            i8_ty,
+        ),
+        (
+            u8_ty,
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            i8_ty,
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ] {
         for bit in [0u64, 1u64] {
             let mut view_selector = selector();
@@ -1491,7 +1503,12 @@ fn scalar_representation_view_handles_boolean_byte_and_rejects_invalid_pairs() {
     // Negative twins: mismatched widths (bool -> u16, f32 -> u64).
     assert!(
         selector()
-            .scalar_representation_view(ClosedScalarType::Boolean, u16_ty, destination, source)
+            .scalar_representation_view(
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                u16_ty,
+                destination,
+                source
+            )
             .is_err()
     );
     assert!(
@@ -1789,7 +1806,9 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
             relevant_field(
                 field_id(5),
                 5,
-                StructuralFieldType::Scalar(ScalarType::Boolean),
+                StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             ),
             StructuralFieldDeclaration {
                 declaration_identity: TerminalIdentityIndex(6),
@@ -4856,7 +4875,10 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
         selector_instance.set_value_types([
             (value_id(1), float_type),
             (value_id(2), float_type),
-            (value_id(3), ClosedScalarType::Boolean),
+            (
+                value_id(3),
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
         ]);
         selector_instance
             .ieee_float_compare(value_id(3), relation, format, value_id(1), value_id(2))
@@ -4991,7 +5013,10 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
         let mut saturating_selector = selector();
         saturating_selector.set_value_types([
             (value_id(1), f64_closed),
-            (value_id(2), ClosedScalarType::Boolean),
+            (
+                value_id(2),
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             (value_id(3), f64_closed),
         ]);
         saturating_selector
@@ -5102,7 +5127,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
             IeeeFloatFormat::Binary32,
             operation,
             &[f32_closed],
-            ClosedScalarType::Boolean,
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         );
         for &(raw_bits, bits) in f32_samples {
             assert_eq!(
@@ -5115,7 +5140,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
             IeeeFloatFormat::Binary64,
             operation,
             &[f64_closed],
-            ClosedScalarType::Boolean,
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         );
         for &bits in f64_samples {
             assert_eq!(
@@ -5185,7 +5210,7 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         IeeeFloatFormat::Binary64,
         Op::Compare(Rel::Less),
         &[f64_closed, f64_closed],
-        ClosedScalarType::Boolean,
+        ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
     );
     assert_eq!(
         eval_float_binary(&compare_code, (-2.5f64).to_bits(), 1.5f64.to_bits()),
@@ -5219,7 +5244,10 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
             (1, u64_closed),
             (2, f64_closed),
             (3, f32_closed),
-            (4, ClosedScalarType::Boolean),
+            (
+                4,
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
         ],
         &[
             (4, Op::IsNan, &[2, 2]),
@@ -6201,7 +6229,9 @@ fn projected_case_membership_and_dispatch_follow_pointer_slots_and_indices() {
         sel
     };
 
-    let mut membership_selector = setup_slice_backing(ClosedScalarType::Boolean);
+    let mut membership_selector = setup_slice_backing(ClosedScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
     membership_selector
         .case_membership_projected(
             place_id(1),

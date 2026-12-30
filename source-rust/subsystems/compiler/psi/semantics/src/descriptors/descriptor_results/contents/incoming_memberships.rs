@@ -201,7 +201,9 @@ mod tests {
     fn array_types(length: u64) -> Vec<StructuralTypeDeclaration> {
         let leaf = make_type(
             1,
-            StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Boolean),
+            StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         );
         let item = make_type(
             2,

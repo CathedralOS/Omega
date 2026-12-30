@@ -48,13 +48,22 @@ fn disjunction_proof_uses_one_established_alternative_without_inventing_the_othe
     let left = ValueId::new(1).unwrap();
     let right = ValueId::new(2).unwrap();
     let context = PropositionContext::from_value_types([
-        (left, ScalarType::Boolean),
-        (right, ScalarType::Boolean),
+        (
+            left,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            right,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ])
     .unwrap();
     let predicates = [left, right].map(|value| {
         Proposition::Equal(
-            ScalarTerm::value(value, ScalarType::Boolean),
+            ScalarTerm::value(
+                value,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ScalarTerm::Boolean(true),
         )
     });

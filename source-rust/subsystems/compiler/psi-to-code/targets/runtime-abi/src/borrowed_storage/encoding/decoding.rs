@@ -130,7 +130,9 @@ impl<'a> Cursor<'a> {
 
     fn scalar(&mut self) -> Result<ScalarType, &'static str> {
         match self.byte()? {
-            1 => Ok(ScalarType::Boolean),
+            1 => Ok(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             2 => {
                 let carrier = self.byte()?;
                 let sign = match self.byte()? {

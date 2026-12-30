@@ -332,13 +332,15 @@ fn covered<F: Fn(ValueId) -> bool, W: Fn(ValueId) -> bool>(
         Proposition::Implication { conclusion, .. } => covered(conclusion, fixed, width),
         Proposition::Equal(left, right) if byte_predicate_goal(left, right) => true,
         Proposition::Equal(left, right)
-            if matches!(left.scalar_type(), ScalarType::Boolean)
-                && matches!(
-                    (left, right),
-                    (ScalarTerm::Value { .. }, ScalarTerm::Boolean(_))
-                        | (ScalarTerm::Boolean(_), ScalarTerm::Value { .. })
-                        | (ScalarTerm::Boolean(_), ScalarTerm::Boolean(_))
-                ) =>
+            if matches!(
+                left.scalar_type(),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            ) && matches!(
+                (left, right),
+                (ScalarTerm::Value { .. }, ScalarTerm::Boolean(_))
+                    | (ScalarTerm::Boolean(_), ScalarTerm::Value { .. })
+                    | (ScalarTerm::Boolean(_), ScalarTerm::Boolean(_))
+            ) =>
         {
             true
         }
@@ -1124,7 +1126,7 @@ fn boolean_value_literal(proposition: &Proposition) -> Option<(ValueId, bool)> {
         Proposition::Equal(
             ScalarTerm::Value {
                 id,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             },
             ScalarTerm::Boolean(value),
         )
@@ -1132,7 +1134,7 @@ fn boolean_value_literal(proposition: &Proposition) -> Option<(ValueId, bool)> {
             ScalarTerm::Boolean(value),
             ScalarTerm::Value {
                 id,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             },
         ) => Some((*id, *value)),
         Proposition::Truth

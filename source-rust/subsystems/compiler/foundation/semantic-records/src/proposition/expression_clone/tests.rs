@@ -20,7 +20,7 @@ fn leaf_terms_and_their_parents_clone_to_equal_terms() {
         ScalarTerm::Boolean(true),
         ScalarTerm::Application {
             application: ScalarApplicationId::new(4).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
         },
     ];
     for leaf in &leaves {

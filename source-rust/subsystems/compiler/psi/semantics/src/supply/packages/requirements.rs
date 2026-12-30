@@ -820,8 +820,18 @@ mod tests {
         let act_field_id = StructuralFieldId::new(2).expect("nonzero");
         let nested_type = StructuralTypeId::new(1).expect("nonzero");
 
-        let pub_scalar = [field(1, StructuralFieldType::Scalar(ScalarType::Boolean))];
-        let act_scalar = [field(2, StructuralFieldType::Scalar(ScalarType::Boolean))];
+        let pub_scalar = [field(
+            1,
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        )];
+        let act_scalar = [field(
+            2,
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        )];
         let act_structural = [field(2, StructuralFieldType::Structural(nested_type))];
 
         assert_eq!(

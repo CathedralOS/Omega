@@ -324,7 +324,7 @@ impl Lowering<'_> {
                 if named_entry && invocation_formal {
                     for &case in &cases {
                         self.value(
-                            ScalarType::Boolean,
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                             ValueOrigin::StorageCase {
                                 place: sum,
                                 case,
@@ -336,7 +336,7 @@ impl Lowering<'_> {
                 for &call in calls_scratch.iter() {
                     for &case in &cases {
                         self.value(
-                            ScalarType::Boolean,
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                             ValueOrigin::StorageCase {
                                 place: sum,
                                 case,

@@ -59,7 +59,9 @@ mod tests {
             id: view,
             identity: TerminalIdentityIndex::ABSENT,
             declaration_identity: TerminalIdentityIndex::ABSENT,
-            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             multiplicity: StructuralMultiplicity::Unrestricted,
             owns_linear_claim: false,
             no_code_affine_cleanup: true,
@@ -72,7 +74,13 @@ mod tests {
         };
         let rows = [&declared];
         assert_eq!(
-            declaration(rows.into_iter(), view, Some(ScalarType::Boolean)),
+            declaration(
+                rows.into_iter(),
+                view,
+                Some(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE
+                ))
+            ),
             Some(&declared)
         );
         assert_eq!(declaration(rows.into_iter(), view, None), None);
@@ -90,7 +98,9 @@ mod tests {
             declaration(
                 [&declared, &declared].into_iter(),
                 view,
-                Some(ScalarType::Boolean)
+                Some(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE
+                ))
             ),
             None
         );

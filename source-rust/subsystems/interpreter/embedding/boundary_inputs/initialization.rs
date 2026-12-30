@@ -161,7 +161,10 @@ fn projected_initializer_checks_the_field_path_and_root_identity() {
                 argument_index: 1,
                 path: vec![FixedIndex(index)],
                 field: StructuralFieldId::new(1).unwrap(),
-                value: TerminalScalarValue::Boolean(true),
+                value: TerminalScalarValue::BooleanBits(
+                    true,
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
             }],
             ..Default::default()
         })
@@ -200,7 +203,10 @@ fn out_of_range_field_primitive_and_byte_array_indices_are_rejected() {
                 argument_index: 5,
                 path: Vec::new(),
                 field: field_id,
-                value: TerminalScalarValue::Boolean(true),
+                value: TerminalScalarValue::BooleanBits(
+                    true,
+                    semantic_vocabulary::BooleanWidth::BYTE
+                ),
             }],
             ..Default::default()
         }),
@@ -217,7 +223,10 @@ fn out_of_range_field_primitive_and_byte_array_indices_are_rejected() {
             zero_initialized_arguments: &[0],
             primitive_values: &[TerminalStructuralPrimitiveValue {
                 argument_index: 2,
-                value: TerminalScalarValue::Boolean(true),
+                value: TerminalScalarValue::BooleanBits(
+                    true,
+                    semantic_vocabulary::BooleanWidth::BYTE
+                ),
             }],
             ..Default::default()
         }),

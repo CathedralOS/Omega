@@ -646,7 +646,12 @@ mod tests {
         let cycle_with_ref = StructuralTypeId::new(6).unwrap();
 
         let mut types = vec![
-            decl(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            decl(
+                1,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
             decl(2, StructuralTypeShape::TypeParameter),
             decl(
                 3,

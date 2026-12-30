@@ -37,7 +37,9 @@ fn declaration() -> StructuralTypeDeclaration {
                             id: StructuralFieldId::new(index).unwrap(),
                             identity: terminal_psi::TerminalIdentityIndex(2),
                             relevance: BindingRelevance::Relevant,
-                            field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+                            field_type: StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            )),
                             storage: None,
                         }]
                     },
@@ -100,6 +102,8 @@ fn conventional_float_class_geometry_refuses_malformed_payloads() {
         );
     }
     let mut declaration = declaration();
-    declaration.shape = StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+    declaration.shape = StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
     assert!(conventional_float_class_layout(&declaration).is_none());
 }

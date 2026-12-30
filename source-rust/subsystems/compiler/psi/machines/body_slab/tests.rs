@@ -98,7 +98,7 @@ fn parameter_count_escape_preserves_next_block() {
 fn concrete_types_are_inline() {
     let mut slab = MachineBodySlab::default();
     for scalar in [
-        ScalarType::Boolean,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         ScalarType::boolean_storage_type(4096).unwrap(),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),

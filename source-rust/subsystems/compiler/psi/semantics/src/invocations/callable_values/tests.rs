@@ -916,7 +916,9 @@ fn callable_reborrows_do_not_erase_declaration_requirements() {
     second.owns_linear_claim = true;
     assert!(refuses(&[first.clone(), second.clone()]));
     second.owns_linear_claim = false;
-    first.shape = StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+    first.shape = StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
     second.shape = first.shape.clone();
     assert!(refuses(&[first.clone(), second]));
 }

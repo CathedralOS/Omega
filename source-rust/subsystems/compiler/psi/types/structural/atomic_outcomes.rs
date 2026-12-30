@@ -94,7 +94,9 @@ mod tests {
             declaration_identity: Default::default(),
             inline_carrier: None,
             relevance: BindingRelevance::Relevant,
-            field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+            field_type: StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             storage: None,
         };
         let cases = [vec![field.clone()], vec![], vec![field]]
@@ -123,7 +125,12 @@ mod tests {
             requires: Vec::new(),
         };
         let valid = |declaration: &StructuralTypeDeclaration| {
-            atomic_once_outcome_cases(declaration, ScalarType::Boolean, custody).is_some()
+            atomic_once_outcome_cases(
+                declaration,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                custody,
+            )
+            .is_some()
         };
         assert!(valid(&declaration));
         declaration.multiplicity = StructuralMultiplicity::Linear;

@@ -9,7 +9,7 @@ pub enum FloatResultPolicy {
     },
     Saturating {
         raw_result: ValueId, // Raw IEEE float to clamp when `eligible` is true.
-        eligible: ValueId,   // Boolean guard (`ScalarType::Boolean`) enabling saturation.
+        eligible: ValueId, // Boolean guard (`ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)`) enabling saturation.
     },
 }
 
@@ -37,7 +37,12 @@ impl FloatResultPolicy {
         type_of(self.raw_result()) == Some(ScalarType::IeeeFloat(format))
             && match self {
                 Self::Trapping { .. } => true,
-                Self::Saturating { eligible, .. } => type_of(eligible) == Some(ScalarType::Boolean),
+                Self::Saturating { eligible, .. } => {
+                    type_of(eligible)
+                        == Some(ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ))
+                }
             }
     }
     pub fn map_operands(&mut self, map: &mut impl FnMut(ValueId) -> ValueId) {

@@ -232,7 +232,7 @@ mod tests {
         let f32_scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
 
         assert!(scalar_domain_admits_zero(&scalar_domain(
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             None,
             None,
         )));

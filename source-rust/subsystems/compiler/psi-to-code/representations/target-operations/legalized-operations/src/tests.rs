@@ -594,7 +594,7 @@ fn installed_call_origin_retains_projected_operands_and_structural_receipt_ordin
         LegalizedScalarArgument::Scalar {
             source: operation_operands::values::AbstractResult {
                 value: id(7),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             },
             placement,
         },
@@ -1028,7 +1028,7 @@ fn boolean_argument_shape_preserves_width_and_unit_result_absence() {
         call.arguments = vec![LegalizedScalarArgument::Scalar {
             source: operation_operands::values::AbstractResult {
                 value: source,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             },
             placement: call.call_plan.parameters[0].clone(),
         }]

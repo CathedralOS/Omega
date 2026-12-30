@@ -1541,7 +1541,9 @@ fn collect_prop_value_ids<'a>(
                 ScalarTerm::BooleanField { .. } => {
                     opaque_out.push((
                         OpaqueAtom::Scalar(term),
-                        semantic_vocabulary::ScalarType::Boolean,
+                        semantic_vocabulary::ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                     ));
                 }
                 ScalarTerm::StructuralRead {
@@ -1637,7 +1639,9 @@ fn collect_prop_value_ids<'a>(
                 ScalarTerm::ByteSequencePredicate { .. } => {
                     opaque_out.push((
                         OpaqueAtom::Scalar(term),
-                        semantic_vocabulary::ScalarType::Boolean,
+                        semantic_vocabulary::ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                     ));
                 }
                 ScalarTerm::IeeeFloatLiteral(_)
@@ -6913,7 +6917,7 @@ fn refute_repeated_call(
             };
             let ClauseOperand::Scalar(
                 term @ ScalarTerm::Value {
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     ..
                 },
             ) = &identity.values[result as usize].operand
@@ -6975,11 +6979,18 @@ fn refute_repeated_call(
                     .max(second_id.get())
                     .checked_add(1)?,
             )?;
-            let context = PropositionContext::from_value_types(
-                [*first_id, *second_id, shared].map(|id| (id, ScalarType::Boolean)),
-            )
-            .ok()?;
-            let call = ScalarTerm::value(shared, ScalarType::Boolean);
+            let context =
+                PropositionContext::from_value_types([*first_id, *second_id, shared].map(|id| {
+                    (
+                        id,
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    )
+                }))
+                .ok()?;
+            let call = ScalarTerm::value(
+                shared,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            );
             let assumptions = [
                 Proposition::Equal((*result).clone(), call.clone()),
                 Proposition::Equal((*second).clone(), call),
@@ -7334,17 +7345,21 @@ mod model_checker_tests {
                             operand: ClauseOperand::Input(right_lit.clone()),
                         },
                         ClauseValue {
-                            carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                            carrier: ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            )),
                             operand: ClauseOperand::Application {
                                 declaration: decl,
                                 arguments: vec![0, 1],
                             },
                         },
                         ClauseValue {
-                            carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                            carrier: ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            )),
                             operand: ClauseOperand::Scalar(ScalarTerm::value(
                                 result_value,
-                                ScalarType::Boolean,
+                                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                             )),
                         },
                     ],
@@ -7358,11 +7373,17 @@ mod model_checker_tests {
         let call_a = make_call_identity(&lit_a, res_1);
         let call_b = make_call_identity(&lit_b, res_2);
         let res_1_false = Proposition::Equal(
-            ScalarTerm::value(res_1, ScalarType::Boolean),
+            ScalarTerm::value(
+                res_1,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ScalarTerm::Boolean(false),
         );
         let res_2_true = Proposition::Equal(
-            ScalarTerm::value(res_2, ScalarType::Boolean),
+            ScalarTerm::value(
+                res_2,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ScalarTerm::Boolean(true),
         );
         assert!(has_concrete_scalar_model(
@@ -7394,7 +7415,10 @@ mod model_checker_tests {
             cascade.push(make_call_identity(&literal, result));
             let flag = |expected| {
                 Proposition::Equal(
-                    ScalarTerm::value(result, ScalarType::Boolean),
+                    ScalarTerm::value(
+                        result,
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    ),
                     ScalarTerm::Boolean(expected),
                 )
             };
@@ -7513,7 +7537,10 @@ mod model_checker_tests {
 
         let bool_eq = |value: ValueId, flag: bool| {
             Proposition::Equal(
-                ScalarTerm::value(value, ScalarType::Boolean),
+                ScalarTerm::value(
+                    value,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ),
                 ScalarTerm::Boolean(flag),
             )
         };
@@ -7682,13 +7709,18 @@ machine entry(mode: Mode, flag: u64) -> u64 {
             };
             let mut values: Vec<_> = (1..=arity).map(|raw| scalar(raw, integer)).collect();
             values.push(ClauseValue {
-                carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                carrier: ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
                 operand: ClauseOperand::Application {
                     declaration: ClauseDeclaration::selected("test", "check", "check"),
                     arguments: (0..arity as u32).collect(),
                 },
             });
-            values.push(scalar(arity + 1, ScalarType::Boolean));
+            values.push(scalar(
+                arity + 1,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ));
             tables
                 .applied_operations
                 .push(terminal_check_tables::AppliedOperation {

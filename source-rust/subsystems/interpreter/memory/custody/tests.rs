@@ -1320,7 +1320,9 @@ fn primitive_binding_uses_structural_slots_and_preserves_error_order() {
         affine_declaration(
             2,
             terminal_psi::StructuralTypeShape::PrimitiveScalar(
-                semantic_vocabulary::ScalarType::Boolean,
+                semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
             ),
         ),
     ];
@@ -1331,7 +1333,7 @@ fn primitive_binding_uses_structural_slots_and_preserves_error_order() {
     }
     let argument = |argument_index| TerminalStructuralPrimitiveValue {
         argument_index,
-        value: TerminalScalarValue::Boolean(true),
+        value: TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE),
     };
     let bind = |arguments: &[TerminalStructuralPrimitiveValue], initialized: &[u32], storage| {
         super::bind_structural_primitive_values(
@@ -1372,7 +1374,7 @@ fn primitive_binding_uses_structural_slots_and_preserves_error_order() {
     storage
         .insert(
             places.get(&0).unwrap().clone(),
-            TerminalScalarValue::Boolean(false),
+            TerminalScalarValue::BooleanBits(false, semantic_vocabulary::BooleanWidth::BYTE),
         )
         .unwrap();
     let (_, places) = bind(&[argument(2)], &initialized, storage).unwrap();
@@ -1471,7 +1473,9 @@ fn mutable_lender_pair(
             has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: terminal_psi::StructuralTypeShape::PrimitiveScalar(
-                semantic_vocabulary::ScalarType::Boolean,
+                semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
             ),
             scalar_restriction: None,
         },

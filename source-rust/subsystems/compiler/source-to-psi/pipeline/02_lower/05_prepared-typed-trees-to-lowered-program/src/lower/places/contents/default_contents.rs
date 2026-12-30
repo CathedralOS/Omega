@@ -1145,9 +1145,10 @@ mod tests {
         scratch.seed_done.push(true);
         scratch.place_alias_targets.push(Some(leaf));
         scratch.pending_demand_slots.push(0);
-        scratch
-            .propagated_demands
-            .push(Some((ScalarType::Boolean, false)));
+        scratch.propagated_demands.push(Some((
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            false,
+        )));
 
         scratch.clear();
         assert_eq!(

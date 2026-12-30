@@ -43,7 +43,16 @@ fn replay_conversion(
 
 #[test]
 fn conversion_rejects_wrong_polarity_identity_type_and_unproved_child() {
-    let context = typed_context(&[(1, ScalarType::Boolean), (2, ScalarType::Boolean)]);
+    let context = typed_context(&[
+        (
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            2,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+    ]);
     let original = prop_eq(value(1), ScalarTerm::boolean(false));
     for goal in [
         prop_eq(value(1), ScalarTerm::boolean(true)),
@@ -209,7 +218,16 @@ fn unbounded_identity_proof_evidence_replays_at_the_original_sign_and_magnitude(
 
 #[test]
 fn conversion_cannot_bypass_denotation_resource_limits() {
-    let context = typed_context(&[(1, ScalarType::Boolean), (2, ScalarType::Boolean)]);
+    let context = typed_context(&[
+        (
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            2,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+    ]);
     let mut term = value(1);
     for _ in 0..65 {
         term = bool_not(term);

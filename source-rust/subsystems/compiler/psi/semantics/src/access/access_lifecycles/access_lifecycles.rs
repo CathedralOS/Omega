@@ -677,7 +677,9 @@ mod tests {
         );
 
         // Negative twin 1: non-total bool leaf rejected across the DAG.
-        types[0].shape = StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+        types[0].shape = StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ));
         let non_total_index = StructuralTypeIndex::new(&types);
         assert_eq!(
             validate_access_view_schema_with(

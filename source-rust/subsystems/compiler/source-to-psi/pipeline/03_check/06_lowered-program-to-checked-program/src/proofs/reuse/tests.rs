@@ -18,7 +18,7 @@ mod type_argument_tests {
         let parameter = RigidType(0);
         let storage = |id| Some(StructuralTypeId::new(id).unwrap());
         let boolean = |storage| TypeArgument::Scalar {
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             storage,
         };
         assert!(instance.bind_type(parameter, boolean(None)));
@@ -227,7 +227,11 @@ mod ieee_transport_tests {
                 &moved,
             )
             .unwrap();
-            let changed_format = transport.with_scalar_type(&|_| Some(ScalarType::Boolean));
+            let changed_format = transport.with_scalar_type(&|_| {
+                Some(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ))
+            });
             assert!(changed_format.proof_evidence(&proof).is_err());
         }
     }
@@ -411,7 +415,11 @@ mod meaning_unification_tests {
             ScalarTerm::value(ValueId::new(12).unwrap(), ScalarType::Integer(target))
         );
         assert_eq!(mapped.operation, operation.contract_identity());
-        let wrong = transport.with_scalar_type(&|_| Some(ScalarType::Boolean));
+        let wrong = transport.with_scalar_type(&|_| {
+            Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ))
+        });
         assert!(wrong.proof_evidence(&proof).is_err());
     }
 
@@ -485,7 +493,11 @@ mod meaning_unification_tests {
             &moved,
         )
         .unwrap();
-        let changed_format = transport.with_scalar_type(&|_| Some(ScalarType::Boolean));
+        let changed_format = transport.with_scalar_type(&|_| {
+            Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ))
+        });
         assert!(changed_format.proof_evidence(&proof).is_err());
     }
 }

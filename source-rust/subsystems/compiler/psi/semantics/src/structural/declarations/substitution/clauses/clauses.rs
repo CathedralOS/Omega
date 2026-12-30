@@ -42,7 +42,10 @@ impl CaseAnswer {
             Self::Holds(true) => Proposition::Truth,
             Self::Holds(false) => Proposition::Falsehood,
             Self::Named(id) => Proposition::Equal(
-                ScalarTerm::value(id, ScalarType::Boolean),
+                ScalarTerm::value(
+                    id,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ),
                 ScalarTerm::Boolean(true),
             ),
         }

@@ -583,7 +583,7 @@ mod return_structural_tests {
         let types = [record_type(1, true), record_type(2, false)];
         let scalar_result = TerminalMachineResult::Scalar(ValueDeclaration {
             id: ValueId::new(2).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: Default::default(),
         });
         for result in [
@@ -629,7 +629,7 @@ mod return_structural_tests {
         let types = [record_type(1, true), record_type(2, false)];
         let scalar_result = TerminalMachineResult::Scalar(ValueDeclaration {
             id: ValueId::new(2).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: Default::default(),
         });
         let expected_error = LoweringError::UnsupportedStructuralReturn {

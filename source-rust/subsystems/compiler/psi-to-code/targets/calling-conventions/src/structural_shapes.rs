@@ -554,7 +554,12 @@ mod tests {
         let deferred = StructuralTypeId::new(2).unwrap();
         let opaque = StructuralTypeId::new(3).unwrap();
         let declarations = [
-            declaration(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            declaration(
+                1,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
             declaration(
                 2,
                 StructuralTypeShape::Record {
@@ -620,7 +625,12 @@ mod tests {
             );
         }
         assert_eq!(checked_align_up_u32(4, 0), None);
-        let mut high = declaration(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+        let mut high = declaration(
+            1,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        );
         high.id = StructuralTypeId::new(u64::MAX).unwrap();
         let query = StructuralLayoutResolver::new([&high]).unwrap();
         assert_eq!(query.shape(high.id), Ok(ValueShape::integer(1, 1)));

@@ -152,7 +152,15 @@ fn placed_addresses_keep_exact_current_owners_references_and_types() {
     changed = address;
     changed.block = SelectedBlockId(1);
     assert!(rows.require(&changed, Some(result)).is_err());
-    assert!(rows.require(&address, Some(ScalarType::Boolean)).is_err());
+    assert!(
+        rows.require(
+            &address,
+            Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))
+        )
+        .is_err()
+    );
     let mut unreadable = function.clone();
     unreadable.virtual_registers.clear();
     assert!(current(&[unreadable]).is_err());

@@ -354,7 +354,9 @@ mod tests {
             unreachable!()
         };
         for field in fields {
-            field.field_type = StructuralFieldType::Scalar(ScalarType::Boolean);
+            field.field_type = StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ));
         }
         let place = PlaceId::new(1).unwrap();
         let mut state = WorkState {
@@ -377,7 +379,7 @@ mod tests {
             } else {
                 OperationResult::Scalar(terminal_psi::ValueDeclaration {
                     id: ValueId::new(2).unwrap(),
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: Default::default(),
                 })
             };

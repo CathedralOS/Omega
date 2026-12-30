@@ -874,7 +874,9 @@ fn check_prepared_machine(
         // (`contracts.md#equality-bridges-and-comparison-facts`): `v` is `v == true`,
         // `!v` is `v == false`.
         let boolean = |term: ScalarTerm| ClauseValue {
-            carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+            carrier: ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             operand: ClauseOperand::Scalar(term),
         };
         // Built-in integer and `bool` equalities follow from operand identity
@@ -891,7 +893,9 @@ fn check_prepared_machine(
             if left.scalar_type() != right.scalar_type() {
                 return None;
             }
-            if left.scalar_type() == ScalarType::Boolean {
+            if left.scalar_type()
+                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            {
                 return Some(comparison(left.clone(), right.clone()));
             }
             let ScalarType::Integer(scalar_type) = left.scalar_type() else {
@@ -916,7 +920,8 @@ fn check_prepared_machine(
             } = goal
             && **conclusion == Proposition::Falsehood
             && let Proposition::Equal(left, ScalarTerm::Boolean(true)) = &**premise
-            && left.scalar_type() == ScalarType::Boolean
+            && left.scalar_type()
+                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
         {
             return vec![comparison(left.clone(), ScalarTerm::Boolean(false))];
         }
@@ -3440,7 +3445,9 @@ pub(super) fn form_scalar_op_facts(
                                 premise: Box::new(Proposition::Equal(
                                     ScalarTerm::Value {
                                         id: result.id,
-                                        scalar_type: ScalarType::Boolean,
+                                        scalar_type: ScalarType::BooleanBits(
+                                            semantic_vocabulary::BooleanWidth::BYTE,
+                                        ),
                                     },
                                     ScalarTerm::Boolean(true),
                                 )),
@@ -3728,7 +3735,10 @@ pub(super) fn form_scalar_op_facts(
                 push_knowledge(
                     tables,
                     Proposition::Equal(
-                        ScalarTerm::value(*condition, ScalarType::Boolean),
+                        ScalarTerm::value(
+                            *condition,
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        ),
                         ScalarTerm::Boolean(holds),
                     ),
                     edge_entries.get(edge).copied().ok_or_else(|| {

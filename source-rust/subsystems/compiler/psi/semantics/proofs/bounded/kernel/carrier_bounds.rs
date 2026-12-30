@@ -78,7 +78,7 @@ fn carrier_bounds_do_not_bless_wrong_types_address_maxima_or_unevaluated_arithme
     let zero = ScalarTerm::integer(integer, IntegerValue::Unsigned(0)).unwrap();
     let goal = Proposition::LessOrEqual(zero.clone(), value.clone());
     for wrong in [
-        ScalarType::Boolean,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
         ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap()),
     ] {
@@ -203,7 +203,10 @@ fn mathematical_address_bounds_reject_carrier_identity_drift_and_count_narrowing
             identity,
             ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap()),
         ),
-        (identity, ScalarType::Boolean),
+        (
+            identity,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         (ValueId::new(2).unwrap(), ScalarType::Integer(address)),
     ] {
         let context =

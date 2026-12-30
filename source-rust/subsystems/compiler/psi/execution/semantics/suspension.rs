@@ -487,7 +487,7 @@ fn hash_scalar_type(hash: &mut crate::digest_encoder::DomainDigestEncoder, scala
             hash.byte(4);
             hash.raw(&contract.get().to_le_bytes());
         }
-        ScalarType::Boolean => hash.byte(1),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => hash.byte(1),
         ScalarType::BooleanBits(width) => {
             hash.byte(5);
             for byte in width.bits().to_le_bytes() {
@@ -555,7 +555,9 @@ mod tests {
             live_value_count: 1,
             live_values: vec![TerminalSuspensionLiveValue {
                 place: TerminalSuspensionPlace::Scalar(live_scalar),
-                value_type: TerminalSuspensionValueType::Scalar(ScalarType::Boolean),
+                value_type: TerminalSuspensionValueType::Scalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
                 storage: TerminalSuspensionStorage::Local,
                 claim_count: 0,
                 claims: Vec::new(),

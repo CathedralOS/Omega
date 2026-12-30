@@ -152,7 +152,9 @@ impl Types {
         let word = self.add(StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
         )));
-        let boolean = self.add(StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+        let boolean = self.add(StructuralTypeShape::PrimitiveScalar(
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ));
         let range = self.record(&[word, word]);
         let peer = self.sum(&[&[], &[]]);
         let stable = self.sum(&[&[], &[], &[], &[]]);

@@ -722,7 +722,7 @@ fn without_reflexive_premises(mut proposition: Proposition) -> Proposition {
         let reflexive = |part: &Proposition| {
             matches!(part, Proposition::Equal(left, right)
                 if left == right
-                    && matches!(left.scalar_type(), ScalarType::Integer(_) | ScalarType::Boolean))
+                    && matches!(left.scalar_type(), ScalarType::Integer(_) | ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)))
         };
         let holds = match premise.as_ref() {
             Proposition::Conjunction(parts) => parts.iter().all(reflexive),
@@ -1474,7 +1474,7 @@ mod refusal_tests {
         let concerns = Construct::Obligation(ObligationId::new(1).unwrap());
         let mut tables = MachineTables::default();
         tables.values.push(ValueRow {
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             origin: ValueOrigin::MachineParameter { position: 0 },
             rigid: None,
         });
@@ -1535,7 +1535,7 @@ mod refusal_tests {
                     semantic_vocabulary::ContentPlaceVersion::Current,
                     PlaceId::new(1).unwrap(),
                     &[],
-                    ScalarType::Boolean,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 )
                 .unwrap_err(),
             bindings

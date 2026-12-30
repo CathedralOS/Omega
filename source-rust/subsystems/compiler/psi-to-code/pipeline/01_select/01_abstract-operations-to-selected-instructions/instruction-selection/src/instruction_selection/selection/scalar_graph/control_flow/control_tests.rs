@@ -17,7 +17,7 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
     let i64_ty = ClosedScalarType::Integer(
         semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap(),
     );
-    let bool_type = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let v_lhs = ValueId::new(1).unwrap();
     let v_rhs = ValueId::new(2).unwrap();
     let v_cond = ValueId::new(3).unwrap();
@@ -67,7 +67,7 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
                 bindings: vec![ValueBinding {
                     parameter: v_param,
                     argument: v_cond,
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 }],
                 structural_bindings: vec![],
                 work: vec![].into(),
@@ -180,7 +180,7 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
     let i64_ty = ClosedScalarType::Integer(
         semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap(),
     );
-    let bool_type = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let v_lhs = ValueId::new(1).unwrap();
     let v_rhs = ValueId::new(2).unwrap();
     let v_cond = ValueId::new(3).unwrap();
@@ -978,7 +978,7 @@ fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
                     block: block_1,
                     node: 0,
                 },
-                scalar_type: ClosedScalarType::Boolean,
+                scalar_type: ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             }),
             kind: LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic {
                 boundary: BoundaryMachineId::new(1).unwrap(),
@@ -1124,7 +1124,9 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                         block: block_1,
                         node: 1,
                     },
-                    scalar_type: ClosedScalarType::Boolean,
+                    scalar_type: ClosedScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ),
                 }),
                 work: vec![].into(),
                 effect,
@@ -1197,7 +1199,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
         };
         returned.value = LegalizedScalarReturnValue::Value {
             value: v_cond,
-            scalar_type: ClosedScalarType::Boolean,
+            scalar_type: ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         };
         function
     };
@@ -1298,7 +1300,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                     block: block_1,
                     node: 1,
                 },
-                ClosedScalarType::Boolean,
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             ));
             let terminator = build(
                 &branch,
@@ -1399,7 +1401,7 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
     use semantic_vocabulary::IntegerValue;
     use target::NativeTarget;
 
-    let bool_type = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let v_b = ValueId::new(1).unwrap();
     let v_const = ValueId::new(2).unwrap();
     let v_eq = ValueId::new(3).unwrap();
@@ -1676,7 +1678,7 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
     let i64_ty = ClosedScalarType::Integer(
         semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap(),
     );
-    let bool_type = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let v_lhs = ValueId::new(1).unwrap();
     let v_rhs = ValueId::new(2).unwrap();
     let v_cond = ValueId::new(3).unwrap();
@@ -1705,7 +1707,7 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
             arguments: vec![LegalizedScalarArgument::Scalar {
                 source: operation_operands::values::AbstractResult {
                     value: v_cond,
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 },
                 placement: call_plan.parameters[0].clone(),
             }]

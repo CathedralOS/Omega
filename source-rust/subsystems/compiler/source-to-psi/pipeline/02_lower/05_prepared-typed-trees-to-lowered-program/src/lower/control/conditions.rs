@@ -96,7 +96,11 @@ impl Lowering<'_> {
         let mut tests = logical_operands(guard, required);
         let mut test = tests.next().expect("a guard has at least one operand");
         let first = continuing!(self.scalar(test));
-        let mut condition = self.logical_result(first, ScalarType::Boolean, test.source)?;
+        let mut condition = self.logical_result(
+            first,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            test.source,
+        )?;
         let decided_in = self.current()?;
         let mut next = tests.next();
         let destination_source = |more| {
@@ -112,13 +116,17 @@ impl Lowering<'_> {
         ));
         let joined = if next.is_some() {
             let value = self.value(
-                ScalarType::Boolean,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 ValueOrigin::BlockParameter {
                     block: rest,
                     position: 0,
                 },
             );
-            self.parameter(rest, value, ScalarType::Boolean)?;
+            self.parameter(
+                rest,
+                value,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )?;
             Some(value)
         } else {
             None
@@ -155,7 +163,11 @@ impl Lowering<'_> {
             let Reached::Value(value) = self.scalar(test)? else {
                 break;
             };
-            condition = self.logical_result(value, ScalarType::Boolean, test.source)?;
+            condition = self.logical_result(
+                value,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                test.source,
+            )?;
             next = tests.next();
             destination = self.block(destination_source(next.is_some()));
         }

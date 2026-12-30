@@ -82,7 +82,9 @@ fn all_terminators_origins_and_reuse() {
             semantic: operation_operands::values::ValueBinding {
                 argument: ValueId::new(u64::from(target)).unwrap(),
                 parameter: ValueId::new(9).unwrap(),
-                scalar_type: semantic_vocabulary::ScalarType::Boolean,
+                scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
             },
             transport: SelectedValueTransport::Registers {
                 argument: VirtualRegisterId(target),

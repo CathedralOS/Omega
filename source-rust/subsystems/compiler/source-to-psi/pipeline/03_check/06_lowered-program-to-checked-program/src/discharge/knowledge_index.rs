@@ -621,7 +621,12 @@ fn only_independent_result_expressions_define_a_value() {
     let mut facts = terminal_check_tables::MachinePropositions::default();
     let result = ValueId::new(1).unwrap();
     let input = ValueId::new(2).unwrap();
-    let value = |id| ScalarTerm::value(id, ScalarType::Boolean);
+    let value = |id| {
+        ScalarTerm::value(
+            id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    };
     let negated = |id| ScalarTerm::BooleanNot {
         operand: Box::new(value(id)),
     };

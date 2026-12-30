@@ -204,9 +204,6 @@ impl TryFrom<ScalarType> for ClosedScalarType {
 }
 
 impl ClosedScalarType {
-    #[allow(non_upper_case_globals)]
-    pub const Boolean: Self = Self::BooleanBits(crate::BooleanWidth::BYTE);
-
     pub const fn as_integer(self) -> Option<ClosedIntegerType> {
         match self {
             Self::Integer(integer) => Some(integer),

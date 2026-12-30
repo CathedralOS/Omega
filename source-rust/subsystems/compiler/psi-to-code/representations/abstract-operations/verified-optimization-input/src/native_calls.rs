@@ -562,7 +562,12 @@ fn borrow_at_scope_preserves_full_graph_origins_and_fails_closed_on_opaque_calls
         scalar_restriction: None,
     };
     let types = [
-        declaration(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+        declaration(
+            1,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        ),
         declaration(
             2,
             StructuralTypeShape::Reference {
@@ -790,7 +795,9 @@ fn parallel_native_calls_and_reference_slots_match_serial_bit_for_bit() {
         make_decl(
             1,
             scalar_name,
-            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         ),
         make_decl(
             2,

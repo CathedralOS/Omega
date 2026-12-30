@@ -223,7 +223,7 @@ mod reference_path_wire_tests {
         let term = ScalarTerm::StructuralRead {
             root,
             path: path.into_iter().map(ScalarReadProjection::from).collect(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         };
         let mut writer = Writer::default();
         encode_scalar_term(&mut writer, &term).unwrap();

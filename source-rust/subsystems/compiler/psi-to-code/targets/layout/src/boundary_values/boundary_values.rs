@@ -844,7 +844,9 @@ mod tests {
         for (id, shape) in [
             (
                 element,
-                StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             ),
             (
                 array,

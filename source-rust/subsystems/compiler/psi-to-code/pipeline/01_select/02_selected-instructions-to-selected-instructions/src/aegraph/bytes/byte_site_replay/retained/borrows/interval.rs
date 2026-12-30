@@ -164,7 +164,7 @@ mod tests {
             OperationId::new(1).unwrap(),
             OperationResult::Scalar(ValueDeclaration {
                 id: ValueId::new(1).unwrap(),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: ScalarQualificationSetId::ZERO,
             }),
             OperationKind::BooleanConstant { value: true },

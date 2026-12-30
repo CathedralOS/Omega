@@ -691,7 +691,12 @@ mod tests {
     /// order inside implications.
     #[test]
     fn substitution_restores_equality_order_inside_an_implication() {
-        let value = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Boolean);
+        let value = |id| {
+            ScalarTerm::value(
+                ValueId::new(id).unwrap(),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )
+        };
         let implication = |left, right| Proposition::Implication {
             premise: Box::new(Proposition::Equal(value(left), value(right))),
             conclusion: Box::new(Proposition::Equal(value(left), value(right))),

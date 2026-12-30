@@ -15,6 +15,9 @@ impl TerminalExecution<'_> {
         let left = self.byte_sequence_operand_view(left)?;
         let right = self.byte_sequence_operand_view(right)?;
         let verdict = left.bytes() == right.bytes();
-        self.store_scalar(operation, TerminalScalarValue::Boolean(verdict))
+        self.store_scalar(
+            operation,
+            TerminalScalarValue::BooleanBits(verdict, semantic_vocabulary::BooleanWidth::BYTE),
+        )
     }
 }

@@ -316,11 +316,11 @@ impl Held<'_, '_> {
                 }
                 return Ok(cast);
             }
-            if held_type == ScalarType::Boolean
+            if held_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
                 && matches!(
                     terminal_semantics::ScalarRepresentationViewPair::classify(
                         scalar_type,
-                        ScalarType::Boolean,
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     ),
                     Some(terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { .. })
                 )

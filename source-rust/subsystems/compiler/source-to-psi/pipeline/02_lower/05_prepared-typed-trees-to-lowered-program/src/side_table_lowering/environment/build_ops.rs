@@ -1720,7 +1720,9 @@ fn lower_targeted_selection(
                 TypeId::BOOL,
                 Expression::new(
                     ExpressionKind::Boolean(false),
-                    Some(ValueType::plain(ScalarType::Boolean)),
+                    Some(ValueType::plain(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ))),
                     origin,
                 ),
             )),

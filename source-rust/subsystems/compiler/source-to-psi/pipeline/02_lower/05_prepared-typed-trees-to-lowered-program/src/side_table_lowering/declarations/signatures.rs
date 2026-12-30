@@ -613,7 +613,9 @@ fn lower_machine_signature_body(
                 }
                 erased.push(parameters.len());
                 parameters.push(crate::body::ValueType::plain(
-                    semantic_vocabulary::ScalarType::Boolean,
+                    semantic_vocabulary::ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ),
                 ));
                 continue;
             }

@@ -89,7 +89,7 @@ fn loop_call(left: u64, right: u64) -> LegalizedScalarFunction {
     for position in [2, 3] {
         parameters.push(LegalizedScalarParameter {
             value: id(position as u64 + 1),
-            scalar_type: ClosedScalarType::Boolean,
+            scalar_type: ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             definition_site: ValueDefinitionSite::FunctionParameter(position),
             placement: plan.parameters[position as usize].clone(),
         });

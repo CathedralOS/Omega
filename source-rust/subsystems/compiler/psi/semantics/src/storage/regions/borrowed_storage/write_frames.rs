@@ -1213,7 +1213,7 @@ mod tests {
         let id = body.id;
         let formal = ValueDeclaration {
             id: ValueId::new(1).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
         };
         body.parameters.push(formal);
@@ -1304,7 +1304,7 @@ mod tests {
         let formal = ValueId::new(1).unwrap();
         let parameter = ValueDeclaration {
             id: formal,
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
         };
         let mut machine = TerminalMachine {

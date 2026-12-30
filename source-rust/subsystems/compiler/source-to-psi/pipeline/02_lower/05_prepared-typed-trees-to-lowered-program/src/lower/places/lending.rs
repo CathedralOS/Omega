@@ -493,7 +493,9 @@ impl<'a> Lowering<'a> {
                 scalar,
                 prior,
                 expected,
-                Some(ScalarType::Boolean),
+                Some(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
                 source,
             )?
             else {

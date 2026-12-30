@@ -32,7 +32,10 @@ pub(crate) fn int_var(raw: u64, integer_type: IntegerType) -> ScalarTerm {
 }
 
 pub(crate) fn bool_var(raw: u64) -> ScalarTerm {
-    ScalarTerm::value(value_id(raw), ScalarType::Boolean)
+    ScalarTerm::value(
+        value_id(raw),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    )
 }
 
 pub(crate) fn float_var(raw: u64, format: IeeeFloatFormat) -> ScalarTerm {

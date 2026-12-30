@@ -39,10 +39,6 @@ pub enum TerminalScalarValue {
 }
 
 impl TerminalScalarValue {
-    #[allow(non_snake_case)]
-    pub const fn Boolean(value: bool) -> Self {
-        Self::BooleanBits(value, semantic_vocabulary::BooleanWidth::BYTE)
-    }
     /// Construct the canonical runtime representation for an exact `BigInt`
     /// belonging to `scalar_type`: compact `Integer` when representable in
     /// `i128`/`u128`, otherwise `WideInteger`.

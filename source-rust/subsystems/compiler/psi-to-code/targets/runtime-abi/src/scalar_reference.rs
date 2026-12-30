@@ -217,7 +217,10 @@ mod tests {
             );
         }
         for (scalar, expected) in [
-            (ClosedScalarType::Boolean, ScalarStorageCodec::Boolean),
+            (
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ScalarStorageCodec::Boolean,
+            ),
             (
                 ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32),
                 ScalarStorageCodec::IeeeFloat(IeeeFloatFormat::Binary32),

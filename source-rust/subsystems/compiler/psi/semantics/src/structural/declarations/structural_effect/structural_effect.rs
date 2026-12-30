@@ -842,7 +842,7 @@ fn validate_structural_effect_result(
         StructuralEffectResultShape::Boolean => operation
             .result
             .scalar_ref()
-            .is_some_and(|result| result.scalar_type == ScalarType::Boolean),
+            .is_some_and(|result| result.scalar_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)),
         StructuralEffectResultShape::Integer => operation
             .result
             .scalar_ref()

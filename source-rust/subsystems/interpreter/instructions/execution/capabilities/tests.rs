@@ -133,7 +133,9 @@ fn program() -> AdmittedTerminalProgram<'static> {
         declaration(
             2,
             terminal_psi::StructuralTypeShape::PrimitiveScalar(
-                semantic_vocabulary::ScalarType::Boolean,
+                semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
             ),
         ),
     ];
@@ -275,7 +277,13 @@ fn rflags_write_requires_a_present_unsigned_64_bit_image() {
         (Some(integer(64, 1)), Some(0x203)),
         (Some(integer(64, 0)), Some(0x202)),
         (None, None),
-        (Some(crate::TerminalScalarValue::Boolean(true)), None),
+        (
+            Some(crate::TerminalScalarValue::BooleanBits(
+                true,
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+            None,
+        ),
         (Some(integer(32, 1)), None),
         (Some(integer(64, 1u128 << 64)), None),
     ] {
@@ -1151,7 +1159,9 @@ fn opaque_inputs_retain_write_only_authority_through_stored_descriptors() {
         declaration(
             scalar.get(),
             terminal_psi::StructuralTypeShape::PrimitiveScalar(
-                semantic_vocabulary::ScalarType::Boolean,
+                semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
             ),
         ),
         declaration(

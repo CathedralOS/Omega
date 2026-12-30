@@ -1504,7 +1504,10 @@ mod csr_tests {
 
     fn named_bool(raw: u64) -> Proposition {
         Proposition::Equal(
-            ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Boolean),
+            ScalarTerm::value(
+                ValueId::new(raw).unwrap(),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ScalarTerm::Boolean(true),
         )
     }

@@ -988,7 +988,12 @@ mod tests {
     fn provider_lifetime_debts_validate_referent_and_stored_formal_access() {
         let scalar = StructuralTypeId::new(1).unwrap();
         let types = vec![
-            type_decl(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            type_decl(
+                1,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
             type_decl(
                 2,
                 StructuralTypeShape::Reference {

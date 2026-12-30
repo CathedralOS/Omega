@@ -30,7 +30,12 @@ fn leaf_scalar_carriers(field: &StructuralFieldDeclaration) -> Option<(u64, Scal
             let bits = integer.bits()?;
             (bits % 8 == 0).then(|| (u64::from(bits / 8), ScalarType::Integer(*integer)))
         }
-        StructuralFieldType::Scalar(ScalarType::Boolean) => Some((1, ScalarType::Boolean)),
+        StructuralFieldType::Scalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )) => Some((
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )),
         StructuralFieldType::BoundedInteger(bounds) => {
             let integer = bounds.integer_type();
             let bits = integer.bits()?;

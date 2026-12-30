@@ -127,7 +127,9 @@ fn closure_gate_preserves_eligible_and_opaque_domain_behavior() {
         descriptor_cleanup: true,
         has_erased_lifetimes: false,
         nominal_cleanup: None,
-        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
         scalar_restriction: None,
     }];
     let domain = StructuralDomainDeclaration {

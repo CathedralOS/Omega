@@ -54,7 +54,7 @@ fn scalar_application_reads_keep_the_exact_catalog_identity_and_carrier() {
         Err("scalar application read has no catalog declaration")
     );
     let wrong = ValueDeclaration {
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         ..result
     };
     assert_eq!(

@@ -229,7 +229,9 @@ fn compare_record(
             return Ok(None);
         };
         let ValueType::Scalar(
-            carrier @ (ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::IeeeFloat(_)),
+            carrier @ (ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            | ScalarType::Integer(_)
+            | ScalarType::IeeeFloat(_)),
             _,
         ) = field.value_type
         else {
@@ -363,7 +365,8 @@ pub(super) fn result_summary(
     scope: &ClauseScope<'_>,
     state: &State,
 ) -> Checked<Option<Proposition>> {
-    if let Some((result, ScalarType::Boolean)) = scope.result_value
+    if let Some((result, ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE))) =
+        scope.result_value
         && let Some(expression) = inline_state_expression(context, state, None)
         && let ExpressionNode::Binary(binary) = context.syntax.expressions.expression(expression)
         && matches!(
@@ -386,7 +389,10 @@ pub(super) fn result_summary(
             (false, negate_proposition(condition)),
         ] {
             let premise = crate::canonical::equal(
-                ScalarTerm::value(result, ScalarType::Boolean),
+                ScalarTerm::value(
+                    result,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ),
                 ScalarTerm::Boolean(outcome),
                 scope.machine_id,
             )?;

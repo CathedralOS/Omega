@@ -998,7 +998,9 @@ impl<'source> Known<'source> {
             };
             match rhs {
                 ScalarTerm::Boolean(_) => {
-                    if subject_type == ScalarType::Boolean {
+                    if subject_type
+                        == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                    {
                         deferred_bool_literals.push(fact_idx);
                     }
                 }
@@ -1095,7 +1097,9 @@ impl<'source> Known<'source> {
                 | ScalarTerm::ByteSequencePredicate { .. }
                 | ScalarTerm::IeeeFloatBits { .. } => {
                     if existing.is_none() {
-                        if subject_type == ScalarType::Boolean {
+                        if subject_type
+                            == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                        {
                             if !super::flattening::would_create_cycle(
                                 facts,
                                 equations,

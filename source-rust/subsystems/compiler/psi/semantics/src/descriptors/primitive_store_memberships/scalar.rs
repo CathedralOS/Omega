@@ -92,7 +92,11 @@ fn bind_subject(
                         version: semantic_vocabulary::ContentPlaceVersion::Current,
                         root,
                         path,
-                    } => Some((*root, path.is_empty(), ScalarType::Boolean)),
+                    } => Some((
+                        *root,
+                        path.is_empty(),
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    )),
                     ScalarTerm::IntegerField {
                         version: semantic_vocabulary::ContentPlaceVersion::Current,
                         root,

@@ -141,7 +141,10 @@ fn substitution_rejects_endpoint_equality_and_carrier_drift() {
         );
     }
     let wrong_context = PropositionContext::from_value_types([
-        (ValueId::new(1).unwrap(), ScalarType::Boolean),
+        (
+            ValueId::new(1).unwrap(),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         (
             ValueId::new(2).unwrap(),
             ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 16).unwrap()),

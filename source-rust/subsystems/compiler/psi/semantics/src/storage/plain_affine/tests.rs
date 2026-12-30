@@ -1561,7 +1561,9 @@ fn a_backedge_keeps_candidate_and_backing_uses_live_until_their_definition() {
         id(1),
         OperationResult::Scalar(terminal_psi::ValueDeclaration {
             id: id(1),
-            scalar_type: semantic_vocabulary::ScalarType::Boolean,
+            scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
         }),
         OperationKind::BooleanConstant { value: true },
@@ -1603,7 +1605,9 @@ fn a_dead_borrowed_header_can_rejoin_a_path_that_never_entered_it() {
     let mut machine = borrowed_backedge(StructuralAccess::SharedBorrow);
     machine.contract.parameters.push(ValueDeclaration {
         id: id(1),
-        scalar_type: semantic_vocabulary::ScalarType::Boolean,
+        scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ),
         qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
     });
     machine
@@ -1905,7 +1909,9 @@ fn a_backedge_captures_both_swapped_owners_before_rebinding_their_names() {
     );
     machine.contract.parameters.push(ValueDeclaration {
         id: id(1),
-        scalar_type: semantic_vocabulary::ScalarType::Boolean,
+        scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ),
         qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
     });
     machine
@@ -3746,7 +3752,9 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
     let mut contract = MachineContract::empty(id(1));
     contract.parameters = vec![ValueDeclaration {
         id: id(1),
-        scalar_type: semantic_vocabulary::ScalarType::Boolean,
+        scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ),
         qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
     }];
     contract.structural_parameters = vec![StructuralParameterDeclaration {
@@ -3917,7 +3925,9 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
     let mut machine = transferring(&[], &[], vec![]);
     machine.contract.parameters.push(ValueDeclaration {
         id: id(1),
-        scalar_type: semantic_vocabulary::ScalarType::Boolean,
+        scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ),
         qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
     });
     machine

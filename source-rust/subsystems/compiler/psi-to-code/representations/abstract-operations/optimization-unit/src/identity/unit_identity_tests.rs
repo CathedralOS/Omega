@@ -152,7 +152,9 @@ fn independent_plans_bind_operations_even_when_graph_provenance_and_uses_agree()
         identities: Default::default(),
         proved_value_ranges: Default::default(),
         functions: functions(Op::IntegerLessThan {
-            result_type: semantic_vocabulary::ScalarType::Boolean,
+            result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
             psi_operation: site,
             result: id,
             left: id,
@@ -175,7 +177,9 @@ fn independent_plans_bind_operations_even_when_graph_provenance_and_uses_agree()
     });
     assert_ne!(original, identity(&plan));
     plan.functions = functions(Op::IntegerLessOrEqual {
-        result_type: semantic_vocabulary::ScalarType::Boolean,
+        result_type: semantic_vocabulary::ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ),
         psi_operation: site,
         result: id,
         left: id,
@@ -183,7 +187,9 @@ fn independent_plans_bind_operations_even_when_graph_provenance_and_uses_agree()
     });
     assert_ne!(original, identity(&plan));
     plan.functions = functions(Op::IntegerLessThan {
-        result_type: semantic_vocabulary::ScalarType::Boolean,
+        result_type: semantic_vocabulary::ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ),
         psi_operation: site,
         result: id,
         left: second,

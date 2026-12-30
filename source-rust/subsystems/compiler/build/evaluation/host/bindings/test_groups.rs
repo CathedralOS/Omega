@@ -126,7 +126,9 @@ impl GroupShape {
         let [filesystem] = module.structural_type(input_type)?.shape.record_fields()? else {
             return None;
         };
-        let boolean = terminal_psi::StructuralFieldType::Scalar(ScalarType::Boolean);
+        let boolean = terminal_psi::StructuralFieldType::Scalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ));
         (module.identities.text(disabled.identity) == Some("disabled")
             && disabled.field_type == boolean
             && module.identities.text(inputs.identity) == Some("inputs")
@@ -213,9 +215,14 @@ impl TerminalBuildBindingHost {
             .map_err(|error| {
                 TerminalEffectRejection::new(format!("test group configuration storage: {error}"))
             })?;
-        let disabled = TerminalInvocationScalar::new(TerminalScalarValue::Boolean(false))?;
-        let private_filesystem =
-            TerminalInvocationScalar::new(TerminalScalarValue::Boolean(false))?;
+        let disabled = TerminalInvocationScalar::new(TerminalScalarValue::BooleanBits(
+            false,
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ))?;
+        let private_filesystem = TerminalInvocationScalar::new(TerminalScalarValue::BooleanBits(
+            false,
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ))?;
         let result = shape.issue(disabled.clone(), private_filesystem.clone())?;
         if let Some(account) = &self.account {
             account.charge_result_custody(2, 2).map_err(|error| {

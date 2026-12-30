@@ -537,7 +537,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     source,
                                 )),
                             },
-                            Some(ValueType::plain(ScalarType::Boolean)),
+                            Some(ValueType::plain(ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ))),
                             source,
                         );
                         let row = self.lower_call_row(
@@ -732,7 +734,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             {
                 arguments.push(Expression::new(
                     ExpressionKind::Slot(slot),
-                    Some(ValueType::plain(ScalarType::Boolean)),
+                    Some(ValueType::plain(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ))),
                     self.origin_for_expression(argument_handle),
                 ));
                 continue;

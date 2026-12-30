@@ -165,12 +165,15 @@ impl Held<'_, '_> {
                     && prefix == selected.segments.as_slice()
                     && *stored_scalar == scalar_type
                     && let Ok(decl) = storage.declaration(*structural_type, self.concerns)
-                    && decl.shape == StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)
+                    && decl.shape
+                        == StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ))
                     && let Some(terminal_semantics::ScalarRepresentationViewPair::ByteBoolean {
                         integer,
                     }) = terminal_semantics::ScalarRepresentationViewPair::classify(
                         *stored_scalar,
-                        ScalarType::Boolean,
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     )
                 {
                     let zero = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 0)
@@ -207,7 +210,9 @@ impl Held<'_, '_> {
                                 .checked(value, storage.machine, self.concerns)
                                 .map_err(crate::Unbound::Refused)?
                                 .scalar_type;
-                            if stored_type == ScalarType::Boolean {
+                            if stored_type
+                                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                            {
                                 let literal = self
                                     .tables
                                     .values

@@ -1085,7 +1085,9 @@ mod tests {
     fn withhold_drops_unpublishable_ensures_but_never_drops_requires() {
         let mut module = terminal_psi::TerminalModule::declarations();
         let portable_val = ClauseValue {
-            carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+            carrier: ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
         };
         let non_portable_val = ClauseValue {

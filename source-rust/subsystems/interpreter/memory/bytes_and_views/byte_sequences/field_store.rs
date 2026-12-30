@@ -401,7 +401,9 @@ mod tests {
             declaration_identity: Default::default(),
             identity: TerminalIdentityIndex(index),
             relevance: BindingRelevance::Relevant,
-            field_type: StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::Boolean),
+            field_type: StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             inline_carrier: None,
             storage: None,
         };

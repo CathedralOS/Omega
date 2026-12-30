@@ -35,7 +35,14 @@ pub(super) fn bound_term<Error: From<&'static str>>(
             version,
             root,
             path,
-        } => return bindings.field(*version, *root, path, ScalarType::Boolean),
+        } => {
+            return bindings.field(
+                *version,
+                *root,
+                path,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            );
+        }
         ScalarTerm::IeeeFloatField {
             version,
             root,
@@ -145,7 +152,12 @@ pub(super) fn bound_term<Error: From<&'static str>>(
                     version,
                     root,
                     path,
-                } => bindings.field(*version, *root, path, ScalarType::Boolean)?,
+                } => bindings.field(
+                    *version,
+                    *root,
+                    path,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )?,
                 ScalarTerm::IeeeFloatField {
                     version,
                     root,
@@ -314,7 +326,8 @@ pub(super) fn equal_observations(alternatives: &[Proposition]) -> Option<Proposi
         };
         match (left, right) {
             (value, ScalarTerm::Boolean(true)) | (ScalarTerm::Boolean(true), value)
-                if value.scalar_type() == ScalarType::Boolean =>
+                if value.scalar_type()
+                    == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) =>
             {
                 Some(value)
             }

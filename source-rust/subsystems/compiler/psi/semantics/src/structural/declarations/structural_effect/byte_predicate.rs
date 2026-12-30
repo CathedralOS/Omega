@@ -40,7 +40,10 @@ pub fn byte_predicate_equation(
         }
     };
     Some(Proposition::Equal(
-        ScalarTerm::value(*result, ScalarType::Boolean),
+        ScalarTerm::value(
+            *result,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         ScalarTerm::ByteSequencePredicate {
             predicate: *predicate,
             root,
