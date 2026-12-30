@@ -105,7 +105,7 @@ pub(crate) fn function_layout(
     local_overlays: &[u32],
     stable_address_loans: Vec<selected_instructions::LocalStorageSlotId>,
     callee_save_area_bytes: u64,
-    mut callee_save_slots: Vec<CalleeSaveFrameSlot>,
+    mut callee_save_slots: impl AsMut<[CalleeSaveFrameSlot]>,
 ) -> Result<FunctionTargetFrameLayout, TargetFrameLayoutError> {
     let TargetFrameConstants {
         target,
@@ -193,6 +193,7 @@ pub(crate) fn function_layout(
         byte_size: outgoing_extent,
         shadow_bytes,
     };
+    let callee_save_slots = callee_save_slots.as_mut();
     let preservation_alignment = callee_save_slots
         .iter()
         .map(|slot| slot.alignment_bytes)
@@ -334,7 +335,7 @@ pub(crate) fn function_layout(
         FrameContinuationCustody::CallerActivationStack { .. }
         | FrameContinuationCustody::LinkRegister { .. } => storage.preservation_offset,
     };
-    for slot in &mut callee_save_slots {
+    for slot in callee_save_slots.iter_mut() {
         slot.frame_offset_bytes = slot
             .frame_offset_bytes
             .checked_add(preservation_offset)
@@ -365,7 +366,7 @@ pub(crate) fn function_layout(
 
     let committed_bytes = frame_size_bytes - red_zone_resident_bytes;
     let stack_probe = probe_plan(target, committed_bytes)?;
-    let restores = unwind_restores(return_address, &callee_save_slots);
+    let restores = unwind_restores(return_address, callee_save_slots);
 
     Ok(FunctionTargetFrameLayout {
         machine,
@@ -379,7 +380,7 @@ pub(crate) fn function_layout(
         local_storage_slots,
         stable_address_loans,
         allocated_facts: Default::default(),
-        callee_save_slots,
+        callee_save_slots: callee_save_slots.to_vec(),
         return_address,
         stack_probe,
         unwind: FrameUnwindPlan {
