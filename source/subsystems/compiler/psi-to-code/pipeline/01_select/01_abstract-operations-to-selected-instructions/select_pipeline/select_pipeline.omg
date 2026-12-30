@@ -10996,7 +10996,7 @@ machine select_with_record_rows(
     outcome
 }
 
-machine select_slices_with_workspace(
+public machine select_slices_with_workspace(
     carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
     admitted: bool8,
     target_arch: u8,
@@ -11164,127 +11164,6 @@ public machine select_batch_with_workspace(
         si_arg_param_bits,
         0u64,
         batch.function_count,
-        workspace
-    )
-}
-
-// Read absolute source spans, but pack the selected rows from zero in each batch.
-public machine select_range(
-    carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
-    abstract_program: @|abstract_ir|::AbstractOperationProgram,
-    ab_functions: @[|abstract_ir|::AbstractFunctionEntry],
-    ab_blocks: @[|abstract_ir|::AbstractBlockEntry],
-    ab_terminators: @[|abstract_ir|::AbstractTerminatorEntry],
-    ab_operations: @[|abstract_ir|::AbstractOperationEntry],
-    ab_bindings: @[|abstract_ir|::ScalarBinding],
-    ab_arguments: @[u32],
-    ab_facts: @[|proof|::AcceptedObligationFactRecord],
-    ab_types: @[u8],
-    selections: |selections|::OptimizationSelections,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|selected_ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
-    first: u64,
-    limit: u64
-) -> u32
-    reaches |virtual_memory|::OsPageMemory
-{
-    mutable workspace: SelectionWorkspace;
-    select_range_with_workspace(
-        carriers,
-        abstract_program,
-        ab_functions,
-        ab_blocks,
-        ab_terminators,
-        ab_operations,
-        ab_bindings,
-        ab_arguments,
-        ab_facts,
-        ab_types,
-        selections,
-        out_selected,
-        si_functions,
-        si_blocks,
-        si_instructions,
-        si_terminators,
-        si_trapping,
-        si_arg_vregs,
-        si_arg_param_bits,
-        first,
-        limit,
-        @mutable workspace
-    )
-}
-
-public machine select_range_with_workspace(
-    carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
-    abstract_program: @|abstract_ir|::AbstractOperationProgram,
-    ab_functions: @[|abstract_ir|::AbstractFunctionEntry],
-    ab_blocks: @[|abstract_ir|::AbstractBlockEntry],
-    ab_terminators: @[|abstract_ir|::AbstractTerminatorEntry],
-    ab_operations: @[|abstract_ir|::AbstractOperationEntry],
-    ab_bindings: @[|abstract_ir|::ScalarBinding],
-    ab_arguments: @[u32],
-    ab_facts: @[|proof|::AcceptedObligationFactRecord],
-    ab_types: @[u8],
-    selections: |selections|::OptimizationSelections,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|selected_ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
-    first: u64,
-    limit: u64,
-    workspace: @mutable SelectionWorkspace
-) -> u32
-    reaches |virtual_memory|::OsPageMemory
-{
-    let empty_callees: [|abstract_ir|::AdmittedFunctionInput; 0] = [];
-    select_slices_with_workspace(
-        carriers,
-        abstract_program.admitted,
-        abstract_program.target_arch,
-        abstract_program.entry_machine_id,
-        abstract_program.entry,
-        @abstract_program.external_imports,
-        @abstract_program.literals,
-        ab_functions,
-        abstract_program.function_count,
-        @abstract_program.scalar_types,
-        ab_types,
-        @empty_callees[..],
-        @abstract_program.scalar_types,
-        ab_types,
-        ab_blocks,
-        ab_terminators,
-        abstract_program.block_count,
-        ab_operations,
-        abstract_program.operation_count,
-        ab_bindings,
-        abstract_program.bindings.count,
-        ab_arguments,
-        abstract_program.arguments.count,
-        ab_facts,
-        abstract_program.facts.count,
-        selections,
-        out_selected,
-        si_functions,
-        si_blocks,
-        si_instructions,
-        si_terminators,
-        si_trapping,
-        si_arg_vregs,
-        si_arg_param_bits,
-        first,
-        limit,
         workspace
     )
 }

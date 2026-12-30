@@ -200,6 +200,8 @@ public machine test_next_use_pressure_site_and_dijkstra_distances()
     let single_fragments: [|next_use|::LiveRangeFragment; 1] = [|next_use|::LiveRangeFragment { block_id: 0u32, start: 0u32, end: 20u32 }];
     let back_edge_connectors: [|next_use|::EdgeConnector; 1] = [|next_use|::EdgeConnector { source: 0u32, target: 0u32 }];
     let no_transfers: [|next_use|::EdgeTransfer; 0] = [];
+    mutable single_heap: [u64; 1];
+    mutable single_positions: [u64; 1];
     mutable single_entries: [|next_use|::DistanceEntry; 1] = [|next_use|::DistanceEntry { .. }];
 
     // Earlier read at point 3 reached via back edge: (20 - 12) + 3 = 11.
@@ -211,7 +213,9 @@ public machine test_next_use_pressure_site_and_dijkstra_distances()
         @single_fragments[..],
         @earlier_use_occurrences[..],
         @back_edge_connectors[..],
-        @mutable single_entries[..]
+        @mutable single_entries[..],
+        @mutable single_heap[..],
+        @mutable single_positions[..]
     );
     |support|::require_true(back_edge_distance.live_at_site && back_edge_distance.exits == 0u32 && back_edge_distance.steps == 11u64);
 
@@ -227,7 +231,9 @@ public machine test_next_use_pressure_site_and_dijkstra_distances()
         @single_fragments[..],
         @usedef_occurrences[..],
         @back_edge_connectors[..],
-        @mutable single_entries[..]
+        @mutable single_entries[..],
+        @mutable single_heap[..],
+        @mutable single_positions[..]
     );
     |support|::require_true(usedef_distance.live_at_site && usedef_distance.exits == 0u32 && usedef_distance.steps == 4u64);
 
@@ -243,7 +249,9 @@ public machine test_next_use_pressure_site_and_dijkstra_distances()
         @single_fragments[..],
         @killing_def_occurrences[..],
         @back_edge_connectors[..],
-        @mutable single_entries[..]
+        @mutable single_entries[..],
+        @mutable single_heap[..],
+        @mutable single_positions[..]
     );
     |support|::require_true(killed_distance.live_at_site && killed_distance.exits == |next_use|::U32_MAX_COST && killed_distance.steps == |next_use|::U64_MAX_COST);
 
@@ -280,6 +288,8 @@ public machine test_next_use_pressure_site_and_dijkstra_distances()
         // Block 2 (exits=0): read at point 29 -> (0, 6 + 9 = 15) <-- WINS because 0 exits < 1 exit
         |candidates|::RegOccurrence { point: 29u32, access: |candidates|::ACCESS_USE }
     ];
+    mutable three_block_heap: [u64; 3];
+    mutable three_block_positions: [u64; 3];
     mutable three_block_entries: [|next_use|::DistanceEntry; 3];
     let fewer_exits_distance: |next_use|::NextUseDistance = |next_use|::next_use_distance(
         chosen_site,
@@ -290,7 +300,9 @@ public machine test_next_use_pressure_site_and_dijkstra_distances()
         @block1_fragments[..],
         @branch_occurrences[..],
         @three_block_connectors[..],
-        @mutable three_block_entries[..]
+        @mutable three_block_entries[..],
+        @mutable three_block_heap[..],
+        @mutable three_block_positions[..]
     );
     |support|::require_true(fewer_exits_distance.live_at_site && fewer_exits_distance.exits == 0u32 && fewer_exits_distance.steps == 15u64);
 
@@ -305,7 +317,9 @@ public machine test_next_use_pressure_site_and_dijkstra_distances()
         @block1_fragments[..],
         @branch_occurrences[..],
         @three_block_connectors[..],
-        @mutable three_block_entries[..]
+        @mutable three_block_entries[..],
+        @mutable three_block_heap[..],
+        @mutable three_block_positions[..]
     );
     |support|::require_true(transfer_distance.live_at_site && transfer_distance.exits == 0u32 && transfer_distance.steps == 6u64);
 
@@ -320,7 +334,9 @@ public machine test_next_use_pressure_site_and_dijkstra_distances()
         @other_block_fragments[..],
         @branch_occurrences[..],
         @three_block_connectors[..],
-        @mutable three_block_entries[..]
+        @mutable three_block_entries[..],
+        @mutable three_block_heap[..],
+        @mutable three_block_positions[..]
     );
     |support|::require_true(!non_live_distance.live_at_site);
 
@@ -371,6 +387,8 @@ public machine test_next_use_multihop_heap_decrease_key_and_unsorted_fallback()
         |candidates|::RegOccurrence { point: 48u32, access: |candidates|::ACCESS_USE },
         |candidates|::RegOccurrence { point: 43u32, access: |candidates|::ACCESS_USE }
     ];
+    mutable heap: [u64; 4];
+    mutable positions: [u64; 4];
     mutable entries: [|next_use|::DistanceEntry; 4];
     let unsorted_distance: |next_use|::NextUseDistance = |next_use|::next_use_distance(
         site,
@@ -381,7 +399,9 @@ public machine test_next_use_multihop_heap_decrease_key_and_unsorted_fallback()
         @fragments[..],
         @unsorted_occurrences[..],
         @connectors[..],
-        @mutable entries[..]
+        @mutable entries[..],
+        @mutable heap[..],
+        @mutable positions[..]
     );
     |support|::require_true(unsorted_distance.live_at_site && unsorted_distance.exits == 0u32 && unsorted_distance.steps == 12u64);
 
@@ -400,9 +420,64 @@ public machine test_next_use_multihop_heap_decrease_key_and_unsorted_fallback()
         @fragments[..],
         @sorted_occurrences[..],
         @connectors[..],
-        @mutable entries[..]
+        @mutable entries[..],
+        @mutable heap[..],
+        @mutable positions[..]
     );
     |support|::require_true(sorted_distance.live_at_site && sorted_distance.exits == 0u32 && sorted_distance.steps == 12u64);
+}
+
+public machine test_next_use_heap_across_65_domains()
+    satisfies RuntimeSpillRecoveryTests::run
+    crashes? Trap
+{
+    mutable domains: [|next_use|::BlockPointDomain; 65];
+    mutable connectors: [|next_use|::EdgeConnector; 64];
+    build_chain(@mutable domains[..], @mutable connectors[..], 0u64);
+    let site: |next_use|::PressureSite = |next_use|::PressureSite {
+        found: true,
+        block_id: 0u32,
+        block_start: 0u32,
+        block_end: 1u32,
+        point: 0u32
+    };
+    let fragments: [|next_use|::LiveRangeFragment; 1] = [|next_use|::LiveRangeFragment { block_id: 0u32, start: 0u32, end: 1u32 }];
+    let reads: [|candidates|::RegOccurrence; 1] = [|candidates|::RegOccurrence { point: 64u32, access: |candidates|::ACCESS_USE }];
+    mutable entries: [|next_use|::DistanceEntry; 65];
+    mutable heap: [u64; 65];
+    mutable positions: [u64; 65];
+    let distance: |next_use|::NextUseDistance = |support|::next_use_distance_simple(
+        site,
+        3u32,
+        @domains[..],
+        @fragments[..],
+        @reads[..],
+        @connectors[..],
+        @mutable entries[..],
+        @mutable heap[..],
+        @mutable positions[..]
+    );
+    |support|::require_true(distance.live_at_site && distance.exits == 0u32 && distance.steps == 64u64);
+
+    machine build_chain(
+        domains: @mutable [|next_use|::BlockPointDomain],
+        connectors: @mutable [|next_use|::EdgeConnector],
+        index: u64
+    )
+        requires domains.length == 65u64 && connectors.length == 64u64 && index <= 64u64
+        terminates by 64u64 - index
+    {
+        let block: u32 = index as u32;
+        let next: u32 = (index + 1u64) as u32;
+        domains[index] = |next_use|::BlockPointDomain { block_id: block, start: block, end: next };
+        match index < 64u64 {
+            true -> {
+                connectors[index] = |next_use|::EdgeConnector { source: block, target: next };
+                build_chain(domains, connectors, index + 1u64)
+            },
+            false -> {}
+        };
+    }
 }
 
 public machine test_frontier_clique_witness_certify_and_route_choice()

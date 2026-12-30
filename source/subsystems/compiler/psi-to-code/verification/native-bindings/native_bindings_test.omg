@@ -871,13 +871,114 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
         |function_field_provenance|::DomainDepTarget { domain_index: 3u64, expected_carrier: 30u64 },
         |function_field_provenance|::DomainDepTarget { domain_index: 2u64, expected_carrier: 30u64 }
     ];
+    mutable stack: [|function_field_provenance|::GraphEvalFrame; 7];
     mutable visited: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    |support|::require_true(|function_field_provenance|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 0u64, 10u64, @mutable visited[..]));
-    |support|::require_true(!|function_field_provenance|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 0u64, 99u64, @mutable visited[..]));
-    |support|::require_true(!|function_field_provenance|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 2u64, 30u64, @mutable visited[..]));
-    |support|::require_true(!|function_field_provenance|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 4u64, 40u64, @mutable visited[..]));
-    |support|::require_true(|function_field_provenance|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 5u64, 50u64, @mutable visited[..]));
-    |support|::require_true(!|function_field_provenance|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 6u64, 60u64, @mutable visited[..]));
+    |support|::require_true(|function_field_provenance|::admits_domain_graph(
+        @domains[..],
+        @routes[..],
+        @deps[..],
+        0u64,
+        10u64,
+        @mutable visited[..],
+        @mutable stack[..]
+    ));
+    |support|::require_true(!|function_field_provenance|::admits_domain_graph(
+        @domains[..],
+        @routes[..],
+        @deps[..],
+        0u64,
+        10u64,
+        @mutable visited[..],
+        @mutable stack[..6u64]
+    ));
+    |support|::require_true(!|function_field_provenance|::admits_domain_graph(
+        @domains[..],
+        @routes[..],
+        @deps[..],
+        0u64,
+        99u64,
+        @mutable visited[..],
+        @mutable stack[..]
+    ));
+    |support|::require_true(!|function_field_provenance|::admits_domain_graph(
+        @domains[..],
+        @routes[..],
+        @deps[..],
+        2u64,
+        30u64,
+        @mutable visited[..],
+        @mutable stack[..]
+    ));
+    |support|::require_true(!|function_field_provenance|::admits_domain_graph(
+        @domains[..],
+        @routes[..],
+        @deps[..],
+        4u64,
+        40u64,
+        @mutable visited[..],
+        @mutable stack[..]
+    ));
+    |support|::require_true(|function_field_provenance|::admits_domain_graph(
+        @domains[..],
+        @routes[..],
+        @deps[..],
+        5u64,
+        50u64,
+        @mutable visited[..],
+        @mutable stack[..]
+    ));
+    |support|::require_true(!|function_field_provenance|::admits_domain_graph(
+        @domains[..],
+        @routes[..],
+        @deps[..],
+        6u64,
+        60u64,
+        @mutable visited[..],
+        @mutable stack[..]
+    ));
+}
+
+public machine test_domain_graph_beyond_256_frames()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+{
+    mutable domains: [|function_field_provenance|::DomainNodeRow; 257];
+    mutable routes: [|function_field_provenance|::DomainRouteEdge; 257];
+    mutable deps: [|function_field_provenance|::DomainDepTarget; 256];
+    mutable stack: [|function_field_provenance|::GraphEvalFrame; 257];
+    mutable visited: [bool8; 257];
+    build_chain(@mutable domains[..], @mutable routes[..], @mutable deps[..], 0u64);
+    |support|::require_true(|function_field_provenance|::admits_domain_graph(
+        @domains[..],
+        @routes[..],
+        @deps[..],
+        0u64,
+        10u64,
+        @mutable visited[..],
+        @mutable stack[..]
+    ));
+
+    machine build_chain(
+        domains: @mutable [|function_field_provenance|::DomainNodeRow],
+        routes: @mutable [|function_field_provenance|::DomainRouteEdge],
+        deps: @mutable [|function_field_provenance|::DomainDepTarget],
+        index: u64
+    )
+        requires domains.length == 257u64 && routes.length == 257u64 && deps.length == 256u64 && index <= 256u64
+        terminates by 256u64 - index
+    {
+        domains[index] = |support|::domain_node(index, 10u64, true, false, index, 1u64);
+        match index < 256u64 {
+            true -> {
+                routes[index] = |support|::domain_route(|function_field_provenance|::ISSUER_ROUTE_VIEW_EXTENT, false, false, false, false, index, 1u64);
+                deps[index] = |function_field_provenance|::DomainDepTarget { domain_index: index + 1u64, expected_carrier: 10u64 };
+                build_chain(domains, routes, deps, index + 1u64)
+            },
+            false -> {
+                routes[index] = |support|::domain_route(|function_field_provenance|::ISSUER_ROUTE_NATIVE_BINDING, true, false, false, false, 0u64, 0u64);
+            }
+        };
+    }
 }
 
 public machine test_wired_all_native_bindings_entrypoints()

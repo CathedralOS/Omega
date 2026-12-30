@@ -14,8 +14,7 @@ public data TlTestBufs {
     rep_rows: [|descriptor_coverage|::PrefixRepetitionRow; 4];
     scratch: [|descriptor_coverage|::ByteInterval; 8];
     out: [|descriptor_coverage|::ByteInterval; 8];
-    doms: [u64; 8];
-    idoms: [u64; 8];
+    dominators: |test_support|::DominatorTreeCsrWorkspace80;
     ref_out: [|reference_storage_table|::RefStorageRow; 8];
     cs_setts: [u64; 8];
     cs_ibounds: [u64; 8];
@@ -155,61 +154,74 @@ public machine test_native_callback_argument_binding_precedence(
     |test_support|::require_true(|boundaries_and_callbacks|::validate_native_callback_arguments(@invalid_demand_rows[..], @calls[..]) == |boundaries_and_callbacks|::CB_INVALID);
 }
 
-public machine test_dominator_bitset_solver_diamond_and_cycle(
+public machine test_dominator_tree_diamond_and_cycle(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
     crashes? Trap
 {
     // CFG: 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3, 3 -> 1, 3 -> 4.
-    let edge_from: [u64; 6] = [0u64, 0u64, 1u64, 2u64, 3u64, 3u64];
-    let edge_to: [u64; 6] = [1u64, 2u64, 3u64, 3u64, 1u64, 4u64];
-    let outcome: |dominance_and_transfers|::DomResult = |dominance_and_transfers|::compute_dominators(
+    let diamond_incoming_offsets: [u32; 6] = [0u32, 0u32, 2u32, 3u32, 5u32, 6u32];
+    let diamond_incoming_targets: [u32; 6] = [0u32, 3u32, 0u32, 1u32, 2u32, 3u32];
+    let diamond_outgoing_offsets: [u32; 6] = [0u32, 2u32, 3u32, 4u32, 6u32, 6u32];
+    let diamond_outgoing_targets: [u32; 6] = [1u32, 2u32, 3u32, 3u32, 1u32, 4u32];
+    let outcome: |dominance_and_transfers|::DomTreeSummary = |test_support|::build_dominator_tree_csr_in_workspace80(
+        @mutable bufs.dominators,
         5u64,
         0u64,
-        @edge_from[..],
-        @edge_to[..],
-        @mutable bufs.doms[..],
-        @mutable bufs.idoms[..]
+        @diamond_incoming_offsets[..],
+        @diamond_incoming_targets[..],
+        @diamond_outgoing_offsets[..],
+        @diamond_outgoing_targets[..],
+        5u64
     );
-    |test_support|::require_true(outcome.ok && outcome.reachable_mask == 31u64);
-    |test_support|::require_true(bufs.idoms[0u64] == |dominance_and_transfers|::NO_IDOM && bufs.idoms[1u64] == 0u64 && bufs.idoms[2u64] == 0u64
-        && bufs.idoms[3u64] == 0u64 && bufs.idoms[4u64] == 3u64);
+    |test_support|::require_true(outcome.ok && outcome.reachable_count == 5u32 && outcome.has_backedge);
+    |test_support|::require_true(bufs.dominators.immediate_dominators[0u64] == |dominance_and_transfers|::NO_DOMINATOR_U32 && bufs.dominators.immediate_dominators[1u64] == 0u32
+        && bufs.dominators.immediate_dominators[2u64] == 0u32 && bufs.dominators.immediate_dominators[3u64] == 0u32 && bufs.dominators.immediate_dominators[4u64] == 3u32);
 
     // Reverse-numbered chain: 3 -> 2 -> 1 -> 0 (entry = 3).
-    let reverse_from: [u64; 3] = [3u64, 2u64, 1u64];
-    let reverse_to: [u64; 3] = [2u64, 1u64, 0u64];
-    let reverse_outcome: |dominance_and_transfers|::DomResult = |dominance_and_transfers|::compute_dominators(
+    let reverse_incoming_offsets: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 3u32];
+    let reverse_incoming_targets: [u32; 3] = [1u32, 2u32, 3u32];
+    let reverse_outgoing_offsets: [u32; 5] = [0u32, 0u32, 1u32, 2u32, 3u32];
+    let reverse_outgoing_targets: [u32; 3] = [0u32, 1u32, 2u32];
+    let reverse_outcome: |dominance_and_transfers|::DomTreeSummary = |test_support|::build_dominator_tree_csr_in_workspace80(
+        @mutable bufs.dominators,
         4u64,
         3u64,
-        @reverse_from[..],
-        @reverse_to[..],
-        @mutable bufs.doms[..],
-        @mutable bufs.idoms[..]
+        @reverse_incoming_offsets[..],
+        @reverse_incoming_targets[..],
+        @reverse_outgoing_offsets[..],
+        @reverse_outgoing_targets[..],
+        4u64
     );
-    |test_support|::require_true(reverse_outcome.ok && bufs.idoms[3u64] == |dominance_and_transfers|::NO_IDOM && bufs.idoms[2u64] == 3u64 && bufs.idoms[1u64] == 2u64
-        && bufs.idoms[0u64] == 1u64);
+    |test_support|::require_true(reverse_outcome.ok && bufs.dominators.immediate_dominators[3u64] == |dominance_and_transfers|::NO_DOMINATOR_U32
+        && bufs.dominators.immediate_dominators[2u64] == 3u32 && bufs.dominators.immediate_dominators[1u64] == 2u32 && bufs.dominators.immediate_dominators[0u64] == 1u32);
 
-    // Unreachable block fails cleanly.
-    let unreachable_from: [u64; 1] = [0u64];
-    let unreachable_to: [u64; 1] = [1u64];
-    |test_support|::require_true(!|dominance_and_transfers|::compute_dominators(
+    // Unreachable blocks have no immediate dominator or Euler interval.
+    let disconnected_incoming_offsets: [u32; 4] = [0u32, 0u32, 1u32, 1u32];
+    let disconnected_incoming_targets: [u32; 1] = [0u32];
+    let disconnected_outgoing_offsets: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
+    let disconnected_outgoing_targets: [u32; 1] = [1u32];
+    let partial: |dominance_and_transfers|::DomTreeSummary = |test_support|::build_dominator_tree_csr_in_workspace80(
+        @mutable bufs.dominators,
         3u64,
         0u64,
-        @unreachable_from[..],
-        @unreachable_to[..],
-        @mutable bufs.doms[..],
-        @mutable bufs.idoms[..]
-    ).ok);
+        @disconnected_incoming_offsets[..],
+        @disconnected_incoming_targets[..],
+        @disconnected_outgoing_offsets[..],
+        @disconnected_outgoing_targets[..],
+        3u64
+    );
+    |test_support|::require_true(partial.ok && partial.reachable_count == 2u32 && bufs.dominators.immediate_dominators[2u64] == |dominance_and_transfers|::NO_DOMINATOR_U32);
+    |test_support|::require_true(!|dominance_and_transfers|::dominates_euler(@bufs.dominators.entry_time[..], @bufs.dominators.exit_time[..], 0u64, 2u64));
 }
 
 public machine test_settlement_roster_validation_cases(
-    bufs: @mutable TlTestBufs
+    _bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
     crashes? Trap
 {
-    |test_support|::require_true(bufs.doms[0u64] >= 0u64);
     let valid_calls: [|dominance_and_transfers|::BoundaryCallSite; 3] = [
         |dominance_and_transfers|::BoundaryCallSite { boundary: 10u32, installed: true },
         |dominance_and_transfers|::BoundaryCallSite { boundary: 10u32, installed: true },
@@ -832,7 +844,7 @@ public machine test_signed_wrapping_shift_counts(
 }
 
 public machine test_scalar_integer_lowering_folding_and_byte_views(
-    bufs: @mutable TlTestBufs
+    _bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
     crashes? Trap
@@ -1145,12 +1157,10 @@ public machine test_scalar_integer_lowering_folding_and_byte_views(
         @mutable runtime_values[..]
     ).error == |scalar_operations|::SC_OK);
     |test_support|::require_true(runtime_values[2u64].kind == |scalar_operations|::VAL_INT_RUNTIME && runtime_values[2u64].expr_kind == |scalar_operations|::EXPR_ARITH);
-
-    |test_support|::require_true(bufs.doms.length == 8u64);
 }
 
 public machine test_atomic_access_lowering_and_validation(
-    bufs: @mutable TlTestBufs
+    _bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
     crashes? Trap
@@ -1228,7 +1238,6 @@ public machine test_atomic_access_lowering_and_validation(
         && compare_exchange_result.has_result_home && !compare_exchange_result.has_outcome_home && |atomic_access|::lower_atomic_event(compare_exchange_bad_failure).error_code == |atomic_access|::ERR_UNSUPPORTED_CONTROL_FLOW
         && compare_exchange_once_result.error_code == |atomic_access|::ERR_OK && compare_exchange_once_result.operand_count == 2u8 && !compare_exchange_once_result.has_result_home
         && compare_exchange_once_result.has_outcome_home && |atomic_access|::lower_atomic_event(compare_exchange_once_live).error_code == |atomic_access|::ERR_UNSUPPORTED_CONTROL_FLOW);
-    |test_support|::require_true(bufs.doms.length == 8u64);
 }
 
 public machine test_scalar_call_inputs(
@@ -1250,61 +1259,60 @@ public machine test_csr_rpo_dominator_tree_and_backedge_detection(
     satisfies TargetLoweringTests::run
     crashes? Trap
 {
-    mutable dominator_workspace: |test_support|::DominatorTreeWorkspace8;
-
     // 1. Asymmetric DAG join: entry(0) -> branch_a(1) -> deep(2) -> join(3), and entry(0) -> join(3).
-    let dag_from: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
-    let dag_to: [u64; 4] = [1u64, 3u64, 2u64, 3u64];
-    let dag_summary: |dominance_and_transfers|::DomTreeSummary = |test_support|::build_dominator_tree_in_workspace8(
-        @mutable dominator_workspace,
+    let dag_incoming_offsets: [u32; 5] = [0u32, 0u32, 1u32, 2u32, 4u32];
+    let dag_incoming_targets: [u32; 4] = [0u32, 1u32, 0u32, 2u32];
+    let dag_outgoing_offsets: [u32; 5] = [0u32, 2u32, 3u32, 4u32, 4u32];
+    let dag_outgoing_targets: [u32; 4] = [1u32, 3u32, 2u32, 3u32];
+    let dag_summary: |dominance_and_transfers|::DomTreeSummary = |test_support|::build_dominator_tree_csr_in_workspace80(
+        @mutable bufs.dominators,
         4u64,
-        @dag_from[..],
-        @dag_to[..],
-        @mutable bufs.doms[..],
-        @mutable bufs.idoms[..]
+        0u64,
+        @dag_incoming_offsets[..],
+        @dag_incoming_targets[..],
+        @dag_outgoing_offsets[..],
+        @dag_outgoing_targets[..],
+        4u64
     );
     |test_support|::require_true(dag_summary.ok && dag_summary.reachable_count == 4u32 && !dag_summary.has_backedge && dag_summary.total_children == 3u32);
-    |test_support|::require_true(dominator_workspace.child_offsets[0u64] == 0u32 && dominator_workspace.child_offsets[1u64] == 2u32);
-    |test_support|::require_true(dominator_workspace.child_targets[0u64] == 1u32 && dominator_workspace.child_targets[1u64] == 3u32);
-    |test_support|::require_true(dominator_workspace.preorder[0u64].block_id == 0u32 && dominator_workspace.preorder[0u64].dominator == |dominance_and_transfers|::NO_DOMINATOR_U32);
-    |test_support|::require_true(dominator_workspace.preorder[1u64].block_id == 1u32 && dominator_workspace.preorder[1u64].dominator == 0u32);
-    |test_support|::require_true(dominator_workspace.preorder[2u64].block_id == 2u32 && dominator_workspace.preorder[2u64].dominator == 1u32);
-    |test_support|::require_true(dominator_workspace.preorder[3u64].block_id == 3u32 && dominator_workspace.preorder[3u64].dominator == 0u32);
+    |test_support|::require_true(bufs.dominators.child_offsets[0u64] == 0u32 && bufs.dominators.child_offsets[1u64] == 2u32);
+    |test_support|::require_true(bufs.dominators.child_targets[0u64] == 1u32 && bufs.dominators.child_targets[1u64] == 3u32);
+    |test_support|::require_true(bufs.dominators.preorder[0u64].block_id == 0u32 && bufs.dominators.preorder[0u64].dominator == |dominance_and_transfers|::NO_DOMINATOR_U32);
+    |test_support|::require_true(bufs.dominators.preorder[1u64].block_id == 1u32 && bufs.dominators.preorder[1u64].dominator == 0u32);
+    |test_support|::require_true(bufs.dominators.preorder[2u64].block_id == 2u32 && bufs.dominators.preorder[2u64].dominator == 1u32);
+    |test_support|::require_true(bufs.dominators.preorder[3u64].block_id == 3u32 && bufs.dominators.preorder[3u64].dominator == 0u32);
 
     // 2. Cyclic CFG sets `has_backedge == true`.
-    let cyclic_from: [u64; 4] = [0u64, 1u64, 2u64, 2u64];
-    let cyclic_to: [u64; 4] = [1u64, 2u64, 1u64, 3u64];
-    let cyclic_summary: |dominance_and_transfers|::DomTreeSummary = |test_support|::build_dominator_tree_in_workspace8(
-        @mutable dominator_workspace,
+    let cyclic_incoming_offsets: [u32; 5] = [0u32, 0u32, 2u32, 3u32, 4u32];
+    let cyclic_incoming_targets: [u32; 4] = [0u32, 2u32, 1u32, 2u32];
+    let cyclic_outgoing_offsets: [u32; 5] = [0u32, 1u32, 2u32, 4u32, 4u32];
+    let cyclic_outgoing_targets: [u32; 4] = [1u32, 2u32, 1u32, 3u32];
+    let cyclic_summary: |dominance_and_transfers|::DomTreeSummary = |test_support|::build_dominator_tree_csr_in_workspace80(
+        @mutable bufs.dominators,
         4u64,
-        @cyclic_from[..],
-        @cyclic_to[..],
-        @mutable bufs.doms[..],
-        @mutable bufs.idoms[..]
+        0u64,
+        @cyclic_incoming_offsets[..],
+        @cyclic_incoming_targets[..],
+        @cyclic_outgoing_offsets[..],
+        @cyclic_outgoing_targets[..],
+        4u64
     );
     |test_support|::require_true(cyclic_summary.ok && cyclic_summary.has_backedge && cyclic_summary.reachable_count == 4u32 && cyclic_summary.total_children == 3u32);
 
-    // 3. Fail-closed on out-of-bounds edge target and unreachable block.
-    let out_of_bounds_from: [u64; 1] = [0u64];
-    let out_of_bounds_to: [u64; 1] = [9u64];
-    |test_support|::require_true(!|test_support|::build_dominator_tree_in_workspace8(
-        @mutable dominator_workspace,
+    // Reject an out-of-bounds edge target.
+    let invalid_incoming_offsets: [u32; 3] = [0u32, 0u32, 1u32];
+    let invalid_incoming_targets: [u32; 1] = [0u32];
+    let invalid_outgoing_offsets: [u32; 3] = [0u32, 1u32, 1u32];
+    let invalid_outgoing_targets: [u32; 1] = [9u32];
+    |test_support|::require_true(!|test_support|::build_dominator_tree_csr_in_workspace80(
+        @mutable bufs.dominators,
         2u64,
-        @out_of_bounds_from[..],
-        @out_of_bounds_to[..],
-        @mutable bufs.doms[..],
-        @mutable bufs.idoms[..]
-    ).ok);
-
-    let unreachable_from: [u64; 1] = [0u64];
-    let unreachable_to: [u64; 1] = [1u64];
-    |test_support|::require_true(!|test_support|::build_dominator_tree_in_workspace8(
-        @mutable dominator_workspace,
-        3u64,
-        @unreachable_from[..],
-        @unreachable_to[..],
-        @mutable bufs.doms[..],
-        @mutable bufs.idoms[..]
+        0u64,
+        @invalid_incoming_offsets[..],
+        @invalid_incoming_targets[..],
+        @invalid_outgoing_offsets[..],
+        @invalid_outgoing_targets[..],
+        2u64
     ).ok);
 }
 
@@ -1314,7 +1322,6 @@ public machine test_unbounded_csr_dominator_tree_and_euler_queries(
     satisfies TargetLoweringTests::run
     crashes? Trap
 {
-    bufs.doms[0u64] = 0u64;
     // 80 blocks (> 64-block legacy bitset cap): 0 -> {1, 78}, 1 -> 2 -> ... -> 77 -> 78, unreachable 79.
     mutable incoming_offsets: [u32; 81];
     mutable incoming_targets: [u32; 80];
@@ -1328,11 +1335,11 @@ public machine test_unbounded_csr_dominator_tree_and_euler_queries(
         0u64
     );
 
-    mutable csr_workspace: |test_support|::DominatorTreeCsrWorkspace80;
-
     // Positive twin: 80-block asymmetric join DAG with 79 reachable blocks and 1 unreachable block.
     let dag_summary: |dominance_and_transfers|::DomTreeSummary = |test_support|::build_dominator_tree_csr_in_workspace80(
-        @mutable csr_workspace,
+        @mutable bufs.dominators,
+        80u64,
+        0u64,
         @incoming_offsets[..],
         @incoming_targets[0u64..79u64],
         @outgoing_offsets[..],
@@ -1340,23 +1347,40 @@ public machine test_unbounded_csr_dominator_tree_and_euler_queries(
         80u64
     );
     |test_support|::require_true(dag_summary.ok && dag_summary.reachable_count == 79u32 && !dag_summary.has_backedge && dag_summary.total_children == 78u32);
-    |test_support|::require_true(csr_workspace.immediate_dominators[0u64] == |dominance_and_transfers|::NO_DOMINATOR_U32 && csr_workspace.immediate_dominators[1u64] == 0u32
-        && csr_workspace.immediate_dominators[77u64] == 76u32 && csr_workspace.immediate_dominators[78u64] == 0u32 && csr_workspace.immediate_dominators[79u64] == |dominance_and_transfers|::NO_DOMINATOR_U32);
-    |test_support|::require_true(csr_workspace.child_offsets[0u64] == 0u32 && csr_workspace.child_offsets[1u64] == 2u32 && csr_workspace.child_targets[0u64] == 1u32
-        && csr_workspace.child_targets[1u64] == 78u32);
-    |test_support|::require_true(csr_workspace.preorder[0u64].block_id == 0u32 && csr_workspace.preorder[77u64].block_id == 77u32 && csr_workspace.preorder[78u64].block_id == 78u32);
+    |test_support|::require_true(bufs.dominators.immediate_dominators[0u64] == |dominance_and_transfers|::NO_DOMINATOR_U32 && bufs.dominators.immediate_dominators[1u64] == 0u32
+        && bufs.dominators.immediate_dominators[77u64] == 76u32 && bufs.dominators.immediate_dominators[78u64] == 0u32 && bufs.dominators.immediate_dominators[79u64] == |dominance_and_transfers|::NO_DOMINATOR_U32);
+    |test_support|::require_true(bufs.dominators.child_offsets[0u64] == 0u32 && bufs.dominators.child_offsets[1u64] == 2u32 && bufs.dominators.child_targets[0u64] == 1u32
+        && bufs.dominators.child_targets[1u64] == 78u32);
+    |test_support|::require_true(bufs.dominators.preorder[0u64].block_id == 0u32 && bufs.dominators.preorder[77u64].block_id == 77u32 && bufs.dominators.preorder[78u64].block_id == 78u32);
 
     // O(1) Euler dominance checks.
-    |test_support|::require_true(|dominance_and_transfers|::dominates_euler(@csr_workspace.entry_time[..], @csr_workspace.exit_time[..], 0u64, 0u64));
-    |test_support|::require_true(!|dominance_and_transfers|::strictly_dominates_euler(@csr_workspace.entry_time[..], @csr_workspace.exit_time[..], 0u64, 0u64));
-    |test_support|::require_true(|dominance_and_transfers|::strictly_dominates_euler(@csr_workspace.entry_time[..], @csr_workspace.exit_time[..], 0u64, 78u64));
-    |test_support|::require_true(|dominance_and_transfers|::strictly_dominates_euler(@csr_workspace.entry_time[..], @csr_workspace.exit_time[..], 1u64, 77u64));
-    |test_support|::require_true(!|dominance_and_transfers|::dominates_euler(@csr_workspace.entry_time[..], @csr_workspace.exit_time[..], 1u64, 78u64));
-    |test_support|::require_true(!|dominance_and_transfers|::dominates_euler(@csr_workspace.entry_time[..], @csr_workspace.exit_time[..], 0u64, 79u64));
+    |test_support|::require_true(|dominance_and_transfers|::dominates_euler(@bufs.dominators.entry_time[..], @bufs.dominators.exit_time[..], 0u64, 0u64));
+    |test_support|::require_true(!|dominance_and_transfers|::strictly_dominates_euler(
+        @bufs.dominators.entry_time[..],
+        @bufs.dominators.exit_time[..],
+        0u64,
+        0u64
+    ));
+    |test_support|::require_true(|dominance_and_transfers|::strictly_dominates_euler(
+        @bufs.dominators.entry_time[..],
+        @bufs.dominators.exit_time[..],
+        0u64,
+        78u64
+    ));
+    |test_support|::require_true(|dominance_and_transfers|::strictly_dominates_euler(
+        @bufs.dominators.entry_time[..],
+        @bufs.dominators.exit_time[..],
+        1u64,
+        77u64
+    ));
+    |test_support|::require_true(!|dominance_and_transfers|::dominates_euler(@bufs.dominators.entry_time[..], @bufs.dominators.exit_time[..], 1u64, 78u64));
+    |test_support|::require_true(!|dominance_and_transfers|::dominates_euler(@bufs.dominators.entry_time[..], @bufs.dominators.exit_time[..], 0u64, 79u64));
 
     // Negative twin 1: undersized scratch slice fails closed.
     |test_support|::require_true(!|test_support|::build_dominator_tree_csr_in_workspace80(
-        @mutable csr_workspace,
+        @mutable bufs.dominators,
+        80u64,
+        0u64,
         @incoming_offsets[..],
         @incoming_targets[0u64..79u64],
         @outgoing_offsets[..],
@@ -1367,7 +1391,9 @@ public machine test_unbounded_csr_dominator_tree_and_euler_queries(
     // Negative twin 2: out-of-range CSR target fails closed.
     outgoing_targets[0u64] = 80u32;
     |test_support|::require_true(!|test_support|::build_dominator_tree_csr_in_workspace80(
-        @mutable csr_workspace,
+        @mutable bufs.dominators,
+        80u64,
+        0u64,
         @incoming_offsets[..],
         @incoming_targets[0u64..79u64],
         @outgoing_offsets[..],
@@ -1382,9 +1408,10 @@ public machine test_body_selection_and_storage_checks(
     satisfies TargetLoweringTests::run
     crashes? Trap
 {
-    let edge_from: [u64; 3] = [0u64, 0u64, 1u64];
-    let edge_to: [u64; 3] = [1u64, 2u64, 2u64];
-    mutable dominator_workspace: |test_support|::DominatorTreeWorkspace8;
+    let join_incoming_offsets: [u32; 4] = [0u32, 0u32, 1u32, 3u32];
+    let join_incoming_targets: [u32; 3] = [0u32, 0u32, 1u32];
+    let join_outgoing_offsets: [u32; 4] = [0u32, 2u32, 3u32, 3u32];
+    let join_outgoing_targets: [u32; 3] = [1u32, 2u32, 2u32];
 
     let valid_settlements: [u32; 1] = [20u32];
     let valid_calls: [|dominance_and_transfers|::BoundaryCallSite; 2] = [
@@ -1412,22 +1439,26 @@ public machine test_body_selection_and_storage_checks(
     );
     let atomic_valid: |atomic_access|::AtomicEventSpec = |test_support|::default_atomic_load_spec(8u32);
 
-    let dominator_summary: |dominance_and_transfers|::DomTreeSummary = |test_support|::build_dominator_tree_in_workspace8(
-        @mutable dominator_workspace,
+    let dominator_summary: |dominance_and_transfers|::DomTreeSummary = |test_support|::build_dominator_tree_csr_in_workspace80(
+        @mutable bufs.dominators,
         3u64,
-        @edge_from[..],
-        @edge_to[..],
-        @mutable bufs.doms[..],
-        @mutable bufs.idoms[..]
+        0u64,
+        @join_incoming_offsets[..],
+        @join_incoming_targets[..],
+        @join_outgoing_offsets[..],
+        @join_outgoing_targets[..],
+        3u64
     );
     |test_support|::require_true(dominator_summary.ok && dominator_summary.reachable_count == 3u32 && !dominator_summary.has_backedge);
-    |test_support|::require_true(!|test_support|::build_dominator_tree_in_workspace8(
-        @mutable dominator_workspace,
+    |test_support|::require_true(!|test_support|::build_dominator_tree_csr_in_workspace80(
+        @mutable bufs.dominators,
         4u64,
-        @edge_from[..],
-        @edge_to[..],
-        @mutable bufs.doms[..],
-        @mutable bufs.idoms[..]
+        0u64,
+        @join_incoming_offsets[..],
+        @join_incoming_targets[..],
+        @join_outgoing_offsets[..],
+        @join_outgoing_targets[..],
+        4u64
     ).ok);
 
     let empty_settlements: [u32; 0] = [];

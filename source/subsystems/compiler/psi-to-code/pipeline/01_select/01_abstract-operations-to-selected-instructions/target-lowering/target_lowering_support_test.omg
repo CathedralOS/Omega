@@ -258,38 +258,7 @@ machine default_atomic_load_spec(
     }
 }
 
-data DominatorTreeWorkspace8 {
-    reverse_postorder: [u32; 8];
-    reverse_postorder_rank: [u32; 8];
-    child_offsets: [u32; 9];
-    child_targets: [u32; 8];
-    preorder: [|dominance_and_transfers|::PreorderEntry; 8];
-}
-
-machine build_dominator_tree_in_workspace8(
-    workspace: @mutable DominatorTreeWorkspace8,
-    block_count: u64,
-    edge_from: @[u64],
-    edge_to: @[u64],
-    dominator_masks: @mutable [u64],
-    immediate_dominators: @mutable [u64]
-) -> |dominance_and_transfers|::DomTreeSummary {
-    |dominance_and_transfers|::build_dominator_tree(
-        block_count,
-        0u64,
-        edge_from,
-        edge_to,
-        dominator_masks,
-        immediate_dominators,
-        @mutable workspace.reverse_postorder[..],
-        @mutable workspace.reverse_postorder_rank[..],
-        @mutable workspace.child_offsets[..],
-        @mutable workspace.child_targets[..],
-        @mutable workspace.preorder[..]
-    )
-}
-
-data DominatorTreeCsrWorkspace80 {
+public data DominatorTreeCsrWorkspace80 {
     immediate_dominators: [u32; 80];
     reverse_postorder: [u32; 80];
     reverse_postorder_rank: [u32; 80];
@@ -306,6 +275,8 @@ data DominatorTreeCsrWorkspace80 {
 
 machine build_dominator_tree_csr_in_workspace80(
     workspace: @mutable DominatorTreeCsrWorkspace80,
+    block_count: u64,
+    entry: u64,
     incoming_offsets: @[u32],
     incoming_targets: @[u32],
     outgoing_offsets: @[u32],
@@ -315,8 +286,8 @@ machine build_dominator_tree_csr_in_workspace80(
     requires immediate_dominator_limit <= 80u64
 {
     |dominance_and_transfers|::build_dominator_tree_csr_into(
-        80u64,
-        0u64,
+        block_count,
+        entry,
         incoming_offsets,
         incoming_targets,
         outgoing_offsets,
