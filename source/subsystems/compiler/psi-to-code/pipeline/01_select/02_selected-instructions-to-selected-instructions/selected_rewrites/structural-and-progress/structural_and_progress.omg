@@ -21,16 +21,6 @@ public machine sp_calls_stay_within_reach(
     |structural_validation|::calls_stay_within_reach(target_starts, target_lens, targets, start_fn, after_calls, reached, expanded, pending)
 }
 
-public machine sp_calls_and_entry_unchanged(
-    before_entry: u32,
-    after_entry: u32,
-    before_calls: @[u32],
-    after_calls: @[u32],
-    used: @mutable [bool8]
-) -> bool8 {
-    |structural_validation|::calls_and_entry_unchanged(before_entry, after_entry, before_calls, after_calls, used)
-}
-
 public machine sp_function_progress_contribution(
     memory_accesses_len: u64,
     blocks: @[|progress_measure|::PmBlock],

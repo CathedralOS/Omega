@@ -183,66 +183,6 @@ machine zero_bytes_loop(
     };
 }
 
-data MatchOffset [copy] {
-    found: bool8;
-    offset: u64;
-}
-
-machine find_aligned_duplicate_loop(
-    source_bytes: @[u8],
-    literals: @[LiteralSpan],
-    offsets: @[u64],
-    limit: u64,
-    target_start: u64,
-    target_length: u64,
-    alignment: u64,
-    text_offset: u64,
-    index: u64
-) -> MatchOffset
-    requires limit <= literals.length
-        && limit <= offsets.length
-        && index <= limit
-        && alignment > 0u64
-        && target_start <= source_bytes.length
-        && target_length <= source_bytes.length - target_start
-        && text_offset <= 0xffffffffu64
-    terminates by limit - index
-{
-    let outcome: MatchOffset = match index >= limit {
-        true -> MatchOffset { found: false, offset: 0u64 },
-        false -> {
-            let previous: LiteralSpan = literals[index];
-            let previous_offset: u64 = offsets[index];
-            let align_mask: u64 = alignment - 1u64;
-            let aligned_ok: bool8 = previous_offset <= 0xffffffffu64 && match (alignment & align_mask) == 0u64 {
-                true -> ((text_offset + previous_offset) & align_mask) == 0u64,
-                false -> (text_offset + previous_offset) % alignment == 0u64
-            };
-            let span_valid: bool8 = previous.len == target_length && previous.start <= source_bytes.length && previous.len <= source_bytes.length - previous.start;
-            match aligned_ok && span_valid {
-                true ->
-                    match slice_eq_loop(source_bytes, previous.start, source_bytes, target_start, target_length, 0u64) {
-                        true -> MatchOffset { found: true, offset: previous_offset },
-                        false ->
-                            find_aligned_duplicate_loop(
-                                source_bytes,
-                                literals,
-                                offsets,
-                                limit,
-                                target_start,
-                                target_length,
-                                alignment,
-                                text_offset,
-                                index + 1u64
-                            )
-                    },
-                false -> find_aligned_duplicate_loop(source_bytes, literals, offsets, limit, target_start, target_length, alignment, text_offset, index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
 machine pack_new_literal(
     source_bytes: @[u8],
     lit_start: u64,
@@ -283,86 +223,29 @@ machine pack_new_literal(
     outcome
 }
 
-machine pack_literals_loop(
-    source_bytes: @[u8],
-    literals: @[LiteralSpan],
+machine finish_literal_pool(
     text_offset: u64,
     output_pool: @mutable [u8],
-    output_offsets: @mutable [u64],
-    index: u64,
     pool_length: u64
 ) -> PackResult
-    requires literals.length <= output_offsets.length
-        && index <= literals.length
-        && pool_length <= output_pool.length
-        && text_offset <= 0xffffffffu64
-        && output_pool.length <= 0xffffffffu64
-    terminates by literals.length - index
+    requires pool_length <= output_pool.length
+    requires text_offset <= 0xffffffffu64
+    requires output_pool.length <= 0xffffffffu64
 {
-    let outcome: PackResult = match index >= literals.length {
+    let min_length: u64 = match pool_length == 0u64 {
+        true -> 1u64,
+        false -> pool_length
+    };
+    let abs_end: u64 = next_multiple_of_pow2(text_offset + min_length, POOL_ALIGNMENT);
+    let outcome: PackResult = match abs_end >= text_offset {
+        false -> PackResult { ok: false, pool_len: 0u64 },
         true -> {
-            let min_length: u64 = match pool_length == 0u64 {
-                true -> 1u64,
-                false -> pool_length
-            };
-            let abs_end: u64 = next_multiple_of_pow2(text_offset + min_length, POOL_ALIGNMENT);
-            match abs_end >= text_offset {
+            let final_length: u64 = abs_end - text_offset;
+            match final_length <= output_pool.length && pool_length <= final_length {
                 false -> PackResult { ok: false, pool_len: 0u64 },
                 true -> {
-                    let final_length: u64 = abs_end - text_offset;
-                    match final_length <= output_pool.length && pool_length <= final_length {
-                        false -> PackResult { ok: false, pool_len: 0u64 },
-                        true -> {
-                            zero_bytes_loop(output_pool, pool_length, final_length);
-                            PackResult { ok: true, pool_len: final_length }
-                        }
-                    }
-                }
-            }
-        },
-        false -> {
-            let lit: LiteralSpan = literals[index];
-            let lit_start: u64 = lit.start;
-            let literal_length: u64 = lit.len;
-            let lit_align: u64 = lit.alignment;
-            match lit_align > 0u64 && lit_align <= 64u64 && is_pow2_le_64(lit_align) && lit_start <= source_bytes.length && literal_length <= source_bytes.length - lit_start {
-                false -> PackResult { ok: false, pool_len: 0u64 },
-                true -> {
-                    let effective_align: u64 = effective_literal_alignment(literal_length, lit_align);
-                    let dup: MatchOffset = find_aligned_duplicate_loop(
-                        source_bytes,
-                        literals,
-                        @output_offsets[..],
-                        index,
-                        lit_start,
-                        literal_length,
-                        effective_align,
-                        text_offset,
-                        0u64
-                    );
-                    match dup.found {
-                        true -> {
-                            output_offsets[index] = dup.offset;
-                            pack_literals_loop(source_bytes, literals, text_offset, output_pool, output_offsets, index + 1u64, pool_length)
-                        },
-                        false -> {
-                            let step: PackResult = pack_new_literal(
-                                source_bytes,
-                                lit_start,
-                                literal_length,
-                                effective_align,
-                                text_offset,
-                                output_pool,
-                                output_offsets,
-                                index,
-                                pool_length
-                            );
-                            match step.ok && step.pool_len <= output_pool.length {
-                                false -> PackResult { ok: false, pool_len: 0u64 },
-                                true -> pack_literals_loop(source_bytes, literals, text_offset, output_pool, output_offsets, index + 1u64, step.pool_len)
-                            }
-                        }
-                    }
+                    zero_bytes_loop(output_pool, pool_length, final_length);
+                    PackResult { ok: true, pool_len: final_length }
                 }
             }
         }
@@ -387,21 +270,6 @@ machine validate_literals_loop(
                 true -> validate_literals_loop(source_bytes, literals, index + 1u64)
             }
         }
-    };
-    outcome
-}
-
-public machine pack_byte_literals(
-    src_bytes: @[u8],
-    literals: @[LiteralSpan],
-    text_offset: u64,
-    out_pool: @mutable [u8],
-    out_offsets: @mutable [u64]
-) -> PackResult {
-    let outcome: PackResult = match literals.length <= out_offsets.length && text_offset <= 0xffffffffu64 && out_pool.length <= 0xffffffffu64
-            && validate_literals_loop(src_bytes, literals, 0u64) {
-        false -> PackResult { ok: false, pool_len: 0u64 },
-        true -> pack_literals_loop(src_bytes, literals, text_offset, out_pool, out_offsets, 0u64, 0u64)
     };
     outcome
 }
@@ -563,26 +431,7 @@ machine pack_literals_indexed_loop(
     terminates by literals.length - index
 {
     let outcome: PackResult = match index >= literals.length {
-        true -> {
-            let min_length: u64 = match pool_length == 0u64 {
-                true -> 1u64,
-                false -> pool_length
-            };
-            let abs_end: u64 = next_multiple_of_pow2(text_offset + min_length, POOL_ALIGNMENT);
-            match abs_end >= text_offset {
-                false -> PackResult { ok: false, pool_len: 0u64 },
-                true -> {
-                    let final_length: u64 = abs_end - text_offset;
-                    match final_length <= output_pool.length && pool_length <= final_length {
-                        false -> PackResult { ok: false, pool_len: 0u64 },
-                        true -> {
-                            zero_bytes_loop(output_pool, pool_length, final_length);
-                            PackResult { ok: true, pool_len: final_length }
-                        }
-                    }
-                }
-            }
-        },
+        true -> finish_literal_pool(text_offset, output_pool, pool_length),
         false -> {
             let lit: LiteralSpan = literals[index];
             let lit_start: u64 = lit.start;
@@ -729,7 +578,7 @@ public machine pack_byte_literals_indexed(
         false -> PackResult { ok: false, pool_len: 0u64 },
         true ->
             match literals.length == 0u64 {
-                true -> pack_literals_loop(src_bytes, literals, text_offset, out_pool, out_offsets, 0u64, 0u64),
+                true -> finish_literal_pool(text_offset, out_pool, 0u64),
                 false ->
                     match bucket_slots.length == 0u64 {
                         true -> PackResult { ok: false, pool_len: 0u64 },

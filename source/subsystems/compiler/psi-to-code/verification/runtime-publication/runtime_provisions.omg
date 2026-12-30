@@ -587,56 +587,6 @@ machine admit_host_provision_after_boundary(
     }
 }
 
-// Mirrors one iteration of `TerminalRuntimeHostProvisions::admit`, including rewriting
-// Windows process-exit `CompilerImport` realizations to `REALIZATION_BUILTIN_EXIT_PROCESS`.
-public machine admit_host_provision_entry(
-    input: @RuntimeInputSummary,
-    boundary_ids: @[u64],
-    provision: @mutable HostProvisionInput
-) -> u8 {
-    let outcome: u8 = match provision.realization_kind {
-        0u8 -> PROV_OK,
-        2u8 -> PROV_OK,
-        1u8 -> {
-            let boundary_status: u8 = check_boundary_unique(boundary_ids, provision.boundary_id, 0u64, false);
-            match boundary_status != PROV_OK {
-                true -> boundary_status,
-                false -> admit_host_provision_after_boundary(input, provision)
-            }
-        },
-        _ -> PROV_ERR_NATIVE_EXECUTION_MISMATCH
-    };
-    outcome
-
-    machine check_boundary_unique(
-        ids: @[u64],
-        target_id: u64,
-        boundary_index: u64,
-        seen: bool8
-    ) -> u8
-        requires boundary_index <= ids.length
-        terminates by ids.length - boundary_index
-    {
-        let outcome: u8 = match boundary_index < ids.length {
-            true ->
-                match ids[boundary_index] == target_id {
-                    true ->
-                        match seen {
-                            true -> PROV_ERR_DUPLICATE_BOUNDARY,
-                            false -> check_boundary_unique(ids, target_id, boundary_index + 1u64, true)
-                        },
-                    false -> check_boundary_unique(ids, target_id, boundary_index + 1u64, seen)
-                },
-            false ->
-                match seen {
-                    true -> PROV_OK,
-                    false -> PROV_ERR_MISSING_BOUNDARY
-                }
-        };
-        outcome
-    }
-}
-
 // Mirrors `TerminalRuntimeHostProvisions::admit` using a pre-sorted `boundary_ids` index (`O(log N)`).
 public machine admit_host_provision_entry_sorted(
     input: @RuntimeInputSummary,
@@ -775,77 +725,6 @@ public machine lookup_host_requirement_sorted(
                 }
             },
             false -> low_index
-        };
-        outcome
-    }
-}
-
-// Mirrors `TerminalRuntimeHostProvisions::matches_host_requirement`:
-// requires a unique matching boundary row whose identity, selected requirement,
-// source contract, and normalized binding all match.
-public machine matches_host_requirement(
-    rows: @[HostRequirementRow],
-    boundary_id: u64,
-    boundary_identity_hash: u64,
-    selected_requirement_hash: u64,
-    source_contract: [u8; 32],
-    binding_hash: u64
-) -> bool8 {
-    scan(rows, boundary_id, boundary_identity_hash, selected_requirement_hash, source_contract, binding_hash, 0u64, 0u64, false)
-
-    machine scan(
-        requirements: @[HostRequirementRow],
-        target_boundary: u64,
-        expected_identity_hash: u64,
-        expected_requirement_hash: u64,
-        expected_contract: [u8; 32],
-        expected_binding_hash: u64,
-        row_index: u64,
-        found_count: u64,
-        first_ok: bool8
-    ) -> bool8
-        requires row_index <= requirements.length && found_count <= row_index
-        terminates by requirements.length - row_index
-    {
-        let outcome: bool8 = match row_index < requirements.length {
-            true ->
-                match requirements[row_index].boundary_id == target_boundary {
-                    true ->
-                        match found_count > 0u64 {
-                            true -> false,
-                            false -> {
-                                let row: HostRequirementRow = requirements[row_index];
-                                let ok: bool8 = row.boundary_identity_hash == expected_identity_hash && row.selected_requirement_hash == expected_requirement_hash
-                                    && digest32_eq(row.source_contract, expected_contract) && row.binding_hash == expected_binding_hash;
-                                scan(
-                                    requirements,
-                                    target_boundary,
-                                    expected_identity_hash,
-                                    expected_requirement_hash,
-                                    expected_contract,
-                                    expected_binding_hash,
-                                    row_index + 1u64,
-                                    1u64,
-                                    ok
-                                )
-                            }
-                        },
-                    false ->
-                        scan(
-                            requirements,
-                            target_boundary,
-                            expected_identity_hash,
-                            expected_requirement_hash,
-                            expected_contract,
-                            expected_binding_hash,
-                            row_index + 1u64,
-                            found_count,
-                            first_ok
-                        )
-                },
-            false -> {
-                found_count == 1u64 && first_ok
-            }
         };
         outcome
     }

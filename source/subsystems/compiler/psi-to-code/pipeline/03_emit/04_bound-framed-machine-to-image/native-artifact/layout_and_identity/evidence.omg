@@ -518,46 +518,6 @@ public machine validate_foreign_calls(
     outcome
 }
 
-machine find_occurrence_from(
-    expected: @[PhysicalOccurrence],
-    index: u64,
-    needle: PhysicalOccurrence
-) -> u64
-    requires index <= expected.length
-    ensures result <= expected.length
-    terminates by expected.length - index
-{
-    let outcome: u64 = match index < expected.length {
-        false -> expected.length,
-        true ->
-            match occurrence_eq(expected[index], needle) {
-                true -> index,
-                false -> find_occurrence_from(expected, index + 1u64, needle)
-            }
-    };
-    outcome
-}
-
-machine has_duplicate_expected_loop(
-    expected: @[PhysicalOccurrence],
-    index: u64
-) -> bool8
-    requires index <= expected.length
-    terminates by expected.length - index
-{
-    let outcome: bool8 = match index < expected.length {
-        false -> false,
-        true -> {
-            let found: u64 = find_occurrence_from(expected, index + 1u64, expected[index]);
-            match found < expected.length {
-                true -> true,
-                false -> has_duplicate_expected_loop(expected, index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
 machine clear_seen_loop(
     seen: @mutable [u8],
     count: u64,
@@ -675,82 +635,6 @@ machine check_children_sorted_loop(
                     }
             }
         }
-    };
-    outcome
-}
-
-machine check_children_loop(
-    projection_id: u64,
-    expected: @[PhysicalOccurrence],
-    children: @[PhysicalChildCoord],
-    seen: @mutable [u8],
-    index: u64,
-    seen_count: u64
-) -> u8
-    requires expected.length <= seen.length
-    requires index <= children.length
-    requires seen_count <= index
-    terminates by children.length - index
-{
-    let outcome: u8 = match index < children.length {
-        false ->
-            match seen_count == expected.length {
-                true -> EVIDENCE_OK,
-                false -> EVIDENCE_MISSING_OCCURRENCE
-            },
-        true -> {
-            let child: PhysicalChildCoord = children[index];
-            match child.projection_id == projection_id {
-                false -> EVIDENCE_DETACHED_PROJECTION,
-                true ->
-                    match child.parent_role == child.occurrence.role_tag {
-                        false -> EVIDENCE_ROLE_MISMATCH,
-                        true -> {
-                            let entry_index: u64 = find_occurrence_from(expected, 0u64, child.occurrence);
-                            match entry_index < expected.length {
-                                false -> EVIDENCE_ROLE_MISMATCH,
-                                true ->
-                                    match seen[entry_index] != 0u8 {
-                                        true -> EVIDENCE_DUP_OBSERVED,
-                                        false -> {
-                                            seen[entry_index] = 1u8;
-                                            check_children_loop(projection_id, expected, children, seen, index + 1u64, seen_count + 1u64)
-                                        }
-                                    }
-                            }
-                        }
-                    }
-            }
-        }
-    };
-    outcome
-}
-
-public machine validate_exact_physical_child_coordinates(
-    projection_id: u64,
-    expected: @[PhysicalOccurrence],
-    children: @[PhysicalChildCoord],
-    seen: @mutable [u8]
-) -> u8
-    requires expected.length <= seen.length
-{
-    let is_strict: bool8 = match expected.length <= 1u64 {
-        true -> true,
-        false -> expected_strictly_increasing(expected, 1u64)
-    };
-    let outcome: u8 = match is_strict {
-        true -> {
-            clear_seen_loop(seen, expected.length, 0u64);
-            check_children_sorted_loop(projection_id, expected, children, seen, 0u64, 0u64)
-        },
-        false ->
-            match has_duplicate_expected_loop(expected, 0u64) {
-                true -> EVIDENCE_DUP_EXPECTED,
-                false -> {
-                    clear_seen_loop(seen, expected.length, 0u64);
-                    check_children_loop(projection_id, expected, children, seen, 0u64, 0u64)
-                }
-            }
     };
     outcome
 }

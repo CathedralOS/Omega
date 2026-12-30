@@ -172,16 +172,6 @@ machine find_slot_sorted(
     }
 }
 
-public machine realizes_boundary(
-    ops: @[AdmittedOperation],
-    count: u64,
-    boundary_id: u64
-) -> bool8
-    requires count <= ops.length
-{
-    find_slot_linear(ops, count, boundary_id, 0u64) < count
-}
-
 public machine realizes_boundary_sorted(
     ops: @[AdmittedOperation],
     count: u64,
@@ -215,36 +205,6 @@ public machine reconcile_numeric_meaning(
                 true -> ADMIT_ERR_MEANING_CONFLICT,
                 false -> ADMIT_OK
             }
-    };
-    outcome
-}
-
-// Inserts one selected operation into the admitted table, rejecting competing
-// executions for the same boundary slot.
-public machine record_admitted_operation(
-    ops: @mutable [AdmittedOperation],
-    count: @mutable u64,
-    boundary_id: u64,
-    realization: |cat|::NearestIeeeFloatArithmeticRealization
-) -> u8 {
-    let operation_count: u64 = $count;
-    let outcome: u8 = match operation_count > ops.length {
-        true -> ADMIT_ERR_CAPACITY_EXCEEDED,
-        false -> {
-            match realizes_boundary(@ops[0..operation_count], operation_count, boundary_id) {
-                true -> ADMIT_ERR_COMPETING_EXECUTIONS,
-                false -> {
-                    match operation_count >= ops.length {
-                        true -> ADMIT_ERR_CAPACITY_EXCEEDED,
-                        false -> {
-                            ops[operation_count] = AdmittedOperation { boundary_id: boundary_id, realization: realization };
-                            $count = operation_count + 1u64;
-                            ADMIT_OK
-                        }
-                    }
-                }
-            }
-        }
     };
     outcome
 }
@@ -292,46 +252,6 @@ public machine record_admitted_operation_sorted(
                                 false -> currently_sorted
                             };
                             $is_sorted = next_sorted;
-                            ops[operation_count] = AdmittedOperation { boundary_id: boundary_id, realization: realization };
-                            $count = operation_count + 1u64;
-                            ADMIT_OK
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-// Merges a direct numeric boundary into the admitted table (matching
-// `AdmittedTerminalIntrinsics::with_direct_numeric`).
-public machine merge_direct_numeric_operation(
-    ops: @mutable [AdmittedOperation],
-    count: @mutable u64,
-    boundary_id: u64,
-    realization: |cat|::NearestIeeeFloatArithmeticRealization
-) -> u8 {
-    let operation_count: u64 = $count;
-    let outcome: u8 = match operation_count > ops.length {
-        true -> ADMIT_ERR_CAPACITY_EXCEEDED,
-        false -> {
-            let slot_index: u64 = find_slot_linear(@ops[0..operation_count], operation_count, boundary_id, 0u64);
-            match slot_index < operation_count {
-                true -> {
-                    let existing: |cat|::NearestIeeeFloatArithmeticRealization = ops[slot_index].realization;
-                    match !|cat|::realization_op_eq(existing, realization) {
-                        true -> ADMIT_ERR_PROVIDER_DISAGREES,
-                        false -> {
-                            ops[slot_index] = AdmittedOperation { boundary_id: boundary_id, realization: realization };
-                            ADMIT_OK
-                        }
-                    }
-                },
-                false -> {
-                    match operation_count >= ops.length {
-                        true -> ADMIT_ERR_CAPACITY_EXCEEDED,
-                        false -> {
                             ops[operation_count] = AdmittedOperation { boundary_id: boundary_id, realization: realization };
                             $count = operation_count + 1u64;
                             ADMIT_OK

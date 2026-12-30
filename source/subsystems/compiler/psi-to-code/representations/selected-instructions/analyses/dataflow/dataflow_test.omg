@@ -131,12 +131,12 @@ public machine test_tied_registers_union_find_and_early_clobber(
             |tied_registers|::TiedTable::ShortScratch -> false
         }
     );
-    require_true(|tied_registers|::tied_contains(@bufs.tr_regs[..], 5u64, 1u32));
-    require_true(!|tied_registers|::tied_contains(@bufs.tr_regs[..], 5u64, 99u32));
+    require_true(|tied_registers|::tied_contains_sorted(@bufs.tr_regs[..], 5u64, 1u32));
+    require_true(!|tied_registers|::tied_contains_sorted(@bufs.tr_regs[..], 5u64, 99u32));
     // Component {1,2,3} has 2 early definitions -> neither (1,2) nor (2,3) is the only early def.
-    require_true(!|tied_registers|::is_only_early_definition(@bufs.tr_edges[..], 3u64, @bufs.tr_regs[..], @bufs.tr_comps[..], 5u64, 1u32, 2u32));
+    require_true(!|tied_registers|::is_only_early_definition_sorted(@bufs.tr_edges[..], 3u64, @bufs.tr_regs[..], @bufs.tr_comps[..], 5u64, 1u32, 2u32));
     // Component {10,11} has 1 early definition -> (10,11) is valid!
-    require_true(|tied_registers|::is_only_early_definition(@bufs.tr_edges[..], 3u64, @bufs.tr_regs[..], @bufs.tr_comps[..], 5u64, 10u32, 11u32));
+    require_true(|tied_registers|::is_only_early_definition_sorted(@bufs.tr_edges[..], 3u64, @bufs.tr_regs[..], @bufs.tr_comps[..], 5u64, 10u32, 11u32));
 
     // A short buffer must be distinguishable from a valid empty table.
     let empty: |tied_registers|::TiedTable = |tied_registers|::build_tied_registers(
@@ -1312,8 +1312,8 @@ public machine test_empty_analysis_inputs_and_tied_register_membership(
     // 4. tied_registers.omg (positive member vs fail-closed absent register)
     bufs.tr_regs[0u64] = 10u32;
     bufs.tr_regs[1u64] = 20u32;
-    require_true(|tied_registers|::tied_contains(@bufs.tr_regs[..], 2u64, 20u32));
-    require_true(!|tied_registers|::tied_contains(@bufs.tr_regs[..], 2u64, 30u32));
+    require_true(|tied_registers|::tied_contains_sorted(@bufs.tr_regs[..], 2u64, 20u32));
+    require_true(!|tied_registers|::tied_contains_sorted(@bufs.tr_regs[..], 2u64, 30u32));
 
     // 5. work_accounting.omg (zero usage within budget)
     let zero_u: |work_accounting|::WorkUsage = |work_accounting|::zero_work_usage();
