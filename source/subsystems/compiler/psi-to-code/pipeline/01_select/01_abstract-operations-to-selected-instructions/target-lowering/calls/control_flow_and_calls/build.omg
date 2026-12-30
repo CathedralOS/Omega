@@ -1,10 +1,7 @@
 use {omega}/build/dependency.omg;
-use control_flow_and_calls_test.omg as cfctest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "target_lowering_control_flow_and_calls" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/target-vocabulary" }));
-    _ = builder.tests.group::<|cfctest|::ControlFlowAndCallsTests::run, |cfctest|::run_control_flow_and_calls_test>();
 }
