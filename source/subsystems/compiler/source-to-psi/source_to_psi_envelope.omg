@@ -1028,10 +1028,16 @@ public machine admitted(
 // Installed Products can select many entry points after checking. Keep the
 // unsealed columns with the admitted catalog. No body arena is lent to a
 // later selection.
+machine has_product_columns(
+    workspace: @Stage06Workspace
+) -> bool8 {
+    workspace.product_ready && admitted(workspace)
+}
+
 public machine product_columns(
     workspace: @Stage06Workspace
 ) -> @|stage07_canonical|::OptionalPublishArena {
-    let available: bool8 = workspace.product_ready && |stage06_check|::is_admitted(@workspace.verdict);
+    let available: bool8 = has_product_columns(workspace);
     transition available {
         true -> @workspace.product,
         false -> @workspace.absent_product
@@ -4866,12 +4872,18 @@ machine stage_direct(
     publish_workspace.preflight = application_preflight(entries, entry_name, target, workspace);
     let outcome: ApplicationPublication = match publish_workspace.preflight in ApplicationPreflight::Ready {
         true -> {
+            // Keep the selected arena's case and borrowed storage together at
+            // the staging call, including for an absent streaming product.
+            let available: bool8 = has_product_columns(workspace);
             let staged: |stage07_canonical|::CanonicalPsiPublishResult = |stage07_canonical|::stage_for_entry(
                 @workspace.lowered,
                 @workspace.verdict,
                 @custody,
                 entry_name,
-                product_columns(workspace),
+                match available {
+                    true -> @workspace.product,
+                    false -> @workspace.absent_product
+                },
                 @mutable publish_workspace.publication
             );
             ApplicationPublication {
