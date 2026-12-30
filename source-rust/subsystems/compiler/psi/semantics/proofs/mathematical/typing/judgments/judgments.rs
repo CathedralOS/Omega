@@ -1039,6 +1039,7 @@ fn apply_spine_matches_dependent_telescope_and_reports_exact_errors() {
         infer(&mut arena, &context, bad_app3, &mut Budget::default()),
         Err(CoreError::ArgumentTypeMismatch {
             application: bad_app3,
+            bindings: Box::new([function_type]),
             expected: expected_bad_dom,
             actual: expected,
         })

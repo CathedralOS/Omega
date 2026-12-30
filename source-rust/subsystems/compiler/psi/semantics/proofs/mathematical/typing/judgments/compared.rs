@@ -306,6 +306,7 @@ pub(super) fn resume_compared(
             if !equal {
                 return Err(CoreError::ArgumentTypeMismatch {
                     application,
+                    bindings: context.bindings.as_slice().into(),
                     expected: domain,
                     actual: argument_type,
                 });
@@ -325,6 +326,7 @@ pub(super) fn resume_compared(
                 spines.truncate(state.args_start as usize);
                 return Err(CoreError::ArgumentTypeMismatch {
                     application: state.current_application(arena),
+                    bindings: context.bindings.as_slice().into(),
                     expected: domain,
                     actual: argument_type,
                 });

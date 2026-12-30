@@ -79,11 +79,6 @@ pub(in crate::side_table_lowering) fn append(
             .ok_or_else(|| {
                 Unserved::Type("named implication static parameters").at_machine(entry)
             })?;
-        for (parameter, slot) in generics.iter().zip(layout.clone()) {
-            if matches!(reader.layouts[slot], Parameter::Carrier(_)) {
-                reader.bind_name(Some(parameter.name.as_str(syntax)));
-            }
-        }
         let level_arity = u32::try_from(reader.levels.len())
             .map_err(|_| Unserved::Type("named implication level arity").at_machine(entry))?;
         domains.extend(reader.domains(&mut binders, parameters).ok_or_else(|| {
@@ -147,10 +142,11 @@ struct Reader<'scope, 'syntax> {
 }
 
 impl Reader<'_, '_> {
-    fn bind_name(&mut self, name: Option<&str>) {
+    fn bind_name(&mut self, domain: TermHandle, name: Option<&str>) {
         let parent = self.scope;
         self.scope = Some(self.sources.binders.len());
         self.sources.binders.push(ArgumentBinder {
+            domain,
             parent,
             name: name.map(Into::into),
         });
@@ -190,7 +186,7 @@ impl Reader<'_, '_> {
                 .resolved
                 .parameter_symbol(parameter.name.source_span())?;
             binders.push(Some(binder));
-            self.bind_name(Some(parameter.name.as_str(self.context.syntax)));
+            self.bind_name(domain, Some(parameter.name.as_str(self.context.syntax)));
             domains.push(domain);
         }
         Some(domains)
@@ -285,7 +281,7 @@ impl Reader<'_, '_> {
                     None => None,
                 });
                 let parent = self.scope;
-                self.bind_name(binder.as_ref().map(|name| name.as_str(syntax)));
+                self.bind_name(domain, binder.as_ref().map(|name| name.as_str(syntax)));
                 let codomain = self.ty(binders, *codomain)?;
                 self.scope = parent;
                 binders.pop();

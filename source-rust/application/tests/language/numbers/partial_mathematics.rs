@@ -106,39 +106,43 @@ fn named_argument_refusals_preserve_the_call_site_and_dependent_types() {
     let source =
         include_str!("../../fixtures/partial_mathematics/fail/dependent_argument/main.omg");
     let valid = source.replace("h: P(y)", "h: P(x)");
-    // The same variable positions and term handles can occur under different
-    // names in the next declaration. Select the failing declaration's scope.
-    let second = source.split_once("public let ").unwrap().1;
-    let renamed = second
-        .replace("keep<", "other<")
-        .replace("move", "send")
-        .replace("P", "Goal")
-        .replace("x", "left")
-        .replace("y:", "right:")
-        .replace("(y)", "(right)");
-    let separate = format!("{valid}public let {renamed}");
+    let unary = source
+        .replace("(a: X) -> P(a) -> P(a)", "P(x) -> P(x)")
+        .replace("move(x, h)", "move(h)");
+    let middle = source
+        .replace("P(a) -> P(a)", "P(a) -> P(a) -> P(a)")
+        .replace("move(x, h)", "move(x, h, h)");
+    let nested = source.replace("move(x, h)", "move(x, move(x, h))");
+    let shadow = source.replace("(a: X) -> P(a) -> P(a)", "(y: X) -> P(y) -> P(y)");
+    // The second declaration uses the same term handles with x and y reversed.
+    let separate = format!(
+        "{valid}public let other<u: |proof|::Level, p: |proof|::Level, X: |proof|::Type<u>>(
+    P: X -> |proof|::Strict<p>, y: X, x: X,
+    send: (a: X) -> P(a) -> P(a), h: P(x)
+): P(y) = send(y, h);"
+    );
+    // Q(a) and R(b) have identical indices in different scopes of one declaration.
+    let shared = source.replace("move: (a: X) -> P(a) -> P(a), h: P(y)",
+        "first: (a: X) -> (Q: X -> |proof|::Strict<p>) -> Q(a),\n    second: (b: P(y)) -> (R: X -> |proof|::Strict<p>) -> R(b), h: P(x)")
+        .replace("move(x, h)", "h");
     for flags in [&["--check"][..], &["--check", "--verify"]] {
         let (output, report) = invoke(&valid, flags);
         assert!(output.status.success(), "{report}");
-        for (program, callee, expected, actual) in [
-            (source.to_owned(), "move", "P(x)", "P(y)"),
-            (
-                source.replace("move(x, h)", "move(x, move(x, h))"),
-                "move",
-                "P(x)",
-                "P(y)",
-            ),
-            (separate.clone(), "send", "Goal(left)", "Goal(right)"),
+        for (program, location, argument, expected, actual) in [
+            (source, "5:19", "2 of move", "P(x)", "P(y)"),
+            (&unary, "5:16", "1 of move", "P(x)", "P(y)"),
+            (&middle, "5:19", "2 of move", "P(x)", "P(y)"),
+            (&nested, "5:27", "2 of move", "P(x)", "P(y)"),
+            (&shadow, "5:19", "2 of move", "P(x)", "P(y)"),
+            (&separate, "9:19", "2 of send", "P(y)", "P(x)"),
+            (&shared, "5:60", "1 of R", "X", "P(y)"),
         ] {
-            let (output, report) = invoke(&program, flags);
+            let (output, report) = invoke(program, flags);
             assert_eq!(output.status.code(), Some(1), "{report}");
-            let line = program.lines().last().unwrap();
-            let column = line.rfind('h').unwrap() + 1;
-            let location = format!("main.omg:{}:{column}", program.lines().count());
-            assert!(report.contains(&location), "{report}");
+            assert!(report.contains(&format!("main.omg:{location}")), "{report}");
             assert!(report.contains("ArgumentTypeMismatch"), "{report}");
             assert!(
-                report.contains(&format!("argument 2 of {callee}")),
+                report.contains(&format!("argument {argument} ")),
                 "{report}"
             );
             assert!(

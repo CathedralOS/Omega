@@ -13,6 +13,7 @@ pub(super) fn describe(
 ) -> Option<(source_text::SourceSpan, String)> {
     let CoreError::ArgumentTypeMismatch {
         application,
+        ref bindings,
         expected,
         actual,
     } = *error
@@ -21,10 +22,11 @@ pub(super) fn describe(
     };
     // The arena interns terms across declarations. A handle alone cannot
     // identify a binder or an occurrence of a call in the source.
-    let site = sources
-        .sites
-        .iter()
-        .find(|site| site.declaration == declaration && site.application == application)?;
+    let site = sources.sites.iter().find(|site| {
+        site.declaration == declaration
+            && site.application == application
+            && matches_scope(sources, site.scope, bindings)
+    })?;
     let printer = Printer {
         arena,
         entries,
@@ -41,6 +43,25 @@ pub(super) fn describe(
             site.position
         ),
     ))
+}
+
+// The same open term (for example, the innermost variable applied to
+// its neighbor) can occur under different binders even in one declaration.
+fn matches_scope(
+    sources: &ArgumentSources,
+    mut scope: Option<usize>,
+    bindings: &[TermHandle],
+) -> bool {
+    for &domain in bindings.iter().rev() {
+        let Some(binder) = scope.and_then(|slot| sources.binders.get(slot)) else {
+            return false;
+        };
+        if binder.domain != domain {
+            return false;
+        }
+        scope = binder.parent;
+    }
+    scope.is_none()
 }
 
 struct Printer<'a> {

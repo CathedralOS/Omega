@@ -37,6 +37,7 @@ pub struct ArgumentSources {
 
 #[derive(Debug, Clone)]
 pub struct ArgumentBinder {
+    pub domain: TermHandle,
     pub parent: Option<usize>,
     pub name: Option<Box<str>>,
 }
