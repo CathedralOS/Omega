@@ -1,5 +1,5 @@
 // Unit tests for `ResolvedSideTable` dense sentinel bindings, sparse index
-// rehashing/fallback, product path resolution, and refusal state transitions.
+// rehashing and decoding, product path resolution, and refusal state transitions.
 
 use super::{
     CallRoute, CallRouteKind, FileAliasEntry, MachineOverloadEntry, ResolveRefusal,
@@ -330,7 +330,7 @@ fn resolve_refusals_transition_side_table_out_of_ok_state() {
 }
 
 #[test]
-fn sparse_resolved_indices_rehash_overwrite_and_fallback_on_external_mutation() {
+fn sparse_resolved_indices_rehash_overwrite_and_rebuild_on_decode() {
     let mut table = ResolvedSideTable::default();
     let group = SymbolId::from_zero_based(999);
     for idx in (1..=120u32).rev() {
@@ -374,24 +374,29 @@ fn sparse_resolved_indices_rehash_overwrite_and_fallback_on_external_mutation() 
     assert_eq!(table.file_alias(SourceId(4200), 43), None);
     assert_eq!(table.machine_overload(sym42), Some(updated_overload));
 
-    // External mutation falls back cleanly on lookup and self-heals on next upsert.
-    let manual_alias = FileAliasEntry {
-        importer_source: SourceId(99_999),
-        alias_name: 7,
-        target_scope: SymbolId::from_zero_based(555),
-        same_instance: false,
+    let span = SourceSpan {
+        source_id: SourceId(7),
+        span: Span { start: 1, end: 3 },
     };
-    table.file_aliases.push(manual_alias);
-    assert_eq!(table.file_alias(SourceId(99_999), 7), Some(manual_alias));
-    let next_alias = FileAliasEntry {
-        importer_source: SourceId(99_999),
-        alias_name: 8,
-        target_scope: SymbolId::from_zero_based(556),
-        same_instance: true,
-    };
-    table.record_file_alias(next_alias);
-    assert_eq!(table.file_alias(SourceId(99_999), 7), Some(manual_alias));
-    assert_eq!(table.file_alias(SourceId(99_999), 8), Some(next_alias));
+    table.bind_parameter_symbol(span, sym42);
+    table.bind_parameter_symbol(span, group);
+    let bytes = record_storage::encode(&table, Default::default()).unwrap();
+    let mut decoded: ResolvedSideTable =
+        record_storage::decode(&bytes, Default::default()).unwrap();
+    assert_eq!(decoded, table);
+    assert_eq!(decoded.file_alias(SourceId(4200), 42), Some(updated_alias));
+    assert_eq!(decoded.machine_overload(sym42), Some(updated_overload));
+    assert_eq!(decoded.parameter_symbol(span), Some(sym42));
+    assert_eq!(
+        decoded.find_parameter_symbol_matching(span, |symbol| symbol == group),
+        Some(group)
+    );
+    decoded.record_file_alias(updated_alias);
+    assert_eq!(decoded.file_aliases.len(), 120);
+    decoded.file_aliases.buckets.clear();
+    decoded.parameter_symbols.buckets.clear();
+    assert_eq!(decoded.file_alias(SourceId(4200), 42), None);
+    assert_eq!(decoded.find_parameter_symbol_matching(span, |_| true), None);
 }
 
 #[test]

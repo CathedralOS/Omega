@@ -330,3 +330,41 @@ fn prepare_refusals_transition_side_table_out_of_ok_state() {
     assert!(!table.is_ok());
     assert_eq!(table.refusals(), &[refusal]);
 }
+
+#[test]
+#[should_panic(expected = "missing evaluated constant ID")]
+fn missing_reverse_id_cannot_alias_the_first_constant() {
+    let mut table = PreparedSideTable::new();
+    table.push_const_value(PreparedConstValue::Uint(42));
+    let receipt = EvaluatedConstant::from("string:rich".to_owned());
+    table.push_evaluated_constant(receipt.clone());
+    table.evaluated_constants_index.const_ids.clear();
+    table.push_evaluated_constant(receipt);
+}
+
+#[test]
+fn specialization_lookup_survives_body_release() {
+    let mut table = PreparedSideTable::new();
+    let id = table
+        .register_specialization(7, 1, false, &[3], 0, 0)
+        .unwrap();
+    table.release_body_tables();
+    assert_eq!(table.find_specialization(7, &[3]), Some(id));
+}
+
+#[test]
+fn missing_indexes_do_not_expose_unindexed_rows() {
+    let mut table = PreparedSideTable::new();
+    let id = table.push_const_value(PreparedConstValue::Uint(42));
+    assert!(table.record_symbol_const(7, id));
+    let spec = table
+        .register_monomorphic_specialization(7, 1, false, 0, 1)
+        .unwrap();
+    assert!(table.record_closed_call(spec, 0, PreparedCallTarget::Machine { spec_id: spec }));
+    table.symbol_consts_index = Default::default();
+    table.spec_lookup_index = Default::default();
+    table.closed_call_index = Default::default();
+    assert_eq!(table.symbol_const_id(7), None);
+    assert_eq!(table.find_monomorphic_specialization(7), None);
+    assert_eq!(table.closed_call_target(spec, 0), None);
+}
