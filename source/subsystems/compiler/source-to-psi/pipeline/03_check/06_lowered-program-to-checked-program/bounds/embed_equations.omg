@@ -725,7 +725,7 @@ machine mul_factor_to_poly(
                                 false -> {
                                     let safe_field: u32 = |lowered_program|::embed_field_encode_1(row.arg_b);
                                     let chained_atom: |flow|::ValAtom = match safe_field != 0u32 {
-                                        true -> resolve_nested_field_atom(program, machine_idx, row.arg_a, safe_field, 8u64),
+                                        true -> resolve_nested_field_atom(program, facts, machine_idx, row.arg_a, safe_field, 8u64),
                                         false -> |flow|::ValAtom { .. }
                                     };
                                     match chained_atom.kind != |flow|::VAL_ATOM_NONE {
@@ -1073,7 +1073,7 @@ machine value_to_poly(
                 let receiver_local_id: u64 = receiver_local as u64;
                 let safe_field: u32 = |lowered_program|::embed_field_encode_1(field_off);
                 let chained_atom: |flow|::ValAtom = match safe_field != 0u32 {
-                    true -> resolve_nested_field_atom(program, machine_idx, receiver, safe_field, 8u64),
+                    true -> resolve_nested_field_atom(program, facts, machine_idx, receiver, safe_field, 8u64),
                     false -> |flow|::ValAtom { .. }
                 };
                 match {
@@ -1081,11 +1081,8 @@ machine value_to_poly(
                         let atom_p: ValPoly = val_poly_atom(chained_atom);
                         work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(accumulator, atom_p, negate), fuel)
                     },
-                    safe_field != 0u32 && receiver_local_id > 0u64 && receiver_local_id <= program.locals.length && !|lowered_program|::locals_at(program, receiver_local_id - 1u64).is_mutable -> {
-                        let unique_init: u32 = match !|lowered_program|::locals_at(program, receiver_local_id - 1u64).is_param {
-                            true -> unique_local_store(program, machine_idx, receiver_local),
-                            false -> 0u32
-                        };
+                    safe_field != 0u32 && receiver_local_id > 0u64 && receiver_local_id <= program.locals.length && !|lowered_program|::locals_at(program, receiver_local_id - 1u64).is_param && !|lowered_program|::locals_at(program, receiver_local_id - 1u64).is_mutable -> {
+                        let unique_init: u32 = unique_local_store(program, machine_idx, receiver_local);
                         let unique_field: u32 = struct_init_field_arg(program, inst_of(program, unique_init), field_off as u64);
                         match {
                             unique_field != 0u32 && popped < stack.length -> {
@@ -1120,6 +1117,7 @@ machine value_to_poly(
 
 machine resolve_nested_field_atom(
     program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     machine_idx: u32,
     record_val: u32,
     packed_suffix: u32,
@@ -1140,14 +1138,14 @@ machine resolve_nested_field_atom(
                     let outer_one: u32 = |lowered_program|::embed_field_encode_1(deref_row.arg_b);
                     let next_packed: u32 = |lowered_program|::embed_field_prepend(outer_one, packed_suffix);
                     match next_packed != 0u32 {
-                        true -> resolve_nested_field_atom(program, machine_idx, deref_row.arg_a, next_packed, remaining_steps - 1u64),
+                        true -> resolve_nested_field_atom(program, facts, machine_idx, deref_row.arg_a, next_packed, remaining_steps - 1u64),
                         false -> |flow|::ValAtom { .. }
                     }
                 },
                 deref_row.op == |lowered_program|::OP_LOAD_LOCAL || deref_row.op == |lowered_program|::OP_PARAM -> {
                     let loc: u32 = deref_row.arg_a;
                     let loc_id: u64 = loc as u64;
-                    match loc_id > 0u64 && loc_id <= program.locals.length && !|lowered_program|::locals_at(program, loc_id - 1u64).is_mutable {
+                    match loc_id > 0u64 && loc_id <= program.locals.length && local_fields_stable(program, facts, machine_idx, loc) {
                         false -> |flow|::ValAtom { .. },
                         true ->
                             match |lowered_program|::locals_at(program, loc_id - 1u64).is_param {
@@ -1157,7 +1155,7 @@ machine resolve_nested_field_atom(
                                     let init_row: |lowered_program|::LoweredInst = inst_of(program, unique_init);
                                     match {
                                         init_row.op == |lowered_program|::OP_FIELD_READ || init_row.op == |lowered_program|::OP_LOAD_LOCAL || init_row.op == |lowered_program|::OP_PARAM || init_row.op == |lowered_program|::OP_DEREF ->
-                                            resolve_nested_field_atom(program, machine_idx, unique_init, packed_suffix, remaining_steps - 1u64),
+                                            resolve_nested_field_atom(program, facts, machine_idx, unique_init, packed_suffix, remaining_steps - 1u64),
                                         init_row.op == |lowered_program|::OP_CALL || init_row.op == |lowered_program|::OP_BOUNDARY_CALL || init_row.op == |lowered_program|::OP_INDIRECT_CALL ->
                                             |flow|::ValAtom {
                                                 kind: |flow|::VAL_ATOM_VALUE,
@@ -1226,13 +1224,21 @@ machine mut_ref_param_invariants_intact(
     param_local: u32
 ) -> bool8 {
     let owner: u64 = (machine_idx as u64) -| 1u64;
-    let outcome: bool8 = match machine_idx == 0u32 || param_local == 0u32 || owner >= program.machines.length {
+    let outcome: bool8 = match machine_idx == 0u32 || param_local == 0u32 || machine_idx > program.machine_count || owner >= program.machines.length {
         true -> false,
         false -> {
             let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
             let block_start: u64 = row.block_start as u64;
             let block_end: u64 = block_start + (row.block_count as u64);
-            block_end <= program.blocks.length && scan_blocks(program, facts, param_local, block_start, block_end)
+            let param_end: u64 = (row.param_start as u64) + (row.param_count as u64);
+            param_local > row.param_start && (param_local as u64) <= param_end && param_end <= (program.local_count as u64) && row.block_count > 0u32
+                && block_end <= (program.block_count as u64) && block_end <= program.blocks.length && scan_blocks(
+                program,
+                facts,
+                param_local,
+                block_start,
+                block_end
+            )
         }
     };
     outcome
@@ -1247,7 +1253,7 @@ machine mut_ref_param_invariants_intact(
         terminates by fuel
     {
         let outcome: bool8 = match {
-            val_id == 0u32 -> false,
+            val_id == 0u32 || val_id > program.inst_count || (val_id as u64) > program.insts.length -> true,
             fuel == 0u64 -> true,
             _ -> {
                 let inst: |lowered_program|::LoweredInst = inst_of(program, val_id);
@@ -1274,7 +1280,7 @@ machine mut_ref_param_invariants_intact(
         terminates by fuel
     {
         let outcome: bool8 = match {
-            val_id == 0u32 -> false,
+            val_id == 0u32 -> true,
             fuel == 0u64 -> true,
             _ -> {
                 let inst: |lowered_program|::LoweredInst = inst_of(program, val_id);
@@ -1284,10 +1290,13 @@ machine mut_ref_param_invariants_intact(
                     |types|::reference_carrier(@facts.pool, ty)
                 );
                 match {
-                    erased_ref -> false,
                     (inst.op == |lowered_program|::OP_PARAM || inst.op == |lowered_program|::OP_LOAD_LOCAL) && inst.arg_a == param_local -> true,
+                    inst.op == |lowered_program|::OP_NONE -> true,
+                    erased_ref -> false,
                     inst.op == |lowered_program|::OP_BORROW && inst.arg_b != |types|::REF_ACCESS_SHARED ->
                         derives_place(program, facts, inst.arg_a, param_local, fuel - 1u64),
+                    |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, ty) != |types|::REF_ACCESS_SHARED ->
+                        derives_place(program, facts, val_id, param_local, fuel - 1u64),
                     inst.op == |lowered_program|::OP_CAST || inst.op == |lowered_program|::OP_COLLECTION_WINDOW ->
                         derives_mut_ref(program, facts, inst.arg_a, param_local, fuel - 1u64),
                     _ -> false
@@ -1330,7 +1339,7 @@ machine mut_ref_param_invariants_intact(
     machine is_read_only_op(
         opcode: u8
     ) -> bool8 {
-        opcode == |lowered_program|::OP_NONE || opcode == |lowered_program|::OP_CONST_UINT || opcode == |lowered_program|::OP_CONST_INT || opcode == |lowered_program|::OP_CONST_BOOL
+        opcode == |lowered_program|::OP_CONST_UINT || opcode == |lowered_program|::OP_CONST_INT || opcode == |lowered_program|::OP_CONST_BOOL
             || opcode == |lowered_program|::OP_PARAM || opcode == |lowered_program|::OP_LOAD_LOCAL || opcode == |lowered_program|::OP_ADD || opcode == |lowered_program|::OP_SUB
             || opcode == |lowered_program|::OP_MUL || opcode == |lowered_program|::OP_DIV || opcode == |lowered_program|::OP_MOD || opcode == |lowered_program|::OP_BIT_AND
             || opcode == |lowered_program|::OP_BIT_OR || opcode == |lowered_program|::OP_BIT_XOR || opcode == |lowered_program|::OP_SHL || opcode == |lowered_program|::OP_SHR
@@ -1356,9 +1365,10 @@ machine mut_ref_param_invariants_intact(
         requires idx <= end_idx
         terminates by end_idx - idx
     {
-        let outcome: bool8 = match idx >= end_idx || idx >= program.insts.length {
-            true -> true,
-            false -> {
+        let outcome: bool8 = match {
+            idx >= end_idx -> true,
+            idx >= program.insts.length -> false,
+            _ -> {
                 let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, idx);
                 let ty: u32 = inst.type_id as u32;
                 let safe: bool8 = match {
@@ -1371,9 +1381,18 @@ machine mut_ref_param_invariants_intact(
                             facts,
                             |types|::reference_carrier(@facts.pool, ty)
                         ),
-                    inst.op == |lowered_program|::OP_COLLECTION_WINDOW -> !derives_mut_ref(program, facts, inst.arg_a, param_local, 8u64),
-                    inst.op == |lowered_program|::OP_FIELD_WRITE || inst.op == |lowered_program|::OP_INDEX_WRITE || inst.op == |lowered_program|::OP_BYTE_WORD_WRITE || inst.op == |lowered_program|::OP_UPGRADE_MUTABILITY || inst.op == |lowered_program|::OP_BORROW_AT || inst.op == |lowered_program|::OP_DECOMPOSE ->
-                        !derives_place(program, facts, inst.arg_a, param_local, 8u64),
+                    inst.op == |lowered_program|::OP_COLLECTION_WINDOW -> !derives_place(program, facts, inst.arg_a, param_local, 8u64),
+                    inst.op == |lowered_program|::OP_FIELD_WRITE ->
+                        !derives_place(program, facts, inst.arg_a, param_local, 8u64) && !derives_mut_ref(program, facts, inst.arg_b, param_local, 8u64),
+                    inst.op == |lowered_program|::OP_INDEX_WRITE ->
+                        inst.imm_u64 <= 4294967295u64 && !derives_place(program, facts, inst.arg_a, param_local, 8u64) && !derives_mut_ref(
+                            program,
+                            facts,
+                            inst.imm_u64 as u32,
+                            param_local,
+                            8u64
+                        ),
+                    inst.op == |lowered_program|::OP_DECOMPOSE -> !derives_place(program, facts, inst.arg_a, param_local, 8u64),
                     inst.op == |lowered_program|::OP_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL || inst.op == |lowered_program|::OP_INDIRECT_CALL || inst.op == |lowered_program|::OP_ATOMIC_OP || inst.op == |lowered_program|::OP_REGISTER_ACCESS || inst.op == |lowered_program|::OP_DESCRIPTOR_OP ->
                         call_args_clean(program, facts, param_local, inst.arg_b as u64, 0u64, inst.imm_u64),
                     inst.op == |lowered_program|::OP_STRUCT_INIT || inst.op == |lowered_program|::OP_ARRAY_INIT || inst.op == |lowered_program|::OP_CASE_INIT ->
@@ -1406,7 +1425,7 @@ machine mut_ref_param_invariants_intact(
                 let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_idx);
                 let i_start: u64 = blk.inst_start as u64;
                 let i_end: u64 = i_start + (blk.inst_count as u64);
-                match i_end <= program.insts.length && scan_insts(program, facts, param_local, i_start, i_end) {
+                match i_end <= (program.inst_count as u64) && i_end <= program.insts.length && scan_insts(program, facts, param_local, i_start, i_end) {
                     true -> scan_blocks(program, facts, param_local, b_idx + 1u64, b_end),
                     false -> false
                 }
@@ -1416,33 +1435,44 @@ machine mut_ref_param_invariants_intact(
     }
 }
 
+// Entry equations and local field atoms must agree on the storage version.
+// A writable binding alone never grants access to a record's entry facts.
 machine param_record_type_for_machine(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     machine_idx: u32,
     param_local: u32,
-    ty: u32
+    local: |lowered_program|::LoweredLocal
 ) -> u32 {
-    let direct: u32 = param_record_type(facts, ty);
-    let outcome: u32 = match direct != |types|::TYPE_NONE {
-        true -> direct,
-        false ->
-            match |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, ty) == |types|::REF_ACCESS_MUTABLE {
-                false -> |types|::TYPE_NONE,
-                true -> {
-                    let inner: u32 = |types|::type_data_a(@facts.pool, ty);
-                    let inner_kind: u8 = |types|::type_kind(@facts.pool, inner);
-                    match (inner_kind == |types|::TY_KIND_DATA || inner_kind == |types|::TY_KIND_GENERIC_INSTANCE) && mut_ref_param_invariants_intact(
-                            program,
-                            facts,
-                            machine_idx,
-                            param_local
-                        ) {
-                        true -> inner,
-                        false -> |types|::TYPE_NONE
-                    }
-                }
+    let ty: u32 = local.type_id as u32;
+    let outcome: u32 = match {
+        !local.is_param -> |types|::TYPE_NONE,
+        !local.is_mutable -> param_record_type(facts, ty),
+        |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, ty) == |types|::REF_ACCESS_MUTABLE -> {
+            let record: u32 = record_type_any_ref(facts, ty);
+            match record != |types|::TYPE_NONE && mut_ref_param_invariants_intact(program, facts, machine_idx, param_local) {
+                true -> record,
+                false -> |types|::TYPE_NONE
             }
+        },
+        _ -> |types|::TYPE_NONE
+    };
+    outcome
+}
+
+machine local_fields_stable(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    local_id: u32
+) -> bool8 {
+    let slot: u64 = (local_id as u64) -| 1u64;
+    let outcome: bool8 = match local_id == 0u32 || slot >= program.locals.length {
+        true -> false,
+        false -> {
+            let local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, slot);
+            !local.is_mutable || param_record_type_for_machine(program, facts, machine_idx, local_id, local) != |types|::TYPE_NONE
+        }
     };
     outcome
 }
@@ -1494,7 +1524,7 @@ machine value_field_to_poly(
                         false -> value_field_to_poly(program, facts, verdict, machine_idx, init_arg, tail_steps, remaining_steps - 1u64)
                     },
                 false -> {
-                    let nested_atom: |flow|::ValAtom = resolve_nested_field_atom(program, machine_idx, record_val, packed_field, 8u64);
+                    let nested_atom: |flow|::ValAtom = resolve_nested_field_atom(program, facts, machine_idx, record_val, packed_field, 8u64);
                     match nested_atom.kind != |flow|::VAL_ATOM_NONE {
                         true -> val_poly_atom(nested_atom),
                         false -> {
@@ -1503,12 +1533,10 @@ machine value_field_to_poly(
                                 false -> 0u32
                             };
                             let loc_id: u64 = loc as u64;
-                            match loc_id > 0u64 && loc_id <= program.locals.length && !|lowered_program|::locals_at(program, loc_id - 1u64).is_mutable {
+                            match loc_id > 0u64 && loc_id <= program.locals.length && !|lowered_program|::locals_at(program, loc_id - 1u64).is_param
+                                    && !|lowered_program|::locals_at(program, loc_id - 1u64).is_mutable {
                                 true -> {
-                                    let unique_init: u32 = match !|lowered_program|::locals_at(program, loc_id - 1u64).is_param {
-                                        true -> unique_local_store(program, machine_idx, loc),
-                                        false -> 0u32
-                                    };
+                                    let unique_init: u32 = unique_local_store(program, machine_idx, loc);
                                     let unique_field: u32 = struct_init_field_arg(program, inst_of(program, unique_init), (head_step - 1u32) as u64);
                                     match {
                                         unique_field != 0u32 && tail_steps == 0u32 -> value_to_poly(program, facts, verdict, machine_idx, unique_field, 5u64),
@@ -1610,7 +1638,8 @@ machine instantiate_boundary_static_param(
             false -> {
                 let info: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, loc_slot);
                 match {
-                    info.is_mutable -> ValPoly { valid: false, .. },
+                    info.is_mutable && (field_offset == 0u32 || !local_fields_stable(program, facts, caller_machine_idx, local_id)) ->
+                        ValPoly { valid: false, .. },
                     info.is_param -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: local_id, field: field_offset }),
                     _ -> {
                         let init_val: u32 = unique_local_store(program, caller_machine_idx, local_id);
@@ -2426,10 +2455,7 @@ machine collect_active_polys(
             true -> {},
             false -> {
                 let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
-                let record_type: u32 = match !local_slot.is_mutable {
-                    true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
-                    false -> |types|::TYPE_NONE
-                };
+                let record_type: u32 = param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot);
                 match record_type != |types|::TYPE_NONE {
                     true ->
                         scan_guarded_rec_eqs(
@@ -2741,10 +2767,7 @@ machine collect_base_active_polys(
             true -> {},
             false -> {
                 let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
-                let record_type: u32 = match !local_slot.is_mutable {
-                    true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
-                    false -> |types|::TYPE_NONE
-                };
+                let record_type: u32 = param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot);
                 match record_type != |types|::TYPE_NONE {
                     true -> {
                         let record_symbol: u32 = |types|::type_data_a(@facts.pool, record_type);
@@ -4015,10 +4038,7 @@ machine proves_poly_le(
                 true -> false,
                 false -> {
                     let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
-                    let record_type: u32 = match !local_slot.is_mutable {
-                        true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
-                        false -> |types|::TYPE_NONE
-                    };
+                    let record_type: u32 = param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot);
                     let match_found: bool8 = match record_type != |types|::TYPE_NONE {
                         true -> {
                             let record_symbol: u32 = |types|::type_data_a(@facts.pool, record_type);
@@ -4283,10 +4303,7 @@ machine proves_poly_le(
             true -> false,
             false -> {
                 let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
-                let record_type: u32 = match !local_slot.is_mutable {
-                    true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
-                    false -> |types|::TYPE_NONE
-                };
+                let record_type: u32 = param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot);
                 let hit: bool8 = match record_type != |types|::TYPE_NONE {
                     true ->
                         scan_rec_field_bounds(
@@ -4856,10 +4873,7 @@ machine proves_poly_le(
                 false -> {
                     let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
                     let param_local_id: u32 = (param_start + offset + 1u64) as u32;
-                    let rec_ty: u32 = match !local_slot.is_mutable {
-                        true -> param_record_type_for_machine(program, facts, machine_idx, param_local_id, local_slot.type_id as u32),
-                        false -> |types|::TYPE_NONE
-                    };
+                    let rec_ty: u32 = param_record_type_for_machine(program, facts, machine_idx, param_local_id, local_slot);
                     let hit: bool8 = match rec_ty != |types|::TYPE_NONE {
                         true -> {
                             let rec_sym: u32 = |types|::type_data_a(@facts.pool, rec_ty);
@@ -6294,10 +6308,7 @@ machine proves_mod_zero(
             true -> false,
             false -> {
                 let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
-                let record_type: u32 = match !local_slot.is_mutable {
-                    true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
-                    false -> |types|::TYPE_NONE
-                };
+                let record_type: u32 = param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot);
                 let matching_entry_found: bool8 = match record_type != |types|::TYPE_NONE {
                     true ->
                         scan_rec_mod(
@@ -7937,10 +7948,7 @@ machine proves_merge_adj(
             true -> false,
             false -> {
                 let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
-                let record_type: u32 = match !local_slot.is_mutable {
-                    true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
-                    false -> |types|::TYPE_NONE
-                };
+                let record_type: u32 = param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot);
                 let matching_entry_found: bool8 = match record_type != |types|::TYPE_NONE {
                     true ->
                         scan_rec_disj(
@@ -9192,10 +9200,7 @@ machine add_matching_param_record_guarded_facts(
             true -> {},
             false -> {
                 let local_slot: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, param_start + offset);
-                let record_type: u32 = match !local_slot.is_mutable {
-                    true -> param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot.type_id as u32),
-                    false -> |types|::TYPE_NONE
-                };
+                let record_type: u32 = param_record_type_for_machine(program, facts, machine_idx, (param_start + offset + 1u64) as u32, local_slot);
                 match record_type != |types|::TYPE_NONE {
                     true ->
                         scan_rec_eqs(
