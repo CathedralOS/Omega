@@ -514,6 +514,101 @@ public machine store_consecutive_leaves(
     }
 }
 
+// Borrows `source` into an addressable pointer register when a call passes a
+// value `T` directly to a shared-reference formal `@T` under `lends_shared_argument`.
+// Preserves structural and field-place addresses directly, reuses Tier 2 local
+// frame homes when present, and materializes temporary stack homes for rvalues
+// (including scalars, slices lent to `@@[T]`, and references lent to `@@T`).
+public machine emit_shared_lend_address(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    source: |machine_state|::ValueSlot,
+    out_addr_reg: @mutable u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match {
+        source.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        source.kind == |types_and_layouts|::VAL_KIND_STRUCTURAL ->
+            match source.reg_a == 0u64 {
+                true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                false -> {
+                    $out_addr_reg = source.reg_a;
+                    |bridge_tables|::BRIDGE_OK
+                }
+            },
+        source.kind == |types_and_layouts|::VAL_KIND_SCALAR && source.place_base != 0u64 -> {
+            mutable address: u64 = 0u64;
+            let status: u8 = |bridge_tables|::emit_address_add_const(
+                tables,
+                source.place_base,
+                source.place_offset,
+                @mutable state.next_reg_id,
+                @mutable state.next_psi_op_id,
+                @mutable address
+            );
+            match status == |bridge_tables|::BRIDGE_OK {
+                true -> {
+                    $out_addr_reg = address;
+                },
+                false -> {}
+            };
+            status
+        },
+        source.from_local != 0u32 -> {
+            let local_slot: |machine_state|::LocalSlot = |machine_state|::get_local_slot(state, source.from_local);
+            match local_slot.needs_frame_home && local_slot.frame_addr_reg != 0u64 && local_slot.type_id == source.type_id {
+                true -> {
+                    $out_addr_reg = local_slot.frame_addr_reg;
+                    |bridge_tables|::BRIDGE_OK
+                },
+                false -> materialize_shared_lend_temp(lowered, tables, state, source, out_addr_reg)
+            }
+        },
+        _ -> materialize_shared_lend_temp(lowered, tables, state, source, out_addr_reg)
+    };
+    outcome
+
+    machine materialize_shared_lend_temp(
+        lowered: @|lowered_ir|::LoweredProgram,
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        source: |machine_state|::ValueSlot,
+        out_addr_reg: @mutable u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(
+            lowered,
+            source.type_id,
+            |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+        );
+        let outcome: u8 = match !layout.ok {
+            true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+            false -> {
+                let frame_reg: u64 = |machine_state|::alloc_reg(state);
+                let op_frame: u64 = |machine_state|::alloc_psi_op(state);
+                let frame_status: u8 = |bridge_tables|::emit_frame_address(tables, op_frame, frame_reg, layout.byte_size);
+                match frame_status != |bridge_tables|::BRIDGE_OK {
+                    true -> frame_status,
+                    false -> {
+                        let store_status: u8 = emit_store_value_at(lowered, tables, state, frame_reg, 0u64, source);
+                        match store_status != |bridge_tables|::BRIDGE_OK {
+                            true -> store_status,
+                            false -> {
+                                $out_addr_reg = frame_reg;
+                                |bridge_tables|::BRIDGE_OK
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // Unified internal `ADMIT_OP_CALL_MACHINE` emitter used by `OP_CALL`,
 // statically resolved `OP_INDIRECT_CALL`, resolved boundary providers, and `TERM_TAIL_CALL`.
 public machine emit_internal_machine_call(
@@ -532,8 +627,9 @@ public machine emit_internal_machine_call(
             || arg_count >(lowered.arg_count as u64) - args_start {
         true -> |bridge_tables|::BRIDGE_ERR_UNRESOLVED_CALL,
         false -> {
+            let callee: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(lowered, callee_machine_id -| 1u64);
             |dynamic_buffer|::clear::<u64>(@mutable state.scratch_regs);
-            let collect_status: u8 = collect_call_arg_regs(lowered, tables, state, args_start, arg_count, 0u64, callee_machine_id == state.machine_id);
+            let collect_status: u8 = collect_call_arg_regs(lowered, tables, state, callee, args_start, arg_count, 0u64, callee_machine_id == state.machine_id);
             match collect_status != |bridge_tables|::BRIDGE_OK {
                 true -> collect_status,
                 false -> emit_call_with_collected_regs(lowered, tables, state, callee_machine_id, result_type_id, out_result)
@@ -546,6 +642,7 @@ public machine emit_internal_machine_call(
         lowered: @|lowered_ir|::LoweredProgram,
         tables: @mutable |facade|::AdmittedInputTables,
         state: @mutable |machine_state|::MachineLoweringState,
+        callee: |lowered_ir|::LoweredMachine,
         args_start: u64,
         arg_count: u64,
         arg_index: u64,
@@ -563,17 +660,37 @@ public machine emit_internal_machine_call(
                 match arg_val.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED {
                     true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
                     false -> {
-                        let bytes: u64 = |types_and_layouts|::indirect_storage_bytes(lowered, arg_val.type_id, tables.selected_profile, tables.target_arch);
-                        let append_status: u8 = match {
-                            bytes == 0u64 -> load_value_leaf_regs(lowered, tables, state, arg_val),
-                            arg_val.reg_a == 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
-                            same_body -> snapshot_argument(tables, state, arg_val.reg_a, bytes),
-                            |dynamic_buffer|::push_in_place::<u64>(@mutable state.scratch_regs, arg_val.reg_a) -> |bridge_tables|::BRIDGE_OK,
-                            _ -> |bridge_tables|::BRIDGE_ERR_ALLOC
+                        let formal_type_id: u32 = |types_and_layouts|::callee_formal_type_id(lowered, callee, arg_index);
+                        let append_status: u8 = match |types_and_layouts|::is_implicit_shared_lend(lowered, formal_type_id, arg_val.type_id) {
+                            true -> {
+                                mutable lent_address: u64 = 0u64;
+                                let lend_status: u8 = emit_shared_lend_address(lowered, tables, state, arg_val, @mutable lent_address);
+                                match {
+                                    lend_status != |bridge_tables|::BRIDGE_OK -> lend_status,
+                                    lent_address == 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                                    |dynamic_buffer|::push_in_place::<u64>(@mutable state.scratch_regs, lent_address) -> |bridge_tables|::BRIDGE_OK,
+                                    _ -> |bridge_tables|::BRIDGE_ERR_ALLOC
+                                }
+                            },
+                            false -> {
+                                let bytes: u64 = |types_and_layouts|::indirect_storage_bytes(
+                                    lowered,
+                                    arg_val.type_id,
+                                    tables.selected_profile,
+                                    tables.target_arch
+                                );
+                                match {
+                                    bytes == 0u64 -> load_value_leaf_regs(lowered, tables, state, arg_val),
+                                    arg_val.reg_a == 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                                    same_body -> snapshot_argument(tables, state, arg_val.reg_a, bytes),
+                                    |dynamic_buffer|::push_in_place::<u64>(@mutable state.scratch_regs, arg_val.reg_a) -> |bridge_tables|::BRIDGE_OK,
+                                    _ -> |bridge_tables|::BRIDGE_ERR_ALLOC
+                                }
+                            }
                         };
                         match append_status != |bridge_tables|::BRIDGE_OK {
                             true -> append_status,
-                            false -> collect_call_arg_regs(lowered, tables, state, args_start, arg_count, arg_index + 1u64, same_body)
+                            false -> collect_call_arg_regs(lowered, tables, state, callee, args_start, arg_count, arg_index + 1u64, same_body)
                         }
                     }
                 }

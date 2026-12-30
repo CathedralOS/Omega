@@ -847,7 +847,7 @@ machine lower_native_binding_call(
             let supported_kind: bool8 = binding.binding_kind == |lowered_ir|::NATIVE_BINDING_DLL_IMPORT || binding.binding_kind == |lowered_ir|::NATIVE_BINDING_SYSCALL;
             match !supported_kind {
                 true -> |bridge_tables|::BRIDGE_ERR_UNRESOLVED_BOUNDARY,
-                false -> emit_external_import_call(lowered, tables, state, app_id as u64, binding, args_start, arg_count, result_type_id, out_result)
+                false -> emit_external_import_call(lowered, tables, state, app_id, binding, args_start, arg_count, result_type_id, out_result)
             }
         }
     };
@@ -857,7 +857,7 @@ machine lower_native_binding_call(
         lowered: @|lowered_ir|::LoweredProgram,
         tables: @mutable |facade|::AdmittedInputTables,
         state: @mutable |machine_state|::MachineLoweringState,
-        boundary_id: u64,
+        application_id: u32,
         binding: |lowered_ir|::NativeBinding,
         args_start: u64,
         arg_count: u64,
@@ -866,10 +866,21 @@ machine lower_native_binding_call(
     ) -> u8
         reaches |virtual_memory|::OsPageMemory
     {
+        let boundary_id: u64 = application_id as u64;
         mutable param_kinds_buf: [u8; 32];
         mutable param_kind_count: u64 = 0u64;
         |dynamic_buffer|::clear::<u64>(@mutable state.scratch_regs);
-        let pack_status: u8 = pack_external_args(lowered, state, args_start, arg_count, 0u64, @mutable param_kinds_buf[..], @mutable param_kind_count);
+        let pack_status: u8 = pack_external_args(
+            lowered,
+            tables,
+            state,
+            application_id,
+            args_start,
+            arg_count,
+            0u64,
+            @mutable param_kinds_buf[..],
+            @mutable param_kind_count
+        );
         let outcome: u8 = match pack_status != |bridge_tables|::BRIDGE_OK {
             true -> pack_status,
             false -> {
@@ -946,7 +957,9 @@ machine lower_native_binding_call(
 
     machine pack_external_args(
         lowered: @|lowered_ir|::LoweredProgram,
+        tables: @mutable |facade|::AdmittedInputTables,
         state: @mutable |machine_state|::MachineLoweringState,
+        application_id: u32,
         args_start: u64,
         arg_count: u64,
         arg_index: u64,
@@ -963,16 +976,32 @@ machine lower_native_binding_call(
                 let arg_inst_id: u32 = |lowered_ir|::args_at(lowered, args_start +| arg_index);
                 let slot: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, arg_inst_id);
                 let pos: u64 = $kind_count;
+                let formal_type_id: u32 = |types_and_layouts|::boundary_formal_type_id(lowered, application_id, arg_index);
                 match {
                     slot.kind == |types_and_layouts|::VAL_KIND_UNIT ->
-                        pack_external_args(lowered, state, args_start, arg_count, arg_index + 1u64, param_kinds, kind_count),
+                        pack_external_args(lowered, tables, state, application_id, args_start, arg_count, arg_index + 1u64, param_kinds, kind_count),
                     pos >= param_kinds.length -> |bridge_tables|::BRIDGE_ERR_IMPORTS,
+                    |types_and_layouts|::is_implicit_shared_lend(lowered, formal_type_id, slot.type_id) -> {
+                        mutable lent_address: u64 = 0u64;
+                        let lend_status: u8 = |storage_ops|::emit_shared_lend_address(lowered, tables, state, slot, @mutable lent_address);
+                        match {
+                            lend_status != |bridge_tables|::BRIDGE_OK -> lend_status,
+                            lent_address == 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                            !|dynamic_buffer|::push_in_place::<u64>(@mutable state.scratch_regs, lent_address) -> |bridge_tables|::BRIDGE_ERR_ALLOC,
+                            _ -> {
+                                param_kinds[pos] = |publication|::EXTERNAL_PARAM_POINTER;
+                                $kind_count = pos + 1u64;
+                                pack_external_args(lowered, tables, state, application_id, args_start, arg_count, arg_index + 1u64, param_kinds, kind_count)
+                            }
+                        }
+                    },
                     slot.kind == |types_and_layouts|::VAL_KIND_SCALAR && slot.reg_a != 0u64 -> {
                         param_kinds[pos] = |publication|::EXTERNAL_PARAM_SCALAR;
                         $kind_count = pos + 1u64;
                         match !|dynamic_buffer|::push_in_place::<u64>(@mutable state.scratch_regs, slot.reg_a) {
                             true -> |bridge_tables|::BRIDGE_ERR_ALLOC,
-                            false -> pack_external_args(lowered, state, args_start, arg_count, arg_index + 1u64, param_kinds, kind_count)
+                            false ->
+                                pack_external_args(lowered, tables, state, application_id, args_start, arg_count, arg_index + 1u64, param_kinds, kind_count)
                         }
                     },
                     (slot.kind == |types_and_layouts|::VAL_KIND_REFERENCE || slot.kind == |types_and_layouts|::VAL_KIND_STRUCTURAL) && slot.reg_a != 0u64 -> {
@@ -980,7 +1009,8 @@ machine lower_native_binding_call(
                         $kind_count = pos + 1u64;
                         match !|dynamic_buffer|::push_in_place::<u64>(@mutable state.scratch_regs, slot.reg_a) {
                             true -> |bridge_tables|::BRIDGE_ERR_ALLOC,
-                            false -> pack_external_args(lowered, state, args_start, arg_count, arg_index + 1u64, param_kinds, kind_count)
+                            false ->
+                                pack_external_args(lowered, tables, state, application_id, args_start, arg_count, arg_index + 1u64, param_kinds, kind_count)
                         }
                     },
                     slot.kind == |types_and_layouts|::VAL_KIND_SLICE && slot.reg_a != 0u64 && slot.reg_b != 0u64 -> {
@@ -991,7 +1021,8 @@ machine lower_native_binding_call(
                                 slot.reg_b
                             ) {
                             true -> |bridge_tables|::BRIDGE_ERR_ALLOC,
-                            false -> pack_external_args(lowered, state, args_start, arg_count, arg_index + 1u64, param_kinds, kind_count)
+                            false ->
+                                pack_external_args(lowered, tables, state, application_id, args_start, arg_count, arg_index + 1u64, param_kinds, kind_count)
                         }
                     },
                     _ -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND

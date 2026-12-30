@@ -300,6 +300,76 @@ public machine classify_value_type(
     outcome
 }
 
+// Resolves a callee machine's formal parameter type for zero-based `arg_index`.
+// Falls back to `local_start` when synthetic fixtures omit `param_start`.
+public machine callee_formal_type_id(
+    lowered: @|lowered_ir|::LoweredProgram,
+    callee: |lowered_ir|::LoweredMachine,
+    arg_index: u64
+) -> u32
+    reaches none
+{
+    let param_base: u64 = match callee.param_start != 0u32 || callee.local_start == 0u32 {
+        true -> callee.param_start as u64,
+        false -> callee.local_start as u64
+    };
+    let local_slot: u64 = param_base +| arg_index;
+    let outcome: u32 = match arg_index < (callee.param_count as u64) && local_slot < (lowered.local_count as u64) && local_slot < lowered.locals.length {
+        true -> |lowered_ir|::locals_at(lowered, local_slot).type_id,
+        false -> |lowered_types|::TYPE_NONE
+    };
+    outcome
+}
+
+// Resolves a boundary application's formal parameter type for zero-based `arg_index`.
+public machine boundary_formal_type_id(
+    lowered: @|lowered_ir|::LoweredProgram,
+    application_id: u32,
+    arg_index: u64
+) -> u32
+    reaches none
+{
+    let signature: u32 = |lowered_types|::applied_boundary_signature(@lowered.types, application_id);
+    let pool: @|lowered_types|::TypePool = @lowered.types.pool;
+    let param_start: u64 = |lowered_types|::type_data_a(pool, signature) as u64;
+    let param_count: u64 = |lowered_types|::type_data_b(pool, signature) as u64;
+    let arg_slot: u64 = param_start +| arg_index;
+    let outcome: u32 = match signature != |lowered_types|::TYPE_NONE && |lowered_types|::type_kind(pool, signature) == |lowered_types|::TY_KIND_MACHINE
+            && arg_index < param_count && arg_slot < (pool.args_count as u64) && arg_slot < pool.args.length {
+        true -> |lowered_types|::pool_arg_at(pool, arg_slot),
+        false -> |lowered_types|::TYPE_NONE
+    };
+    outcome
+}
+
+// Returns `true` when Stage 05 passes a by-value `T` directly to a non-slice
+// shared reference formal `@T` under `accepts_call_argument`/`lends_shared_argument`
+// (without an explicit `OP_BORROW`), distinguishing it from direct reference passing
+// (`@T -> @T`, `@mutable T -> @T`) and correctly detecting `@@T <- @T`.
+public machine is_implicit_shared_lend(
+    lowered: @|lowered_ir|::LoweredProgram,
+    formal_type_id: u32,
+    actual_type_id: u32
+) -> bool8
+    reaches none
+{
+    let pool: @|lowered_types|::TypePool = @lowered.types.pool;
+    let formal_kind: u8 = classify_value_type(lowered, formal_type_id);
+    let referent: u32 = |lowered_types|::type_data_a(pool, formal_type_id);
+    let outcome: bool8 = match {
+        formal_kind != VAL_KIND_REFERENCE -> false,
+        |lowered_types|::type_data_b(pool, formal_type_id) != |lowered_types|::REF_ACCESS_SHARED -> false,
+        referent == |lowered_types|::TYPE_NONE || referent > pool.count -> false,
+        actual_type_id == |lowered_types|::TYPE_NONE || actual_type_id == |lowered_types|::TYPE_NEVER -> false,
+        actual_type_id == referent -> true,
+        |lowered_types|::runtime_types_compatible(@lowered.types, formal_type_id, actual_type_id) -> false,
+        |lowered_types|::type_kind(pool, actual_type_id) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::runtime_types_compatible(@lowered.types, referent, |lowered_types|::type_data_a(pool, actual_type_id)) ->
+            false,
+        _ -> |lowered_types|::runtime_types_compatible(@lowered.types, referent, actual_type_id)
+    };
+    outcome
+}
+
 // Resolves a retained ABI 4 `Plan` index (0-based, or `plans.count` if absent).
 public machine find_record_plan_index(
     plans: @|record_layouts|::Plans,
