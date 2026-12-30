@@ -23,6 +23,7 @@ fn alignment_predicate(root: PlaceId, path: Vec<ScalarReadProjection>) -> Propos
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     crate::contract_forms::equal(
         ScalarTerm::StructuralRead {
+            version: semantic_vocabulary::ContentPlaceVersion::Current,
             root,
             path,
             scalar_type: ScalarType::Integer(integer),

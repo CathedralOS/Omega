@@ -181,9 +181,21 @@ public machine test_canonical_fixed_reads_and_entry_bindings()
                             index_term_id: positive
                         }
                     ];
-                    let read: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable source, 9u64, scalar_id, @steps[..]);
+                    let read: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+                        @mutable source,
+                        |st|::PLACE_VERSION_CURRENT,
+                        9u64,
+                        scalar_id,
+                        @steps[..]
+                    );
                     steps[2u64].index_term_id = negative;
-                    let invalid: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable source, 9u64, scalar_id, @steps[..]);
+                    let invalid: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+                        @mutable source,
+                        |st|::PLACE_VERSION_CURRENT,
+                        9u64,
+                        scalar_id,
+                        @steps[..]
+                    );
                     let zero: u32 = |terms|::zero(@mutable source, scalar);
                     let clause: u32 = |terms|::equal(@mutable source, read, zero);
                     let rejected: u32 = |terms|::equal(@mutable source, invalid, zero);
@@ -229,7 +241,13 @@ public machine test_canonical_fixed_reads_and_entry_bindings()
                     require_true(|bindings|::at_entry(@source, @mutable wave.body_props, @roster, rejected) == 0u32);
                     let body_type: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, scalar);
                     steps[2u64].index_term_id = |terms|::literal(@mutable wave.body_props, signed, 2u64, false);
-                    let entry: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable wave.body_props, 9u64, body_type, @steps[..]);
+                    let entry: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+                        @mutable wave.body_props,
+                        |st|::PLACE_VERSION_CURRENT,
+                        9u64,
+                        body_type,
+                        @steps[..]
+                    );
                     let as_input: u32 = |terms|::equal(@mutable wave.body_props, entry, bottom);
                     let snapshots: [|held|::StorageFact; 2] = [
                         |held|::fact(0u64, reference, |reach|::reached_simple(|reach|::REACHED_INPUT, 9u64), entry, 0u64),
@@ -470,6 +488,11 @@ public machine test_call_theorem_subjects_and_returned_access_policies()
                     require_true(|policy|::completion_point(true, |base|::ACCESS_OWNED, kind, entry, 1u64, 4u64) == |base|::NOT_FOUND);
                     require_true(|policy|::completion_point(false, |base|::ACCESS_MUTABLE, kind, 255u8, 1u64, 4u64) == |base|::NOT_FOUND);
                     require_true(|policy|::completion_point(false, 101u64, kind, current, 1u64, 4u64) == |base|::NOT_FOUND);
+                    let indexed: u8 = |st|::SCALAR_KIND_STRUCTURAL_READ;
+                    require_true(|policy|::completion_point(false, |base|::ACCESS_MUTABLE, indexed, entry, 1u64, 4u64) == 1u64);
+                    require_true(|policy|::completion_point(false, |base|::ACCESS_MUTABLE, indexed, current, 1u64, 4u64) == 4u64);
+                    require_true(|policy|::completion_point(true, |base|::ACCESS_OWNED, indexed, entry, 1u64, 4u64) == |base|::NOT_FOUND);
+                    require_true(|policy|::completion_point(false, |base|::ACCESS_WRITE_ONLY, indexed, entry, 1u64, 4u64) == |base|::NOT_FOUND);
                     let root: u32 = |places|::place_table_intern_root(@mutable wave.places, 1u32);
                     let lent: u32 = |places|::place_table_intern_root(@mutable wave.places, 2u32);
                     let borrowed: u32 = |places|::place_table_intern_root(@mutable wave.places, 3u32);
@@ -514,8 +537,20 @@ public machine test_call_theorem_subjects_and_returned_access_policies()
                     let kept_index: u32 = |terms|::literal(@mutable wave.body_props, scalar, 4u64, false);
                     let request: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: entry_index }];
                     let steps: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: kept_index }];
-                    let selected: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable source, 5u64, type_id, @request[..]);
-                    let original: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable wave.body_props, 1u64, body_type, @steps[..]);
+                    let selected: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+                        @mutable source,
+                        |st|::PLACE_VERSION_CURRENT,
+                        5u64,
+                        type_id,
+                        @request[..]
+                    );
+                    let original: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+                        @mutable wave.body_props,
+                        |st|::PLACE_VERSION_CURRENT,
+                        1u64,
+                        body_type,
+                        @steps[..]
+                    );
                     let read: u32 = |terms|::equal(@mutable source, selected, zero);
                     let retained: u32 = |terms|::equal(@mutable wave.body_props, original, expected_zero);
                     let identity: |reach|::Reached = |reach|::reached_simple(|reach|::REACHED_INPUT, 1u64);

@@ -1203,7 +1203,7 @@ impl<'a> Storage<'a> {
                     && budget.observations == Observations::All
                     && let Asked::Contents(leaf) = asked
                     && !budget.crossed_entries.is_crossed(index(block.get()))
-                    && let Some(entry) = self.observations[index(block.get())].entry_value(leaf)
+                    && let Some(entry) = self.observed_at_header(block, leaf, budget)
                     && self.graph.dominates(
                         ProgramPoint::BlockEntry(block),
                         budget.used.ok_or_else(|| {

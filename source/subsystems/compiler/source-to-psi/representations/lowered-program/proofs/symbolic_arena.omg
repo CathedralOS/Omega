@@ -2130,13 +2130,14 @@ public machine symbolic_arena_intern_scalar_application(
 
 public machine symbolic_arena_intern_scalar_structural_read(
     arena: @mutable SymbolicPropArena,
+    version: u8,
     root_place: u64,
     scalar_type_id: u32,
     steps: @[ReadStepRow]
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let valid_inputs: bool8 = steps.length > 0u64 && scalar_type_id != SYMBOLIC_NONE && (scalar_type_id as u64) <= arena.scalars.scalar_types.length
+    let valid_inputs: bool8 = version <= |st|::PLACE_VERSION_CURRENT && steps.length > 0u64 && scalar_type_id != SYMBOLIC_NONE && (scalar_type_id as u64) <= arena.scalars.scalar_types.length
         && all_read_steps_valid_loop(@$arena, steps, 0u64);
     let outcome: u32 = match valid_inputs {
         false -> SYMBOLIC_NONE,
@@ -2147,14 +2148,17 @@ public machine symbolic_arena_intern_scalar_structural_read(
             let target_hash: u64 = hash_read_steps_loop(
                 steps,
                 0u64,
-                mix_hash_u64(mix_hash_u64(|pa|::pa_hash_u64(|st|::SCALAR_KIND_STRUCTURAL_READ as u64), root_place), scalar_type_id as u64)
+                mix_hash_u64(
+                    mix_hash_u64(mix_hash_u64(|pa|::pa_hash_u64(|st|::SCALAR_KIND_STRUCTURAL_READ as u64), version as u64), root_place),
+                    scalar_type_id as u64
+                )
             );
             let head: u32 = |pa|::pa_index_bucket_head(@arena.scalars.scalar_index, target_hash);
             let existing: u32 = scalar_find_cold_chain(
                 @$arena,
                 target_hash,
                 |st|::SCALAR_KIND_STRUCTURAL_READ,
-                0u8,
+                version,
                 0u8,
                 root_place,
                 scalar_type_id,
@@ -2179,7 +2183,7 @@ public machine symbolic_arena_intern_scalar_structural_read(
                         true -> {
                             let cold_row: ScalarColdRow = ScalarColdRow {
                                 kind: |st|::SCALAR_KIND_STRUCTURAL_READ,
-                                sub_tag: 0u8,
+                                sub_tag: version,
                                 aux_tag: 0u8,
                                 primary_id: root_place,
                                 secondary_id: scalar_type_id,

@@ -66,12 +66,13 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
 
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         self.inner
-            .structural_read(self.remap(root), path, value_type)
+            .structural_read(version, self.remap(root), path, value_type)
     }
 
     fn extent(

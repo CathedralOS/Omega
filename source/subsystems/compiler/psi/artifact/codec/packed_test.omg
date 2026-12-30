@@ -276,7 +276,7 @@ public machine test_table_order_and_exact_end(
     crashes? Trap
 {
     mutable pack: PackedTestScratch;
-    let input: @[u8] = "PSITERM\0\x4c\x01\x8f\0\x08\x01\0\0\0\0\0\0\0\x01\0\x04\0\0\0\0\x04\0\0\0\0\0\0";
+    let input: @[u8] = "PSITERM\0\x4d\x01\x8f\0\x08\x01\0\0\0\0\0\0\0\x01\0\x04\0\0\0\0\x04\0\0\0\0\0\0";
     check(check_columns(
         input,
         @mutable buffers.artifact[..],

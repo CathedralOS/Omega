@@ -348,7 +348,7 @@ public machine structural_read(
         true -> |args|::place(row.primary_id, |locations|::root(context.bindings.storage.places, row.primary_id), |base|::ACCESS_SHARED, 1u32, false),
         false -> binding
     };
-    let point: u64 = |args|::point(context.site, actual, row.kind, |st|::PLACE_VERSION_CURRENT);
+    let point: u64 = |args|::point(context.site, actual, row.kind, row.sub_tag);
     let last: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(context.source, row, row.span_len -| 1u32);
     let alignment: bool8 = last.found && last.row.proj_kind == |st|::PROJ_ALIGNMENT;
     let count: u32 = match alignment {
@@ -364,7 +364,8 @@ public machine structural_read(
         false -> 0u32
     };
     let answer: u32 = match {
-        fixed -> |base|::field(arena, row.primary_id, |db|::as_slice::<|sa|::PathSegmentRow>(@$path), |st|::PLACE_VERSION_CURRENT, false, expected),
+        (context.site.kind == |args|::OWNER || goal) && row.sub_tag != |st|::PLACE_VERSION_CURRENT -> 0u32,
+        fixed -> |base|::field(arena, row.primary_id, |db|::as_slice::<|sa|::PathSegmentRow>(@$path), row.sub_tag, false, expected),
         !valid -> 0u32,
         context.site.read.leaf != 0u32 && alignment -> 0u32,
         context.site.read.leaf != 0u32 -> read_term(@$arena, context.site.read, exact, expected),
@@ -473,7 +474,7 @@ public machine unobserved(
             let parent: u32 = match {
                 is_field && (row.kind == |st|::SCALAR_KIND_VIEW_EXTENT || row.sub_tag == |st|::PLACE_VERSION_CURRENT) ->
                     |args|::project(context.source, @context.bindings, actual, row.span_start, row.span_len),
-                read && last.found -> read_steps(context, arena, actual, actual.exact, row, 0u32, count),
+                read && last.found && row.sub_tag == |st|::PLACE_VERSION_CURRENT -> read_steps(context, arena, actual, actual.exact, row, 0u32, count),
                 row.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE -> actual.exact,
                 _ -> 0u32
             };

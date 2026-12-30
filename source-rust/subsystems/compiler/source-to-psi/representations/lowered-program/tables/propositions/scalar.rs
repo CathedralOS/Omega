@@ -101,7 +101,7 @@ enum ColdKind {
     Application(ScalarApplicationId, ScalarType),
     IeeeFloatLiteral(IeeeFloatValue),
     DeclarationApplication(ClauseDeclaration, ScalarType),
-    StructuralRead(PlaceId, Span, ScalarType),
+    StructuralRead(ContentPlaceVersion, PlaceId, Span, ScalarType),
     BooleanField(ContentPlaceVersion, PlaceId, Span, BooleanWidth),
     IntegerField(ContentPlaceVersion, PlaceId, Span, IntegerType),
     IeeeFloatField(ContentPlaceVersion, PlaceId, Span, IeeeFloatFormat),
@@ -177,8 +177,8 @@ macro_rules! term_forms {
                         ScalarTerm::IeeeFloatLiteral(value) => ColdKind::IeeeFloatLiteral(*value),
                         ScalarTerm::DeclarationApplication { declaration, scalar_type, .. } =>
                             ColdKind::DeclarationApplication(*declaration, *scalar_type),
-                        ScalarTerm::StructuralRead { root, path: _, scalar_type } => {
-                            ColdKind::StructuralRead(*root, $path, *scalar_type)
+                        ScalarTerm::StructuralRead { version, root, path: _, scalar_type } => {
+                            ColdKind::StructuralRead(*version, *root, $path, *scalar_type)
                         }
                         ScalarTerm::BooleanField { version, root, path, width } =>
                             ColdKind::BooleanField(*version, *root, slice!($mode, $tables.paths, path), *width),
@@ -267,24 +267,27 @@ impl Terms {
                     arguments: children.collect(),
                 }
             }
-            ColdKind::StructuralRead(root, path, scalar_type) => ScalarTerm::StructuralRead {
-                root,
-                scalar_type,
-                path: self
-                    .reads
-                    .get(path)
-                    .iter()
-                    .map(|step| match *step {
-                        ReadStep::Referent => ScalarReadProjection::Referent,
-                        ReadStep::Extent => ScalarReadProjection::Extent,
-                        ReadStep::Alignment => ScalarReadProjection::Alignment,
-                        ReadStep::Static(segment) => ScalarReadProjection::Static(segment),
-                        ReadStep::Index => ScalarReadProjection::Index(Box::new(
-                            children.next().expect("index operand"),
-                        )),
-                    })
-                    .collect(),
-            },
+            ColdKind::StructuralRead(version, root, path, scalar_type) => {
+                ScalarTerm::StructuralRead {
+                    version,
+                    root,
+                    scalar_type,
+                    path: self
+                        .reads
+                        .get(path)
+                        .iter()
+                        .map(|step| match *step {
+                            ReadStep::Referent => ScalarReadProjection::Referent,
+                            ReadStep::Extent => ScalarReadProjection::Extent,
+                            ReadStep::Alignment => ScalarReadProjection::Alignment,
+                            ReadStep::Static(segment) => ScalarReadProjection::Static(segment),
+                            ReadStep::Index => ScalarReadProjection::Index(Box::new(
+                                children.next().expect("index operand"),
+                            )),
+                        })
+                        .collect(),
+                }
+            }
             ColdKind::BooleanField(version, root, span, width) => ScalarTerm::BooleanField {
                 width,
                 version,

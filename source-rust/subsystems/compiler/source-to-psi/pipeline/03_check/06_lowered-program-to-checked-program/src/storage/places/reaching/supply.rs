@@ -716,16 +716,28 @@ impl<'a> Storage<'a> {
                 }
                 (Stored::Established, Asked::Contents(leaf)) => {
                     let lookup = |candidate: &Lineage| -> Checked<Option<ValueId>> {
-                        Ok(self
-                            .interned(tables, candidate, concerns)?
-                            .and_then(|place| {
-                                let values =
-                                    self.boundaries.call_values(index(row.operation.get()));
-                                values
-                                    .binary_search_by_key(&place, |(place, _)| *place)
-                                    .ok()
-                                    .map(|found| values[found].1)
-                            }))
+                        let values = self.boundaries.call_values(index(row.operation.get()));
+                        if let Some(place) = self.interned(tables, candidate, concerns)?
+                            && let Ok(found) =
+                                values.binary_search_by_key(&place, |(place, _)| *place)
+                        {
+                            return Ok(Some(values[found].1));
+                        }
+                        // A callee can refer to a loop parameter where the
+                        // caller observes the original, forwarded selector.
+                        if candidate
+                            .segments
+                            .iter()
+                            .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
+                        {
+                            for &(place, value) in values {
+                                let path = lineage(self.machine, &tables.places, place)?;
+                                if self.same_indexed_snapshot(row.block, &path, candidate, budget) {
+                                    return Ok(Some(value));
+                                }
+                            }
+                        }
+                        Ok(None)
                     };
                     let mut named = if budget.observations != Observations::None {
                         lookup(leaf)?

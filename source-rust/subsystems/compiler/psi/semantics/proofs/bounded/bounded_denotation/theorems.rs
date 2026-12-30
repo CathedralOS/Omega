@@ -164,6 +164,7 @@ fn prepare_data_subjects(
                     continue;
                 }
                 let read = ScalarTerm::StructuralRead {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
                     root: subject.place,
                     path: vec![
                         ScalarReadProjection::Static(CanonicalStructuralPathSegment::Case(*case)),

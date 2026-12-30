@@ -777,6 +777,7 @@ impl Denotation {
         codomain: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let ScalarTerm::StructuralRead {
+            version,
             root,
             path,
             scalar_type,
@@ -824,7 +825,7 @@ impl Denotation {
         let arity = arguments.len();
         let declaration_position = self.interned_keyed(
             |denotation| denotation.tables.indexed_reads_mut(),
-            (*root, *scalar_type, shape),
+            (*version, *root, *scalar_type, shape),
             |denotation| {
                 let mut ty = codomain;
                 for _ in 0..arity {

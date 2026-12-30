@@ -37,7 +37,6 @@ const INLINE_VALIDATE_DEPTH: u8 = 32;
 
 trait ValidationContext: Copy {
     fn check_value(self, id: ValueId, scalar_type: ScalarType) -> Result<(), PropositionError>;
-    fn check_place(self, root: PlaceId) -> Result<(), PropositionError>;
     fn check_field_place(
         self,
         root: PlaceId,
@@ -49,11 +48,6 @@ trait ValidationContext: Copy {
 impl ValidationContext for () {
     #[inline(always)]
     fn check_value(self, _id: ValueId, _scalar_type: ScalarType) -> Result<(), PropositionError> {
-        Ok(())
-    }
-
-    #[inline(always)]
-    fn check_place(self, _root: PlaceId) -> Result<(), PropositionError> {
         Ok(())
     }
 
@@ -76,11 +70,6 @@ impl ValidationContext for &PropositionContext {
     #[inline(always)]
     fn check_value(self, id: ValueId, scalar_type: ScalarType) -> Result<(), PropositionError> {
         self.check_value_type(id, scalar_type)
-    }
-
-    #[inline(always)]
-    fn check_place(self, root: PlaceId) -> Result<(), PropositionError> {
-        self.check_place_exists(root)
     }
 
     #[inline(always)]
@@ -259,11 +248,12 @@ impl ScalarTerm {
                 Ok(*scalar_type)
             }
             Self::StructuralRead {
+                version,
                 root,
                 path,
                 scalar_type,
             } => {
-                context.check_place(*root)?;
+                context.check_field_place(*root, Some(*version))?;
                 // We validate every index subterm first and defer reporting an
                 // invalid index type until after the structural/canonicality
                 // checks below, matching the error precedence of

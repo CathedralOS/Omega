@@ -1594,33 +1594,54 @@ impl<'a> Lowering<'a> {
         }
         inputs.sort_unstable();
         inputs.dedup();
-        let mut heads: Vec<_> = self
-            .heads
-            .iter()
-            .map(|head| (head.block, head.parameters.as_slice()))
-            .collect();
-        heads.sort_unstable_by_key(|(block, _)| *block);
-        let mut incoming_pairs: Vec<(ValueId, ValueId)> = Vec::new();
-        let mut record = |block, arguments: &[ValueId]| {
-            if let Ok(index) = heads.binary_search_by_key(&block, |(existing, _)| *existing) {
-                let parameters = heads[index].1;
-                for (&parameter, &source) in parameters.iter().zip(arguments) {
-                    incoming_pairs.push((parameter, source));
+        let mut heads: Vec<_> = self.heads.iter().collect();
+        heads.sort_unstable_by_key(|head| head.block);
+        // An erased actual may be a term instead of a forwarded parameter.
+        // Keep that edge as a veto. Omitting it would infer an equality from
+        // only the other arrivals.
+        let mut incoming_pairs: Vec<(ValueId, Option<ValueId>)> = Vec::new();
+        let mut record = |block, arguments: &[ValueId], erased: &[ScalarTerm]| {
+            if let Ok(index) = heads.binary_search_by_key(&block, |head| head.block) {
+                let head = heads[index];
+                for (&parameter, &source) in head.parameters.iter().zip(arguments) {
+                    incoming_pairs.push((parameter, Some(source)));
+                }
+                for (position, parameter) in head.erased_parameters.iter().enumerate() {
+                    let source = match erased.get(position) {
+                        Some(ScalarTerm::Value { id, scalar_type })
+                            if *scalar_type == parameter.scalar_type =>
+                        {
+                            Some(*id)
+                        }
+                        _ => None,
+                    };
+                    incoming_pairs.push((parameter.id, source));
                 }
             }
         };
         for (_, block) in self.blocks.iter() {
             match &block.terminator {
                 Some(Terminator::Jump {
-                    target, arguments, ..
-                }) => record(*target, arguments),
+                    target,
+                    arguments,
+                    erased_arguments,
+                    ..
+                }) => record(*target, arguments, erased_arguments),
                 Some(Terminator::Conditional {
                     when_true,
                     when_false,
                     ..
                 }) => {
-                    record(when_true.target, &when_true.arguments);
-                    record(when_false.target, &when_false.arguments);
+                    record(
+                        when_true.target,
+                        &when_true.arguments,
+                        &when_true.erased_arguments,
+                    );
+                    record(
+                        when_false.target,
+                        &when_false.arguments,
+                        &when_false.erased_arguments,
+                    );
                 }
                 Some(
                     Terminator::EliminateEmpty { .. }
@@ -1643,11 +1664,20 @@ impl<'a> Lowering<'a> {
         let mut seen = SeenLoopValues::default();
         for head in &self.heads {
             let mut equalities = Vec::new();
-            for &parameter in &head.parameters {
-                let mut pending = vec![parameter];
+            for parameter in head
+                .parameters
+                .iter()
+                .copied()
+                .chain(head.erased_parameters.iter().map(|formal| formal.id))
+            {
+                let mut pending = vec![Some(parameter)];
                 seen.clear();
                 let mut origin = None;
                 while let Some(value) = pending.pop() {
+                    let Some(value) = value else {
+                        origin = None;
+                        break;
+                    };
                     if !seen.insert(value) {
                         continue;
                     }

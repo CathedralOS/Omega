@@ -121,7 +121,7 @@ fn ieee_float_field_terms_retain_format_and_structural_dependencies() {
 
 #[test]
 fn entry_field_observations_require_an_actual_input_root() {
-    use crate::{ContentPlaceVersion, PlaceId, StructuralPlaceKind};
+    use crate::{ContentPlaceVersion, PlaceId, ScalarReadProjection, StructuralPlaceKind};
     let root = PlaceId::new(1).unwrap();
     let term = ScalarTerm::BooleanField {
         version: ContentPlaceVersion::Entry,
@@ -129,7 +129,20 @@ fn entry_field_observations_require_an_actual_input_root() {
         path: Vec::new(),
         width: crate::BooleanWidth::BYTE,
     };
-    let proposition = Proposition::Equal(term.clone(), term);
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let selector = ScalarTerm::integer(integer, IntegerValue::Unsigned(1)).unwrap();
+    let indexed = ScalarTerm::StructuralRead {
+        version: ContentPlaceVersion::Entry,
+        root,
+        path: vec![ScalarReadProjection::Index(Box::new(selector))],
+        scalar_type: term.scalar_type(),
+    };
+    let mut current = indexed.clone();
+    if let ScalarTerm::StructuralRead { version, .. } = &mut current {
+        *version = ContentPlaceVersion::Current;
+    }
+    assert_ne!(indexed, current);
+    assert_ne!(indexed.cmp(&current), std::cmp::Ordering::Equal);
     for (kind, input) in [
         (StructuralPlaceKind::Parameter { position: 0 }, true),
         (StructuralPlaceKind::Result, false),
@@ -142,14 +155,17 @@ fn entry_field_observations_require_an_actual_input_root() {
         ),
     ] {
         let context = PropositionContext::from_value_types_and_places([], [(root, kind)]).unwrap();
-        assert_eq!(
-            context.validate(&proposition),
-            if input {
-                Ok(())
-            } else {
-                Err(PropositionError::EntryNonInputStructuralPlace(root))
-            }
-        );
+        for observation in [&term, &indexed] {
+            let proposition = Proposition::Equal(observation.clone(), observation.clone());
+            assert_eq!(
+                context.validate(&proposition),
+                if input {
+                    Ok(())
+                } else {
+                    Err(PropositionError::EntryNonInputStructuralPlace(root))
+                }
+            );
+        }
     }
 }
 
@@ -2603,11 +2619,13 @@ fn scalar_term_ord_and_integer_math_validate_handle_deep_trees_and_big_fast_path
     for depth_index in 0..48u64 {
         if depth_index % 3 == 0 {
             deep_left = ScalarTerm::StructuralRead {
+                version: crate::ContentPlaceVersion::Current,
                 root,
                 path: vec![ScalarReadProjection::Index(Box::new(deep_left))],
                 scalar_type: ScalarType::Integer(u32_ty),
             };
             deep_right = ScalarTerm::StructuralRead {
+                version: crate::ContentPlaceVersion::Current,
                 root,
                 path: vec![ScalarReadProjection::Index(Box::new(deep_right))],
                 scalar_type: ScalarType::Integer(u32_ty),

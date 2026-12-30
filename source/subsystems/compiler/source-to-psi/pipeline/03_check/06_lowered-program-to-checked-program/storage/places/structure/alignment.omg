@@ -333,7 +333,7 @@ machine observe(
                 fixed && known != 0u64 -> known_alignment_term(arena, known),
                 _ -> {
                     let count: u32 = |sa|::symbolic_arena_intern_scalar_type(arena, |terms|::unsigned(64u16));
-                    |sa|::symbolic_arena_intern_scalar_structural_read(arena, root, count, steps)
+                    |sa|::symbolic_arena_intern_scalar_structural_read(arena, |st|::PLACE_VERSION_CURRENT, root, count, steps)
                 }
             };
             |db|::release::<|sa|::ReadStepRow>(move path);

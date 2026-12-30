@@ -767,6 +767,7 @@ mod sufficient_goal_tests {
             Proposition::Equal(
                 result_formal,
                 ScalarTerm::StructuralRead {
+                    version: ContentPlaceVersion::Current,
                     root: place1,
                     path: vec![ScalarReadProjection::Static(field_first)],
                     scalar_type: ScalarType::Integer(u64_ty),
@@ -808,6 +809,7 @@ mod sufficient_goal_tests {
                 Proposition::Equal(
                     result_actual,
                     ScalarTerm::StructuralRead {
+                        version: ContentPlaceVersion::Current,
                         root: place2,
                         path: vec![
                             ScalarReadProjection::Static(field_left),

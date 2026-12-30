@@ -1156,7 +1156,7 @@ pub(super) fn try_lower_indexed_read(
 ) -> Checked<Option<(ScalarTerm, ScalarType)>> {
     let mut receiver = expression;
     let mut projections = Vec::new();
-    let (root, prefix, owner) = loop {
+    let (version, root, prefix, owner) = loop {
         let projection = context.syntax.expressions.expression(receiver);
         receiver = if let ExpressionNode::Member(member_handle) = projection {
             context.syntax.expressions.member(*member_handle).receiver
@@ -1169,12 +1169,7 @@ pub(super) fn try_lower_indexed_read(
         if let Some((version, root, path, owner)) =
             resolve_structural_place_with_version(context, scope, receiver)
         {
-            // StructuralRead has no entry-version field. Never substitute a
-            // current read for a pre-state observation.
-            if version != ContentPlaceVersion::Current {
-                return Ok(None);
-            }
-            break (root, path, owner);
+            break (version, root, path, owner);
         }
     };
     let mut path: Vec<_> = prefix.into_iter().map(ScalarReadProjection::from).collect();
@@ -1218,6 +1213,7 @@ pub(super) fn try_lower_indexed_read(
     };
     Ok(Some((
         ScalarTerm::StructuralRead {
+            version,
             root,
             path,
             scalar_type,

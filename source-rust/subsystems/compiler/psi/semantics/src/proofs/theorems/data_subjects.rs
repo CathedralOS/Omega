@@ -456,6 +456,7 @@ impl ClauseBindings for Renamed<'_> {
         // path names; the type's denotation checks the case and field.
         if let Some(sum) = self.sum(root) {
             return Ok(ScalarTerm::StructuralRead {
+                version,
                 root: sum,
                 path: path
                     .iter()
@@ -644,6 +645,7 @@ mod tests {
             flat.ensures,
             [Proposition::Equal(
                 ScalarTerm::StructuralRead {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
                     root: PlaceId::new(1).unwrap(),
                     path: path
                         .into_iter()

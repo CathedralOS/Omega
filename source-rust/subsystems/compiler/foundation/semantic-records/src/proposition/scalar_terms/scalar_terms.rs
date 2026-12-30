@@ -282,6 +282,7 @@ pub enum ScalarTerm {
         scalar_type: ScalarType,
     },
     StructuralRead {
+        version: crate::ContentPlaceVersion,
         root: PlaceId,
         path: Vec<ScalarReadProjection>,
         scalar_type: ScalarType,
@@ -748,6 +749,7 @@ impl ScalarTerm {
         scalar_type: ScalarType,
     ) -> Result<Self, PropositionError> {
         let term = Self::StructuralRead {
+            version: crate::ContentPlaceVersion::Current,
             root,
             path,
             scalar_type,
@@ -764,7 +766,8 @@ impl ScalarTerm {
     /// point. Keep that distinction when checking, substituting or encoding
     /// the same field operation.
     pub fn field_version(&self) -> Option<crate::ContentPlaceVersion> {
-        if let Self::BooleanField { version, .. }
+        if let Self::StructuralRead { version, .. }
+        | Self::BooleanField { version, .. }
         | Self::IntegerField { version, .. }
         | Self::IeeeFloatField { version, .. } = self
         {

@@ -70,17 +70,20 @@ fn eq_scalar_term_bounded(left: &ScalarTerm, right: &ScalarTerm, depth: u8) -> b
         }
         (
             StructuralRead {
+                version: v1,
                 root: r1,
                 path: p1,
                 scalar_type: t1,
             },
             StructuralRead {
+                version: v2,
                 root: r2,
                 path: p2,
                 scalar_type: t2,
             },
         ) => {
-            r1 == r2
+            v1 == v2
+                && r1 == r2
                 && t1 == t2
                 && p1.len() == p2.len()
                 && p1.iter().zip(p2).all(|(s1, s2)| match (s1, s2) {
@@ -630,17 +633,19 @@ fn eq_scalar_term_iterative(left: &ScalarTerm, right: &ScalarTerm) -> bool {
             ) => a1 == a2 && t1 == t2,
             (
                 StructuralRead {
+                    version: v1,
                     root: r1,
                     path: p1,
                     scalar_type: t1,
                 },
                 StructuralRead {
+                    version: v2,
                     root: r2,
                     path: p2,
                     scalar_type: t2,
                 },
             ) => {
-                if r1 != r2 || t1 != t2 || p1.len() != p2.len() {
+                if v1 != v2 || r1 != r2 || t1 != t2 || p1.len() != p2.len() {
                     false
                 } else {
                     let mut segments_match = true;

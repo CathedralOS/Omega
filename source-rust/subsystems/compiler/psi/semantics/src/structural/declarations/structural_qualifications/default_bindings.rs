@@ -319,11 +319,12 @@ impl crate::substitution::clauses::ClauseBindings for DefaultBindings {
     }
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
-        self.0.structural_read(root, path, value_type)
+        self.0.structural_read(version, root, path, value_type)
     }
     fn case(
         &mut self,
@@ -708,11 +709,13 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
 
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         Ok(ScalarTerm::StructuralRead {
+            version,
             root: self.root,
             path: self.prefixed_path(
                 root,

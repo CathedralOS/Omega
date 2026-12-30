@@ -62,7 +62,7 @@ impl ClauseBindings for Scope<'_, '_> {
                     ))?;
             // A borrow must prove the same index bounds as a read. The relation
             // identifies the selected storage by its path.
-            self.structural_read(subject.root, &subject.path, scalar)?;
+            self.structural_read(Version::Current, subject.root, &subject.path, scalar)?;
         } else if !path.is_empty() {
             let fixed = path
                 .iter()
@@ -147,6 +147,7 @@ impl ClauseBindings for Scope<'_, '_> {
 
     fn structural_read(
         &mut self,
+        version: Version,
         place: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         ty: ScalarType,
@@ -154,6 +155,16 @@ impl ClauseBindings for Scope<'_, '_> {
         use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarReadProjection};
         use terminal_psi::ArrayExtent;
         let (root_index, root) = self.root(place)?;
+        if version == Version::Entry && root.parameter_position.is_none() {
+            return Err(BindingError::Malformed(
+                "contract result or data subject has no entry observation",
+            ));
+        }
+        if version == Version::Entry && root.access == StructuralAccess::WriteOnlyBorrow {
+            return Err(BindingError::Violation(
+                "an indexed entry observation requires a readable storage root",
+            ));
+        }
         let path = self
             .subject_prefix
             .iter()
@@ -247,7 +258,8 @@ impl ClauseBindings for Scope<'_, '_> {
                     ));
                 }
                 None => {
-                    // Its current count, observed on the same descriptor, bounds a view.
+                    // A descriptor that can be replaced needs its count at
+                    // the same observation point as the selected element.
                     let descriptor = path[..position]
                         .iter()
                         .map(|part| match part {
@@ -261,7 +273,7 @@ impl ClauseBindings for Scope<'_, '_> {
                         .ok_or(BindingError::Unsupported(
                             "indexed descriptor needs its own extent observation",
                         ))?;
-                    self.descriptor_extent(root_index, root, descriptor, count)?
+                    self.descriptor_extent(version, root_index, root, descriptor, count)?
                 }
             };
             self.prove_requirement(
@@ -273,7 +285,9 @@ impl ClauseBindings for Scope<'_, '_> {
         }
         let live = root.access != StructuralAccess::Owned
             || path.contains(&ScalarReadProjection::Referent);
-        let version = if root.parameter_position.is_some() && (!self.completion || !live) {
+        let version = if root.parameter_position.is_some()
+            && (!self.completion || !live || version == Version::Entry)
+        {
             Version::Entry
         } else {
             Version::Current
@@ -289,7 +303,7 @@ impl ClauseBindings for Scope<'_, '_> {
     ) -> Result<ScalarTerm, BindingError> {
         let (index, root) = self.root(place)?;
         let path = self.subject_path(path).into_owned();
-        self.descriptor_extent(index, root, path, value_type)
+        self.descriptor_extent(Version::Current, index, root, path, value_type)
     }
 
     fn byte_predicate(

@@ -411,7 +411,13 @@ public machine entry_paths_rebase_and_only_dominating_unwritten_reads_bind()
                             index_term_id: 0u32
                         }
                     ];
-                    let expected: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable wave.body_props, 1u64, type_id, @path[..]);
+                    let expected: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+                        @mutable wave.body_props,
+                        |st|::PLACE_VERSION_CURRENT,
+                        1u64,
+                        type_id,
+                        @path[..]
+                    );
                     require_true(expected != 0u32);
                     require_true(|entry|::entry_read(@mutable wave.body_props, @storage, @schema, @selectors[..], read) == expected);
                     require_true(|entry|::entry_read(@mutable wave.body_props, @storage, @schema, @selectors[..], unchecked) == 0u32);

@@ -845,7 +845,13 @@ public machine lower_scalar_term(
                                 |dynamic_buffer|::truncate::<ScalarEvalSlot>(eval_stack, vlen - 1u64);
                                 let scalar_type_id: u32 = |sc|::intern_typed_scalar_type(arena, @typed.pool, item.aux_type_id);
                                 let step_row: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: index_term }];
-                                let term_id: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(arena, item.aux_u64, scalar_type_id, @step_row[..]);
+                                let term_id: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+                                    arena,
+                                    item.op_tag,
+                                    item.aux_u64,
+                                    scalar_type_id,
+                                    @step_row[..]
+                                );
                                 match term_id == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
                                         eval_stack,
                                         ScalarEvalSlot { term_id: term_id, type_id: item.aux_type_id }
@@ -1179,7 +1185,7 @@ public machine lower_scalar_term(
                                                             ScalarWorkItem {
                                                                 kind: SCALAR_WORK_INDEX_FINISH,
                                                                 expr_handle: item.expr_handle,
-                                                                op_tag: 0u8,
+                                                                op_tag: coll_place.version,
                                                                 policy: 0u8,
                                                                 aux_type_id: expr_type,
                                                                 aux_u32: 0u32,

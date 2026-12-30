@@ -589,21 +589,44 @@ impl Lowering<'_> {
         // Each predicate is already in its owner's scope. A call-site clause
         // still uses the caller's substitutions and is never imported here.
         let mut indexed = Vec::new();
-        for clause in machine
+        let premises = machine
             .contract
             .requires
             .iter()
-            .chain(self.outputs.invariants.iter().map(|row| &row.predicate))
+            .chain(self.outputs.invariants.iter().map(|row| &row.predicate));
+        // A postcondition can be the only demand for a cell. Register the
+        // path on a readable input so snapshot placement can distinguish
+        // its entry value from values supplied by intervening calls. Result
+        // paths are named separately against the actual return operand.
+        let postconditions = machine.contract.ensures.iter().map(|row| &row.proposition);
+        for (clause, at_exit) in premises
+            .map(|clause| (clause, false))
+            .chain(postconditions.map(|clause| (clause, true)))
         {
             clause.visit_scalar_terms(|term| {
                 let ScalarTerm::StructuralRead {
                     root,
                     path,
                     scalar_type,
+                    ..
                 } = term
                 else {
                     return;
                 };
+                if at_exit
+                    && !terminal_psi::StructuralParameterDeclaration::find_by_place(
+                        &machine.contract.structural_parameters,
+                        *root,
+                    )
+                    .is_some_and(|formal| {
+                        terminal_psi::structural_access_covers(
+                            formal.access,
+                            terminal_psi::StructuralAccess::SharedBorrow,
+                        )
+                    })
+                {
+                    return;
+                }
                 use semantic_vocabulary::ScalarReadProjection as Read;
                 let segments: Option<Vec<_>> = path
                     .iter()

@@ -33,14 +33,15 @@ their declared order. Recursive terms are encoded as flat tables whose entries
 refer only to earlier entries, so nesting depth is unbounded: only the encoded
 size and count limits stated for each section bound a term.
 
-### Flat tables in format 332
+### Flat tables in format 333
 
 Repeated structural rows and proof terms occupy most of a large artifact.
-Format 332 stores six independent tables after the magic and little-endian
-`u16` format and vocabulary markers (extending format 331's flat machine rows
-with explicit widths on every Boolean scalar and single-encoding wire forms).
+Format 333 stores six independent tables after the magic and little-endian
+`u16` format and vocabulary markers. Scalar tag 40 carries the same
+content place version as scalar fields. Its selectors are separate terms,
+each with its own observations.
 It shares repeated byte sequences within each page, including repeated parts
-of otherwise distinct records. Marker 331 and older payloads must be
+of otherwise distinct records. Marker 332 and older payloads must be
 regenerated. Rust and Omega both use the flat layout and the same scalar tags.
 
 1. Identities start with a `u32` count including the required empty string
@@ -1037,7 +1038,7 @@ A scalar term is a [term table](#term-tables) of scalar rows. Each row is a
 | 37 | IeeeFloatLiteral | IEEE format tag + exact format-width bits |
 | 38 | IeeeFloatField | content place version (`1` Entry, `2` Current) + root place id + counted canonical path segments + IEEE format |
 | 39 | ByteSequencePredicate | predicate `u8` + root place id + counted canonical path segments |
-| 40 | StructuralRead | root place id + scalar type + counted scalar-read projections |
+| 40 | StructuralRead | content place version + root place id + scalar type + counted scalar-read projections |
 | 41 | Application | scalar application id + scalar type |
 | 42 | retired | former EntryBooleanField; rejected (tag 34 carries content place version) |
 | 43 | retired | former EntryIntegerField; rejected (tag 35 carries content place version) |
@@ -2010,7 +2011,7 @@ Older markers are rejected before their payload is read.
 | 58 | per-value packages | counted schemas, counted openings, counted operation sites (`DECLARATIONS`) |
 | 59 | assembly linear disposals | counted `(machine_id, parameter_id)` rows (`PROOFS`) |
 
-Format 332 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINE_INDEX`, `MACHINE_BODIES`, and `MACHINE_CONTRACTS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
+Format 333 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINE_INDEX`, `MACHINE_BODIES`, and `MACHINE_CONTRACTS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
 
 A schema holds its public record storage ID and a counted list of abstract
 storage type IDs in hidden-parameter order. Schemas are sorted by record ID.
@@ -2571,7 +2572,7 @@ record whose geometry remains target dependent uses structural shape tag `13`,
 a nonzero layout-application `u32`, and its counted structural fields. It has
 no packed or host-selected geometry in the portable artifact.
 
-A record's or sum's invariant must survive its chosen physical layout. In Format 332,
+A record's or sum's invariant must survive its chosen physical layout. In Format 333,
 structural shape tags `1` (packed record), `3` (sum), `10` (authored record), `13` (target
 layout record), `14` (access view), `15` (accessor), and `22` (pending sum) unconditionally
 carry their counted `requires` clauses as canonical propositions in authored order immediately
@@ -3900,7 +3901,7 @@ domain digest includes the `u64` byte length followed by the bytes being hashed.
 
 ### Modular proof ledger
 
-Format 332 permits one optional trailing Section 6 after the last declared
+Format 333 permits one optional trailing Section 6 after the last declared
 section of a marker 4 artifact. The six packed semantic tables, program
 fingerprint, manifest and execution authority are unchanged. By default
 `--emit-psi` includes the ledger. With `--omit-proof-certificates`, the file
@@ -3915,7 +3916,7 @@ All integers are little endian. The 146-byte fixed header contains `PSIALN\0\0`,
 revision `u32` 4, a `u32` machine count, the 32-byte compiler binary identity
 (at `+16`), 32-byte declarations digest (at `+48`), 32-byte source digest (at `+80`;
 zero for ordinary modular proof reuse, domain-separated live source digest for
-shipped stdlib Format 332 artifacts), `u16` vocabulary marker (at `+112`), and
+shipped stdlib artifacts), `u16` vocabulary marker (at `+112`), and
 32-byte module semantic fingerprint (at `+114`). Readers reject revision 3 or earlier.
 
 The ABI key covers the header, contract and write frame. Content covers one isolated
@@ -3941,7 +3942,7 @@ PCC bitstreams, and concatenated compact literal streams (per-seal SHA-256
 fingerprints are recomputed under the outer BLAKE3 commitment rather than duplicated
 on disk).
 
-When `source_digest` is non-zero (shipped stdlib Format 332 artifacts for zero-copy
+When `source_digest` is non-zero (shipped stdlib artifacts for zero-copy
 `mmap` lazy loading), the header is zero-padded to the next 64-byte file offset,
 followed by `count` 128-byte aligned machine rows (`u64` one-based MachineId, `u32`
 first seal index, `u32` seal count, 32-byte ABI hash, 32-byte content SHA-256,
@@ -4106,7 +4107,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 332 | yes |
+| semantic module | `PSITERM\0` | 333 | yes |
 | canonical artifact | `PSIART\0\0` | 4 | no |
 | operation evidence | `PSIOEVD\0` | 3 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |

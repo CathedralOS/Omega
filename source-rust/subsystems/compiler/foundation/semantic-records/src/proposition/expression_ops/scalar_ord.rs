@@ -134,17 +134,19 @@ fn cmp_scalar_term_bounded(left: &ScalarTerm, right: &ScalarTerm, depth: u8) -> 
         ) => a1.cmp(a2).then_with(|| t1.cmp(t2)),
         (
             StructuralRead {
+                version: v1,
                 root: r1,
                 path: p1,
                 scalar_type: t1,
             },
             StructuralRead {
+                version: v2,
                 root: r2,
                 path: p2,
                 scalar_type: t2,
             },
         ) => {
-            let head = r1.cmp(r2);
+            let head = v1.cmp(v2).then_with(|| r1.cmp(r2));
             if head != Ordering::Equal {
                 return head;
             }
@@ -737,17 +739,19 @@ fn cmp_scalar_term_iterative(left: &ScalarTerm, right: &ScalarTerm) -> Ordering 
             ) => a1.cmp(a2).then_with(|| t1.cmp(t2)),
             (
                 StructuralRead {
+                    version: v1,
                     root: r1,
                     path: p1,
                     scalar_type: t1,
                 },
                 StructuralRead {
+                    version: v2,
                     root: r2,
                     path: p2,
                     scalar_type: t2,
                 },
             ) => {
-                let head = r1.cmp(r2);
+                let head = v1.cmp(v2).then_with(|| r1.cmp(r2));
                 if head != Ordering::Equal {
                     head
                 } else {

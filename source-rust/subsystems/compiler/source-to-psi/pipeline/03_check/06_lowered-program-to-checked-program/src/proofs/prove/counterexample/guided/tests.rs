@@ -359,6 +359,7 @@ fn guided_counterexample_handles_static_structural_reads_and_enforces_consistenc
     let elem_b = unsigned_64_term(4);
     let neq_flag = boolean_term(5);
     let read = |slot: u64| ScalarTerm::StructuralRead {
+        version: semantic_vocabulary::ContentPlaceVersion::Current,
         root: PlaceId::new(1).unwrap(),
         path: vec![
             ScalarReadProjection::Static(CanonicalStructuralPathSegment::Field(
@@ -650,6 +651,7 @@ fn guided_counterexample_handles_dynamic_index_structural_reads_and_congruence()
     let elem_b = unsigned_64_term(4);
     let neq = boolean_term(5);
     let read_at = |idx: &ScalarTerm| ScalarTerm::StructuralRead {
+        version: semantic_vocabulary::ContentPlaceVersion::Current,
         root: semantic_vocabulary::PlaceId::new(1).unwrap(),
         path: vec![
             semantic_vocabulary::ScalarReadProjection::Static(
@@ -796,6 +798,7 @@ fn guided_counterexample_resolves_equation_definitions_chained_joins_and_structu
     let tag = ScalarTerm::value(ValueId::new(7).unwrap(), byte_scalar);
     let read_flag = boolean_term(8);
     let read_val = ScalarTerm::StructuralRead {
+        version: semantic_vocabulary::ContentPlaceVersion::Current,
         root: semantic_vocabulary::PlaceId::new(1).unwrap(),
         path: vec![semantic_vocabulary::ScalarReadProjection::Static(
             semantic_vocabulary::CanonicalStructuralPathSegment::Field(
@@ -805,6 +808,7 @@ fn guided_counterexample_resolves_equation_definitions_chained_joins_and_structu
         scalar_type: unsigned_64_scalar,
     };
     let read_tag = ScalarTerm::StructuralRead {
+        version: semantic_vocabulary::ContentPlaceVersion::Current,
         root: semantic_vocabulary::PlaceId::new(1).unwrap(),
         path: vec![semantic_vocabulary::ScalarReadProjection::Static(
             semantic_vocabulary::CanonicalStructuralPathSegment::Field(
@@ -958,6 +962,7 @@ fn guided_counterexample_solves_difference_gaps_byte_predicates_and_post_call_st
 
     let text_place = semantic_vocabulary::PlaceId::new(1).unwrap();
     let read_byte = ScalarTerm::StructuralRead {
+        version: semantic_vocabulary::ContentPlaceVersion::Current,
         root: text_place,
         path: vec![semantic_vocabulary::ScalarReadProjection::Index(Box::new(
             pos.clone(),

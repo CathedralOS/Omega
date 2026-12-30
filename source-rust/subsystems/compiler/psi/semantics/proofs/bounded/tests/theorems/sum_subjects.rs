@@ -94,6 +94,7 @@ fn read(
     scalar_type: ScalarType,
 ) -> ScalarTerm {
     ScalarTerm::StructuralRead {
+        version: semantic_vocabulary::ContentPlaceVersion::Current,
         root: place_id(raw),
         path: vec![
             ScalarReadProjection::Static(CanonicalStructuralPathSegment::Case(of)),

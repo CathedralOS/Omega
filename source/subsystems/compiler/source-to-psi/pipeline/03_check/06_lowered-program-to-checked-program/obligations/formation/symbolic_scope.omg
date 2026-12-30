@@ -1871,7 +1871,7 @@ machine check_root_storage_access(
             match root_lookup.root.access_kind == ACCESS_WRITE_ONLY {
                 true -> FORM_ERR_VIOLATION,
                 false ->
-                    match root_lookup.root.is_result && !scope.completion {
+                    match root_lookup.root.is_result && (!scope.completion || version == |st|::PLACE_VERSION_ENTRY) {
                         true -> FORM_ERR_MALFORMED,
                         false ->
                             match version == |st|::PLACE_VERSION_ENTRY || version == |st|::PLACE_VERSION_CURRENT {
@@ -1971,9 +1971,13 @@ machine step_scalar_node(
                 },
                 is_field_or_extent_scalar_kind(node.kind) -> {
                     let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, node.a);
+                    let version: u8 = match node.kind == |st|::SCALAR_KIND_VIEW_EXTENT {
+                        true -> |st|::PLACE_VERSION_CURRENT,
+                        false -> cold.row.sub_tag
+                    };
                     match cold.found {
                         false -> FORM_ERR_INVALID_NODE,
-                        true -> check_root_storage_access(@$scope, cold.row.primary_id, cold.row.sub_tag)
+                        true -> check_root_storage_access(@$scope, cold.row.primary_id, version)
                     }
                 },
                 node.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE -> {

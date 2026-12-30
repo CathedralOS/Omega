@@ -512,11 +512,13 @@ fn bounded_structural_fingerprint(root: FingerprintItem<'_>) -> u64 {
                         }
                     }
                     ScalarTerm::StructuralRead {
+                        version,
                         root,
                         path,
                         scalar_type,
                     } => {
                         mix_u8(&mut hash, 7);
+                        mix_content_version(&mut hash, *version);
                         mix_u64(&mut hash, root.get());
                         mix_u64(&mut hash, path.len() as u64);
                         mix_scalar_type(&mut hash, *scalar_type);

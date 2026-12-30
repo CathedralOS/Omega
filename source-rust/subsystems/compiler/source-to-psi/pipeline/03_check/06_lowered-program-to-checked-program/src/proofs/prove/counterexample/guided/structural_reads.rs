@@ -269,10 +269,14 @@ where
 
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: semantic_vocabulary::PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
+        if version != semantic_vocabulary::ContentPlaceVersion::Current {
+            return Err("no entry storage assignment");
+        }
         let resolved_path =
             resolve_closed_read_path(path).ok_or("unresolved structural read path")?;
         if let Some(lit) = find_read_value(self.reads, root, &resolved_path, value_type) {

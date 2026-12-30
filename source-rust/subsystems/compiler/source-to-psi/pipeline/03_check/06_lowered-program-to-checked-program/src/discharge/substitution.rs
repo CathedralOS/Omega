@@ -1087,21 +1087,24 @@ impl<B: Bindings<Error = Unbound> + ?Sized> Bindings for ErasedTerms<'_, B> {
 
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, Unbound> {
-        self.runtime.structural_read(root, path, scalar_type)
+        self.runtime
+            .structural_read(version, root, path, scalar_type)
     }
 
     fn structural_read_alternatives(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         scalar_type: ScalarType,
     ) -> Result<Vec<ScalarTerm>, Unbound> {
         self.runtime
-            .structural_read_alternatives(root, path, scalar_type)
+            .structural_read_alternatives(version, root, path, scalar_type)
     }
 
     fn field_alternatives(

@@ -131,6 +131,7 @@ fn visit_term_dependencies<'a>(
             on_dependency(dependency)
         }
         ScalarTerm::StructuralRead {
+            version: semantic_vocabulary::ContentPlaceVersion::Current,
             root,
             path,
             scalar_type,

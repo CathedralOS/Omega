@@ -911,20 +911,20 @@ fn disequality_from_disjunction(parts: &[Proposition]) -> Option<(Term, Term)> {
 fn substitute_call_term(
     term: &Term,
     bindings: &ValueTable<Term>,
-    result_id: ValueId,
+    result_id: Option<ValueId>,
     saw_result: &mut bool,
 ) -> Option<Term> {
     match term {
         Term::IntegerLiteral(value) => Some(Term::IntegerLiteral(*value)),
         Term::MathValue { value, .. } => {
-            if *value == result_id {
+            if Some(*value) == result_id {
                 *saw_result = true;
             }
             bindings.get(*value).cloned()
         }
         Term::Embed(scalar) => match scalar.as_ref() {
             ScalarTerm::Value { id, .. } => {
-                if *id == result_id {
+                if Some(*id) == result_id {
                     *saw_result = true;
                 }
                 bindings.get(*id).cloned()
@@ -957,20 +957,22 @@ fn substitute_call_pair(
     left: &Term,
     right: &Term,
     bindings: &ValueTable<Term>,
-    result_id: ValueId,
+    result_id: Option<ValueId>,
 ) -> Option<(Term, Term)> {
-    let mut saw_result = false;
+    // A call contributes only facts about its result. At a block header
+    // the bindings already name local SSA values, with no call result.
+    let mut saw_result = result_id.is_none();
     let substituted_left = substitute_call_term(left, bindings, result_id, &mut saw_result)?;
     let substituted_right = substitute_call_term(right, bindings, result_id, &mut saw_result)?;
     (saw_result && within_budget(&substituted_left, &substituted_right))
         .then_some((substituted_left, substituted_right))
 }
 
-fn collect_call_ensures_facts(
+fn collect_index_facts(
     proposition: &Proposition,
     depth: usize,
     bindings: &ValueTable<Term>,
-    result_id: ValueId,
+    result_id: Option<ValueId>,
     out: &mut Vec<(BoolFact, bool)>,
 ) {
     if depth > 32 || out.len() >= MAX_BOUND_FACTS {
@@ -979,7 +981,7 @@ fn collect_call_ensures_facts(
     match proposition {
         Proposition::Conjunction(parts) => {
             for part in parts {
-                collect_call_ensures_facts(part, depth + 1, bindings, result_id, out);
+                collect_index_facts(part, depth + 1, bindings, result_id, out);
             }
         }
         Proposition::Equal(left, right) => {
@@ -1160,15 +1162,39 @@ impl IndexRelations {
     }
 
     pub fn with_module(machine: &TerminalMachine, module: Option<&TerminalModule>) -> Self {
+        Self::build(machine, module, &[])
+    }
+
+    /// For storage proofs whose checker requires every arrival of each
+    /// declared block invariant. The initial edge into a loop cannot use
+    /// the destination's predicate. Only dominated sources have that fact.
+    pub fn with_arrival_obligations(machine: &TerminalMachine, module: &TerminalModule) -> Self {
+        let invariants = &module.proofs.scalar_block_invariants;
+        let start = invariants.partition_point(|row| row.machine < machine.id);
+        let count = invariants[start..].partition_point(|row| row.machine == machine.id);
+        Self::build(machine, Some(module), &invariants[start..start + count])
+    }
+
+    fn build(
+        machine: &TerminalMachine,
+        module: Option<&TerminalModule>,
+        invariants: &[terminal_psi::ScalarBlockInvariant],
+    ) -> Self {
         let dominators = checked_dominators(machine).ok();
         let mut definitions = ValueTable::default();
         let mut scalar_types = ValueTable::default();
-        for value in &machine.parameters {
+        // A selector used only by a contract has the same binding lifetime
+        // as any other parameter. It needs no executable storage or load.
+        for value in machine
+            .parameters
+            .iter()
+            .chain(&machine.contract.erased_scalar_formals)
+        {
             definitions.insert_if_absent(value.id, ValueDef::Parameter);
             scalar_types.insert_if_absent(value.id, value.scalar_type);
         }
         for block in &machine.blocks {
-            for value in &block.parameters {
+            for value in block.parameters.iter().chain(&block.erased_scalar_formals) {
                 definitions.insert_if_absent(value.id, ValueDef::Block(block.id));
                 scalar_types.insert_if_absent(value.id, value.scalar_type);
             }
@@ -1413,6 +1439,23 @@ impl IndexRelations {
             }
         }
         let mut raw_edge_facts: Vec<(usize, BoolFact, bool)> = Vec::new();
+        // Translate only integer comparisons over available scalar bindings.
+        // In particular an indexed read in the same predicate cannot supply
+        // its own disjointness proof or become a timeless storage equality.
+        let mut header_facts = Vec::new();
+        for row in invariants {
+            if row.machine == machine.id
+                && row.header != machine.entry
+                && let Some(slot) = slot_of(row.header)
+            {
+                collect_index_facts(&row.predicate, 0, &terms, None, &mut header_facts);
+                raw_edge_facts.extend(
+                    header_facts
+                        .drain(..)
+                        .map(|(fact, truth)| (slot, fact, truth)),
+                );
+            }
+        }
         if let Some(module) = module {
             let mut machines_by_id: Option<
                 Vec<(semantic_vocabulary::MachineId, &TerminalMachine)>,
@@ -1605,11 +1648,11 @@ impl IndexRelations {
                     }
                     call_facts.clear();
                     for clause in &callee.contract.ensures {
-                        collect_call_ensures_facts(
+                        collect_index_facts(
                             &clause.proposition,
                             0,
                             &bindings,
-                            signature.id,
+                            Some(signature.id),
                             &mut call_facts,
                         );
                     }

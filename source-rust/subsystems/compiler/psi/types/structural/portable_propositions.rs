@@ -308,11 +308,13 @@ where
                 self.encode_scalar_type(*scalar_type)
             }
             ScalarTerm::StructuralRead {
+                version,
                 root,
                 path,
                 scalar_type,
             } => {
                 self.byte(2);
+                self.hash_leaf(version);
                 self.hash_leaf(root);
                 self.hasher.0.len(path.len());
                 for step in path {

@@ -2703,7 +2703,13 @@ public machine an_indexed_entry_read_stops_at_an_overlapping_write(
         @mutable fixture.premises
     );
     let steps: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: selector }];
-    let input: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable fixture.program.wave_tables.body_props, 1u64, scalar_id, @steps[..]);
+    let input: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+        @mutable fixture.program.wave_tables.body_props,
+        |st|::PLACE_VERSION_CURRENT,
+        1u64,
+        scalar_id,
+        @steps[..]
+    );
     let expected: u32 = |terms|::equal(@mutable fixture.program.wave_tables.body_props, before, input);
     require_true(index != 0u32 && early.valid && early.equation == expected && expected != 0u32);
     let late_request: |sites|::Request = |sites|::request(|flow|::point(1u32, 5u64), 4u32, shape, backing);

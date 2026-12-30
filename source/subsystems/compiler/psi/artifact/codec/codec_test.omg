@@ -239,7 +239,7 @@ machine check_proof_ledger()
     crashes? Trap
 {
     mutable artifact: [u8; 2048];
-    let semantic: [u8; 12] = "PSITERM\0\x4c\x01\x8f\0";
+    let semantic: [u8; 12] = "PSITERM\0\x4d\x01\x8f\0";
     let bare: |env|::EnvelopeEncodeResult = |env|::envelope_encode(@semantic[..], "", false, "", false, "", @mutable artifact[..]);
     require_ok(bare.status == |env|::ENV_OK && bare.written == 47u64);
     mutable encoder: |digest_encoder|::DomainDigestEncoder;

@@ -634,11 +634,16 @@ pub(super) fn encode_scalar_term(bytes: &mut CanonicalBytes, term: &ScalarTerm) 
             encode_canonical_path(bytes, path);
         }
         S::StructuralRead {
+            version,
             root,
             path,
             scalar_type,
         } => {
             bytes.u8(40);
+            bytes.u8(match version {
+                semantic_vocabulary::ContentPlaceVersion::Entry => 1,
+                semantic_vocabulary::ContentPlaceVersion::Current => 2,
+            });
             bytes.id(*root);
             encode_scalar_type(bytes, *scalar_type);
             encode_read_path(bytes, path);

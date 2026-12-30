@@ -1043,7 +1043,13 @@ public machine alignment_preserves_stable_borrowed_paths_and_refuses_moved_stora
                                             index_term_id: 0u32
                                         }
                                     ];
-                                    let expected: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable wave.body_props, 1u64, count, @steps[..]);
+                                    let expected: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(
+                                        @mutable wave.body_props,
+                                        |st|::PLACE_VERSION_CURRENT,
+                                        1u64,
+                                        count,
+                                        @steps[..]
+                                    );
                                     let observed: u32 = |alignment|::bind_alignment(@mutable wave.body_props, @wave.places, @schema, @flow, leaf, count);
                                     let wrong_type: u32 = |alignment|::bind_alignment(@mutable wave.body_props, @wave.places, @schema, @flow, leaf, type_id);
                                     require_true(observed != 0u32 && observed == expected && wrong_type == 0u32);

@@ -82,6 +82,7 @@ machine rebuild_cold(
                 true ->
                     |arena|::symbolic_arena_intern_scalar_structural_read(
                         storage,
+                        row.sub_tag,
                         row.primary_id,
                         row.secondary_id,
                         |db|::as_slice::<|arena|::ReadStepRow>(@scratch.steps)

@@ -231,6 +231,7 @@ mod tests {
             let index = ScalarTerm::value(ValueId::new(selector).unwrap(), integer_type);
             Proposition::Equal(
                 ScalarTerm::StructuralRead {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
                     root: PlaceId::new(root).unwrap(),
                     path: vec![ScalarReadProjection::Index(Box::new(index.clone()))],
                     scalar_type: integer_type,

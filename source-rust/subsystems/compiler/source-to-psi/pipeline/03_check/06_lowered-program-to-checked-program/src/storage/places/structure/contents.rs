@@ -2008,6 +2008,7 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
 
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
@@ -2022,14 +2023,9 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
                     canonical.push(*segment);
                 }
             }
-            return self.field(
-                semantic_vocabulary::ContentPlaceVersion::Current,
-                root,
-                &canonical,
-                value_type,
-            );
+            return self.field(version, root, &canonical, value_type);
         }
-        self.with_held(|held| held.structural_read(root, path, value_type))
+        self.with_held(|held| held.structural_read(version, root, path, value_type))
     }
 
     fn field_alternatives(
@@ -2386,10 +2382,17 @@ impl crate::Bindings for EntryOwner<'_, '_> {
 
     fn structural_read(
         &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
         value_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
+        if version != semantic_vocabulary::ContentPlaceVersion::Current {
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                Construct::Machine,
+                "a data predicate has no invocation-entry contents",
+            )));
+        }
         if self.owner_place.is_some()
             && path.iter().all(|step| {
                 matches!(
@@ -2413,12 +2416,7 @@ impl crate::Bindings for EntryOwner<'_, '_> {
                     | semantic_vocabulary::ScalarReadProjection::Index(_) => unreachable!(),
                 }
             }
-            return self.field(
-                semantic_vocabulary::ContentPlaceVersion::Current,
-                root,
-                &canonical,
-                value_type,
-            );
+            return self.field(version, root, &canonical, value_type);
         }
         let mut actual = self.beneath(root, &[])?;
         if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =

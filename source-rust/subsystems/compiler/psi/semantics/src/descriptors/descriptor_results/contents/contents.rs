@@ -2511,6 +2511,7 @@ fn rewrite_subject_as_refinement_value(
                 Some(ScalarTerm::value(ScalarRefinement::SUBJECT, carrier))
             }
             ScalarTerm::StructuralRead {
+                version: semantic_vocabulary::ContentPlaceVersion::Current,
                 root,
                 path,
                 scalar_type,

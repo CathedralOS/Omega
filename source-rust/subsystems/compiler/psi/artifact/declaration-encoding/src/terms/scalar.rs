@@ -577,11 +577,13 @@ fn write_scalar_row(writer: &mut Writer, term: &ScalarTerm) -> Result<(), CodecE
             encode_scalar_type(writer, *scalar_type)?;
         }
         ScalarTerm::StructuralRead {
+            version,
             root,
             path,
             scalar_type,
         } => {
             writer.u8(40);
+            encode_content_place_version(writer, *version);
             writer.id(*root);
             encode_scalar_type(writer, *scalar_type)?;
             writer.reserve(4usize.saturating_add(path.len()));
@@ -887,6 +889,7 @@ fn read_scalar_row_cold(
             ScalarTerm::byte_sequence_predicate(predicate, root, path)
         }
         40 => {
+            let version = decode_content_place_version(reader)?;
             let root = reader.id("PlaceId")?;
             let scalar_type = decode_scalar_type(reader)?;
             let segment_count = crate::wire::bounded_count(reader, 1)?;
@@ -928,6 +931,7 @@ fn read_scalar_row_cold(
                 }
             }
             let term = ScalarTerm::StructuralRead {
+                version,
                 root,
                 path,
                 scalar_type,
@@ -1031,9 +1035,22 @@ mod scalar_read_projection_tests {
                 ScalarTerm::ieee_float_field_path(root, path.clone(), IeeeFloatFormat::Binary32),
                 38,
             ),
+            (
+                ScalarTerm::structural_read(
+                    root,
+                    path.iter()
+                        .copied()
+                        .map(ScalarReadProjection::from)
+                        .collect(),
+                    ScalarType::Integer(integer),
+                )
+                .unwrap(),
+                40,
+            ),
         ] {
             let mut entry = current.clone();
-            if let ScalarTerm::BooleanField { version, .. }
+            if let ScalarTerm::StructuralRead { version, .. }
+            | ScalarTerm::BooleanField { version, .. }
             | ScalarTerm::IntegerField { version, .. }
             | ScalarTerm::IeeeFloatField { version, .. } = &mut entry
             {
@@ -1149,6 +1166,7 @@ mod scalar_read_projection_tests {
     #[test]
     fn static_reference_alias_cannot_be_published_on_the_scalar_read_wire() {
         let term = ScalarTerm::StructuralRead {
+            version: semantic_vocabulary::ContentPlaceVersion::Current,
             root: PlaceId::new(1).unwrap(),
             path: vec![ScalarReadProjection::Static(
                 CanonicalStructuralPathSegment::Referent,
