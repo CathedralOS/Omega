@@ -404,12 +404,20 @@ impl<'input> ResolvedTraits<'input> {
 
     pub(super) fn subject_data(
         &self,
+        typed: &TypedSideTable,
         argument: &StaticMachineArgument,
     ) -> Option<&'input syntax_trees::item::DataDefinition> {
         let symbol = self
             .resolved
             .static_argument_symbol(self.dense_index, argument)?;
-        let [(_, item)] = self.declarations.data_items_for_symbol(symbol.raw()) else {
+        // A transparent alias has its own symbol, but its type is already
+        // the closed target. Read the declaration selected during typing.
+        let subject_symbol = typed
+            .symbol_type(symbol.zero_based_index() as u32)
+            .and_then(|subject| typed.type_pool.row(subject))
+            .filter(|row| row.kind == TypeKind::Data)
+            .map_or(symbol.raw(), |row| row.data_first);
+        let [(_, item)] = self.declarations.data_items_for_symbol(subject_symbol) else {
             return None;
         };
         let Item::Data(data) = self.syntax.items.item(*item) else {
@@ -486,7 +494,7 @@ impl<'input> ResolvedTraits<'input> {
 }
 
 pub(super) fn validate_call_static_binder_contracts(
-    traits: ResolvedTraits<'_>,
+    inputs: IndexedPreparationInputs<'_>,
     prepared: &PreparedSideTable,
     caller_type_parameters: &[TypeParameter],
     active_spec_arguments: &[u32],
@@ -494,6 +502,12 @@ pub(super) fn validate_call_static_binder_contracts(
     callee_symbol: u32,
     static_arguments: &[StaticMachineArgument],
 ) -> Option<PrepareRefusalKind> {
+    let traits = ResolvedTraits {
+        syntax: inputs.syntax,
+        dense_index: inputs.dense_index,
+        resolved: inputs.resolved,
+        declarations: inputs.index,
+    };
     let syntax = traits.syntax;
     let parameters = syntax.items.type_parameters(callee_machine.type_parameters);
     let binding_satisfies = |binding_expr: syntax_trees::expression::ExpressionHandle,
@@ -651,7 +665,12 @@ pub(super) fn validate_call_static_binder_contracts(
             return Some(PrepareRefusalKind::ConformanceMismatch);
         }
     }
-    validate_reflection_visitor_field_contracts(traits, callee_symbol, static_arguments)
+    validate_reflection_visitor_field_contracts(
+        traits,
+        inputs.typed,
+        callee_symbol,
+        static_arguments,
+    )
 }
 
 /// Registers `Visitor::<FieldType>` specializations for reflection field-visitation
@@ -688,7 +707,7 @@ pub(super) fn seed_reflection_visitor_specializations(
     };
     let Some(subject_data) = explicit_static_arguments
         .first()
-        .and_then(|argument| traits.subject_data(argument))
+        .and_then(|argument| traits.subject_data(typed, argument))
     else {
         return false;
     };
@@ -790,6 +809,7 @@ pub(super) fn seed_reflection_visitor_specializations(
 /// violates a type-equality `requires` clause on the visitor's first type parameter `Kind`.
 pub(super) fn validate_reflection_visitor_field_contracts(
     traits: ResolvedTraits<'_>,
+    typed: &TypedSideTable,
     callee_symbol: u32,
     static_arguments: &[StaticMachineArgument],
 ) -> Option<PrepareRefusalKind> {
@@ -800,7 +820,7 @@ pub(super) fn validate_reflection_visitor_field_contracts(
         Some(Intrinsic::VisitRuntimeFields | Intrinsic::VisitRuntimeFieldsMut) => false,
         _ => return None,
     };
-    let subject_data = traits.subject_data(static_arguments.first()?)?;
+    let subject_data = traits.subject_data(typed, static_arguments.first()?)?;
     let selected = traits
         .resolved
         .static_argument_symbol(traits.dense_index, static_arguments.get(1)?)?;

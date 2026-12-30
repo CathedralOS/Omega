@@ -1061,7 +1061,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .context
             .resolved
             .static_argument_symbol(self.context.dense_index, subject_argument)
-            .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
+            .and_then(|symbol| {
+                // Walk the same record that preparation used for the visitor
+                // specializations, even if the authored name is an alias.
+                let subject_symbol = self
+                    .context
+                    .typed
+                    .symbol_type(symbol.zero_based_index() as u32)
+                    .and_then(|subject| self.context.typed.type_pool.row(subject))
+                    .filter(|row| row.kind == typed_trees::side_table::TypeKind::Data)
+                    .map_or(symbol.raw(), |row| row.data_first);
+                self.context.item_for_symbol(subject_symbol)
+            })
             .map(|item| self.context.syntax.items.item(item));
         let Some(syntax_trees::item::Item::Data(subject_def)) = subject else {
             return Err(Unserved::Call(
