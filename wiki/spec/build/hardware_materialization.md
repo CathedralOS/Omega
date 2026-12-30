@@ -82,8 +82,10 @@ Ruling out deterministic software faults in a post-firmware writer requires
 mapped, pinned, writable destination and stack memory, WCSU provisioning,
 checked offsets and fragment tiling, admitted CPU support, and bounded work. The
 writer must exclude suspension, blocking, allocation, dynamic dispatch, and
-unsupported instructions. NMI, machine checks, and physical failures stay
-explicit boot-envelope assumptions, not proved absences.
+unsupported instructions. Any reliance on the absence of NMI, machine
+checks or physical failures during bootstrap requires explicit
+[external installation conditions](external_roots.md#external-installation-conditions).
+Check later delivery separately under the installed configuration.
 
 ## Checked instructions
 

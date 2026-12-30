@@ -34,6 +34,32 @@ privilege level (including `DPL = 3` software-interrupt gates such as
 [interrupt-table validation](hardware_materialization.md#interrupt-table-validation)
 policy rather than being hardcoded to `DPL = 0` by the installer.
 
+## Delivery and nesting
+
+Every installation must cover all possible arrivals, including an
+installation where every handler returns. Derive the set at each phase
+from target rules, the installed routes, reachable program state and
+[external conditions](external_roots.md#external-installation-conditions).
+Account for synchronous faults, software entries and asynchronous sources.
+A target package may cover its full exception profile or prove a narrower
+set. Excluding an arrival requires evidence for the whole interval where
+the exclusion is used.
+
+Check delivery during entry, stack switches, the handler and its callees,
+completion and exit. Apply mask, priority and blocking changes at the point
+the architecture makes them effective. On x86, clearing IF alone excludes
+neither NMI nor machine checks. A fatal disposition removes the need to
+restore an interrupted activation only as described above. Account for
+possible nested arrivals until the processor actually stops accepting them.
+
+Close the [reentry checks](../language/concurrency.md#execution-contexts-and-reentry)
+and [stack bounds](../resources/entry_stacks.md#domains-and-epochs) over
+all permitted nesting, including reentry through a different root. Prove
+that hardware and adapter writes preserve every live frame and context.
+For example, two deliveries that reload the same stack top can overwrite
+the first frame even if the stack has space for both. Reject unresolved
+delivery, overlap with live storage or unbounded stack demand.
+
 ## Mask providers and initial authority
 
 Interrupt-mask save/restore providers are ordinary platform packages built from
@@ -193,6 +219,65 @@ Installation introduces the qualified parameter. Ordinary calls require
 that qualification as a precondition. Joined evidence binds requirement,
 semantic and ABI positions, domain, plan, and admitted occurrence—no authored
 entry marker or parameter selector substitutes for it.
+
+## Completion effects by arrival
+
+The platform package specifies the completion policy in the installed
+entry's contract. Each case pairs a predicate over arrival origin and
+controller state with an ordered sequence of required effects or an
+explicit requirement for no device action. Specify the modeled location,
+operation, width, operands, ordering and state transition as applicable.
+The selected completion provider must satisfy this policy. Its own body
+cannot define what counts as success.
+
+The package owns routing and device protocols. The correspondence between
+the declared protocol and the physical device in the selected mode is an
+explicit [boundary assumption](external_roots.md#external-installation-conditions).
+This includes any claim that the device requires no action. Record the
+exact correspondence relied on, even if every case requires no action.
+Acceptance cannot establish that program code configured that mode,
+selected the right case or performed the required actions.
+
+Use ordinary contracts, domain issuance, linear ownership and the target's
+[instruction effects](../language/assembly.md#instruction-obligations)
+to check these obligations. Omega checks the configured routes and proves
+the implementation against the policy. No controller-specific compiler
+rule or independent trust mechanism is required.
+
+Before publication, prove that the installed routes and checked dispatch
+determine exactly one applicable case for every deliverable origin and
+state. A shared completion operation may serve multiple cases. If a device
+and a software entry can use the same vector and require different actions,
+the vector alone cannot distinguish them. Require checked evidence of the
+origin or prove that the conflicting delivery is impossible. Reject a
+missing or ambiguous case.
+
+Record the cases and their dispatch proofs in the installed plan. Bind
+the obligation to the exact root, provider execution, policy, invocation
+that introduced `Pending` and any relevant controller instance and
+configuration. A later observation may distinguish cases only if it
+provably identifies the case for that arrival despite intervening actions.
+Preserve that relationship across calls, nesting and any
+[deferred transfer](#completion-reach-and-lifetime). An ordinary argument
+or domain qualification alone cannot select a less demanding case.
+
+On every path to settlement prove that exactly the prescribed effects
+occurred for this invocation, in order and with the required multiplicity.
+An earlier helper may perform an effect if its evidence reaches the consumer
+under exclusive custody. A write before arrival, an unrelated register
+write or an effect credited to another invocation cannot count. Account
+for all accesses that can change the relevant controller state, including
+aliases, raw instructions, nested handlers and calls after settlement.
+Prove that none can duplicate or invalidate the action.
+
+For example, a device interrupt may require one command while a software
+entry sharing its callback requires none. The device path must issue that
+command exactly once. The software path must establish the no-action case
+and issue no such command. Both paths must consume their own `Pending`
+exactly once. Neither a service row nor an arbitrary write proves completion.
+An architectural return cannot discard an outstanding obligation. A
+permitted handoff transfers exclusive custody of the same obligation and
+any progress toward it. It does not count as settlement.
 
 ## Completion reach and lifetime
 

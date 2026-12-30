@@ -254,9 +254,9 @@ visibility, prepared-root publication, checked table installation, and
 finalization. Keep external interrupts disabled until the exception floor is
 complete. On x86, publication leaves the mask unchanged, and selected work may
 [enable interrupts](interrupt_obligations.md#enabling-interrupts-after-x86-table-publication)
-once it establishes readiness and CPU controller authority. Software-fault-free
-claims keep explicit platform assumptions rather than proving NMI, machine
-checks, or hardware failure absent.
+once it establishes readiness and CPU controller authority. Check software
+faults separately from any assumptions about NMI, machine checks or
+hardware failure during each [installation interval](external_roots.md#scope-and-replay).
 
 Reports bind selected requirements/providers, calling/state plans, admitted
 environment facts, extent scopes, artifact/materialization/visibility

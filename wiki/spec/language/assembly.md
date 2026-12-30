@@ -330,6 +330,11 @@ that ownership disposition. A `nop`, a write to the wrong modeled place, missing
 ordering, or a path skipping the effect leaves the value live and rejects. No
 native binding or assembly-specific trust assertion replaces this proof.
 
+For an interrupt acknowledgement the [installed arrival case](../build/interrupt_obligations.md#completion-effects-by-arrival)
+determines the required effect. Check any incoming evidence of earlier
+effects against this invocation and prove the remaining steps on every
+path to consumption.
+
 Checked assembly enforces instruction catalog, ownership, and authority rules on
 every block. Admitting a [native borrow](../resources/native_borrows.md) keeps
 those checks intact.
