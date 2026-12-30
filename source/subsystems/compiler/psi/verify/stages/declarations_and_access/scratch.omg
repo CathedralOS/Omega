@@ -1,0 +1,667 @@
+// Pure caller-owned scratch sizing and capacity-verification helpers for
+// `psi_verify_stage_declarations_and_access`.
+//
+// Zero `DynamicBuffer`, zero fixed stack ceilings (`fixed_capacity.txt == 0`):
+// callers (such as `verify_arena.omg` in V3) query `required_scratch_*` from
+// decoded catalog counts, allocate page-backed slices, and hand borrowed
+// `@mutable` scratch views into the stage verifiers.
+
+use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as wire_fv;
+use {psi_wire_structural_type_foundations}/structural_type_foundations.omg as type_found;
+use {psi_semantics_module_analyses}/machine_slots.omg as slots;
+use {psi_semantics_module_analyses}/module_analyses.omg as mod_analyses;
+use {psi_semantics_proofs}/inhabitation.omg as inhab;
+use {psi_semantics_access_lifecycles}/access_lifecycles.omg as lifecycles;
+use {psi_semantics_access_ram}/access_ram_correspondence.omg as ram_corr;
+use {psi_semantics_boundary_access_permissions}/isolated_exposure_and_tables.omg as iso_tables;
+use refusals.omg;
+
+public data ScratchRequirements [copy] {
+    u64_len: u64;
+    bool_len: u64;
+    u8_len: u64;
+    u32_len: u64;
+    service_visits_len: u64;
+    bit_ranges_len: u64;
+    machine_slots_len: u64;
+    dense_handles_len: u64;
+    caller_slots_len: u64;
+    caller_links_len: u64;
+    inhab_type_entries_len: u64;
+    inhab_sparse_ids_len: u64;
+    inhab_case_owners_len: u64;
+    inhab_heads_len: u64;
+    inhab_links_len: u64;
+    inhab_queue_len: u64;
+    inhab_pred_stack_len: u64;
+    vc_frames_len: u64;
+    ram_correspondence_len: u64;
+    isolated_candidates_len: u64;
+}
+
+public data StageInputCounts [copy] {
+    structural_type_count: u64;
+    structural_referent_count: u64;
+    max_record_field_count: u64;
+    target_layout_app_count: u64;
+    target_layout_field_count: u64;
+    storage_graph_node_count: u64;
+    domain_count: u64;
+    service_count: u64;
+    boundary_machine_count: u64;
+    boundary_demand_count: u64;
+    callback_registrar_count: u64;
+    scalar_selected_body_count: u64;
+    machine_count: u64;
+    max_machine_id_for_dense: u64;
+    caller_link_count: u64;
+    inhab_decl_count: u64;
+    inhab_case_count: u64;
+    inhab_field_edge_count: u64;
+    inhab_pred_depth: u64;
+    access_inline_type_count: u64;
+    access_isolated_candidate_count: u64;
+    access_isolated_seed_edge_count: u64;
+    access_lifecycle_type_count: u64;
+    access_referent_type_count: u64;
+    access_view_plan_type_count: u64;
+    access_ram_plan_field_count: u64;
+}
+
+public data StageScratch<'storage> {
+    u64_scratch: @'storage mutable [u64];
+    bool_scratch: @'storage mutable [bool8];
+    u8_scratch: @'storage mutable [u8];
+    u32_scratch: @'storage mutable [u32];
+    service_visits: @'storage mutable [|wire_fv|::ServiceVisit];
+    bit_ranges: @'storage mutable [|type_found|::BitRangeSpec];
+    machine_slots: @'storage mutable [|slots|::MachineSlotEntry];
+    dense_handles: @'storage mutable [u32];
+    caller_slots: @'storage mutable [|mod_analyses|::CallerSlot];
+    caller_links: @'storage mutable [|mod_analyses|::CallerLink];
+    inhab_type_entries: @'storage mutable [|inhab|::TypeEntry];
+    inhab_sparse_ids: @'storage mutable [u64];
+    inhab_case_owners: @'storage mutable [u64];
+    inhab_heads: @'storage mutable [u64];
+    inhab_links: @'storage mutable [|inhab|::ReverseLink];
+    inhab_queue: @'storage mutable [u64];
+    inhab_pred_stack: @'storage mutable [|inhab|::EvalPredFrame];
+    vc_frames: @'storage mutable [|lifecycles|::VcFrame];
+    ram_correspondence_out: @'storage mutable [|ram_corr|::FieldCorrRow];
+    isolated_candidates: @'storage mutable [|iso_tables|::CandidateRow];
+}
+
+public machine max_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+{
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+public machine zero_requirements(
+) -> ScratchRequirements
+    reaches none
+{
+    ScratchRequirements {
+        u64_len: 0u64,
+        bool_len: 0u64,
+        u8_len: 0u64,
+        u32_len: 0u64,
+        service_visits_len: 0u64,
+        bit_ranges_len: 0u64,
+        machine_slots_len: 0u64,
+        dense_handles_len: 0u64,
+        caller_slots_len: 0u64,
+        caller_links_len: 0u64,
+        inhab_type_entries_len: 0u64,
+        inhab_sparse_ids_len: 0u64,
+        inhab_case_owners_len: 0u64,
+        inhab_heads_len: 0u64,
+        inhab_links_len: 0u64,
+        inhab_queue_len: 0u64,
+        inhab_pred_stack_len: 0u64,
+        vc_frames_len: 0u64,
+        ram_correspondence_len: 0u64,
+        isolated_candidates_len: 0u64
+    }
+}
+
+public machine zero_input_counts(
+) -> StageInputCounts
+    reaches none
+{
+    StageInputCounts {
+        structural_type_count: 0u64,
+        structural_referent_count: 0u64,
+        max_record_field_count: 0u64,
+        target_layout_app_count: 0u64,
+        target_layout_field_count: 0u64,
+        storage_graph_node_count: 0u64,
+        domain_count: 0u64,
+        service_count: 0u64,
+        boundary_machine_count: 0u64,
+        boundary_demand_count: 0u64,
+        callback_registrar_count: 0u64,
+        scalar_selected_body_count: 0u64,
+        machine_count: 0u64,
+        max_machine_id_for_dense: 0u64,
+        caller_link_count: 0u64,
+        inhab_decl_count: 0u64,
+        inhab_case_count: 0u64,
+        inhab_field_edge_count: 0u64,
+        inhab_pred_depth: 0u64,
+        access_inline_type_count: 0u64,
+        access_isolated_candidate_count: 0u64,
+        access_isolated_seed_edge_count: 0u64,
+        access_lifecycle_type_count: 0u64,
+        access_referent_type_count: 0u64,
+        access_view_plan_type_count: 0u64,
+        access_ram_plan_field_count: 0u64
+    }
+}
+
+public machine merge_requirements(
+    left: ScratchRequirements,
+    right: ScratchRequirements
+) -> ScratchRequirements
+    reaches none
+{
+    ScratchRequirements {
+        u64_len: max_u64(left.u64_len, right.u64_len),
+        bool_len: max_u64(left.bool_len, right.bool_len),
+        u8_len: max_u64(left.u8_len, right.u8_len),
+        u32_len: max_u64(left.u32_len, right.u32_len),
+        service_visits_len: max_u64(left.service_visits_len, right.service_visits_len),
+        bit_ranges_len: max_u64(left.bit_ranges_len, right.bit_ranges_len),
+        machine_slots_len: max_u64(left.machine_slots_len, right.machine_slots_len),
+        dense_handles_len: max_u64(left.dense_handles_len, right.dense_handles_len),
+        caller_slots_len: max_u64(left.caller_slots_len, right.caller_slots_len),
+        caller_links_len: max_u64(left.caller_links_len, right.caller_links_len),
+        inhab_type_entries_len: max_u64(left.inhab_type_entries_len, right.inhab_type_entries_len),
+        inhab_sparse_ids_len: max_u64(left.inhab_sparse_ids_len, right.inhab_sparse_ids_len),
+        inhab_case_owners_len: max_u64(left.inhab_case_owners_len, right.inhab_case_owners_len),
+        inhab_heads_len: max_u64(left.inhab_heads_len, right.inhab_heads_len),
+        inhab_links_len: max_u64(left.inhab_links_len, right.inhab_links_len),
+        inhab_queue_len: max_u64(left.inhab_queue_len, right.inhab_queue_len),
+        inhab_pred_stack_len: max_u64(left.inhab_pred_stack_len, right.inhab_pred_stack_len),
+        vc_frames_len: max_u64(left.vc_frames_len, right.vc_frames_len),
+        ram_correspondence_len: max_u64(left.ram_correspondence_len, right.ram_correspondence_len),
+        isolated_candidates_len: max_u64(left.isolated_candidates_len, right.isolated_candidates_len)
+    }
+}
+
+// Phase 2A: Storage foundation + type shapes + target/native layouts.
+public machine required_scratch_storage_and_layouts(
+    structural_type_count: u64,
+    structural_referent_count: u64,
+    max_record_field_count: u64,
+    target_layout_app_count: u64,
+    target_layout_field_count: u64,
+    storage_graph_node_count: u64
+) -> ScratchRequirements
+    reaches none
+{
+    let combined_types: u64 = structural_type_count +| structural_referent_count;
+    // Storage type graph iterative DFS stores `(node_index, next_edge_index)` pairs
+    // (2 * node_count u64s), and target layout validation uses 3 non-overlapping
+    // u64 spans (`keys`, `live_rep`, `live_sem`) of size `target_layout_field_count`.
+    let graph_stack_u64: u64 = storage_graph_node_count +| storage_graph_node_count;
+    let tl_u64_slots: u64 = target_layout_field_count +| target_layout_field_count +| target_layout_field_count;
+    let u64_needed: u64 = max_u64(max_u64(combined_types, graph_stack_u64), tl_u64_slots);
+    let mut_req: ScratchRequirements = zero_requirements();
+    ScratchRequirements {
+        u64_len: u64_needed,
+        bool_len: target_layout_field_count,
+        u8_len: storage_graph_node_count,
+        u32_len: target_layout_app_count,
+        service_visits_len: mut_req.service_visits_len,
+        bit_ranges_len: max_record_field_count,
+        machine_slots_len: mut_req.machine_slots_len,
+        dense_handles_len: mut_req.dense_handles_len,
+        caller_slots_len: mut_req.caller_slots_len,
+        caller_links_len: mut_req.caller_links_len,
+        inhab_type_entries_len: mut_req.inhab_type_entries_len,
+        inhab_sparse_ids_len: mut_req.inhab_sparse_ids_len,
+        inhab_case_owners_len: mut_req.inhab_case_owners_len,
+        inhab_heads_len: mut_req.inhab_heads_len,
+        inhab_links_len: mut_req.inhab_links_len,
+        inhab_queue_len: mut_req.inhab_queue_len,
+        inhab_pred_stack_len: mut_req.inhab_pred_stack_len,
+        vc_frames_len: mut_req.vc_frames_len,
+        ram_correspondence_len: mut_req.ram_correspondence_len,
+        isolated_candidates_len: mut_req.isolated_candidates_len
+    }
+}
+
+// Phase 2B: Wire declarations, domains, services, boundary ops, registrars, scalar quals.
+public machine required_scratch_foundation(
+    domain_count: u64,
+    service_count: u64,
+    boundary_machine_count: u64,
+    boundary_demand_count: u64,
+    callback_registrar_count: u64,
+    scalar_selected_body_count: u64
+) -> ScratchRequirements
+    reaches none
+{
+    let id_u64: u64 = max_u64(max_u64(domain_count, service_count), max_u64(boundary_machine_count, scalar_selected_body_count));
+    let flags_bool: u64 = max_u64(boundary_demand_count, callback_registrar_count);
+    let base: ScratchRequirements = zero_requirements();
+    ScratchRequirements {
+        u64_len: id_u64,
+        bool_len: flags_bool,
+        u8_len: base.u8_len,
+        u32_len: base.u32_len,
+        service_visits_len: service_count,
+        bit_ranges_len: base.bit_ranges_len,
+        machine_slots_len: base.machine_slots_len,
+        dense_handles_len: base.dense_handles_len,
+        caller_slots_len: base.caller_slots_len,
+        caller_links_len: base.caller_links_len,
+        inhab_type_entries_len: base.inhab_type_entries_len,
+        inhab_sparse_ids_len: base.inhab_sparse_ids_len,
+        inhab_case_owners_len: base.inhab_case_owners_len,
+        inhab_heads_len: base.inhab_heads_len,
+        inhab_links_len: base.inhab_links_len,
+        inhab_queue_len: base.inhab_queue_len,
+        inhab_pred_stack_len: base.inhab_pred_stack_len,
+        vc_frames_len: base.vc_frames_len,
+        ram_correspondence_len: base.ram_correspondence_len,
+        isolated_candidates_len: base.isolated_candidates_len
+    }
+}
+
+// Phase 2C: Module analyses (`build_machine_slots`, `descriptor_closure`, affected callers).
+public machine required_scratch_module_analyses(
+    machine_count: u64,
+    max_machine_id_for_dense: u64,
+    caller_link_count: u64
+) -> ScratchRequirements
+    reaches none
+{
+    let dense_needed: u64 = match machine_count > 0u64 && max_machine_id_for_dense > 0u64 && max_machine_id_for_dense <= machine_count *| 4u64 +| 64u64 {
+        true -> max_machine_id_for_dense +| 1u64,
+        false -> 0u64
+    };
+    let caller_slots_needed: u64 = match caller_link_count > 0u64 {
+        true -> machine_count,
+        false -> 0u64
+    };
+    let base: ScratchRequirements = zero_requirements();
+    ScratchRequirements {
+        u64_len: machine_count,
+        bool_len: machine_count,
+        u8_len: base.u8_len,
+        u32_len: base.u32_len,
+        service_visits_len: base.service_visits_len,
+        bit_ranges_len: base.bit_ranges_len,
+        machine_slots_len: machine_count,
+        dense_handles_len: dense_needed,
+        caller_slots_len: caller_slots_needed,
+        caller_links_len: caller_link_count,
+        inhab_type_entries_len: base.inhab_type_entries_len,
+        inhab_sparse_ids_len: base.inhab_sparse_ids_len,
+        inhab_case_owners_len: base.inhab_case_owners_len,
+        inhab_heads_len: base.inhab_heads_len,
+        inhab_links_len: base.inhab_links_len,
+        inhab_queue_len: base.inhab_queue_len,
+        inhab_pred_stack_len: base.inhab_pred_stack_len,
+        vc_frames_len: base.vc_frames_len,
+        ram_correspondence_len: base.ram_correspondence_len,
+        isolated_candidates_len: base.isolated_candidates_len
+    }
+}
+
+// Phase 2D: Proof inhabitation (`inhabitation_extend_with_scratch` & predicate eval stack).
+public machine required_scratch_inhabitation(
+    decl_count: u64,
+    case_count: u64,
+    field_edge_count: u64,
+    pred_depth: u64
+) -> ScratchRequirements
+    reaches none
+{
+    let links_needed: u64 = field_edge_count +| decl_count;
+    let pred_stack_needed: u64 = match decl_count > 0u64 && pred_depth == 0u64 {
+        true -> 1u64,
+        false -> pred_depth
+    };
+    let base: ScratchRequirements = zero_requirements();
+    ScratchRequirements {
+        u64_len: base.u64_len,
+        bool_len: base.bool_len,
+        u8_len: base.u8_len,
+        u32_len: base.u32_len,
+        service_visits_len: base.service_visits_len,
+        bit_ranges_len: base.bit_ranges_len,
+        machine_slots_len: base.machine_slots_len,
+        dense_handles_len: base.dense_handles_len,
+        caller_slots_len: base.caller_slots_len,
+        caller_links_len: base.caller_links_len,
+        inhab_type_entries_len: decl_count,
+        inhab_sparse_ids_len: decl_count,
+        inhab_case_owners_len: case_count,
+        inhab_heads_len: decl_count,
+        inhab_links_len: links_needed,
+        inhab_queue_len: decl_count,
+        inhab_pred_stack_len: pred_stack_needed,
+        vc_frames_len: base.vc_frames_len,
+        ram_correspondence_len: base.ram_correspondence_len,
+        isolated_candidates_len: base.isolated_candidates_len
+    }
+}
+
+// Phase 2E/2F: Access semantics (`boundary-access-permissions`, `lifecycles`,
+// `referent`, `view-plans`, `ram`).
+public machine required_scratch_access(
+    inline_type_count: u64,
+    isolated_candidate_count: u64,
+    isolated_seed_edge_count: u64,
+    lifecycle_type_count: u64,
+    referent_type_count: u64,
+    view_plan_type_count: u64,
+    ram_plan_field_count: u64
+) -> ScratchRequirements
+    reaches none
+{
+    let u64_needed: u64 = max_u64(max_u64(inline_type_count, isolated_seed_edge_count), view_plan_type_count);
+    let bool_needed: u64 = max_u64(referent_type_count, view_plan_type_count);
+    let base: ScratchRequirements = zero_requirements();
+    ScratchRequirements {
+        u64_len: u64_needed,
+        bool_len: bool_needed,
+        u8_len: lifecycle_type_count,
+        u32_len: base.u32_len,
+        service_visits_len: base.service_visits_len,
+        bit_ranges_len: base.bit_ranges_len,
+        machine_slots_len: base.machine_slots_len,
+        dense_handles_len: base.dense_handles_len,
+        caller_slots_len: base.caller_slots_len,
+        caller_links_len: base.caller_links_len,
+        inhab_type_entries_len: base.inhab_type_entries_len,
+        inhab_sparse_ids_len: base.inhab_sparse_ids_len,
+        inhab_case_owners_len: base.inhab_case_owners_len,
+        inhab_heads_len: base.inhab_heads_len,
+        inhab_links_len: base.inhab_links_len,
+        inhab_queue_len: base.inhab_queue_len,
+        inhab_pred_stack_len: base.inhab_pred_stack_len,
+        vc_frames_len: lifecycle_type_count,
+        ram_correspondence_len: ram_plan_field_count,
+        isolated_candidates_len: isolated_candidate_count
+    }
+}
+
+// Combined Phase 2 (`V2-1`) scratch sizing helper ready for `verify_arena.omg` in V3.
+public machine required_scratch_declarations_and_access(
+    counts: @StageInputCounts
+) -> ScratchRequirements
+    reaches none
+{
+    let r_storage: ScratchRequirements = required_scratch_storage_and_layouts(
+        counts.structural_type_count,
+        counts.structural_referent_count,
+        counts.max_record_field_count,
+        counts.target_layout_app_count,
+        counts.target_layout_field_count,
+        counts.storage_graph_node_count
+    );
+    let r_found: ScratchRequirements = required_scratch_foundation(
+        counts.domain_count,
+        counts.service_count,
+        counts.boundary_machine_count,
+        counts.boundary_demand_count,
+        counts.callback_registrar_count,
+        counts.scalar_selected_body_count
+    );
+    let r_mod: ScratchRequirements = required_scratch_module_analyses(counts.machine_count, counts.max_machine_id_for_dense, counts.caller_link_count);
+    let r_inhab: ScratchRequirements = required_scratch_inhabitation(
+        counts.inhab_decl_count,
+        counts.inhab_case_count,
+        counts.inhab_field_edge_count,
+        counts.inhab_pred_depth
+    );
+    let r_access: ScratchRequirements = required_scratch_access(
+        counts.access_inline_type_count,
+        counts.access_isolated_candidate_count,
+        counts.access_isolated_seed_edge_count,
+        counts.access_lifecycle_type_count,
+        counts.access_referent_type_count,
+        counts.access_view_plan_type_count,
+        counts.access_ram_plan_field_count
+    );
+    merge_requirements(merge_requirements(merge_requirements(r_storage, r_found), merge_requirements(r_mod, r_inhab)), r_access)
+}
+
+// Fail-closed pre-flight validation of every caller-owned scratch slice against
+// `ScratchRequirements`. Returns `SubstageOutcome::Refused { ScratchTooSmall }`
+// identifying the exact undersized slice kind, required length, and provided length.
+public machine check_scratch_capacity<'storage>(
+    req: @ScratchRequirements,
+    scratch: @StageScratch<'storage>
+) -> |refusals|::SubstageOutcome
+    reaches none
+{
+    let step_a: |refusals|::SubstageOutcome = check_part_a(req, scratch);
+    let outcome: |refusals|::SubstageOutcome = match step_a {
+        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+        |refusals|::SubstageOutcome::Ok { .. } -> check_part_b(req, scratch)
+    };
+    outcome
+
+    machine check_slot(
+        kind: u8,
+        required: u64,
+        provided: u64
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        transition provided < required {
+            true ->
+                |refusals|::SubstageOutcome::Refused {
+                    reason: |refusals|::StageRefusal::ScratchTooSmall { kind: kind, required: required, provided: provided }
+                },
+            false -> |refusals|::SubstageOutcome::Ok { checked_count: 1u64 }
+        }
+    }
+
+    machine check_part_a<'s>(
+        req: @ScratchRequirements,
+        scratch: @StageScratch<'s>
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let r0: |refusals|::SubstageOutcome = check_slot(|refusals|::SCRATCH_KIND_U64, req.u64_len, scratch.u64_scratch.length);
+        let outcome: |refusals|::SubstageOutcome = match r0 {
+            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+            |refusals|::SubstageOutcome::Ok { .. } -> {
+                let r1: |refusals|::SubstageOutcome = check_slot(|refusals|::SCRATCH_KIND_BOOL, req.bool_len, scratch.bool_scratch.length);
+                match r1 {
+                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                        let r2: |refusals|::SubstageOutcome = check_slot(|refusals|::SCRATCH_KIND_U8, req.u8_len, scratch.u8_scratch.length);
+                        match r2 {
+                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                let r3: |refusals|::SubstageOutcome = check_slot(|refusals|::SCRATCH_KIND_U32, req.u32_len, scratch.u32_scratch.length);
+                                match r3 {
+                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                                        let r4: |refusals|::SubstageOutcome = check_slot(
+                                            |refusals|::SCRATCH_KIND_SERVICE_VISITS,
+                                            req.service_visits_len,
+                                            scratch.service_visits.length
+                                        );
+                                        match r4 {
+                                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                                let r5: |refusals|::SubstageOutcome = check_slot(
+                                                    |refusals|::SCRATCH_KIND_BIT_RANGES,
+                                                    req.bit_ranges_len,
+                                                    scratch.bit_ranges.length
+                                                );
+                                                match r5 {
+                                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                                                        let r6: |refusals|::SubstageOutcome = check_slot(
+                                                            |refusals|::SCRATCH_KIND_MACHINE_SLOTS,
+                                                            req.machine_slots_len,
+                                                            scratch.machine_slots.length
+                                                        );
+                                                        match r6 {
+                                                            |refusals|::SubstageOutcome::Refused { reason } ->
+                                                                |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                                                let r7: |refusals|::SubstageOutcome = check_slot(
+                                                                    |refusals|::SCRATCH_KIND_DENSE_HANDLES,
+                                                                    req.dense_handles_len,
+                                                                    scratch.dense_handles.length
+                                                                );
+                                                                match r7 {
+                                                                    |refusals|::SubstageOutcome::Refused { reason } ->
+                                                                        |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                                                                        let r8: |refusals|::SubstageOutcome = check_slot(
+                                                                            |refusals|::SCRATCH_KIND_CALLER_SLOTS,
+                                                                            req.caller_slots_len,
+                                                                            scratch.caller_slots.length
+                                                                        );
+                                                                        match r8 {
+                                                                            |refusals|::SubstageOutcome::Refused { reason } ->
+                                                                                |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                                            |refusals|::SubstageOutcome::Ok { .. } ->
+                                                                                check_slot(
+                                                                                    |refusals|::SCRATCH_KIND_CALLER_LINKS,
+                                                                                    req.caller_links_len,
+                                                                                    scratch.caller_links.length
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_part_b<'s>(
+        req: @ScratchRequirements,
+        scratch: @StageScratch<'s>
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let r0: |refusals|::SubstageOutcome = check_slot(
+            |refusals|::SCRATCH_KIND_INHAB_TYPE_ENTRIES,
+            req.inhab_type_entries_len,
+            scratch.inhab_type_entries.length
+        );
+        let outcome: |refusals|::SubstageOutcome = match r0 {
+            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+            |refusals|::SubstageOutcome::Ok { .. } -> {
+                let r1: |refusals|::SubstageOutcome = check_slot(
+                    |refusals|::SCRATCH_KIND_INHAB_SPARSE_IDS,
+                    req.inhab_sparse_ids_len,
+                    scratch.inhab_sparse_ids.length
+                );
+                match r1 {
+                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                        let r2: |refusals|::SubstageOutcome = check_slot(
+                            |refusals|::SCRATCH_KIND_INHAB_CASE_OWNERS,
+                            req.inhab_case_owners_len,
+                            scratch.inhab_case_owners.length
+                        );
+                        match r2 {
+                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                let r3: |refusals|::SubstageOutcome = check_slot(
+                                    |refusals|::SCRATCH_KIND_INHAB_HEADS,
+                                    req.inhab_heads_len,
+                                    scratch.inhab_heads.length
+                                );
+                                match r3 {
+                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                                        let r4: |refusals|::SubstageOutcome = check_slot(
+                                            |refusals|::SCRATCH_KIND_INHAB_LINKS,
+                                            req.inhab_links_len,
+                                            scratch.inhab_links.length
+                                        );
+                                        match r4 {
+                                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                                let r5: |refusals|::SubstageOutcome = check_slot(
+                                                    |refusals|::SCRATCH_KIND_INHAB_QUEUE,
+                                                    req.inhab_queue_len,
+                                                    scratch.inhab_queue.length
+                                                );
+                                                match r5 {
+                                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                                                        let r6: |refusals|::SubstageOutcome = check_slot(
+                                                            |refusals|::SCRATCH_KIND_INHAB_PRED_STACK,
+                                                            req.inhab_pred_stack_len,
+                                                            scratch.inhab_pred_stack.length
+                                                        );
+                                                        match r6 {
+                                                            |refusals|::SubstageOutcome::Refused { reason } ->
+                                                                |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                                                let r7: |refusals|::SubstageOutcome = check_slot(
+                                                                    |refusals|::SCRATCH_KIND_VC_FRAMES,
+                                                                    req.vc_frames_len,
+                                                                    scratch.vc_frames.length
+                                                                );
+                                                                match r7 {
+                                                                    |refusals|::SubstageOutcome::Refused { reason } ->
+                                                                        |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                                                                        let r8: |refusals|::SubstageOutcome = check_slot(
+                                                                            |refusals|::SCRATCH_KIND_RAM_CORRESPONDENCE,
+                                                                            req.ram_correspondence_len,
+                                                                            scratch.ram_correspondence_out.length
+                                                                        );
+                                                                        match r8 {
+                                                                            |refusals|::SubstageOutcome::Refused { reason } ->
+                                                                                |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                                            |refusals|::SubstageOutcome::Ok { .. } ->
+                                                                                check_slot(
+                                                                                    |refusals|::SCRATCH_KIND_ISOLATED_CANDIDATES,
+                                                                                    req.isolated_candidates_len,
+                                                                                    scratch.isolated_candidates.length
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

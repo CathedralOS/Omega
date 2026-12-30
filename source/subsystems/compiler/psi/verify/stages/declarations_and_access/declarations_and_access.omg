@@ -1,0 +1,348 @@
+// Package entrypoint for `psi_verify_stage_declarations_and_access` (WIRE-1 Phase 2).
+//
+// Wires decoded `PSITERM\0` v332 catalog & declaration tables into:
+//   - Phase 2A: `wire/foundation_validation` storage foundation, acyclic
+//     `StorageTypeGraph`, opaque representations, target/native/default-integer
+//     layouts, and structural type shapes (`wire_foundation.omg`)
+//   - Phase 2B: `canonical_order`, structural/service/boundary/provider
+//     declarations, unoptimized behavior, storage foundations, and scalar
+//     qualifications (`wire_foundation.omg`)
+//   - Phase 2C: `psi/semantics/supply/module-analyses/**` (`analyses_and_inhabitation.omg`)
+//   - Phase 2D: `psi/semantics/proofs/inhabitation.omg` `*_with_scratch` (`analyses_and_inhabitation.omg`)
+//   - Phase 2E: `psi/semantics/structural/projections/**` (`analyses_and_inhabitation.omg`)
+//   - Phase 2F: `psi/semantics/access/**` (`access_checks.omg`)
+//
+// Strictly `reaches none` with 100% caller-owned scratch slices and exact
+// `required_scratch_*` sizing helpers ready for `V3` (`verify.omg` + `verify_arena.omg`).
+
+use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as wire_fv;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as mod_cat;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as struct_cat;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as sem_prefix;
+use refusals.omg;
+use scratch.omg;
+use wire_foundation.omg;
+use analyses_and_inhabitation.omg;
+use access_checks.omg;
+
+public data DeclarationsAndAccessInputs<'input> {
+    storage: |wire_foundation|::StorageFoundationInputs<'input>;
+    declarations: |wire_foundation|::WireDeclarationsInputs<'input>;
+    module_analyses: |analyses_and_inhabitation|::ModuleAnalysesInputs<'input>;
+    inhabitation: |analyses_and_inhabitation|::InhabitationInputs<'input>;
+    projections: |analyses_and_inhabitation|::StructuralProjectionInputs<'input>;
+    access: |access_checks|::AccessInputs<'input>;
+}
+
+// Compute exact `StageInputCounts` directly from a `DeclarationsAndAccessInputs` bundle.
+public machine derive_input_counts<'input>(
+    inputs: @DeclarationsAndAccessInputs<'input>
+) -> |scratch|::StageInputCounts
+    reaches none
+{
+    let max_record_fields: u64 = max_authored_fields(inputs.storage.type_shapes, 0u64, 0u64);
+    let max_machine_id: u64 = max_u64_slice(inputs.module_analyses.machine_ids, 0u64, 0u64);
+    let max_iso_candidates: u64 = max_isolated_candidates(inputs.access.isolated_checks, 0u64, 0u64);
+    let max_iso_seed_edges: u64 = max_isolated_seed_edges(inputs.access.isolated_checks, 0u64, 0u64);
+    let max_ram_plan_fields: u64 = max_ram_fields(inputs.access.ram_plan_corr_checks, 0u64, 0u64);
+    let caller_links: u64 = match inputs.module_analyses.check_affected {
+        true -> inputs.module_analyses.callee_pool.length,
+        false -> 0u64
+    };
+    |scratch|::StageInputCounts {
+        structural_type_count: inputs.storage.structural_type_ids.length,
+        structural_referent_count: inputs.storage.structural_referent_ids.length,
+        max_record_field_count: max_record_fields,
+        target_layout_app_count: inputs.storage.tl_apps.length,
+        target_layout_field_count: inputs.storage.tl_fields.length,
+        storage_graph_node_count: inputs.storage.storage_graph_nodes.length,
+        domain_count: inputs.declarations.domain_identities.length,
+        service_count: |scratch|::max_u64(inputs.declarations.service_identities.length, inputs.declarations.services.length),
+        boundary_machine_count: inputs.declarations.boundary_identities.length,
+        boundary_demand_count: inputs.declarations.sorted_demand_ops.length,
+        callback_registrar_count: inputs.declarations.sorted_unique_registrars.length,
+        scalar_selected_body_count: inputs.declarations.scalar_selected_bodies.length,
+        machine_count: inputs.module_analyses.machine_ids.length,
+        max_machine_id_for_dense: max_machine_id,
+        caller_link_count: caller_links,
+        inhab_decl_count: inputs.inhabitation.decls.length,
+        inhab_case_count: inputs.inhabitation.cases.length,
+        inhab_field_edge_count: inputs.inhabitation.fields.length,
+        inhab_pred_depth: inputs.inhabitation.pred_nodes.length,
+        access_inline_type_count: inputs.access.inline_type_decls.length,
+        access_isolated_candidate_count: max_iso_candidates,
+        access_isolated_seed_edge_count: max_iso_seed_edges,
+        access_lifecycle_type_count: inputs.access.lifecycle_vc_types.length,
+        access_referent_type_count: inputs.access.referent_types.length,
+        access_view_plan_type_count: inputs.access.view_plan_types.length,
+        access_ram_plan_field_count: max_ram_plan_fields
+    }
+
+    machine max_authored_fields(
+        shapes: @[|wire_foundation|::TypeShapeSpan],
+        index: u64,
+        best: u64
+    ) -> u64
+        requires index <= shapes.length
+        terminates by shapes.length - index
+        reaches none
+    {
+        let outcome: u64 = match index == shapes.length {
+            true -> best,
+            false -> {
+                let next_best: u64 = |scratch|::max_u64(best, shapes[index].direct_fields_len);
+                max_authored_fields(shapes, index + 1u64, next_best)
+            }
+        };
+        outcome
+    }
+
+    machine max_u64_slice(
+        items: @[u64],
+        index: u64,
+        best: u64
+    ) -> u64
+        requires index <= items.length
+        terminates by items.length - index
+        reaches none
+    {
+        let outcome: u64 = match index == items.length {
+            true -> best,
+            false -> {
+                let next_best: u64 = |scratch|::max_u64(best, items[index]);
+                max_u64_slice(items, index + 1u64, next_best)
+            }
+        };
+        outcome
+    }
+
+    machine max_isolated_candidates(
+        checks: @[|access_checks|::IsolatedExposureCheck],
+        index: u64,
+        best: u64
+    ) -> u64
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: u64 = match index == checks.length {
+            true -> best,
+            false -> {
+                let next_best: u64 = |scratch|::max_u64(best, checks[index].candidates_len);
+                max_isolated_candidates(checks, index + 1u64, next_best)
+            }
+        };
+        outcome
+    }
+
+    machine max_isolated_seed_edges(
+        checks: @[|access_checks|::IsolatedExposureCheck],
+        index: u64,
+        best: u64
+    ) -> u64
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: u64 = match index == checks.length {
+            true -> best,
+            false -> {
+                let row: |access_checks|::IsolatedExposureCheck = checks[index];
+                let next_best: u64 = |scratch|::max_u64(best, row.seeds_len +| row.edges_len);
+                max_isolated_seed_edges(checks, index + 1u64, next_best)
+            }
+        };
+        outcome
+    }
+
+    machine max_ram_fields(
+        checks: @[|access_checks|::RamPlanCorrCheck],
+        index: u64,
+        best: u64
+    ) -> u64
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: u64 = match index == checks.length {
+            true -> best,
+            false -> {
+                let next_best: u64 = |scratch|::max_u64(best, checks[index].plan_fields_len);
+                max_ram_fields(checks, index + 1u64, next_best)
+            }
+        };
+        outcome
+    }
+}
+
+// V3-ready sizing helper: compute exact minimum scratch slice lengths from stage inputs.
+public machine required_scratch_for_inputs<'input>(
+    inputs: @DeclarationsAndAccessInputs<'input>
+) -> |scratch|::ScratchRequirements
+    reaches none
+{
+    let counts: |scratch|::StageInputCounts = derive_input_counts(inputs);
+    |scratch|::required_scratch_declarations_and_access(@counts)
+}
+
+// V3-ready sizing helper from decoded `ModuleSectionCounts` directly.
+public machine required_scratch_from_counts(
+    counts: @|scratch|::StageInputCounts
+) -> |scratch|::ScratchRequirements
+    reaches none
+{
+    |scratch|::required_scratch_declarations_and_access(counts)
+}
+
+// Primary Phase 2 (`V2-1`) entrypoint ready for `V3` (`verify.omg` + `verify_arena.omg`):
+// pre-validates all caller-owned scratch slices fail-closed, then executes
+// Phases 2A -> 2B -> 2C -> 2D -> 2E -> 2F in exact Rust fail-closed order.
+public machine verify_declarations_and_access_with_scratch<'input, 'storage>(
+    inputs: @DeclarationsAndAccessInputs<'input>,
+    stage_scratch: @mutable |scratch|::StageScratch<'storage>
+) -> |refusals|::StageVerifyOutcome
+    reaches none
+{
+    let req: |scratch|::ScratchRequirements = required_scratch_for_inputs(inputs);
+    let cap_check: |refusals|::SubstageOutcome = |scratch|::check_scratch_capacity(@req, stage_scratch);
+    let outcome: |refusals|::StageVerifyOutcome = match cap_check {
+        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+        |refusals|::SubstageOutcome::Ok { .. } -> {
+            // Phase 2A: Storage foundation + acyclic StorageTypeGraph + layouts + type shapes.
+            let p2a: |refusals|::SubstageOutcome = |wire_foundation|::verify_storage_foundation_with_scratch(
+                @inputs.storage,
+                stage_scratch.u64_scratch,
+                stage_scratch.bool_scratch,
+                stage_scratch.u8_scratch,
+                stage_scratch.u32_scratch,
+                stage_scratch.bit_ranges
+            );
+            match p2a {
+                |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                |refusals|::SubstageOutcome::Ok { .. } -> {
+                    // Phase 2B: Canonical order + wire declarations + services/boundaries/providers + storage ops + scalar quals.
+                    let p2b: |refusals|::SubstageOutcome = |wire_foundation|::verify_canonical_order_and_declarations_with_scratch(
+                        @inputs.declarations,
+                        stage_scratch.u64_scratch,
+                        stage_scratch.bool_scratch,
+                        stage_scratch.service_visits
+                    );
+                    match p2b {
+                        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                        |refusals|::SubstageOutcome::Ok { .. } -> {
+                            // Phase 2C: Module analyses (machine slots + descriptor closure + affected machines).
+                            let p2c: |analyses_and_inhabitation|::ModuleAnalysesResult = |analyses_and_inhabitation|::verify_module_analyses_with_scratch(
+                                @inputs.module_analyses,
+                                stage_scratch.machine_slots,
+                                stage_scratch.dense_handles,
+                                stage_scratch.bool_scratch,
+                                stage_scratch.u64_scratch,
+                                stage_scratch.caller_slots,
+                                stage_scratch.caller_links
+                            );
+                            match p2c.outcome {
+                                |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                                |refusals|::SubstageOutcome::Ok { .. } -> {
+                                    // Phase 2D: Proof inhabitation (V1-B `*_with_scratch`).
+                                    let p2d: |analyses_and_inhabitation|::InhabitationVerifyResult = |analyses_and_inhabitation|::verify_inhabitation_with_scratch(
+                                        @inputs.inhabitation,
+                                        stage_scratch.inhab_sparse_ids,
+                                        stage_scratch.inhab_type_entries,
+                                        stage_scratch.inhab_case_owners,
+                                        stage_scratch.inhab_heads,
+                                        stage_scratch.inhab_links,
+                                        stage_scratch.inhab_queue,
+                                        stage_scratch.inhab_pred_stack
+                                    );
+                                    match p2d.outcome {
+                                        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                                        |refusals|::SubstageOutcome::Ok { .. } -> {
+                                            // Phase 2E: Structural projections.
+                                            let p2e: |refusals|::SubstageOutcome = |analyses_and_inhabitation|::verify_structural_projections(@inputs.projections);
+                                            match p2e {
+                                                |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                                                |refusals|::SubstageOutcome::Ok { .. } -> {
+                                                    let proj_checked: u64 = |refusals|::substage_checked_count(p2e);
+                                                    // Phase 2F: Access semantics (`boundary-access-permissions`, `lifecycles`,
+                                                    // `referent`, `view-plans`, `ram`).
+                                                    let p2f: |refusals|::SubstageOutcome = |access_checks|::verify_access_semantics_with_scratch(
+                                                        @inputs.access,
+                                                        stage_scratch.u64_scratch,
+                                                        stage_scratch.bool_scratch,
+                                                        stage_scratch.u8_scratch,
+                                                        stage_scratch.vc_frames,
+                                                        stage_scratch.ram_correspondence_out,
+                                                        stage_scratch.isolated_candidates
+                                                    );
+                                                    match p2f {
+                                                        |refusals|::SubstageOutcome::Refused { reason } ->
+                                                            |refusals|::StageVerifyOutcome::Refused { reason: reason },
+                                                        |refusals|::SubstageOutcome::Ok { .. } ->
+                                                            |refusals|::StageVerifyOutcome::Admitted {
+                                                                summary: |refusals|::DeclarationsAndAccessSummary {
+                                                                    verified_structural_types: inputs.storage.structural_type_ids.length,
+                                                                    verified_structural_referents: inputs.storage.structural_referent_ids.length,
+                                                                    verified_opaque_relations: inputs.storage.opaque_relations.length,
+                                                                    verified_target_layout_apps: inputs.storage.tl_apps.length,
+                                                                    verified_native_layout_records: inputs.storage.native_records.length,
+                                                                    verified_domains: inputs.declarations.domains.length,
+                                                                    verified_services: inputs.declarations.services.length,
+                                                                    verified_boundary_machines: inputs.declarations.boundaries.length,
+                                                                    verified_provider_candidates: inputs.declarations.provider_candidates.length,
+                                                                    verified_scalar_coercions: inputs.declarations.scalar_coercions.length,
+                                                                    verified_machine_slots: p2c.slot_count,
+                                                                    verified_descriptor_closures: p2c.closures_checked,
+                                                                    verified_inhabitation_types: p2d.type_count,
+                                                                    verified_inhabitation_cases: p2d.case_count,
+                                                                    verified_projection_checks: proj_checked,
+                                                                    verified_access_checks: |refusals|::substage_checked_count(p2f)
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Direct decoded `PSITERM\0` v332 wire-catalog cross-reference entrypoint for V3.
+public machine verify_decoded_wire_catalog_with_scratch(
+    semantic_bytes: @[u8],
+    identity_slots: @[|sem_prefix|::IdentitySlot],
+    counts: @|mod_cat|::ModuleSectionCounts,
+    tables: @|mod_cat|::ModuleCatalogTables,
+    structural_types: @[|struct_cat|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    machines: @[|mod_cat|::MachineEntryRow],
+    service_visits: @mutable [|wire_fv|::ServiceVisit]
+) -> |refusals|::SubstageOutcome
+    reaches none
+{
+    |wire_foundation|::verify_decoded_wire_catalog_with_scratch(
+        semantic_bytes,
+        identity_slots,
+        counts,
+        tables,
+        structural_types,
+        boundary_machines,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        machines,
+        service_visits
+    )
+}

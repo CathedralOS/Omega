@@ -1,0 +1,2032 @@
+// Positive, fail-closed negative, and undersized-scratch refusal twin tests
+// for `psi_verify_stage_declarations_and_access` (WIRE-1 Phase 2).
+
+use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as wire_fv;
+use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/declaration_foundations.omg as decl_found;
+use {psi_artifact_wire}/codecs/layout/target_layouts.omg as target_lay;
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as service_reach;
+use {psi_wire_canonical_order}/canonical_order.omg as canon_ord;
+use {psi_wire_native_layouts}/native_layouts.omg as native_lay;
+use {psi_wire_unoptimized_behavior}/unoptimized_behavior.omg as unopt;
+use {psi_wire_storage_foundations}/storage_foundations.omg as storage_found;
+use {psi_wire_structural_type_foundations}/structural_type_foundations.omg as type_found;
+use {psi_wire_opaque_representations}/opaque_representations.omg as opaque_rep;
+use {psi_semantics_scalar_qualifications}/scalar_qualifications.omg as scalar_quals;
+use {psi_types_qualifications}/qualifications.omg as type_quals;
+use {psi_types_qualifications}/scalar.omg as scalar_ranges;
+use {psi_semantics_module_analyses}/machine_slots.omg as slots;
+use {psi_semantics_module_analyses}/module_analyses.omg as mod_analyses;
+use {psi_semantics_proofs}/inhabitation.omg as inhab;
+use {psi_semantics_structural_projections}/static_path.omg as spath;
+use {psi_semantics_structural_projections}/record_field_and_storage.omg as rec_storage;
+use {psi_semantics_structural_projections}/structural_window.omg as swindow;
+use {psi_access_capabilities}/capabilities.omg as caps;
+use {psi_semantics_boundary_access_permissions}/boundary_access_rules.omg as bap_rules;
+use {psi_semantics_boundary_access_permissions}/isolated_exposure_and_tables.omg as iso_tables;
+use {psi_semantics_boundary_access_permissions}/operation_permission_checks.omg as op_perm;
+use {psi_semantics_access_lifecycles}/access_lifecycles.omg as lifecycles;
+use {psi_semantics_access_lifecycles}/result_contract.omg as res_contract;
+use {access_referent}/access_referent.omg as referent;
+use {access_view_plans}/access_view_plans.omg as view_plans;
+use {psi_semantics_access_ram}/access_ram_correspondence.omg as ram_corr;
+use {psi_semantics_access_ram}/access_ram_origins.omg as ram_orig;
+use {psi_semantics_access_ram}/flat_origin_index.omg as ram_index;
+use refusals.omg;
+use scratch.omg;
+use wire_foundation.omg;
+use analyses_and_inhabitation.omg;
+use access_checks.omg;
+use declarations_and_access.omg;
+
+public trait DeclarationsAndAccessStageTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine substage_verify_code(
+    outcome: |refusals|::SubstageOutcome
+) -> u8
+    reaches none
+{
+    transition outcome {
+        |refusals|::SubstageOutcome::Ok { .. } -> |refusals|::VERIFY_REFUSAL_NONE,
+        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::stage_refusal_verify_code(reason)
+    }
+}
+
+machine substage_scratch_kind(
+    outcome: |refusals|::SubstageOutcome
+) -> u8
+    reaches none
+{
+    let kind: u8 = match outcome {
+        |refusals|::SubstageOutcome::Ok { .. } -> 0u8,
+        |refusals|::SubstageOutcome::Refused { reason } ->
+            match reason {
+                |refusals|::StageRefusal::ScratchTooSmall { kind,.. } -> kind,
+                _ -> 0u8
+            }
+    };
+    kind
+}
+
+// ============================================================================
+// Test 1: Phase 2A — Storage foundation, acyclic StorageTypeGraph, opaque
+// representations, native/default-integer layouts, type shapes + negative &
+// undersized-scratch twins.
+// ============================================================================
+
+machine test_storage_foundation_and_layouts_twins()
+    satisfies DeclarationsAndAccessStageTests::run
+    crashes? Trap
+{
+    let empty_u64: [u64; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_bool: [bool8; 0] = [];
+    let empty_tl_types: [|target_lay|::TlTypeDecl; 0] = [];
+    let empty_tl_fields: [|target_lay|::TlFieldDecl; 0] = [];
+    let empty_tl_cases: [|target_lay|::TlCaseDecl; 0] = [];
+    let empty_tl_apps: [|target_lay|::TlApplicationSpec; 0] = [];
+    let empty_tl_inputs: [|target_lay|::TlTargetInput; 0] = [];
+    let empty_tl_reals: [|target_lay|::TlRealizationSpec; 0] = [];
+    let empty_tl_sfields: [|target_lay|::TlSchemaFieldInput; 0] = [];
+    let empty_tl_tcases: [|target_lay|::TlTaggedCaseInput; 0] = [];
+    let empty_cases: [|type_found|::CaseDeclSpec; 0] = [];
+    let empty_case_fields: [|type_found|::FieldDeclSpec; 0] = [];
+
+    let good_ids: [u64; 3] = [101u64, 102u64, 103u64];
+    let dup_ids: [u64; 3] = [101u64, 102u64, 101u64];
+    let type_ids: [u64; 2] = [1u64, 2u64];
+    let referent_ids: [u64; 1] = [10u64];
+    let overlap_referents: [u64; 1] = [2u64];
+    let referenced_targets: [u64; 1] = [10u64];
+    let missing_targets: [u64; 1] = [99u64];
+
+    let good_opaque: [|opaque_rep|::OpaqueRelationSpec; 1] = [|opaque_rep|::OpaqueRelationSpec { opaque_id: 2u64, carrier_id: 1u64, has_opaque: true, has_carrier: true, opaque_identity_matches: true, carrier_identity_matches: true, identities_nonempty: true, copy_disposition: |opaque_rep|::DISP_CHECKED_SEMANTIC_COPY, opaque_multiplicity: |opaque_rep|::MULT_UNRESTRICTED, same_scalar_restriction: true, same_shape: true, opaque_has_native_layout: false, carrier_has_native_layout: false, native_layout_matches: true }];
+    let sorted_opaque_ids: [u64; 1] = [2u64];
+    let good_carriers: [|wire_foundation|::CarrierCheckItem; 1] = [|wire_foundation|::CarrierCheckItem { spec: |opaque_rep|::CarrierLifecycleSpec { type_id: 1u64, owns_linear_claim: false, multiplicity: |opaque_rep|::MULT_UNRESTRICTED, has_nominal_cleanup: false, no_code_affine_cleanup: true, is_dynamic_fixed_array: false, is_forbidden_shape: false }, disposition: |opaque_rep|::DISP_CHECKED_SEMANTIC_COPY }];
+
+    // Acyclic 3-node StorageTypeGraph: 0 -> 1 -> 2.
+    let good_nodes: [|wire_foundation|::StorageGraphNode; 3] = [
+        |wire_foundation|::StorageGraphNode { edge_start: 0u64, edge_count: 1u64 },
+        |wire_foundation|::StorageGraphNode { edge_start: 1u64, edge_count: 1u64 },
+        |wire_foundation|::StorageGraphNode { edge_start: 2u64, edge_count: 0u64 }
+    ];
+    let good_edges: [u64; 2] = [1u64, 2u64];
+    // Cyclic twin: 0 -> 1 -> 0.
+    let cyclic_nodes: [|wire_foundation|::StorageGraphNode; 2] = [
+        |wire_foundation|::StorageGraphNode { edge_start: 0u64, edge_count: 1u64 },
+        |wire_foundation|::StorageGraphNode { edge_start: 1u64, edge_count: 1u64 }
+    ];
+    let cyclic_edges: [u64; 2] = [1u64, 0u64];
+
+    // Native layout inventory + valid record + valid slot placement.
+    let native_inv: [u64; 1] = [1u64];
+    let native_fids: [u64; 1] = [10u64];
+    let native_targets: [|native_lay|::TargetFacts; 1] = [|native_lay|::TargetFacts { target_hash: 777u64, pointer_size: 8u64, pointer_alignment: 8u64, case_tag_size: 1u64, case_tag_alignment: 1u64, little_endian: true, byte_size: 8u64, byte_alignment: 8u64 }];
+    let native_reals: [|native_lay|::RealizationSpec; 1] = [|native_lay|::RealizationSpec { has_target: true, target_hash: 777u64, pointer_size: 8u64, pointer_alignment: 8u64, case_tag_size: 1u64, case_tag_alignment: 1u64, little_endian: true, has_report_size: true, report_size: 8u64, report_align: 8u64 }];
+    let good_placements: [|native_lay|::PlacementEntry; 1] = [|native_lay|::PlacementEntry { sort_key: 1u64, is_whole_at: true, offset: 0u64 }];
+    let bad_placements: [|native_lay|::PlacementEntry; 1] = [|native_lay|::PlacementEntry { sort_key: 1u64, is_whole_at: true, offset: 16u64 }];
+    let native_recs: [|wire_foundation|::NativeLayoutRecordCheck; 1] = [|wire_foundation|::NativeLayoutRecordCheck { nominal_identities_valid: true, nominal_fields_start: 0u64, nominal_fields_len: 1u64, record_fields_start: 0u64, record_fields_len: 1u64, all_field_declaration_ids_valid: true, policy_absent: false, storage_kind: |native_lay|::STORAGE_TARGET_LAYOUT, semantic_policy_matches: true, authored_byte_size: 0u64, authored_byte_align: 0u64, targets_start: 0u64, targets_len: 1u64, realizations_start: 0u64, realizations_len: 1u64, placements_start: 0u64, placements_len: 1u64, physical_byte_size: 8u64 }];
+
+    let good_ints: [|wire_foundation|::DefaultIntGeometryCheck; 2] = [
+        |wire_foundation|::DefaultIntGeometryCheck {
+            bits: 64u16,
+            is_field: false,
+            expected_byte_size: 8u64,
+            expected_byte_alignment: 8u64
+        },
+        |wire_foundation|::DefaultIntGeometryCheck {
+            bits: 128u16,
+            is_field: true,
+            expected_byte_size: 16u64,
+            expected_byte_alignment: 16u64
+        }
+    ];
+    let bad_ints: [|wire_foundation|::DefaultIntGeometryCheck; 1] = [|wire_foundation|::DefaultIntGeometryCheck { bits: 64u16, is_field: false, expected_byte_size: 4u64, expected_byte_alignment: 4u64 }];
+
+    let good_direct_fields: [|type_found|::FieldDeclSpec; 1] = [|type_found|::FieldDeclSpec { field_id: 1u64, identity: 50u32, is_erased_relevance: false, field_kind: |type_found|::FIELD_SCALAR, has_valid_atomic_scalar: false, structural_type_id: 0u64, erased_type_identity: 0u32, has_storage: true, has_byte_offset: true, byte_offset: 0u64, has_element_stride: false, element_stride: 0u64, bit_start: 0u64, bit_end: 0u64, has_bit_range: false, overlay_group: 0u32, has_overlay_group: false }];
+    let good_shapes: [|wire_foundation|::TypeShapeSpan; 1] = [|wire_foundation|::TypeShapeSpan { decl: |type_found|::TypeDeclSpec { id: 1u64, declaration_identity: 10u32, identity: 20u32, shape_kind: |type_found|::SHAPE_RECORD, target_sum_resolved: false, owns_linear_claim: false, multiplicity: |type_found|::MULT_UNRESTRICTED, is_copyable: true, no_code_affine_cleanup: true, descriptor_cleanup: false, has_nominal_cleanup: false, has_erased_lifetimes: false, has_quotient_carrier: false, has_requires: false, has_scalar_restriction: false, restriction_requires_evidence: false, restriction_carrier_matches: false, referent_or_element_id: 0u64, access: |type_found|::ACCESS_OWNED, has_access: false, atomic_cell_supported: false, record_storage_kind: |type_found|::REC_STORAGE_AUTHORED, record_byte_size: 8u64, record_byte_alignment: 8u64 }, direct_fields_start: 0u64, direct_fields_len: 1u64, cases_start: 0u64, cases_len: 0u64, case_fields_start: 0u64, case_fields_len: 0u64 }];
+    let bad_align_shapes: [|wire_foundation|::TypeShapeSpan; 1] = [|wire_foundation|::TypeShapeSpan { decl: |type_found|::TypeDeclSpec { id: 1u64, declaration_identity: 10u32, identity: 20u32, shape_kind: |type_found|::SHAPE_RECORD, target_sum_resolved: false, owns_linear_claim: false, multiplicity: |type_found|::MULT_UNRESTRICTED, is_copyable: true, no_code_affine_cleanup: true, descriptor_cleanup: false, has_nominal_cleanup: false, has_erased_lifetimes: false, has_quotient_carrier: false, has_requires: false, has_scalar_restriction: false, restriction_requires_evidence: false, restriction_carrier_matches: false, referent_or_element_id: 0u64, access: |type_found|::ACCESS_OWNED, has_access: false, atomic_cell_supported: false, record_storage_kind: |type_found|::REC_STORAGE_AUTHORED, record_byte_size: 8u64, record_byte_alignment: 3u64 }, direct_fields_start: 0u64, direct_fields_len: 1u64, cases_start: 0u64, cases_len: 0u64, case_fields_start: 0u64, case_fields_len: 0u64 }];
+
+    mutable u64_buf: [u64; 16];
+    mutable bool_buf: [bool8; 8];
+    mutable u8_buf: [u8; 8];
+    mutable u32_buf: [u32; 8];
+    mutable bit_buf: [|type_found|::BitRangeSpec; 4];
+
+    mutable good_in: |wire_foundation|::StorageFoundationInputs = |wire_foundation|::StorageFoundationInputs {
+        type_and_referent_identities: @good_ids[..],
+        structural_type_ids: @type_ids[..],
+        structural_referent_ids: @referent_ids[..],
+        referenced_target_ids: @referenced_targets[..],
+        sorted_attachment_storage: @empty_u64[..],
+        opaque_relations: @good_opaque[..],
+        sorted_opaque_ids: @sorted_opaque_ids[..],
+        carrier_checks: @good_carriers[..],
+        storage_graph_nodes: @good_nodes[..],
+        storage_graph_edges: @good_edges[..],
+        tl_identities_valid: @empty_bool[..],
+        tl_types: @empty_tl_types[..],
+        tl_fields: @empty_tl_fields[..],
+        tl_cases: @empty_tl_cases[..],
+        tl_apps: @empty_tl_apps[..],
+        tl_target_inputs: @empty_tl_inputs[..],
+        tl_realizations: @empty_tl_reals[..],
+        tl_schema_fields: @empty_tl_sfields[..],
+        tl_retired: @empty_u64[..],
+        tl_stored_fields: @empty_u32[..],
+        tl_tagged_cases: @empty_tl_tcases[..],
+        tl_overlay_fields: @empty_u32[..],
+        native_expected_records: @native_inv[..],
+        native_observed_records: @native_inv[..],
+        native_records: @native_recs[..],
+        native_field_ids_pool: @native_fids[..],
+        native_targets_pool: @native_targets[..],
+        native_realizations_pool: @native_reals[..],
+        native_placements_pool: @good_placements[..],
+        default_int_checks: @good_ints[..],
+        type_shapes: @good_shapes[..],
+        shape_direct_fields_pool: @good_direct_fields[..],
+        shape_cases_pool: @empty_cases[..],
+        shape_case_fields_pool: @empty_case_fields[..]
+    };
+    let ok_res: |refusals|::SubstageOutcome = |wire_foundation|::verify_storage_foundation_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable u32_buf[..],
+        @mutable bit_buf[..]
+    );
+    require_true(|refusals|::substage_is_ok(ok_res));
+
+    // Negative twin 1: duplicate identity -> VERIFY_REFUSAL_IDENTITY_TABLE.
+    good_in.type_and_referent_identities = @dup_ids[..];
+    require_true(substage_verify_code(|wire_foundation|::verify_storage_foundation_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable u32_buf[..],
+        @mutable bit_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_IDENTITY_TABLE);
+    good_in.type_and_referent_identities = @good_ids[..];
+
+    // Negative twin 2: overlapping type & referent IDs -> VERIFY_REFUSAL_IDENTITY_TABLE.
+    good_in.structural_referent_ids = @overlap_referents[..];
+    require_true(substage_verify_code(|wire_foundation|::verify_storage_foundation_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable u32_buf[..],
+        @mutable bit_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_IDENTITY_TABLE);
+    good_in.structural_referent_ids = @referent_ids[..];
+
+    // Negative twin 3: unused referent -> VERIFY_REFUSAL_IDENTITY_TABLE.
+    good_in.referenced_target_ids = @missing_targets[..];
+    require_true(substage_verify_code(|wire_foundation|::verify_storage_foundation_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable u32_buf[..],
+        @mutable bit_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_IDENTITY_TABLE);
+    good_in.referenced_target_ids = @referenced_targets[..];
+
+    // Negative twin 4: cyclic StorageTypeGraph (0 -> 1 -> 0) -> VERIFY_REFUSAL_RECORD_INSPECTION.
+    good_in.storage_graph_nodes = @cyclic_nodes[..];
+    good_in.storage_graph_edges = @cyclic_edges[..];
+    require_true(substage_verify_code(|wire_foundation|::verify_storage_foundation_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable u32_buf[..],
+        @mutable bit_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_RECORD_INSPECTION);
+    good_in.storage_graph_nodes = @good_nodes[..];
+    good_in.storage_graph_edges = @good_edges[..];
+
+    // Negative twin 5: OOB native layout placement -> VERIFY_REFUSAL_LAYOUT_NATIVE_TARGET.
+    good_in.native_placements_pool = @bad_placements[..];
+    require_true(substage_verify_code(|wire_foundation|::verify_storage_foundation_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable u32_buf[..],
+        @mutable bit_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_LAYOUT_NATIVE_TARGET);
+    good_in.native_placements_pool = @good_placements[..];
+
+    // Negative twin 6: wrong default integer geometry -> VERIFY_REFUSAL_LAYOUT_NATIVE_TARGET.
+    good_in.default_int_checks = @bad_ints[..];
+    require_true(substage_verify_code(|wire_foundation|::verify_storage_foundation_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable u32_buf[..],
+        @mutable bit_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_LAYOUT_NATIVE_TARGET);
+    good_in.default_int_checks = @good_ints[..];
+
+    // Negative twin 7: invalid authored record alignment -> VERIFY_REFUSAL_RECORD_INSPECTION.
+    good_in.type_shapes = @bad_align_shapes[..];
+    require_true(substage_verify_code(|wire_foundation|::verify_storage_foundation_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable u32_buf[..],
+        @mutable bit_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_RECORD_INSPECTION);
+    good_in.type_shapes = @good_shapes[..];
+
+    // Undersized-scratch refusal twins: u8_scratch (graph colors), u64_scratch, bit_ranges.
+    let tiny_u8_res: |refusals|::SubstageOutcome = |wire_foundation|::verify_storage_foundation_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[0u64..1u64],
+        @mutable u32_buf[..],
+        @mutable bit_buf[..]
+    );
+    require_true(substage_verify_code(tiny_u8_res) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT);
+    require_true(substage_scratch_kind(tiny_u8_res) == |refusals|::SCRATCH_KIND_U8);
+
+    let tiny_bit_res: |refusals|::SubstageOutcome = |wire_foundation|::verify_storage_foundation_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable u32_buf[..],
+        @mutable bit_buf[0u64..0u64]
+    );
+    require_true(substage_verify_code(tiny_bit_res) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT);
+    require_true(substage_scratch_kind(tiny_bit_res) == |refusals|::SCRATCH_KIND_BIT_RANGES);
+}
+
+// ============================================================================
+// Test 2: Phase 2B — Canonical order, wire declarations, services, boundaries,
+// provider obligations, unoptimized behavior, storage ops, scalar qualifications
+// + negative & undersized-scratch twins.
+// ============================================================================
+
+machine test_canonical_order_declarations_and_scalar_quals_twins()
+    satisfies DeclarationsAndAccessStageTests::run
+    crashes? Trap
+{
+    let empty_u64: [u64; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_bool: [bool8; 0] = [];
+    let empty_cb: [|canon_ord|::CallbackAppItem; 0] = [];
+    let empty_bargs: [|canon_ord|::BoundaryAppArg; 0] = [];
+    let empty_feq: [|canon_ord|::FloatEqualityItem; 0] = [];
+    let empty_fproj: [|canon_ord|::FloatProjectionItem; 0] = [];
+    let empty_pord: [|canon_ord|::ParamOrderItem; 0] = [];
+    let empty_obs: [|canon_ord|::ObsQualItem; 0] = [];
+    let empty_reshuf: [|canon_ord|::IdentityReshuffleItem; 0] = [];
+    let empty_disc: [|canon_ord|::CleanupDiscardItem; 0] = [];
+    let empty_routes: [|decl_found|::IssuerRoute; 0] = [];
+    let empty_deps: [|decl_found|::InstallDependency; 0] = [];
+    let empty_bounds: [|decl_found|::BoundaryDecl; 0] = [];
+    let empty_bparams: [|decl_found|::BoundaryParam; 0] = [];
+    let empty_bclauses: [|decl_found|::BoundaryQualClause; 0] = [];
+    let empty_machs: [|decl_found|::MachineDecl; 0] = [];
+    let empty_cands: [|decl_found|::ProviderCandidate; 0] = [];
+    let empty_sparams: [|decl_found|::ProviderSigParam; 0] = [];
+    let empty_acc_refs: [|wire_foundation|::StorageAccessRefCheck; 0] = [];
+    let empty_est_refs: [|wire_foundation|::StorageEstablishRefCheck; 0] = [];
+    let empty_rel_refs: [|wire_foundation|::StorageReleaseRefCheck; 0] = [];
+    let empty_cbody: [|scalar_quals|::CoercionBodyCheck; 0] = [];
+    let empty_rbody: [|scalar_quals|::ReturnBodyCheck; 0] = [];
+    let empty_ebody: [|scalar_quals|::MachineEdgeBodyCheck; 0] = [];
+
+    let good_ext: [u64; 2] = [10u64, 20u64];
+    let bad_ext: [u64; 2] = [20u64, 10u64];
+    let ev_pos: [u32; 2] = [0u32, 1u32];
+
+    let dom_ids: [u64; 1] = [500u64];
+    let svc_ids: [u64; 2] = [600u64, 601u64];
+    let known_types: [u64; 1] = [1u64];
+    let domains: [|decl_found|::DomainDecl; 1] = [|decl_found|::DomainDecl { id: 1u64, carrier: 1u64, prereqs_well_formed: true, complete_predicate_theory: true, closure_complete: true, has_predicate: true, predicate_closed: true, route_start: 0u64, route_count: 0u64 }];
+    // Acyclic service parent graph: service 2 -> parent 1.
+    let good_services: [|service_reach|::ServiceDeclarationRow; 2] = [
+        |service_reach|::ServiceDeclarationRow {
+            start: 0u64,
+            end: 0u64,
+            service_id: 1u64,
+            identity: 1u32,
+            parents_start: 0u64,
+            parents_count: 0u64
+        },
+        |service_reach|::ServiceDeclarationRow {
+            start: 0u64,
+            end: 0u64,
+            service_id: 2u64,
+            identity: 2u32,
+            parents_start: 0u64,
+            parents_count: 1u64
+        }
+    ];
+    let good_svc_parents: [u64; 1] = [1u64];
+    // Cyclic twin: service 1 -> parent 2, service 2 -> parent 1.
+    let cyclic_services: [|service_reach|::ServiceDeclarationRow; 2] = [
+        |service_reach|::ServiceDeclarationRow {
+            start: 0u64,
+            end: 0u64,
+            service_id: 1u64,
+            identity: 1u32,
+            parents_start: 0u64,
+            parents_count: 1u64
+        },
+        |service_reach|::ServiceDeclarationRow {
+            start: 0u64,
+            end: 0u64,
+            service_id: 2u64,
+            identity: 2u32,
+            parents_start: 1u64,
+            parents_count: 1u64
+        }
+    ];
+    let cyclic_svc_parents: [u64; 2] = [2u64, 1u64];
+    let root_concrete: [u64; 2] = [1u64, 2u64];
+
+    // Provider obligation + boundary ops + callback registrars.
+    let prov_ob_insts: [|wire_fv|::ProviderInstanceSpec; 1] = [|wire_fv|::ProviderInstanceSpec { requirement_nonempty: true, candidate_absent: false, candidate_nonempty: true, receiving_app_absent: true, receiving_app_nonempty: false, decl_app_absent: true, decl_app_nonempty: false, region_count: 0u64, all_regions_nonempty: true }];
+    let prov_obs: [|wire_foundation|::ProviderObligationCheck; 1] = [|wire_foundation|::ProviderObligationCheck { row: |wire_fv|::ProviderObligationRow { template_nonempty: true, has_selecting_declaration: true, selecting_owner_nonempty: true, source_candidate_absent: false, source_candidate_nonempty: true }, instances_start: 0u64, instances_len: 1u64 }];
+    let demand_ops: [u64; 1] = [7u64];
+    let registrars: [|wire_fv|::RegistrarPair; 1] = [|wire_fv|::RegistrarPair { machine_id: 1u64, op_id: 7u64 }];
+    let good_ops: [|wire_fv|::OpEntry; 1] = [|wire_fv|::OpEntry { machine_id: 1u64, op_id: 7u64, is_boundary_call: true }];
+    let bad_ops: [|wire_fv|::OpEntry; 1] = [|wire_fv|::OpEntry { machine_id: 1u64, op_id: 7u64, is_boundary_call: false }];
+
+    // Unoptimized behavior.
+    let unopt_ops: [|unopt|::UnoptimizedOp; 1] = [|unopt|::UnoptimizedOp { kind: |unopt|::OP_INSTRUCTION_SERVICE, site_role: |unopt|::SITE_NORMAL, target_id: 1u64 }];
+    let unopt_bodies: [|unopt|::UnoptimizedBody; 1] = [|unopt|::UnoptimizedBody { machine_id: 1u64, op_start: 0u64, op_count: 1u64, has_machine: true, cap_start: 0u64, cap_count: 1u64 }];
+    let known_mach_ids: [u64; 2] = [1u64, 2u64];
+    let known_svc_ids: [u64; 2] = [1u64, 2u64];
+
+    // Storage foundations: native borrow check.
+    let good_nb: [|wire_foundation|::StorageNativeBorrowCheck; 1] = [|wire_foundation|::StorageNativeBorrowCheck { outcome: |storage_found|::StructuralResultSummary { is_structural: true, multiplicity: |storage_found|::MULT_AFFINE, has_quals: false, has_projected_quals: false, has_additional_quals: false, has_qual_establishments: false, has_claims: false }, destination_declared: true, is_borrow_at: true, destination_is_readable_ref: true, address_is_addr_int: true, upgrade_source_ok: true }];
+    let bad_nb: [|wire_foundation|::StorageNativeBorrowCheck; 1] = [|wire_foundation|::StorageNativeBorrowCheck { outcome: good_nb[0u64].outcome, destination_declared: false, is_borrow_at: true, destination_is_readable_ref: true, address_is_addr_int: true, upgrade_source_ok: true }];
+
+    // Scalar qualifications: domain with access rules + valid vs erasing coercion.
+    let u64_tag: |scalar_quals|::ScalarTypeTag = |scalar_quals|::ScalarTypeTag {
+        kind: |scalar_quals|::SCALAR_INT,
+        bits: 64u8,
+        is_signed: false
+    };
+    let sdoms: [|scalar_quals|::ScalarDomainRow; 2] = [
+        |scalar_quals|::ScalarDomainRow {
+            id: 1u64,
+            carrier: u64_tag,
+            semantic_domain: 1u64,
+            identity_tag: 10u64,
+            has_predicate: true,
+            has_establishment_routes: false,
+            has_access_policy: true,
+            has_access_rules: true,
+            has_required_memberships: false,
+            required_count: 0u64
+        },
+        |scalar_quals|::ScalarDomainRow {
+            id: 2u64,
+            carrier: u64_tag,
+            semantic_domain: 2u64,
+            identity_tag: 20u64,
+            has_predicate: true,
+            has_establishment_routes: false,
+            has_access_policy: false,
+            has_access_rules: false,
+            has_required_memberships: false,
+            required_count: 0u64
+        }
+    ];
+    let ssets: [|scalar_quals|::ScalarSetRow; 1] = [|scalar_quals|::ScalarSetRow { id: 1u64, dom_start: 0u64, dom_len: 2u64 }];
+    let sdom_pool: [u64; 3] = [1u64, 2u64, 2u64];
+    let good_coercions: [|wire_foundation|::ScalarCoercionCheck; 1] = [|wire_foundation|::ScalarCoercionCheck { source: |scalar_quals|::ValueDeclRow { id: 1u64, scalar_type: u64_tag, qualifications: 1u64 }, destination: |scalar_quals|::ValueDeclRow { id: 2u64, scalar_type: u64_tag, qualifications: 2u64 }, source_start: 0u64, source_len: 1u64, destination_start: 0u64, destination_len: 2u64, invariant_start: 2u64, invariant_len: 1u64, completion_start: 2u64, completion_len: 1u64 }];
+    // Negative twin: erases domain 1 which carries `has_access_rules = true`!
+    let bad_coercions: [|wire_foundation|::ScalarCoercionCheck; 1] = [|wire_foundation|::ScalarCoercionCheck { source: |scalar_quals|::ValueDeclRow { id: 1u64, scalar_type: u64_tag, qualifications: 1u64 }, destination: |scalar_quals|::ValueDeclRow { id: 2u64, scalar_type: u64_tag, qualifications: 0u64 }, source_start: 0u64, source_len: 1u64, destination_start: 0u64, destination_len: 0u64, invariant_start: 0u64, invariant_len: 0u64, completion_start: 0u64, completion_len: 0u64 }];
+    let unsorted_selected_bodies: [u64; 2] = [2u64, 1u64];
+    let req_memberships: [u64; 2] = [1u64, 2u64];
+    let good_ranges: [|wire_foundation|::ScalarRangeOrderCheck; 1] = [|wire_foundation|::ScalarRangeOrderCheck { is_float: false, float_range: |scalar_ranges|::ScalarFloatRange { machine_id: 1u64, parameter: 0u64, minimum: |scalar_ranges|::IeeeFloatVal { format: |scalar_ranges|::FLOAT_FMT_BINARY64, bits: 0u64 }, maximum: |scalar_ranges|::IeeeFloatVal { format: |scalar_ranges|::FLOAT_FMT_BINARY64, bits: 0u64 }, maximum_inclusive: true }, int_range: |scalar_ranges|::ScalarIntegerRange { machine_id: 1u64, parameter: 0u64, int_kind: |scalar_ranges|::INT_KIND_UNSIGNED, min_signed: 0i64, max_signed: 0i64, min_unsigned: 1u64, max_unsigned: 10u64 } }];
+    let struct_qual_doms: [|type_quals|::StructuralDomainDecl; 1] = [|type_quals|::StructuralDomainDecl { id: 1u64, semantic_domain: 1u64, carrier: 1u64, required_start: 0u64, required_len: 0u64, routes_start: 0u64, routes_len: 0u64, identity: 10u32, subject_identity: 10u32, complete_predicate_theory: true, has_truth_predicate: true, has_content_projection: false, has_byte_predicate: false, has_required_memberships: false, has_establishment_routes: false, access_policy_has_issuance: false, access_policy_has_operation_rules: false }];
+
+    mutable u64_buf: [u64; 8];
+    mutable bool_buf: [bool8; 8];
+    mutable visit_buf: [|wire_fv|::ServiceVisit; 4];
+
+    mutable good_in: |wire_foundation|::WireDeclarationsInputs = |wire_foundation|::WireDeclarationsInputs {
+        check_portable_entry: true,
+        has_entry: true,
+        entry_is_retained_machine: true,
+        root_service_reach_is_default: true,
+        external_provider_keys: @good_ext[..],
+        callback_apps: @empty_cb[..],
+        boundary_app_args: @empty_bargs[..],
+        float_equalities: @empty_feq[..],
+        float_projections: @empty_fproj[..],
+        param_order_items: @empty_pord[..],
+        param_whole_pool: @empty_u64[..],
+        param_proj_pool: @empty_obs[..],
+        param_obs_pool: @empty_obs[..],
+        identity_reshuffles: @empty_reshuf[..],
+        reshuffle_proj_keys: @empty_u64[..],
+        cleanup_discards: @empty_disc[..],
+        evidence_output_positions: @ev_pos[..],
+        domain_identities: @dom_ids[..],
+        service_identities: @svc_ids[..],
+        boundary_identities: @empty_u64[..],
+        known_type_ids: @known_types[..],
+        domains: @domains[..],
+        domain_routes: @empty_routes[..],
+        services: @good_services[..],
+        service_parents: @good_svc_parents[..],
+        root_concrete_services: @root_concrete[..],
+        install_deps: @empty_deps[..],
+        dep_upper_bounds: @empty_u64[..],
+        boundaries: @empty_bounds[..],
+        boundary_params: @empty_bparams[..],
+        boundary_requires_clauses: @empty_bclauses[..],
+        boundary_norm_clauses: @empty_bclauses[..],
+        pub_ceilings: @empty_u64[..],
+        fixed_reaches: @empty_u64[..],
+        sync_entries: @empty_u64[..],
+        machines: @empty_machs[..],
+        provider_candidates: @empty_cands[..],
+        recv_region_present: @empty_bool[..],
+        boundary_scalar_params: @empty_u64[..],
+        machine_scalar_params: @empty_u64[..],
+        boundary_struct_params: @empty_bparams[..],
+        machine_struct_params: @empty_bparams[..],
+        boundary_scalar_reqs: @empty_u64[..],
+        machine_checked_reqs: @empty_u64[..],
+        boundary_scalar_ens: @empty_u64[..],
+        machine_ensures: @empty_u64[..],
+        signature_params: @empty_sparams[..],
+        sig_quals: @empty_u64[..],
+        realized_ceilings: @empty_u64[..],
+        provider_obligations: @prov_obs[..],
+        provider_obligation_instances: @prov_ob_insts[..],
+        sorted_demand_ops: @demand_ops[..],
+        sorted_unique_registrars: @registrars[..],
+        op_entries: @good_ops[..],
+        unopt_bodies: @unopt_bodies[..],
+        unopt_retained_ops: @unopt_ops[..],
+        unopt_captured_ops: @unopt_ops[..],
+        unopt_known_machines: @known_mach_ids[..],
+        unopt_known_boundaries: @empty_u64[..],
+        unopt_known_services: @known_svc_ids[..],
+        storage_access_refs: @empty_acc_refs[..],
+        storage_native_borrows: @good_nb[..],
+        storage_establish_refs: @empty_est_refs[..],
+        storage_release_refs: @empty_rel_refs[..],
+        storage_release_steps_pool: @empty_u32[..],
+        scalar_domains: @sdoms[..],
+        scalar_sets: @ssets[..],
+        scalar_dom_pool: @sdom_pool[..],
+        scalar_coercions: @good_coercions[..],
+        scalar_qual_machine_ids: @known_mach_ids[..],
+        scalar_selected_bodies: @unsorted_selected_bodies[..],
+        scalar_coercion_checks: @empty_cbody[..],
+        scalar_return_checks: @empty_rbody[..],
+        scalar_edge_checks: @empty_ebody[..],
+        scalar_required_memberships: @req_memberships[..],
+        scalar_range_checks: @good_ranges[..],
+        structural_qual_domains: @struct_qual_doms[..]
+    };
+
+    let ok_res: |refusals|::SubstageOutcome = |wire_foundation|::verify_canonical_order_and_declarations_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable visit_buf[..]
+    );
+    require_true(|refusals|::substage_is_ok(ok_res));
+
+    // Negative twin 1: non-canonical external provider keys.
+    good_in.external_provider_keys = @bad_ext[..];
+    require_true(substage_verify_code(|wire_foundation|::verify_canonical_order_and_declarations_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable visit_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_RECORD_INSPECTION);
+    good_in.external_provider_keys = @good_ext[..];
+
+    // Negative twin 2: invalid portable entry -> VERIFY_REFUSAL_ENTRY_ROOT.
+    good_in.entry_is_retained_machine = false;
+    require_true(substage_verify_code(|wire_foundation|::verify_canonical_order_and_declarations_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable visit_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_ENTRY_ROOT);
+    good_in.entry_is_retained_machine = true;
+
+    // Negative twin 3: cyclic service parent graph -> VERIFY_REFUSAL_SERVICE_DECLARATION.
+    good_in.services = @cyclic_services[..];
+    good_in.service_parents = @cyclic_svc_parents[..];
+    require_true(substage_verify_code(|wire_foundation|::verify_canonical_order_and_declarations_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable visit_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_SERVICE_DECLARATION);
+    good_in.services = @good_services[..];
+    good_in.service_parents = @good_svc_parents[..];
+
+    // Negative twin 4: callback registrar not a boundary call -> VERIFY_REFUSAL_SERVICE_DECLARATION.
+    good_in.op_entries = @bad_ops[..];
+    require_true(substage_verify_code(|wire_foundation|::verify_canonical_order_and_declarations_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable visit_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_SERVICE_DECLARATION);
+    good_in.op_entries = @good_ops[..];
+
+    // Negative twin 5: undeclared native borrow destination -> VERIFY_REFUSAL_RECORD_INSPECTION.
+    good_in.storage_native_borrows = @bad_nb[..];
+    require_true(substage_verify_code(|wire_foundation|::verify_canonical_order_and_declarations_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable visit_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_RECORD_INSPECTION);
+    good_in.storage_native_borrows = @good_nb[..];
+
+    // Negative twin 6: coercion erasing access-rules domain -> VERIFY_REFUSAL_QUALIFICATION.
+    good_in.scalar_coercions = @bad_coercions[..];
+    require_true(substage_verify_code(|wire_foundation|::verify_canonical_order_and_declarations_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable visit_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_QUALIFICATION);
+    good_in.scalar_coercions = @good_coercions[..];
+
+    // Undersized-scratch refusal twins: bool_scratch (demand ops), u64_scratch (unsorted bodies), service_visits (non-descending graph).
+    let tiny_bool: |refusals|::SubstageOutcome = |wire_foundation|::verify_canonical_order_and_declarations_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[0u64..0u64],
+        @mutable visit_buf[..]
+    );
+    require_true(substage_verify_code(tiny_bool) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT);
+    require_true(substage_scratch_kind(tiny_bool) == |refusals|::SCRATCH_KIND_BOOL);
+
+    let tiny_u64: |refusals|::SubstageOutcome = |wire_foundation|::verify_canonical_order_and_declarations_with_scratch(
+        @good_in,
+        @mutable u64_buf[0u64..1u64],
+        @mutable bool_buf[..],
+        @mutable visit_buf[..]
+    );
+    require_true(substage_verify_code(tiny_u64) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT);
+    require_true(substage_scratch_kind(tiny_u64) == |refusals|::SCRATCH_KIND_U64);
+
+    good_in.services = @cyclic_services[..];
+    good_in.service_parents = @cyclic_svc_parents[..];
+    let tiny_visits: |refusals|::SubstageOutcome = |wire_foundation|::verify_canonical_order_and_declarations_with_scratch(
+        @good_in,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable visit_buf[0u64..1u64]
+    );
+    require_true(substage_verify_code(tiny_visits) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT);
+    require_true(substage_scratch_kind(tiny_visits) == |refusals|::SCRATCH_KIND_SERVICE_VISITS);
+}
+
+// ============================================================================
+// Test 3: Phase 2C, 2D & 2E — Module analyses, V1-B `inhabitation_extend_with_scratch`
+// & `external_result_is_erased_with_scratch`, and structural projections
+// + negative & undersized-scratch twins.
+// ============================================================================
+
+machine test_module_analyses_inhabitation_and_projections_twins()
+    satisfies DeclarationsAndAccessStageTests::run
+    crashes? Trap
+{
+    let empty_u64: [u64; 0] = [];
+    let empty_bool: [bool8; 0] = [];
+
+    // --- 2C: Module analyses ---
+    let mach_ids: [u64; 3] = [30u64, 10u64, 20u64];
+    let dup_mach_ids: [u64; 3] = [30u64, 10u64, 10u64];
+    // Descriptor rows in module slot order: slot 0 = machine 30 (callees=[]), slot 1 = machine 10 (callees=[20]), slot 2 = machine 20 (callees=[30]).
+    let rows: [|mod_analyses|::DescriptorRow; 3] = [
+        |mod_analyses|::DescriptorRow::Ready { start: 0u64, count: 0u64, dynamic: false },
+        |mod_analyses|::DescriptorRow::Ready { start: 0u64, count: 1u64, dynamic: false },
+        |mod_analyses|::DescriptorRow::Ready { start: 1u64, count: 1u64, dynamic: false }
+    ];
+    let callees: [u64; 2] = [20u64, 30u64];
+    let missing_callees: [u64; 2] = [999u64, 30u64];
+    let roots: [u64; 1] = [10u64];
+    let queries: [|analyses_and_inhabitation|::ClosureQuery; 1] = [|analyses_and_inhabitation|::ClosureQuery { roots_start: 0u64, roots_len: 1u64, rows_start: 0u64, rows_len: 3u64 }];
+
+    mutable slot_buf: [|slots|::MachineSlotEntry; 4];
+    mutable dense_buf: [u32; 64];
+    mutable seen_buf: [bool8; 8];
+    mutable reached_buf: [u64; 8];
+    mutable cslots_buf: [|mod_analyses|::CallerSlot; 4];
+    mutable clinks_buf: [|mod_analyses|::CallerLink; 4];
+
+    mutable good_mod: |analyses_and_inhabitation|::ModuleAnalysesInputs = |analyses_and_inhabitation|::ModuleAnalysesInputs {
+        check_reusable: true,
+        carried_machines_len: 3u64,
+        module_types_len: 5u64,
+        carried_types_len: 5u64,
+        machine_ids: @mach_ids[..],
+        closure_queries: @queries[..],
+        closure_roots_pool: @roots[..],
+        descriptor_rows_pool: @rows[..],
+        callee_pool: @callees[..],
+        check_affected: false,
+        local_only_affected: @empty_u64[..],
+        summary_changed: @empty_u64[..],
+        has_dynamic_slots: false,
+        affected_rows_start: 0u64,
+        has_blocks_and_borrowed: @empty_bool[..]
+    };
+    let mod_ok: |analyses_and_inhabitation|::ModuleAnalysesResult = |analyses_and_inhabitation|::verify_module_analyses_with_scratch(
+        @good_mod,
+        @mutable slot_buf[..],
+        @mutable dense_buf[..],
+        @mutable seen_buf[..],
+        @mutable reached_buf[..],
+        @mutable cslots_buf[..],
+        @mutable clinks_buf[..]
+    );
+    require_true(|refusals|::substage_is_ok(mod_ok.outcome));
+    require_true(mod_ok.slot_count == 3u64 && mod_ok.closures_checked == 1u64);
+
+    // Negative twin: duplicate machine ID -> VERIFY_REFUSAL_IDENTITY_TABLE.
+    good_mod.machine_ids = @dup_mach_ids[..];
+    let dup_mod_res: |analyses_and_inhabitation|::ModuleAnalysesResult = |analyses_and_inhabitation|::verify_module_analyses_with_scratch(
+        @good_mod,
+        @mutable slot_buf[..],
+        @mutable dense_buf[..],
+        @mutable seen_buf[..],
+        @mutable reached_buf[..],
+        @mutable cslots_buf[..],
+        @mutable clinks_buf[..]
+    );
+    require_true(substage_verify_code(dup_mod_res.outcome) == |refusals|::VERIFY_REFUSAL_IDENTITY_TABLE);
+    good_mod.machine_ids = @mach_ids[..];
+
+    // Negative twin: missing callee in descriptor_closure -> VERIFY_REFUSAL_CALLABLE_REACH.
+    good_mod.callee_pool = @missing_callees[..];
+    let miss_mod_res: |analyses_and_inhabitation|::ModuleAnalysesResult = |analyses_and_inhabitation|::verify_module_analyses_with_scratch(
+        @good_mod,
+        @mutable slot_buf[..],
+        @mutable dense_buf[..],
+        @mutable seen_buf[..],
+        @mutable reached_buf[..],
+        @mutable cslots_buf[..],
+        @mutable clinks_buf[..]
+    );
+    require_true(substage_verify_code(miss_mod_res.outcome) == |refusals|::VERIFY_REFUSAL_CALLABLE_REACH);
+    good_mod.callee_pool = @callees[..];
+
+    // Undersized-scratch refusal twins: machine_slots & seen_buf.
+    let tiny_slots: |analyses_and_inhabitation|::ModuleAnalysesResult = |analyses_and_inhabitation|::verify_module_analyses_with_scratch(
+        @good_mod,
+        @mutable slot_buf[0u64..2u64],
+        @mutable dense_buf[..],
+        @mutable seen_buf[..],
+        @mutable reached_buf[..],
+        @mutable cslots_buf[..],
+        @mutable clinks_buf[..]
+    );
+    require_true(substage_verify_code(tiny_slots.outcome) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT);
+    require_true(substage_scratch_kind(tiny_slots.outcome) == |refusals|::SCRATCH_KIND_MACHINE_SLOTS);
+
+    let tiny_seen: |analyses_and_inhabitation|::ModuleAnalysesResult = |analyses_and_inhabitation|::verify_module_analyses_with_scratch(
+        @good_mod,
+        @mutable slot_buf[..],
+        @mutable dense_buf[..],
+        @mutable seen_buf[0u64..1u64],
+        @mutable reached_buf[..],
+        @mutable cslots_buf[..],
+        @mutable clinks_buf[..]
+    );
+    require_true(substage_verify_code(tiny_seen.outcome) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT);
+    require_true(substage_scratch_kind(tiny_seen.outcome) == |refusals|::SCRATCH_KIND_BOOL);
+
+    // --- 2D: Proof inhabitation (V1-B `*_with_scratch`) ---
+    // Type 1: empty inhabited record; Type 2: record excluded by `PRED_FALSEHOOD` (`STATUS_PROVED_EMPTY`).
+    let inhab_decls: [|inhab|::StructuralTypeDecl; 2] = [
+        |inhab|::StructuralTypeDecl {
+            id: 1u64,
+            shape: |inhab|::SHAPE_RECORD,
+            field_start: 0u32,
+            field_count: 0u32,
+            case_start: 0u32,
+            case_count: 0u32,
+            has_literal_length: false,
+            array_length: 0u64,
+            element_type_id: 0u64,
+            referent_type_id: 0u64,
+            referent_access: |inhab|::ACCESS_OWNED,
+            require_start: 0u32,
+            require_count: 0u32
+        },
+        |inhab|::StructuralTypeDecl {
+            id: 2u64,
+            shape: |inhab|::SHAPE_RECORD,
+            field_start: 0u32,
+            field_count: 0u32,
+            case_start: 0u32,
+            case_count: 0u32,
+            has_literal_length: false,
+            array_length: 0u64,
+            element_type_id: 0u64,
+            referent_type_id: 0u64,
+            referent_access: |inhab|::ACCESS_OWNED,
+            require_start: 0u32,
+            require_count: 1u32
+        }
+    ];
+    let empty_ifields: [|inhab|::StructuralFieldDecl; 0] = [];
+    let empty_icases: [|inhab|::StructuralCaseDecl; 0] = [];
+    let zero_lit: |inhab|::ScalarLiteral = |inhab|::ScalarLiteral {
+        kind: |inhab|::LITERAL_NONE,
+        bool_value: false,
+        unsigned_value: 0u128,
+        signed_value: 0i128
+    };
+    let inhab_preds: [|inhab|::PredNode; 1] = [|inhab|::PredNode { tag: |inhab|::PRED_FALSEHOOD, left: zero_lit, right: zero_lit, subject_root: 0u64, subject_path_empty: true, case_id: 0u64, child_start: 0u32, child_count: 0u32, premise: 0u32, conclusion: 0u32 }];
+    let empty_u32: [u32; 0] = [];
+    let inhab_req_roots: [u32; 1] = [0u32];
+    let empty_icq: [|analyses_and_inhabitation|::InhabitationCaseQuery; 0] = [];
+    let empty_ipq: [|analyses_and_inhabitation|::InhabitationPathQuery; 0] = [];
+    let empty_isegs: [|inhab|::PathSegment; 0] = [];
+
+    let good_tq: [|analyses_and_inhabitation|::InhabitationTypeQuery; 1] = [|analyses_and_inhabitation|::InhabitationTypeQuery { type_id: 1u64, must_be_inhabited: true }];
+    let bad_tq: [|analyses_and_inhabitation|::InhabitationTypeQuery; 1] = [|analyses_and_inhabitation|::InhabitationTypeQuery { type_id: 2u64, must_be_inhabited: true }];
+    let good_eq: [|analyses_and_inhabitation|::ExternalErasureQuery; 1] = [|analyses_and_inhabitation|::ExternalErasureQuery { completion: |inhab|::COMPLETION_EXTERNAL, has_result: true, result_type_id: 2u64, expected_erased: true }];
+    let bad_eq: [|analyses_and_inhabitation|::ExternalErasureQuery; 1] = [|analyses_and_inhabitation|::ExternalErasureQuery { completion: |inhab|::COMPLETION_EXTERNAL, has_result: true, result_type_id: 2u64, expected_erased: false }];
+
+    mutable sparse_buf: [u64; 4];
+    mutable tentry_buf: [|inhab|::TypeEntry; 4];
+    mutable cown_buf: [u64; 4];
+    mutable heads_buf: [u64; 4];
+    mutable links_buf: [|inhab|::ReverseLink; 8];
+    mutable queue_buf: [u64; 4];
+    mutable pstack_buf: [|inhab|::EvalPredFrame; 4];
+
+    mutable good_inhab: |analyses_and_inhabitation|::InhabitationInputs = |analyses_and_inhabitation|::InhabitationInputs {
+        decls: @inhab_decls[..],
+        fields: @empty_ifields[..],
+        cases: @empty_icases[..],
+        pred_nodes: @inhab_preds[..],
+        pred_children: @empty_u32[..],
+        require_roots: @inhab_req_roots[..],
+        subject_root: 0u64,
+        max_pred_steps: 64u64,
+        type_queries: @good_tq[..],
+        case_queries: @empty_icq[..],
+        path_queries: @empty_ipq[..],
+        path_segments_pool: @empty_isegs[..],
+        external_queries: @good_eq[..]
+    };
+    let inh_ok: |analyses_and_inhabitation|::InhabitationVerifyResult = |analyses_and_inhabitation|::verify_inhabitation_with_scratch(
+        @good_inhab,
+        @mutable sparse_buf[..],
+        @mutable tentry_buf[..],
+        @mutable cown_buf[..],
+        @mutable heads_buf[..],
+        @mutable links_buf[..],
+        @mutable queue_buf[..],
+        @mutable pstack_buf[..]
+    );
+    require_true(|refusals|::substage_is_ok(inh_ok.outcome));
+    require_true(inh_ok.type_count == 2u64);
+
+    // Negative twins: proved-empty type claimed inhabited, external erasure mismatch.
+    good_inhab.type_queries = @bad_tq[..];
+    require_true(substage_verify_code(|analyses_and_inhabitation|::verify_inhabitation_with_scratch(
+        @good_inhab,
+        @mutable sparse_buf[..],
+        @mutable tentry_buf[..],
+        @mutable cown_buf[..],
+        @mutable heads_buf[..],
+        @mutable links_buf[..],
+        @mutable queue_buf[..],
+        @mutable pstack_buf[..]
+    ).outcome) == |refusals|::VERIFY_REFUSAL_RECORD_INSPECTION);
+    good_inhab.type_queries = @good_tq[..];
+
+    good_inhab.external_queries = @bad_eq[..];
+    require_true(substage_verify_code(|analyses_and_inhabitation|::verify_inhabitation_with_scratch(
+        @good_inhab,
+        @mutable sparse_buf[..],
+        @mutable tentry_buf[..],
+        @mutable cown_buf[..],
+        @mutable heads_buf[..],
+        @mutable links_buf[..],
+        @mutable queue_buf[..],
+        @mutable pstack_buf[..]
+    ).outcome) == |refusals|::VERIFY_REFUSAL_RECORD_INSPECTION);
+    good_inhab.external_queries = @good_eq[..];
+
+    // Undersized-scratch refusal twin: type_entries too small -> SCRATCH_KIND_INHAB_TYPE_ENTRIES.
+    let tiny_inh: |analyses_and_inhabitation|::InhabitationVerifyResult = |analyses_and_inhabitation|::verify_inhabitation_with_scratch(
+        @good_inhab,
+        @mutable sparse_buf[..],
+        @mutable tentry_buf[0u64..1u64],
+        @mutable cown_buf[..],
+        @mutable heads_buf[..],
+        @mutable links_buf[..],
+        @mutable queue_buf[..],
+        @mutable pstack_buf[..]
+    );
+    require_true(substage_verify_code(tiny_inh.outcome) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT);
+    require_true(substage_scratch_kind(tiny_inh.outcome) == |refusals|::SCRATCH_KIND_INHAB_TYPE_ENTRIES);
+
+    // --- 2E: Structural projections ---
+    let p_types: [|spath|::StructuralTypeRow; 2] = [
+        |spath|::StructuralTypeRow {
+            declaration_identity: 1u32,
+            type_id: 1u64,
+            child_type: 0u64,
+            literal_len: 0u64,
+            fields_start: 0u64,
+            fields_len: 1u64,
+            cases_start: 0u64,
+            cases_len: 0u64,
+            shape: |spath|::SP_SHAPE_RECORD,
+            has_literal_len: false
+        },
+        |spath|::StructuralTypeRow {
+            declaration_identity: 2u32,
+            type_id: 2u64,
+            child_type: 0u64,
+            literal_len: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            cases_start: 0u64,
+            cases_len: 0u64,
+            shape: |spath|::SP_SHAPE_LEAF,
+            has_literal_len: false
+        }
+    ];
+    let p_fields: [|spath|::StructuralFieldRow; 1] = [|spath|::StructuralFieldRow { declaration_identity: 10u32, inline_type: 0u64, field_id: 1u64, child_type: 2u64, identity: 1u32, erased: false }];
+    let p_cases: [|spath|::StructuralCaseRow; 0] = [];
+    let p_segs: [|spath|::PathSegment; 2] = [
+        |spath|::PathSegment { kind: |spath|::SP_SEG_FIELD, a: 1u64, b: 0u64 },
+        |spath|::PathSegment { kind: |spath|::SP_SEG_FIELD, a: 2u64, b: 0u64 }
+    ];
+    let p_spans: [|spath|::PathSpan; 1] = [|spath|::PathSpan { start: 0u64, len: 1u64 }];
+    let rt_checks: [|analyses_and_inhabitation|::RuntimePathCheck; 1] = [|analyses_and_inhabitation|::RuntimePathCheck { span: |spath|::PathSpan { start: 0u64, len: 1u64 }, resident: true }];
+    let carrier_checks: [|analyses_and_inhabitation|::CarrierPathCheck; 1] = [|analyses_and_inhabitation|::CarrierPathCheck { root_type_id: 1u64, path_start: 0u64, path_len: 1u64, expected_carrier_type_id: 2u64 }];
+    let good_mw: [|analyses_and_inhabitation|::MembershipWriteCheck; 1] = [|analyses_and_inhabitation|::MembershipWriteCheck { has_whole_memberships: false, projected_start: 0u64, projected_len: 1u64, written: |spath|::PathSpan { start: 1u64, len: 1u64 } }];
+    let bad_mw: [|analyses_and_inhabitation|::MembershipWriteCheck; 1] = [|analyses_and_inhabitation|::MembershipWriteCheck { has_whole_memberships: true, projected_start: 0u64, projected_len: 1u64, written: |spath|::PathSpan { start: 0u64, len: 1u64 } }];
+    let w_params: [|swindow|::WindowParameter; 1] = [|swindow|::WindowParameter { place: 1u64, access: |caps|::StructuralAccess::MutableBorrow, multiplicity: |caps|::StructuralMultiplicity::Unrestricted }];
+    let w_origins: [|swindow|::WindowOrigin; 1] = [|swindow|::WindowOrigin { place: 1u64, is_live_storage: true }];
+    let w_orig_checks: [|analyses_and_inhabitation|::WindowOriginCheck; 1] = [|analyses_and_inhabitation|::WindowOriginCheck { params_start: 0u64, params_len: 1u64, origins_start: 0u64, origins_len: 1u64, required_access: |caps|::StructuralAccess::SharedBorrow }];
+    let w_step_checks: [|analyses_and_inhabitation|::WindowStepCheck; 0] = [];
+    let bc_checks: [|analyses_and_inhabitation|::ByteCarrierCheck; 1] = [|analyses_and_inhabitation|::ByteCarrierCheck { field: |rec_storage|::ByteCarrierSpec { kind: 1u64, capacity: 16u64, access: 1u64 }, declared: |rec_storage|::ByteCarrierSpec { kind: 1u64, capacity: 16u64, access: 1u64 } }];
+    let seq_checks: [|analyses_and_inhabitation|::SequenceObsCheck; 0] = [];
+
+    mutable good_proj: |analyses_and_inhabitation|::StructuralProjectionInputs = |analyses_and_inhabitation|::StructuralProjectionInputs {
+        types: @p_types[..],
+        fields: @p_fields[..],
+        cases: @p_cases[..],
+        segments: @p_segs[..],
+        path_spans: @p_spans[..],
+        runtime_path_checks: @rt_checks[..],
+        carrier_path_checks: @carrier_checks[..],
+        membership_write_checks: @good_mw[..],
+        window_params: @w_params[..],
+        window_origins: @w_origins[..],
+        window_origin_checks: @w_orig_checks[..],
+        window_step_checks: @w_step_checks[..],
+        byte_carrier_checks: @bc_checks[..],
+        sequence_obs_checks: @seq_checks[..]
+    };
+    require_true(|refusals|::substage_is_ok(|analyses_and_inhabitation|::verify_structural_projections(@good_proj)));
+
+    good_proj.membership_write_checks = @bad_mw[..];
+    require_true(substage_verify_code(|analyses_and_inhabitation|::verify_structural_projections(@good_proj)) == |refusals|::VERIFY_REFUSAL_RECORD_INSPECTION);
+    good_proj.membership_write_checks = @good_mw[..];
+}
+
+// ============================================================================
+// Test 4: Phase 2F — All 5 `psi/semantics/access/**` subpackages
+// (`boundary-access-permissions`, `lifecycles`, `referent`, `view-plans`, `ram`)
+// + negative & undersized-scratch twins.
+// ============================================================================
+
+machine test_access_semantics_all_five_subpackages_twins()
+    satisfies DeclarationsAndAccessStageTests::run
+    crashes? Trap
+{
+    let empty_u64: [u64; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_inline_views: [|access_checks|::InlineViewElementCheck; 0] = [];
+    let empty_closed_args: [|access_checks|::ClosedBoundaryArgCheck; 0] = [];
+    let empty_prov_args: [|op_perm|::ProviderArgCheck; 0] = [];
+    let empty_lc_ops: [|access_checks|::LifecycleOpSigCheck; 0] = [];
+    let empty_lc_roles: [|access_checks|::LifecycleStorageRoleCheck; 0] = [];
+    let empty_lc_doms: [|lifecycles|::DomainDeclRow; 0] = [];
+    let empty_lc_pquals: [|lifecycles|::StorageProjectedQualRow; 0] = [];
+    let empty_lc_backing: [|access_checks|::LifecycleBackingQualCheck; 0] = [];
+    let empty_lc_trows: [|lifecycles|::TargetRealizationRow; 0] = [];
+    let empty_lc_tchecks: [|access_checks|::LifecycleTargetResolveCheck; 0] = [];
+    let empty_rc_types: [|res_contract|::RcTypeRow; 0] = [];
+    let empty_rc_cases: [|res_contract|::RcCaseRow; 0] = [];
+    let empty_rc_fields: [|res_contract|::RcFieldRow; 0] = [];
+    let empty_rc_checks: [|access_checks|::LifecycleResultContractCheck; 0] = [];
+    let empty_ref_fields: [|referent|::StructuralFieldRow; 0] = [];
+    let empty_ref_doms: [|referent|::DomainRow; 0] = [];
+    let empty_ref_segs: [|referent|::PathSegment; 0] = [];
+    let empty_ref_pchecks: [|access_checks|::ReferentPathCheck; 0] = [];
+    let empty_ref_params: [|referent|::ParameterRow; 0] = [];
+    let empty_ref_irows: [|referent|::AccessViewInputRow; 0] = [];
+    let empty_ram_sdescs: [|access_checks|::RamScalarDescCheck; 0] = [];
+    let empty_vp_acc: [|access_checks|::ViewAccessorChainCheck; 0] = [];
+    let empty_ram_psteps: [|ram_orig|::PrefixStep; 0] = [];
+    let empty_ram_pchecks: [|access_checks|::RamPrefixCheck; 0] = [];
+
+    // 1. Boundary access permissions: inline data + isolated exposure filtering.
+    let inline_decls: [|bap_rules|::InlineTypeDecl; 1] = [|bap_rules|::InlineTypeDecl { type_id: 1u64, has_erased_lifetimes: false, shape_kind: 0u64, scalar_kind: 0u64, has_custom_storage: false, leaf_fields_inline_ok: true, child_a: 0u64, child_b: 0u64 }];
+    let bad_inline_decls: [|bap_rules|::InlineTypeDecl; 1] = [|bap_rules|::InlineTypeDecl { type_id: 1u64, has_erased_lifetimes: true, shape_kind: 0u64, scalar_kind: 0u64, has_custom_storage: false, leaf_fields_inline_ok: true, child_a: 0u64, child_b: 0u64 }];
+    let inline_checks: [|access_checks|::InlineDataCheck; 1] = [|access_checks|::InlineDataCheck { root_type_id: 1u64 }];
+    let iso_seeds: [u64; 1] = [10u64];
+    let iso_edges: [|iso_tables|::FlowEdge; 1] = [|iso_tables|::FlowEdge { from: 10u64, target: 20u64 }];
+    let iso_cands: [|iso_tables|::CandidateRow; 2] = [
+        |iso_tables|::CandidateRow { position: 20u64, payload: 1u64 },
+        |iso_tables|::CandidateRow { position: 30u64, payload: 2u64 }
+    ];
+    let iso_checks: [|access_checks|::IsolatedExposureCheck; 1] = [|access_checks|::IsolatedExposureCheck { seeds_start: 0u64, seeds_len: 1u64, edges_start: 0u64, edges_len: 1u64, candidates_start: 0u64, candidates_len: 2u64, expected_remaining: 1u64 }];
+
+    // 2. Access lifecycles: plan ordering + 3-color access view content graph.
+    let good_plan_keys: [|lifecycles|::PlanOrderKey; 2] = [
+        |lifecycles|::PlanOrderKey { boundary: 1u32, has_target: false, target_rank: 0u32 },
+        |lifecycles|::PlanOrderKey { boundary: 2u32, has_target: false, target_rank: 0u32 }
+    ];
+    let bad_plan_keys: [|lifecycles|::PlanOrderKey; 2] = [
+        |lifecycles|::PlanOrderKey { boundary: 2u32, has_target: false, target_rank: 0u32 },
+        |lifecycles|::PlanOrderKey { boundary: 1u32, has_target: false, target_rank: 0u32 }
+    ];
+    let good_vc_types: [|lifecycles|::ViewContentTypeRow; 2] = [
+        |lifecycles|::ViewContentTypeRow {
+            type_id: 1u32,
+            shape: |lifecycles|::VC_SHAPE_RECORD,
+            is_linear: false,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            element_type: 0u32,
+            fields_start: 0u64,
+            fields_len: 1u64
+        },
+        |lifecycles|::ViewContentTypeRow {
+            type_id: 2u32,
+            shape: |lifecycles|::VC_SHAPE_PRIMITIVE_INT,
+            is_linear: false,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            element_type: 0u32,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    let good_vc_fields: [|lifecycles|::ViewContentFieldRow; 1] = [|lifecycles|::ViewContentFieldRow { is_erased: false, field_kind: |lifecycles|::VC_FIELD_STRUCTURAL, nested_type: 2u32 }];
+    let cyclic_vc_fields: [|lifecycles|::ViewContentFieldRow; 1] = [|lifecycles|::ViewContentFieldRow { is_erased: false, field_kind: |lifecycles|::VC_FIELD_STRUCTURAL, nested_type: 1u32 }];
+    let vc_schemas: [u32; 1] = [1u32];
+
+    // 3. Access referent: borrow admission + `resolve_ram_region_resident_with_scratch`.
+    let ref_types: [|referent|::StructuralTypeRow; 1] = [|referent|::StructuralTypeRow { id: 1u64, identity: 10u64, shape_kind: |referent|::SHAPE_SCALAR, fields_start: 0u64, fields_len: 0u64, element_or_referent: 0u64, array_len: 0u64 }];
+    let good_borrows: [|access_checks|::ReferentBorrowCheck; 1] = [|access_checks|::ReferentBorrowCheck { result_access: |referent|::ACCESS_MUTABLE_BORROW, source_access: |referent|::ACCESS_SHARED_BORROW }];
+    let bad_borrows: [|access_checks|::ReferentBorrowCheck; 1] = [|access_checks|::ReferentBorrowCheck { result_access: |referent|::ACCESS_SHARED_BORROW, source_access: |referent|::ACCESS_MUTABLE_BORROW }];
+    let ram_res_checks: [|access_checks|::RamResidentCheck; 1] = [|access_checks|::RamResidentCheck { start_type: 1u64, is_stable_observation: true }];
+
+    // 4. Access view plans: input order + lifecycle key match + field leaf + carrier containment.
+    let vp_input_keys: [|view_plans|::AccessViewInputKey; 2] = [
+        |view_plans|::AccessViewInputKey { machine: 1u64, runtime_position: 0u32 },
+        |view_plans|::AccessViewInputKey { machine: 1u64, runtime_position: 1u32 }
+    ];
+    let lpk: |view_plans|::LifecyclePlanKey = |view_plans|::LifecyclePlanKey {
+        schema: 1u64,
+        schema_identity: 10u64,
+        policy_identity: 20u64,
+        policy_plan_machine_identity: 30u64,
+        placement_fingerprint: 40u64
+    };
+    let lpk_mismatch: |view_plans|::LifecyclePlanKey = |view_plans|::LifecyclePlanKey {
+        schema: 1u64,
+        schema_identity: 10u64,
+        policy_identity: 20u64,
+        policy_plan_machine_identity: 30u64,
+        placement_fingerprint: 99u64
+    };
+    let good_vp_lc: [|access_checks|::ViewLifecycleMatchCheck; 1] = [|access_checks|::ViewLifecycleMatchCheck { view: lpk, lifecycle: lpk }];
+    let bad_vp_lc: [|access_checks|::ViewLifecycleMatchCheck; 1] = [|access_checks|::ViewLifecycleMatchCheck { view: lpk, lifecycle: lpk_mismatch }];
+    let vp_types: [|view_plans|::TypeDecl; 1] = [|view_plans|::TypeDecl { shape: |view_plans|::SHAPE_PRIMITIVE_SCALAR, storage: |view_plans|::STORAGE_PLAIN, is_copyable: true, multiplicity: 0u32, scalar_tag: 1u32, has_literal_len: false, array_len: 0u64, array_element: 0u64, fields_empty: true, child_start: 0u64, child_len: 0u64 }];
+    let vp_carriers_false: [bool8; 1] = [false];
+    let vp_carriers_true: [bool8; 1] = [true];
+    let vp_leaf_checks: [|access_checks|::ViewFieldLeafCheck; 1] = [|access_checks|::ViewFieldLeafCheck { value: |view_plans|::FieldType::Scalar { tag: 1u32 }, accessor: 1u64 }];
+    let vp_carrier_checks: [|access_checks|::ViewCarrierCheck; 1] = [|access_checks|::ViewCarrierCheck { root_id: 1u64, forbid_carrier: true }];
+
+    // 5. Access RAM: access ref gate + plan correspondence + origin chain + canonical origins.
+    let ram_types: [|ram_corr|::AccessTypeRow; 2] = [
+        |ram_corr|::AccessTypeRow {
+            type_id: 1u64,
+            shape: |ram_corr|::AR_SHAPE_RECORD,
+            access: |ram_corr|::AR_ACCESS_OWNED,
+            child_type: 0u64,
+            array_len: 0u64,
+            byte_length: 8u64
+        },
+        |ram_corr|::AccessTypeRow {
+            type_id: 2u64,
+            shape: |ram_corr|::AR_SHAPE_REFERENCE,
+            access: |ram_corr|::AR_ACCESS_SHARED,
+            child_type: 1u64,
+            array_len: 0u64,
+            byte_length: 8u64
+        }
+    ];
+    let ram_sfields: [|ram_corr|::SchemaFieldRow; 1] = [|ram_corr|::SchemaFieldRow { field_id: 1u64, identity: 10u32, erased: false, is_structural: false, structural_child: 0u64, byte_offset: 0u64, byte_length: 8u64, scalar_byte_width: 8u16 }];
+    let ram_pfields: [|ram_corr|::PlanFieldRow; 1] = [|ram_corr|::PlanFieldRow { access_slot: 0u32, schema_field_identity: 10u32, inaccessible: false, has_region: false, region_byte_offset: 0u64, region_byte_length: 0u64, region_observation: |ram_corr|::OBS_STABLE, region_transfer_width_bits: 0u16, has_descriptor: false, desc_fragment_count: 0u8, desc_container_byte_offset: 0u64, desc_transfer_width_bits: 0u16, desc_layout_bit_offset: 0u64, desc_source_bit_offset: 0u64, desc_width_bits: 0u64 }];
+    let ram_gates: [|access_checks|::RamRefGateCheck; 1] = [|access_checks|::RamRefGateCheck { ref_type: ram_types[1u64], source_access: |ram_corr|::AR_ACCESS_MUTABLE }];
+    let good_ram_corrs: [|access_checks|::RamPlanCorrCheck; 1] = [|access_checks|::RamPlanCorrCheck { plan_schema: 1u64, source_schema: 1u64, source_contains_access_carrier: false, schema_fields_start: 0u64, schema_fields_len: 1u64, plan_fields_start: 0u64, plan_fields_len: 1u64 }];
+    let bad_ram_corrs: [|access_checks|::RamPlanCorrCheck; 1] = [|access_checks|::RamPlanCorrCheck { plan_schema: 1u64, source_schema: 99u64, source_contains_access_carrier: false, schema_fields_start: 0u64, schema_fields_len: 1u64, plan_fields_start: 0u64, plan_fields_len: 1u64 }];
+    let ram_origins: [|ram_orig|::OriginNode; 1] = [|ram_orig|::OriginNode { machine_id: 1u64, carrier: 1u64, private_entry_carrier: 0u64, caller_node_idx: 0u64, kind: |ram_orig|::SRC_KIND_FORMATION, is_callback: false, has_private_entry: false, has_caller: false }];
+    let ram_origin_checks: [|access_checks|::RamOriginChainCheck; 1] = [|access_checks|::RamOriginChainCheck { start_index: 0u64, entry_machine: 1u64, expected_carrier: 1u64 }];
+
+    mutable u64_buf: [u64; 8];
+    mutable bool_buf: [bool8; 8];
+    mutable u8_buf: [u8; 8];
+    mutable vc_buf: [|lifecycles|::VcFrame; 8];
+    mutable corr_buf: [|ram_corr|::FieldCorrRow; 4];
+    mutable iso_buf: [|iso_tables|::CandidateRow; 4];
+
+    mutable good_acc: |access_checks|::AccessInputs = |access_checks|::AccessInputs {
+        inline_type_decls: @inline_decls[..],
+        inline_data_checks: @inline_checks[..],
+        inline_view_checks: @empty_inline_views[..],
+        closed_boundary_arg_checks: @empty_closed_args[..],
+        provider_arg_checks: @empty_prov_args[..],
+        isolated_seeds_pool: @iso_seeds[..],
+        isolated_edges_pool: @iso_edges[..],
+        isolated_candidates_pool: @iso_cands[..],
+        isolated_checks: @iso_checks[..],
+        lifecycle_plan_keys: @good_plan_keys[..],
+        lifecycle_op_sig_checks: @empty_lc_ops[..],
+        lifecycle_vc_types: @good_vc_types[..],
+        lifecycle_vc_fields: @good_vc_fields[..],
+        lifecycle_vc_schema_ids: @vc_schemas[..],
+        lifecycle_domains: @empty_lc_doms[..],
+        lifecycle_storage_role_checks: @empty_lc_roles[..],
+        lifecycle_root_quals_pool: @empty_u32[..],
+        lifecycle_proj_quals_pool: @empty_lc_pquals[..],
+        lifecycle_backing_qual_checks: @empty_lc_backing[..],
+        lifecycle_target_rows: @empty_lc_trows[..],
+        lifecycle_target_checks: @empty_lc_tchecks[..],
+        rc_types: @empty_rc_types[..],
+        rc_cases: @empty_rc_cases[..],
+        rc_fields: @empty_rc_fields[..],
+        rc_checks: @empty_rc_checks[..],
+        referent_types: @ref_types[..],
+        referent_fields: @empty_ref_fields[..],
+        referent_domains: @empty_ref_doms[..],
+        referent_path_pool: @empty_ref_segs[..],
+        referent_quals_pool: @empty_u64[..],
+        referent_path_checks: @empty_ref_pchecks[..],
+        referent_params: @empty_ref_params[..],
+        referent_input_rows: @empty_ref_irows[..],
+        referent_borrow_checks: @good_borrows[..],
+        ram_scalar_desc_checks: @empty_ram_sdescs[..],
+        ram_resident_checks: @ram_res_checks[..],
+        view_plan_input_keys: @vp_input_keys[..],
+        view_lifecycle_matches: @good_vp_lc[..],
+        view_plan_types: @vp_types[..],
+        view_plan_children: @empty_u64[..],
+        view_plan_carriers: @vp_carriers_false[..],
+        view_field_leaf_checks: @vp_leaf_checks[..],
+        view_accessor_checks: @empty_vp_acc[..],
+        view_carrier_checks: @vp_carrier_checks[..],
+        ram_types: @ram_types[..],
+        ram_schema_fields: @ram_sfields[..],
+        ram_plan_fields: @ram_pfields[..],
+        ram_ref_gate_checks: @ram_gates[..],
+        ram_plan_corr_checks: @good_ram_corrs[..],
+        ram_prefix_steps: @empty_ram_psteps[..],
+        ram_prefix_checks: @empty_ram_pchecks[..],
+        ram_origin_nodes: @ram_origins[..],
+        ram_origin_checks: @ram_origin_checks[..]
+    };
+
+    require_true(|refusals|::substage_is_ok(|access_checks|::verify_access_semantics_with_scratch(
+        @good_acc,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable vc_buf[..],
+        @mutable corr_buf[..],
+        @mutable iso_buf[..]
+    )));
+
+    // Negative twin 1: non-inline boundary data -> VERIFY_REFUSAL_ACCESS_CAPABILITY.
+    good_acc.inline_type_decls = @bad_inline_decls[..];
+    require_true(substage_verify_code(|access_checks|::verify_access_semantics_with_scratch(
+        @good_acc,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable vc_buf[..],
+        @mutable corr_buf[..],
+        @mutable iso_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_ACCESS_CAPABILITY);
+    good_acc.inline_type_decls = @inline_decls[..];
+
+    // Negative twin 2: out-of-order lifecycle plans & cyclic access view content -> VERIFY_REFUSAL_ACCESS_LIFECYCLE.
+    good_acc.lifecycle_plan_keys = @bad_plan_keys[..];
+    require_true(substage_verify_code(|access_checks|::verify_access_semantics_with_scratch(
+        @good_acc,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable vc_buf[..],
+        @mutable corr_buf[..],
+        @mutable iso_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_ACCESS_LIFECYCLE);
+    good_acc.lifecycle_plan_keys = @good_plan_keys[..];
+
+    good_acc.lifecycle_vc_fields = @cyclic_vc_fields[..];
+    require_true(substage_verify_code(|access_checks|::verify_access_semantics_with_scratch(
+        @good_acc,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable vc_buf[..],
+        @mutable corr_buf[..],
+        @mutable iso_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_ACCESS_LIFECYCLE);
+    good_acc.lifecycle_vc_fields = @good_vc_fields[..];
+
+    // Negative twin 3: denied referent borrow -> VERIFY_REFUSAL_ACCESS_REFERENT.
+    good_acc.referent_borrow_checks = @bad_borrows[..];
+    require_true(substage_verify_code(|access_checks|::verify_access_semantics_with_scratch(
+        @good_acc,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable vc_buf[..],
+        @mutable corr_buf[..],
+        @mutable iso_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_ACCESS_REFERENT);
+    good_acc.referent_borrow_checks = @good_borrows[..];
+
+    // Negative twin 4: view-plan lifecycle mismatch & forbidden carrier -> VERIFY_REFUSAL_PLACEMENT.
+    good_acc.view_lifecycle_matches = @bad_vp_lc[..];
+    require_true(substage_verify_code(|access_checks|::verify_access_semantics_with_scratch(
+        @good_acc,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable vc_buf[..],
+        @mutable corr_buf[..],
+        @mutable iso_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_PLACEMENT);
+    good_acc.view_lifecycle_matches = @good_vp_lc[..];
+
+    good_acc.view_plan_carriers = @vp_carriers_true[..];
+    require_true(substage_verify_code(|access_checks|::verify_access_semantics_with_scratch(
+        @good_acc,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable vc_buf[..],
+        @mutable corr_buf[..],
+        @mutable iso_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_PLACEMENT);
+    good_acc.view_plan_carriers = @vp_carriers_false[..];
+
+    // Negative twin 5: RAM schema mismatch -> VERIFY_REFUSAL_PLACEMENT.
+    good_acc.ram_plan_corr_checks = @bad_ram_corrs[..];
+    require_true(substage_verify_code(|access_checks|::verify_access_semantics_with_scratch(
+        @good_acc,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable vc_buf[..],
+        @mutable corr_buf[..],
+        @mutable iso_buf[..]
+    )) == |refusals|::VERIFY_REFUSAL_PLACEMENT);
+    good_acc.ram_plan_corr_checks = @good_ram_corrs[..];
+
+    // Canonical access origins helper positive + negative twins.
+    mutable good_flat_origins: [|ram_index|::FlatAccessOrigin; 1] = [|ram_index|::FlatAccessOrigin { kind: |ram_orig|::ORIGIN_FORMATION, machine_id: 1u64, operation_id: 2u64, place_id: 3u64, carrier: 1u64 }];
+    require_true(|refusals|::substage_is_ok(|access_checks|::verify_canonical_access_origins_in_place(@mutable good_flat_origins[..], 1u64, 1u64)));
+    require_true(substage_verify_code(|access_checks|::verify_canonical_access_origins_in_place(@mutable good_flat_origins[..], 1u64, 99u64)) == |refusals|::VERIFY_REFUSAL_PLACEMENT);
+
+    // Undersized-scratch refusal twins: vc_frames, ram_corr_out, isolated_candidates.
+    let tiny_vc: |refusals|::SubstageOutcome = |access_checks|::verify_access_semantics_with_scratch(
+        @good_acc,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable vc_buf[0u64..1u64],
+        @mutable corr_buf[..],
+        @mutable iso_buf[..]
+    );
+    require_true(substage_verify_code(tiny_vc) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT);
+    require_true(substage_scratch_kind(tiny_vc) == |refusals|::SCRATCH_KIND_VC_FRAMES);
+
+    let tiny_ram_out: |refusals|::SubstageOutcome = |access_checks|::verify_access_semantics_with_scratch(
+        @good_acc,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable vc_buf[..],
+        @mutable corr_buf[0u64..0u64],
+        @mutable iso_buf[..]
+    );
+    require_true(substage_verify_code(tiny_ram_out) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT);
+    require_true(substage_scratch_kind(tiny_ram_out) == |refusals|::SCRATCH_KIND_RAM_CORRESPONDENCE);
+
+    let tiny_iso: |refusals|::SubstageOutcome = |access_checks|::verify_access_semantics_with_scratch(
+        @good_acc,
+        @mutable u64_buf[..],
+        @mutable bool_buf[..],
+        @mutable u8_buf[..],
+        @mutable vc_buf[..],
+        @mutable corr_buf[..],
+        @mutable iso_buf[0u64..1u64]
+    );
+    require_true(substage_verify_code(tiny_iso) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT);
+    require_true(substage_scratch_kind(tiny_iso) == |refusals|::SCRATCH_KIND_ISOLATED_CANDIDATES);
+}
+
+// ============================================================================
+// Test 5: End-to-end `verify_declarations_and_access_with_scratch` +
+// `required_scratch_for_inputs` + top-level pre-flight scratch refusal &
+// deep substage refusal propagation twins.
+// ============================================================================
+
+machine test_end_to_end_declarations_and_access_orchestrator_twins()
+    satisfies DeclarationsAndAccessStageTests::run
+    crashes? Trap
+{
+    let empty_u64: [u64; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_bool: [bool8; 0] = [];
+    let empty_opaque: [|opaque_rep|::OpaqueRelationSpec; 0] = [];
+    let empty_carriers: [|wire_foundation|::CarrierCheckItem; 0] = [];
+    let empty_tl_types: [|target_lay|::TlTypeDecl; 0] = [];
+    let empty_tl_fields: [|target_lay|::TlFieldDecl; 0] = [];
+    let empty_tl_cases: [|target_lay|::TlCaseDecl; 0] = [];
+    let empty_tl_apps: [|target_lay|::TlApplicationSpec; 0] = [];
+    let empty_tl_inputs: [|target_lay|::TlTargetInput; 0] = [];
+    let empty_tl_reals: [|target_lay|::TlRealizationSpec; 0] = [];
+    let empty_tl_sfields: [|target_lay|::TlSchemaFieldInput; 0] = [];
+    let empty_tl_tcases: [|target_lay|::TlTaggedCaseInput; 0] = [];
+    let empty_nrecs: [|wire_foundation|::NativeLayoutRecordCheck; 0] = [];
+    let empty_ntargets: [|native_lay|::TargetFacts; 0] = [];
+    let empty_nreals: [|native_lay|::RealizationSpec; 0] = [];
+    let empty_nplcs: [|native_lay|::PlacementEntry; 0] = [];
+    let empty_dints: [|wire_foundation|::DefaultIntGeometryCheck; 0] = [];
+    let empty_shapes: [|wire_foundation|::TypeShapeSpan; 0] = [];
+    let empty_dfields: [|type_found|::FieldDeclSpec; 0] = [];
+    let empty_dcases: [|type_found|::CaseDeclSpec; 0] = [];
+    let empty_cb: [|canon_ord|::CallbackAppItem; 0] = [];
+    let empty_bargs: [|canon_ord|::BoundaryAppArg; 0] = [];
+    let empty_feq: [|canon_ord|::FloatEqualityItem; 0] = [];
+    let empty_fproj: [|canon_ord|::FloatProjectionItem; 0] = [];
+    let empty_pord: [|canon_ord|::ParamOrderItem; 0] = [];
+    let empty_obs: [|canon_ord|::ObsQualItem; 0] = [];
+    let empty_reshuf: [|canon_ord|::IdentityReshuffleItem; 0] = [];
+    let empty_disc: [|canon_ord|::CleanupDiscardItem; 0] = [];
+    let empty_doms: [|decl_found|::DomainDecl; 0] = [];
+    let empty_routes: [|decl_found|::IssuerRoute; 0] = [];
+    let empty_svcs: [|service_reach|::ServiceDeclarationRow; 0] = [];
+    let empty_deps: [|decl_found|::InstallDependency; 0] = [];
+    let empty_bounds: [|decl_found|::BoundaryDecl; 0] = [];
+    let empty_bparams: [|decl_found|::BoundaryParam; 0] = [];
+    let empty_bclauses: [|decl_found|::BoundaryQualClause; 0] = [];
+    let empty_machs: [|decl_found|::MachineDecl; 0] = [];
+    let empty_cands: [|decl_found|::ProviderCandidate; 0] = [];
+    let empty_sparams: [|decl_found|::ProviderSigParam; 0] = [];
+    let empty_pobs: [|wire_foundation|::ProviderObligationCheck; 0] = [];
+    let empty_pinsts: [|wire_fv|::ProviderInstanceSpec; 0] = [];
+    let empty_regs: [|wire_fv|::RegistrarPair; 0] = [];
+    let empty_ops: [|wire_fv|::OpEntry; 0] = [];
+    let empty_ubodies: [|unopt|::UnoptimizedBody; 0] = [];
+    let empty_uops: [|unopt|::UnoptimizedOp; 0] = [];
+    let empty_arefs: [|wire_foundation|::StorageAccessRefCheck; 0] = [];
+    let empty_nb: [|wire_foundation|::StorageNativeBorrowCheck; 0] = [];
+    let empty_erefs: [|wire_foundation|::StorageEstablishRefCheck; 0] = [];
+    let empty_rrefs: [|wire_foundation|::StorageReleaseRefCheck; 0] = [];
+    let empty_sdoms: [|scalar_quals|::ScalarDomainRow; 0] = [];
+    let empty_ssets: [|scalar_quals|::ScalarSetRow; 0] = [];
+    let empty_scoerc: [|wire_foundation|::ScalarCoercionCheck; 0] = [];
+    let empty_cbody: [|scalar_quals|::CoercionBodyCheck; 0] = [];
+    let empty_rbody: [|scalar_quals|::ReturnBodyCheck; 0] = [];
+    let empty_ebody: [|scalar_quals|::MachineEdgeBodyCheck; 0] = [];
+    let empty_sranges: [|wire_foundation|::ScalarRangeOrderCheck; 0] = [];
+    let empty_sqdoms: [|type_quals|::StructuralDomainDecl; 0] = [];
+    let empty_ifields: [|inhab|::StructuralFieldDecl; 0] = [];
+    let empty_icases: [|inhab|::StructuralCaseDecl; 0] = [];
+    let empty_preds: [|inhab|::PredNode; 0] = [];
+    let empty_itq: [|analyses_and_inhabitation|::InhabitationTypeQuery; 0] = [];
+    let empty_icq: [|analyses_and_inhabitation|::InhabitationCaseQuery; 0] = [];
+    let empty_ipq: [|analyses_and_inhabitation|::InhabitationPathQuery; 0] = [];
+    let empty_isegs: [|inhab|::PathSegment; 0] = [];
+    let empty_ieq: [|analyses_and_inhabitation|::ExternalErasureQuery; 0] = [];
+    let empty_stypes: [|spath|::StructuralTypeRow; 0] = [];
+    let empty_sfields: [|spath|::StructuralFieldRow; 0] = [];
+    let empty_scases: [|spath|::StructuralCaseRow; 0] = [];
+    let empty_ssegs: [|spath|::PathSegment; 0] = [];
+    let empty_sspans: [|spath|::PathSpan; 0] = [];
+    let empty_rtc: [|analyses_and_inhabitation|::RuntimePathCheck; 0] = [];
+    let empty_cpc: [|analyses_and_inhabitation|::CarrierPathCheck; 0] = [];
+    let empty_mwc: [|analyses_and_inhabitation|::MembershipWriteCheck; 0] = [];
+    let empty_wp: [|swindow|::WindowParameter; 0] = [];
+    let empty_wo: [|swindow|::WindowOrigin; 0] = [];
+    let empty_woc: [|analyses_and_inhabitation|::WindowOriginCheck; 0] = [];
+    let empty_wsc: [|analyses_and_inhabitation|::WindowStepCheck; 0] = [];
+    let empty_bcc: [|analyses_and_inhabitation|::ByteCarrierCheck; 0] = [];
+    let empty_soc: [|analyses_and_inhabitation|::SequenceObsCheck; 0] = [];
+    let empty_inline_decls: [|bap_rules|::InlineTypeDecl; 0] = [];
+    let empty_inline_checks: [|access_checks|::InlineDataCheck; 0] = [];
+    let empty_inline_views: [|access_checks|::InlineViewElementCheck; 0] = [];
+    let empty_closed_args: [|access_checks|::ClosedBoundaryArgCheck; 0] = [];
+    let empty_prov_args: [|op_perm|::ProviderArgCheck; 0] = [];
+    let empty_iso_edges: [|iso_tables|::FlowEdge; 0] = [];
+    let empty_iso_cands: [|iso_tables|::CandidateRow; 0] = [];
+    let empty_iso_checks: [|access_checks|::IsolatedExposureCheck; 0] = [];
+    let empty_lc_ops: [|access_checks|::LifecycleOpSigCheck; 0] = [];
+    let empty_lc_vctypes: [|lifecycles|::ViewContentTypeRow; 0] = [];
+    let empty_lc_vcfields: [|lifecycles|::ViewContentFieldRow; 0] = [];
+    let empty_lc_doms: [|lifecycles|::DomainDeclRow; 0] = [];
+    let empty_lc_roles: [|access_checks|::LifecycleStorageRoleCheck; 0] = [];
+    let empty_lc_pquals: [|lifecycles|::StorageProjectedQualRow; 0] = [];
+    let empty_lc_backing: [|access_checks|::LifecycleBackingQualCheck; 0] = [];
+    let empty_lc_trows: [|lifecycles|::TargetRealizationRow; 0] = [];
+    let empty_lc_tchecks: [|access_checks|::LifecycleTargetResolveCheck; 0] = [];
+    let empty_rc_types: [|res_contract|::RcTypeRow; 0] = [];
+    let empty_rc_cases: [|res_contract|::RcCaseRow; 0] = [];
+    let empty_rc_fields: [|res_contract|::RcFieldRow; 0] = [];
+    let empty_rc_checks: [|access_checks|::LifecycleResultContractCheck; 0] = [];
+    let empty_ref_types: [|referent|::StructuralTypeRow; 0] = [];
+    let empty_ref_fields: [|referent|::StructuralFieldRow; 0] = [];
+    let empty_ref_doms: [|referent|::DomainRow; 0] = [];
+    let empty_ref_segs: [|referent|::PathSegment; 0] = [];
+    let empty_ref_pchecks: [|access_checks|::ReferentPathCheck; 0] = [];
+    let empty_ref_params: [|referent|::ParameterRow; 0] = [];
+    let empty_ref_irows: [|referent|::AccessViewInputRow; 0] = [];
+    let empty_ref_borrows: [|access_checks|::ReferentBorrowCheck; 0] = [];
+    let empty_ram_sdescs: [|access_checks|::RamScalarDescCheck; 0] = [];
+    let empty_ram_res: [|access_checks|::RamResidentCheck; 0] = [];
+    let empty_vp_ikeys: [|view_plans|::AccessViewInputKey; 0] = [];
+    let empty_vp_lc: [|access_checks|::ViewLifecycleMatchCheck; 0] = [];
+    let empty_vp_types: [|view_plans|::TypeDecl; 0] = [];
+    let empty_vp_leaf: [|access_checks|::ViewFieldLeafCheck; 0] = [];
+    let empty_vp_acc: [|access_checks|::ViewAccessorChainCheck; 0] = [];
+    let empty_vp_car: [|access_checks|::ViewCarrierCheck; 0] = [];
+    let empty_ram_types: [|ram_corr|::AccessTypeRow; 0] = [];
+    let empty_ram_sfields: [|ram_corr|::SchemaFieldRow; 0] = [];
+    let empty_ram_pfields: [|ram_corr|::PlanFieldRow; 0] = [];
+    let empty_ram_gates: [|access_checks|::RamRefGateCheck; 0] = [];
+    let empty_ram_corrs: [|access_checks|::RamPlanCorrCheck; 0] = [];
+    let empty_ram_psteps: [|ram_orig|::PrefixStep; 0] = [];
+    let empty_ram_pchecks: [|access_checks|::RamPrefixCheck; 0] = [];
+    let empty_ram_origins: [|ram_orig|::OriginNode; 0] = [];
+    let empty_ram_ochecks: [|access_checks|::RamOriginChainCheck; 0] = [];
+
+    // Populate active rows across Phases 2A, 2B, 2C, 2D, and 2F.
+    let ids: [u64; 2] = [11u64, 22u64];
+    let stype_ids: [u64; 2] = [1u64, 2u64];
+    let g_nodes: [|wire_foundation|::StorageGraphNode; 2] = [
+        |wire_foundation|::StorageGraphNode { edge_start: 0u64, edge_count: 1u64 },
+        |wire_foundation|::StorageGraphNode { edge_start: 1u64, edge_count: 0u64 }
+    ];
+    let g_edges: [u64; 1] = [1u64];
+    let m_ids: [u64; 2] = [2u64, 1u64];
+    let m_rows: [|mod_analyses|::DescriptorRow; 2] = [
+        |mod_analyses|::DescriptorRow::Ready { start: 0u64, count: 0u64, dynamic: false },
+        |mod_analyses|::DescriptorRow::Ready { start: 0u64, count: 1u64, dynamic: false }
+    ];
+    let m_callees: [u64; 1] = [2u64];
+    let m_roots: [u64; 1] = [1u64];
+    let m_queries: [|analyses_and_inhabitation|::ClosureQuery; 1] = [|analyses_and_inhabitation|::ClosureQuery { roots_start: 0u64, roots_len: 1u64, rows_start: 0u64, rows_len: 2u64 }];
+    let inh_decls: [|inhab|::StructuralTypeDecl; 1] = [|inhab|::StructuralTypeDecl { id: 1u64, shape: |inhab|::SHAPE_RECORD, field_start: 0u32, field_count: 0u32, case_start: 0u32, case_count: 0u32, has_literal_length: false, array_length: 0u64, element_type_id: 0u64, referent_type_id: 0u64, referent_access: |inhab|::ACCESS_OWNED, require_start: 0u32, require_count: 0u32 }];
+    let good_lc_keys: [|lifecycles|::PlanOrderKey; 2] = [
+        |lifecycles|::PlanOrderKey { boundary: 1u32, has_target: false, target_rank: 0u32 },
+        |lifecycles|::PlanOrderKey { boundary: 2u32, has_target: false, target_rank: 0u32 }
+    ];
+    let bad_lc_keys: [|lifecycles|::PlanOrderKey; 2] = [
+        |lifecycles|::PlanOrderKey { boundary: 5u32, has_target: false, target_rank: 0u32 },
+        |lifecycles|::PlanOrderKey { boundary: 1u32, has_target: false, target_rank: 0u32 }
+    ];
+
+    mutable full_in: |declarations_and_access|::DeclarationsAndAccessInputs = |declarations_and_access|::DeclarationsAndAccessInputs {
+        storage: |wire_foundation|::StorageFoundationInputs {
+            type_and_referent_identities: @ids[..],
+            structural_type_ids: @stype_ids[..],
+            structural_referent_ids: @empty_u64[..],
+            referenced_target_ids: @empty_u64[..],
+            sorted_attachment_storage: @empty_u64[..],
+            opaque_relations: @empty_opaque[..],
+            sorted_opaque_ids: @empty_u64[..],
+            carrier_checks: @empty_carriers[..],
+            storage_graph_nodes: @g_nodes[..],
+            storage_graph_edges: @g_edges[..],
+            tl_identities_valid: @empty_bool[..],
+            tl_types: @empty_tl_types[..],
+            tl_fields: @empty_tl_fields[..],
+            tl_cases: @empty_tl_cases[..],
+            tl_apps: @empty_tl_apps[..],
+            tl_target_inputs: @empty_tl_inputs[..],
+            tl_realizations: @empty_tl_reals[..],
+            tl_schema_fields: @empty_tl_sfields[..],
+            tl_retired: @empty_u64[..],
+            tl_stored_fields: @empty_u32[..],
+            tl_tagged_cases: @empty_tl_tcases[..],
+            tl_overlay_fields: @empty_u32[..],
+            native_expected_records: @empty_u64[..],
+            native_observed_records: @empty_u64[..],
+            native_records: @empty_nrecs[..],
+            native_field_ids_pool: @empty_u64[..],
+            native_targets_pool: @empty_ntargets[..],
+            native_realizations_pool: @empty_nreals[..],
+            native_placements_pool: @empty_nplcs[..],
+            default_int_checks: @empty_dints[..],
+            type_shapes: @empty_shapes[..],
+            shape_direct_fields_pool: @empty_dfields[..],
+            shape_cases_pool: @empty_dcases[..],
+            shape_case_fields_pool: @empty_dfields[..]
+        },
+        declarations: |wire_foundation|::WireDeclarationsInputs {
+            check_portable_entry: true,
+            has_entry: true,
+            entry_is_retained_machine: true,
+            root_service_reach_is_default: true,
+            external_provider_keys: @empty_u64[..],
+            callback_apps: @empty_cb[..],
+            boundary_app_args: @empty_bargs[..],
+            float_equalities: @empty_feq[..],
+            float_projections: @empty_fproj[..],
+            param_order_items: @empty_pord[..],
+            param_whole_pool: @empty_u64[..],
+            param_proj_pool: @empty_obs[..],
+            param_obs_pool: @empty_obs[..],
+            identity_reshuffles: @empty_reshuf[..],
+            reshuffle_proj_keys: @empty_u64[..],
+            cleanup_discards: @empty_disc[..],
+            evidence_output_positions: @empty_u32[..],
+            domain_identities: @empty_u64[..],
+            service_identities: @empty_u64[..],
+            boundary_identities: @empty_u64[..],
+            known_type_ids: @stype_ids[..],
+            domains: @empty_doms[..],
+            domain_routes: @empty_routes[..],
+            services: @empty_svcs[..],
+            service_parents: @empty_u64[..],
+            root_concrete_services: @empty_u64[..],
+            install_deps: @empty_deps[..],
+            dep_upper_bounds: @empty_u64[..],
+            boundaries: @empty_bounds[..],
+            boundary_params: @empty_bparams[..],
+            boundary_requires_clauses: @empty_bclauses[..],
+            boundary_norm_clauses: @empty_bclauses[..],
+            pub_ceilings: @empty_u64[..],
+            fixed_reaches: @empty_u64[..],
+            sync_entries: @empty_u64[..],
+            machines: @empty_machs[..],
+            provider_candidates: @empty_cands[..],
+            recv_region_present: @empty_bool[..],
+            boundary_scalar_params: @empty_u64[..],
+            machine_scalar_params: @empty_u64[..],
+            boundary_struct_params: @empty_bparams[..],
+            machine_struct_params: @empty_bparams[..],
+            boundary_scalar_reqs: @empty_u64[..],
+            machine_checked_reqs: @empty_u64[..],
+            boundary_scalar_ens: @empty_u64[..],
+            machine_ensures: @empty_u64[..],
+            signature_params: @empty_sparams[..],
+            sig_quals: @empty_u64[..],
+            realized_ceilings: @empty_u64[..],
+            provider_obligations: @empty_pobs[..],
+            provider_obligation_instances: @empty_pinsts[..],
+            sorted_demand_ops: @empty_u64[..],
+            sorted_unique_registrars: @empty_regs[..],
+            op_entries: @empty_ops[..],
+            unopt_bodies: @empty_ubodies[..],
+            unopt_retained_ops: @empty_uops[..],
+            unopt_captured_ops: @empty_uops[..],
+            unopt_known_machines: @empty_u64[..],
+            unopt_known_boundaries: @empty_u64[..],
+            unopt_known_services: @empty_u64[..],
+            storage_access_refs: @empty_arefs[..],
+            storage_native_borrows: @empty_nb[..],
+            storage_establish_refs: @empty_erefs[..],
+            storage_release_refs: @empty_rrefs[..],
+            storage_release_steps_pool: @empty_u32[..],
+            scalar_domains: @empty_sdoms[..],
+            scalar_sets: @empty_ssets[..],
+            scalar_dom_pool: @empty_u64[..],
+            scalar_coercions: @empty_scoerc[..],
+            scalar_qual_machine_ids: @empty_u64[..],
+            scalar_selected_bodies: @empty_u64[..],
+            scalar_coercion_checks: @empty_cbody[..],
+            scalar_return_checks: @empty_rbody[..],
+            scalar_edge_checks: @empty_ebody[..],
+            scalar_required_memberships: @empty_u64[..],
+            scalar_range_checks: @empty_sranges[..],
+            structural_qual_domains: @empty_sqdoms[..]
+        },
+        module_analyses: |analyses_and_inhabitation|::ModuleAnalysesInputs {
+            check_reusable: false,
+            carried_machines_len: 0u64,
+            module_types_len: 0u64,
+            carried_types_len: 0u64,
+            machine_ids: @m_ids[..],
+            closure_queries: @m_queries[..],
+            closure_roots_pool: @m_roots[..],
+            descriptor_rows_pool: @m_rows[..],
+            callee_pool: @m_callees[..],
+            check_affected: false,
+            local_only_affected: @empty_u64[..],
+            summary_changed: @empty_u64[..],
+            has_dynamic_slots: false,
+            affected_rows_start: 0u64,
+            has_blocks_and_borrowed: @empty_bool[..]
+        },
+        inhabitation: |analyses_and_inhabitation|::InhabitationInputs {
+            decls: @inh_decls[..],
+            fields: @empty_ifields[..],
+            cases: @empty_icases[..],
+            pred_nodes: @empty_preds[..],
+            pred_children: @empty_u32[..],
+            require_roots: @empty_u32[..],
+            subject_root: 0u64,
+            max_pred_steps: 32u64,
+            type_queries: @empty_itq[..],
+            case_queries: @empty_icq[..],
+            path_queries: @empty_ipq[..],
+            path_segments_pool: @empty_isegs[..],
+            external_queries: @empty_ieq[..]
+        },
+        projections: |analyses_and_inhabitation|::StructuralProjectionInputs {
+            types: @empty_stypes[..],
+            fields: @empty_sfields[..],
+            cases: @empty_scases[..],
+            segments: @empty_ssegs[..],
+            path_spans: @empty_sspans[..],
+            runtime_path_checks: @empty_rtc[..],
+            carrier_path_checks: @empty_cpc[..],
+            membership_write_checks: @empty_mwc[..],
+            window_params: @empty_wp[..],
+            window_origins: @empty_wo[..],
+            window_origin_checks: @empty_woc[..],
+            window_step_checks: @empty_wsc[..],
+            byte_carrier_checks: @empty_bcc[..],
+            sequence_obs_checks: @empty_soc[..]
+        },
+        access: |access_checks|::AccessInputs {
+            inline_type_decls: @empty_inline_decls[..],
+            inline_data_checks: @empty_inline_checks[..],
+            inline_view_checks: @empty_inline_views[..],
+            closed_boundary_arg_checks: @empty_closed_args[..],
+            provider_arg_checks: @empty_prov_args[..],
+            isolated_seeds_pool: @empty_u64[..],
+            isolated_edges_pool: @empty_iso_edges[..],
+            isolated_candidates_pool: @empty_iso_cands[..],
+            isolated_checks: @empty_iso_checks[..],
+            lifecycle_plan_keys: @good_lc_keys[..],
+            lifecycle_op_sig_checks: @empty_lc_ops[..],
+            lifecycle_vc_types: @empty_lc_vctypes[..],
+            lifecycle_vc_fields: @empty_lc_vcfields[..],
+            lifecycle_vc_schema_ids: @empty_u32[..],
+            lifecycle_domains: @empty_lc_doms[..],
+            lifecycle_storage_role_checks: @empty_lc_roles[..],
+            lifecycle_root_quals_pool: @empty_u32[..],
+            lifecycle_proj_quals_pool: @empty_lc_pquals[..],
+            lifecycle_backing_qual_checks: @empty_lc_backing[..],
+            lifecycle_target_rows: @empty_lc_trows[..],
+            lifecycle_target_checks: @empty_lc_tchecks[..],
+            rc_types: @empty_rc_types[..],
+            rc_cases: @empty_rc_cases[..],
+            rc_fields: @empty_rc_fields[..],
+            rc_checks: @empty_rc_checks[..],
+            referent_types: @empty_ref_types[..],
+            referent_fields: @empty_ref_fields[..],
+            referent_domains: @empty_ref_doms[..],
+            referent_path_pool: @empty_ref_segs[..],
+            referent_quals_pool: @empty_u64[..],
+            referent_path_checks: @empty_ref_pchecks[..],
+            referent_params: @empty_ref_params[..],
+            referent_input_rows: @empty_ref_irows[..],
+            referent_borrow_checks: @empty_ref_borrows[..],
+            ram_scalar_desc_checks: @empty_ram_sdescs[..],
+            ram_resident_checks: @empty_ram_res[..],
+            view_plan_input_keys: @empty_vp_ikeys[..],
+            view_lifecycle_matches: @empty_vp_lc[..],
+            view_plan_types: @empty_vp_types[..],
+            view_plan_children: @empty_u64[..],
+            view_plan_carriers: @empty_bool[..],
+            view_field_leaf_checks: @empty_vp_leaf[..],
+            view_accessor_checks: @empty_vp_acc[..],
+            view_carrier_checks: @empty_vp_car[..],
+            ram_types: @empty_ram_types[..],
+            ram_schema_fields: @empty_ram_sfields[..],
+            ram_plan_fields: @empty_ram_pfields[..],
+            ram_ref_gate_checks: @empty_ram_gates[..],
+            ram_plan_corr_checks: @empty_ram_corrs[..],
+            ram_prefix_steps: @empty_ram_psteps[..],
+            ram_prefix_checks: @empty_ram_pchecks[..],
+            ram_origin_nodes: @empty_ram_origins[..],
+            ram_origin_checks: @empty_ram_ochecks[..]
+        }
+    };
+
+    // Query required scratch sizes from inputs.
+    let req: |scratch|::ScratchRequirements = |declarations_and_access|::required_scratch_for_inputs(@full_in);
+    require_true(req.u64_len == 4u64 && req.u8_len == 2u64 && req.machine_slots_len == 2u64 && req.inhab_type_entries_len == 1u64);
+
+    mutable u64_buf: [u64; 8];
+    mutable bool_buf: [bool8; 8];
+    mutable u8_buf: [u8; 8];
+    mutable u32_buf: [u32; 8];
+    mutable visit_buf: [|wire_fv|::ServiceVisit; 4];
+    mutable bit_buf: [|type_found|::BitRangeSpec; 4];
+    mutable mslot_buf: [|slots|::MachineSlotEntry; 4];
+    mutable dense_buf: [u32; 8];
+    mutable cslot_buf: [|mod_analyses|::CallerSlot; 4];
+    mutable clink_buf: [|mod_analyses|::CallerLink; 4];
+    mutable ite_buf: [|inhab|::TypeEntry; 4];
+    mutable isparse_buf: [u64; 4];
+    mutable icown_buf: [u64; 4];
+    mutable ihead_buf: [u64; 4];
+    mutable ilink_buf: [|inhab|::ReverseLink; 4];
+    mutable iqueue_buf: [u64; 4];
+    mutable ipred_buf: [|inhab|::EvalPredFrame; 4];
+    mutable vc_buf: [|lifecycles|::VcFrame; 4];
+    mutable rcorr_buf: [|ram_corr|::FieldCorrRow; 4];
+    mutable icand_buf: [|iso_tables|::CandidateRow; 4];
+
+    mutable full_scratch: |scratch|::StageScratch = |scratch|::StageScratch {
+        u64_scratch: @mutable u64_buf[..],
+        bool_scratch: @mutable bool_buf[..],
+        u8_scratch: @mutable u8_buf[..],
+        u32_scratch: @mutable u32_buf[..],
+        service_visits: @mutable visit_buf[..],
+        bit_ranges: @mutable bit_buf[..],
+        machine_slots: @mutable mslot_buf[..],
+        dense_handles: @mutable dense_buf[..],
+        caller_slots: @mutable cslot_buf[..],
+        caller_links: @mutable clink_buf[..],
+        inhab_type_entries: @mutable ite_buf[..],
+        inhab_sparse_ids: @mutable isparse_buf[..],
+        inhab_case_owners: @mutable icown_buf[..],
+        inhab_heads: @mutable ihead_buf[..],
+        inhab_links: @mutable ilink_buf[..],
+        inhab_queue: @mutable iqueue_buf[..],
+        inhab_pred_stack: @mutable ipred_buf[..],
+        vc_frames: @mutable vc_buf[..],
+        ram_correspondence_out: @mutable rcorr_buf[..],
+        isolated_candidates: @mutable icand_buf[..]
+    };
+
+    // Positive end-to-end admission across all substages.
+    let admitted: |refusals|::StageVerifyOutcome = |declarations_and_access|::verify_declarations_and_access_with_scratch(@full_in, @mutable full_scratch);
+    let summary_ok: bool8 = match admitted {
+        |refusals|::StageVerifyOutcome::Admitted { summary } ->
+            summary.verified_structural_types == 2u64 && summary.verified_machine_slots == 2u64 && summary.verified_descriptor_closures == 1u64
+                && summary.verified_inhabitation_types == 1u64 && summary.verified_access_checks == 2u64,
+        |refusals|::StageVerifyOutcome::Refused { .. } -> false
+    };
+    require_true(summary_ok);
+
+    // Negative twin: deep Phase 2F lifecycle plan out of order propagates VERIFY_REFUSAL_ACCESS_LIFECYCLE.
+    full_in.access.lifecycle_plan_keys = @bad_lc_keys[..];
+    let refused: |refusals|::StageVerifyOutcome = |declarations_and_access|::verify_declarations_and_access_with_scratch(@full_in, @mutable full_scratch);
+    require_true(|refusals|::outcome_verify_code(refused) == |refusals|::VERIFY_REFUSAL_ACCESS_LIFECYCLE);
+    full_in.access.lifecycle_plan_keys = @good_lc_keys[..];
+
+    // Undersized-scratch pre-flight refusal twin on the top-level orchestrator.
+    let mut_small_u64_ok: bool8 = run_undersized_orchestrator_check(@full_in);
+    require_true(mut_small_u64_ok);
+
+    machine run_undersized_orchestrator_check<'inp>(
+        inputs: @|declarations_and_access|::DeclarationsAndAccessInputs<'inp>
+    ) -> bool8
+        reaches none
+    {
+        mutable small_u64: [u64; 1];
+        mutable b_buf: [bool8; 4];
+        mutable u8_b: [u8; 4];
+        mutable u32_b: [u32; 4];
+        mutable v_b: [|wire_fv|::ServiceVisit; 2];
+        mutable br_b: [|type_found|::BitRangeSpec; 2];
+        mutable ms_b: [|slots|::MachineSlotEntry; 4];
+        mutable dh_b: [u32; 8];
+        mutable cs_b: [|mod_analyses|::CallerSlot; 2];
+        mutable cl_b: [|mod_analyses|::CallerLink; 2];
+        mutable te_b: [|inhab|::TypeEntry; 2];
+        mutable sp_b: [u64; 2];
+        mutable co_b: [u64; 2];
+        mutable hd_b: [u64; 2];
+        mutable lk_b: [|inhab|::ReverseLink; 2];
+        mutable q_b: [u64; 2];
+        mutable ps_b: [|inhab|::EvalPredFrame; 2];
+        mutable vc_b: [|lifecycles|::VcFrame; 2];
+        mutable rc_b: [|ram_corr|::FieldCorrRow; 2];
+        mutable ic_b: [|iso_tables|::CandidateRow; 2];
+
+        mutable tiny_scratch: |scratch|::StageScratch = |scratch|::StageScratch {
+            u64_scratch: @mutable small_u64[..],
+            bool_scratch: @mutable b_buf[..],
+            u8_scratch: @mutable u8_b[..],
+            u32_scratch: @mutable u32_b[..],
+            service_visits: @mutable v_b[..],
+            bit_ranges: @mutable br_b[..],
+            machine_slots: @mutable ms_b[..],
+            dense_handles: @mutable dh_b[..],
+            caller_slots: @mutable cs_b[..],
+            caller_links: @mutable cl_b[..],
+            inhab_type_entries: @mutable te_b[..],
+            inhab_sparse_ids: @mutable sp_b[..],
+            inhab_case_owners: @mutable co_b[..],
+            inhab_heads: @mutable hd_b[..],
+            inhab_links: @mutable lk_b[..],
+            inhab_queue: @mutable q_b[..],
+            inhab_pred_stack: @mutable ps_b[..],
+            vc_frames: @mutable vc_b[..],
+            ram_correspondence_out: @mutable rc_b[..],
+            isolated_candidates: @mutable ic_b[..]
+        };
+        let res: |refusals|::StageVerifyOutcome = |declarations_and_access|::verify_declarations_and_access_with_scratch(inputs, @mutable tiny_scratch);
+        let outcome: bool8 = match res {
+            |refusals|::StageVerifyOutcome::Admitted { .. } -> false,
+            |refusals|::StageVerifyOutcome::Refused { reason } ->
+                match reason {
+                    |refusals|::StageRefusal::ScratchTooSmall { kind, required, provided } ->
+                        kind == |refusals|::SCRATCH_KIND_U64 && required == 4u64 && provided == 1u64 && |refusals|::stage_refusal_verify_code(reason) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT,
+                    _ -> false
+                }
+        };
+        outcome
+    }
+}
+
+// ============================================================================
+// Test 6: Unbounded caller-owned scratch scaling past legacy 64-slot limits
+// (80-node StorageTypeGraph acyclic/cyclic/undersized twins + 80-machine
+// `build_machine_slots` + `descriptor_closure` chain + `required_scratch_from_counts`).
+// ============================================================================
+
+machine test_unbounded_caller_scratch_beyond_legacy_64_twins()
+    satisfies DeclarationsAndAccessStageTests::run
+    crashes? Trap
+{
+    let empty_u64: [u64; 0] = [];
+    let empty_bool: [bool8; 0] = [];
+
+    // 80-node chain 0 -> 1 -> ... -> 79 in StorageTypeGraph.
+    mutable nodes: [|wire_foundation|::StorageGraphNode; 80];
+    mutable edges: [u64; 80];
+    init_chain_graph(@mutable nodes[..], @mutable edges[..], 0u64);
+    mutable colors: [u8; 80];
+    mutable stack_u64: [u64; 160];
+
+    let ok_chain: |refusals|::SubstageOutcome = |wire_foundation|::validate_storage_type_graph_acyclic(
+        @nodes[..],
+        @edges[0u64..79u64],
+        @mutable colors[..],
+        @mutable stack_u64[..]
+    );
+    require_true(|refusals|::substage_is_ok(ok_chain));
+    require_true(|refusals|::substage_checked_count(ok_chain) == 80u64);
+
+    // Undersized stack twin at 159 slots (needs 160 = 2 * 80).
+    let tiny_stack: |refusals|::SubstageOutcome = |wire_foundation|::validate_storage_type_graph_acyclic(
+        @nodes[..],
+        @edges[0u64..79u64],
+        @mutable colors[..],
+        @mutable stack_u64[0u64..159u64]
+    );
+    require_true(substage_verify_code(tiny_stack) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT);
+    require_true(substage_scratch_kind(tiny_stack) == |refusals|::SCRATCH_KIND_U64);
+
+    // Cyclic 80-node twin: add back-edge 79 -> 0.
+    nodes[79u64] = |wire_foundation|::StorageGraphNode { edge_start: 79u64, edge_count: 1u64 };
+    edges[79u64] = 0u64;
+    let cyc_chain: |refusals|::SubstageOutcome = |wire_foundation|::validate_storage_type_graph_acyclic(
+        @nodes[..],
+        @edges[..],
+        @mutable colors[..],
+        @mutable stack_u64[..]
+    );
+    require_true(substage_verify_code(cyc_chain) == |refusals|::VERIFY_REFUSAL_RECORD_INSPECTION);
+
+    // 80-machine chain in `verify_module_analyses_with_scratch` (IDs 80 down to 1).
+    mutable mach_ids: [u64; 80];
+    mutable desc_rows: [|mod_analyses|::DescriptorRow; 80];
+    mutable callees: [u64; 79];
+    init_machine_chain(@mutable mach_ids[..], @mutable desc_rows[..], @mutable callees[..], 0u64);
+    let roots: [u64; 1] = [80u64];
+    let queries: [|analyses_and_inhabitation|::ClosureQuery; 1] = [|analyses_and_inhabitation|::ClosureQuery { roots_start: 0u64, roots_len: 1u64, rows_start: 0u64, rows_len: 80u64 }];
+
+    mutable slot_buf: [|slots|::MachineSlotEntry; 80];
+    mutable dense_buf: [u32; 81];
+    mutable seen_buf: [bool8; 80];
+    mutable reached_buf: [u64; 80];
+    mutable cslots_buf: [|mod_analyses|::CallerSlot; 80];
+    mutable clinks_buf: [|mod_analyses|::CallerLink; 80];
+
+    let mod_in: |analyses_and_inhabitation|::ModuleAnalysesInputs = |analyses_and_inhabitation|::ModuleAnalysesInputs {
+        check_reusable: true,
+        carried_machines_len: 80u64,
+        module_types_len: 80u64,
+        carried_types_len: 80u64,
+        machine_ids: @mach_ids[..],
+        closure_queries: @queries[..],
+        closure_roots_pool: @roots[..],
+        descriptor_rows_pool: @desc_rows[..],
+        callee_pool: @callees[..],
+        check_affected: false,
+        local_only_affected: @empty_u64[..],
+        summary_changed: @empty_u64[..],
+        has_dynamic_slots: false,
+        affected_rows_start: 0u64,
+        has_blocks_and_borrowed: @empty_bool[..]
+    };
+    let ok_mod80: |analyses_and_inhabitation|::ModuleAnalysesResult = |analyses_and_inhabitation|::verify_module_analyses_with_scratch(
+        @mod_in,
+        @mutable slot_buf[..],
+        @mutable dense_buf[..],
+        @mutable seen_buf[..],
+        @mutable reached_buf[..],
+        @mutable cslots_buf[..],
+        @mutable clinks_buf[..]
+    );
+    require_true(|refusals|::substage_is_ok(ok_mod80.outcome));
+    require_true(ok_mod80.slot_count == 80u64 && ok_mod80.closures_checked == 1u64);
+
+    // Undersized 79-slot machine_slots refusal twin.
+    let tiny_mod80: |analyses_and_inhabitation|::ModuleAnalysesResult = |analyses_and_inhabitation|::verify_module_analyses_with_scratch(
+        @mod_in,
+        @mutable slot_buf[0u64..79u64],
+        @mutable dense_buf[..],
+        @mutable seen_buf[..],
+        @mutable reached_buf[..],
+        @mutable cslots_buf[..],
+        @mutable clinks_buf[..]
+    );
+    require_true(substage_verify_code(tiny_mod80.outcome) == |refusals|::VERIFY_REFUSAL_RESOURCE_LIMIT);
+    require_true(substage_scratch_kind(tiny_mod80.outcome) == |refusals|::SCRATCH_KIND_MACHINE_SLOTS);
+
+    // Verify `required_scratch_from_counts` scales linearly above 64.
+    let big_counts: |scratch|::StageInputCounts = |scratch|::StageInputCounts {
+        structural_type_count: 80u64,
+        structural_referent_count: 20u64,
+        max_record_field_count: 8u64,
+        target_layout_app_count: 10u64,
+        target_layout_field_count: 40u64,
+        storage_graph_node_count: 80u64,
+        domain_count: 70u64,
+        service_count: 70u64,
+        boundary_machine_count: 80u64,
+        boundary_demand_count: 90u64,
+        callback_registrar_count: 12u64,
+        scalar_selected_body_count: 80u64,
+        machine_count: 80u64,
+        max_machine_id_for_dense: 80u64,
+        caller_link_count: 79u64,
+        inhab_decl_count: 80u64,
+        inhab_case_count: 40u64,
+        inhab_field_edge_count: 120u64,
+        inhab_pred_depth: 64u64,
+        access_inline_type_count: 80u64,
+        access_isolated_candidate_count: 75u64,
+        access_isolated_seed_edge_count: 90u64,
+        access_lifecycle_type_count: 80u64,
+        access_referent_type_count: 80u64,
+        access_view_plan_type_count: 80u64,
+        access_ram_plan_field_count: 72u64
+    };
+    let req80: |scratch|::ScratchRequirements = |declarations_and_access|::required_scratch_from_counts(@big_counts);
+    require_true(req80.u64_len == 160u64 && req80.machine_slots_len == 80u64 && req80.dense_handles_len == 81u64 && req80.vc_frames_len == 80u64
+        && req80.ram_correspondence_len == 72u64 && req80.isolated_candidates_len == 75u64);
+
+    machine init_chain_graph(
+        nodes: @mutable [|wire_foundation|::StorageGraphNode],
+        edges: @mutable [u64],
+        index: u64
+    )
+        requires nodes.length == 80u64 && edges.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index
+        reaches none
+    {
+        match index == 80u64 {
+            true -> {},
+            false -> {
+                match index < 79u64 {
+                    true -> {
+                        nodes[index] = |wire_foundation|::StorageGraphNode { edge_start: index, edge_count: 1u64 };
+                        edges[index] = index + 1u64;
+                    },
+                    false -> {
+                        nodes[index] = |wire_foundation|::StorageGraphNode { edge_start: 79u64, edge_count: 0u64 };
+                        edges[index] = 0u64;
+                    }
+                };
+                init_chain_graph(nodes, edges, index + 1u64)
+            }
+        };
+    }
+
+    machine init_machine_chain(
+        mach_ids: @mutable [u64],
+        desc_rows: @mutable [|mod_analyses|::DescriptorRow],
+        callees: @mutable [u64],
+        index: u64
+    )
+        requires mach_ids.length == 80u64 && desc_rows.length == 80u64 && callees.length == 79u64 && index <= 80u64
+        terminates by 80u64 - index
+        reaches none
+    {
+        match index == 80u64 {
+            true -> {},
+            false -> {
+                mach_ids[index] = 80u64 - index;
+                match index < 79u64 {
+                    true -> {
+                        desc_rows[index] = |mod_analyses|::DescriptorRow::Ready { start: index, count: 1u64, dynamic: false };
+                        callees[index] = 79u64 - index;
+                    },
+                    false -> {
+                        desc_rows[index] = |mod_analyses|::DescriptorRow::Ready { start: 0u64, count: 0u64, dynamic: false };
+                    }
+                };
+                init_machine_chain(mach_ids, desc_rows, callees, index + 1u64)
+            }
+        };
+    }
+}

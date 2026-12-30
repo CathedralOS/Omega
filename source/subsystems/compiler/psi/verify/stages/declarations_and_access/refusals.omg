@@ -1,0 +1,222 @@
+// Fail-closed stage outcomes, refusal payloads, and 1:1 `psi_verify` refusal
+// code mappings for `psi_verify_stage_declarations_and_access` (WIRE-1 Phase 2).
+//
+// This package stays strictly acyclic below `psi/verify`: it defines its own
+// copyable `StageRefusal` enum and exports exact `VERIFY_REFUSAL_*` codes that
+// match `source/subsystems/compiler/psi/verify/refusals.omg` 1:1 so V3 maps
+// every refusal exhaustively into `VerifyRefusal` without a package cycle.
+// --- Exact `psi/verify/refusals.omg` numeric refusal codes ---
+public const VERIFY_REFUSAL_NONE: u8 = 0u8;
+public const VERIFY_REFUSAL_RESOURCE_LIMIT: u8 = 2u8;
+public const VERIFY_REFUSAL_RECORD_INSPECTION: u8 = 10u8;
+public const VERIFY_REFUSAL_ENTRY_ROOT: u8 = 12u8;
+public const VERIFY_REFUSAL_IDENTITY_TABLE: u8 = 17u8;
+public const VERIFY_REFUSAL_CALLABLE_REACH: u8 = 19u8;
+public const VERIFY_REFUSAL_SERVICE_DECLARATION: u8 = 20u8;
+public const VERIFY_REFUSAL_LAYOUT_NATIVE_TARGET: u8 = 21u8;
+public const VERIFY_REFUSAL_QUALIFICATION: u8 = 23u8;
+public const VERIFY_REFUSAL_SIGNATURE_PARAMETER: u8 = 24u8;
+public const VERIFY_REFUSAL_ACCESS_CAPABILITY: u8 = 29u8;
+public const VERIFY_REFUSAL_PLACEMENT: u8 = 30u8;
+public const VERIFY_REFUSAL_ACCESS_LIFECYCLE: u8 = 31u8;
+public const VERIFY_REFUSAL_ACCESS_REFERENT: u8 = 32u8;
+
+// --- Scratch kind tags for `ScratchTooSmall` ---
+public const SCRATCH_KIND_U64: u8 = 1u8;
+public const SCRATCH_KIND_BOOL: u8 = 2u8;
+public const SCRATCH_KIND_U8: u8 = 3u8;
+public const SCRATCH_KIND_U32: u8 = 4u8;
+public const SCRATCH_KIND_SERVICE_VISITS: u8 = 5u8;
+public const SCRATCH_KIND_BIT_RANGES: u8 = 6u8;
+public const SCRATCH_KIND_MACHINE_SLOTS: u8 = 7u8;
+public const SCRATCH_KIND_DENSE_HANDLES: u8 = 8u8;
+public const SCRATCH_KIND_CALLER_SLOTS: u8 = 9u8;
+public const SCRATCH_KIND_CALLER_LINKS: u8 = 10u8;
+public const SCRATCH_KIND_INHAB_TYPE_ENTRIES: u8 = 11u8;
+public const SCRATCH_KIND_INHAB_SPARSE_IDS: u8 = 12u8;
+public const SCRATCH_KIND_INHAB_CASE_OWNERS: u8 = 13u8;
+public const SCRATCH_KIND_INHAB_HEADS: u8 = 14u8;
+public const SCRATCH_KIND_INHAB_LINKS: u8 = 15u8;
+public const SCRATCH_KIND_INHAB_QUEUE: u8 = 16u8;
+public const SCRATCH_KIND_INHAB_PRED_STACK: u8 = 17u8;
+public const SCRATCH_KIND_VC_FRAMES: u8 = 18u8;
+public const SCRATCH_KIND_RAM_CORRESPONDENCE: u8 = 19u8;
+public const SCRATCH_KIND_ISOLATED_CANDIDATES: u8 = 20u8;
+
+// --- Stage-local diagnostic tags (1..16) ---
+public const STAGE_TAG_OK: u8 = 0u8;
+public const STAGE_TAG_SCRATCH_TOO_SMALL: u8 = 1u8;
+public const STAGE_TAG_IDENTITY_TABLE: u8 = 2u8;
+public const STAGE_TAG_STORAGE_FOUNDATION: u8 = 3u8;
+public const STAGE_TAG_LAYOUT_NATIVE_TARGET: u8 = 4u8;
+public const STAGE_TAG_CANONICAL_ORDER: u8 = 5u8;
+public const STAGE_TAG_SCALAR_QUALIFICATION: u8 = 6u8;
+public const STAGE_TAG_DECLARATION_FOUNDATION: u8 = 7u8;
+public const STAGE_TAG_PORTABLE_ENTRY: u8 = 8u8;
+public const STAGE_TAG_PROVIDER_SIGNATURE: u8 = 9u8;
+public const STAGE_TAG_MODULE_ANALYSIS: u8 = 10u8;
+public const STAGE_TAG_INHABITATION: u8 = 11u8;
+public const STAGE_TAG_STRUCTURAL_PROJECTION: u8 = 12u8;
+public const STAGE_TAG_ACCESS_PERMISSION: u8 = 13u8;
+public const STAGE_TAG_ACCESS_LIFECYCLE: u8 = 14u8;
+public const STAGE_TAG_ACCESS_REFERENT: u8 = 15u8;
+public const STAGE_TAG_ACCESS_VIEW_PLAN: u8 = 16u8;
+public const STAGE_TAG_ACCESS_RAM: u8 = 17u8;
+
+public data StageRefusal [copy] {
+    case ScratchTooSmall(kind: u8, required: u64, provided: u64);
+    case IdentityTableViolation(status: u8, detail: u64);
+    case StorageFoundationInvalid(code: u32, detail: u64);
+    case LayoutNativeTargetFailed(status: u8, detail: u64);
+    case CanonicalOrderInvalid(code: u32, detail: u64);
+    case ScalarQualificationInvalid(status: u8, detail: u64);
+    case DeclarationFoundationInvalid(code: u32, detail: u64);
+    case PortableEntryInvalid(code: u32);
+    case ProviderSignatureInvalid(code: u32, detail: u64);
+    case ModuleAnalysisInvalid(code: u8, detail: u64);
+    case InhabitationInvalid(code: u8, type_id: u64, case_index: u64);
+    case StructuralProjectionInvalid(code: u8, detail: u64);
+    case AccessPermissionDenied(code: u8, detail: u64);
+    case AccessLifecycleInvalid(code: u8, detail: u64);
+    case AccessReferentInvalid(status: u8, detail: u64);
+    case AccessViewPlanInvalid(code: u8, detail: u64);
+    case AccessRamInvalid(code: u8, detail: u64);
+}
+
+public data DeclarationsAndAccessSummary [copy] {
+    verified_structural_types: u64;
+    verified_structural_referents: u64;
+    verified_opaque_relations: u64;
+    verified_target_layout_apps: u64;
+    verified_native_layout_records: u64;
+    verified_domains: u64;
+    verified_services: u64;
+    verified_boundary_machines: u64;
+    verified_provider_candidates: u64;
+    verified_scalar_coercions: u64;
+    verified_machine_slots: u64;
+    verified_descriptor_closures: u64;
+    verified_inhabitation_types: u64;
+    verified_inhabitation_cases: u64;
+    verified_projection_checks: u64;
+    verified_access_checks: u64;
+}
+
+public data StageVerifyOutcome [copy] {
+    case Admitted(summary: DeclarationsAndAccessSummary);
+    case Refused(reason: StageRefusal);
+}
+
+public data SubstageOutcome [copy] {
+    case Ok(checked_count: u64);
+    case Refused(reason: StageRefusal);
+}
+
+public machine zero_summary(
+) -> DeclarationsAndAccessSummary
+    reaches none
+{
+    DeclarationsAndAccessSummary {
+        verified_structural_types: 0u64,
+        verified_structural_referents: 0u64,
+        verified_opaque_relations: 0u64,
+        verified_target_layout_apps: 0u64,
+        verified_native_layout_records: 0u64,
+        verified_domains: 0u64,
+        verified_services: 0u64,
+        verified_boundary_machines: 0u64,
+        verified_provider_candidates: 0u64,
+        verified_scalar_coercions: 0u64,
+        verified_machine_slots: 0u64,
+        verified_descriptor_closures: 0u64,
+        verified_inhabitation_types: 0u64,
+        verified_inhabitation_cases: 0u64,
+        verified_projection_checks: 0u64,
+        verified_access_checks: 0u64
+    }
+}
+
+public machine stage_refusal_tag(
+    reason: StageRefusal
+) -> u8
+    reaches none
+{
+    transition reason {
+        StageRefusal::ScratchTooSmall { .. } -> STAGE_TAG_SCRATCH_TOO_SMALL,
+        StageRefusal::IdentityTableViolation { .. } -> STAGE_TAG_IDENTITY_TABLE,
+        StageRefusal::StorageFoundationInvalid { .. } -> STAGE_TAG_STORAGE_FOUNDATION,
+        StageRefusal::LayoutNativeTargetFailed { .. } -> STAGE_TAG_LAYOUT_NATIVE_TARGET,
+        StageRefusal::CanonicalOrderInvalid { .. } -> STAGE_TAG_CANONICAL_ORDER,
+        StageRefusal::ScalarQualificationInvalid { .. } -> STAGE_TAG_SCALAR_QUALIFICATION,
+        StageRefusal::DeclarationFoundationInvalid { .. } -> STAGE_TAG_DECLARATION_FOUNDATION,
+        StageRefusal::PortableEntryInvalid { .. } -> STAGE_TAG_PORTABLE_ENTRY,
+        StageRefusal::ProviderSignatureInvalid { .. } -> STAGE_TAG_PROVIDER_SIGNATURE,
+        StageRefusal::ModuleAnalysisInvalid { .. } -> STAGE_TAG_MODULE_ANALYSIS,
+        StageRefusal::InhabitationInvalid { .. } -> STAGE_TAG_INHABITATION,
+        StageRefusal::StructuralProjectionInvalid { .. } -> STAGE_TAG_STRUCTURAL_PROJECTION,
+        StageRefusal::AccessPermissionDenied { .. } -> STAGE_TAG_ACCESS_PERMISSION,
+        StageRefusal::AccessLifecycleInvalid { .. } -> STAGE_TAG_ACCESS_LIFECYCLE,
+        StageRefusal::AccessReferentInvalid { .. } -> STAGE_TAG_ACCESS_REFERENT,
+        StageRefusal::AccessViewPlanInvalid { .. } -> STAGE_TAG_ACCESS_VIEW_PLAN,
+        StageRefusal::AccessRamInvalid { .. } -> STAGE_TAG_ACCESS_RAM
+    }
+}
+
+public machine stage_refusal_verify_code(
+    reason: StageRefusal
+) -> u8
+    reaches none
+{
+    transition reason {
+        StageRefusal::ScratchTooSmall { .. } -> VERIFY_REFUSAL_RESOURCE_LIMIT,
+        StageRefusal::IdentityTableViolation { .. } -> VERIFY_REFUSAL_IDENTITY_TABLE,
+        StageRefusal::StorageFoundationInvalid { .. } -> VERIFY_REFUSAL_RECORD_INSPECTION,
+        StageRefusal::LayoutNativeTargetFailed { .. } -> VERIFY_REFUSAL_LAYOUT_NATIVE_TARGET,
+        StageRefusal::CanonicalOrderInvalid { .. } -> VERIFY_REFUSAL_RECORD_INSPECTION,
+        StageRefusal::ScalarQualificationInvalid { .. } -> VERIFY_REFUSAL_QUALIFICATION,
+        StageRefusal::DeclarationFoundationInvalid { .. } -> VERIFY_REFUSAL_SERVICE_DECLARATION,
+        StageRefusal::PortableEntryInvalid { .. } -> VERIFY_REFUSAL_ENTRY_ROOT,
+        StageRefusal::ProviderSignatureInvalid { .. } -> VERIFY_REFUSAL_SIGNATURE_PARAMETER,
+        StageRefusal::ModuleAnalysisInvalid { .. } -> VERIFY_REFUSAL_CALLABLE_REACH,
+        StageRefusal::InhabitationInvalid { .. } -> VERIFY_REFUSAL_RECORD_INSPECTION,
+        StageRefusal::StructuralProjectionInvalid { .. } -> VERIFY_REFUSAL_RECORD_INSPECTION,
+        StageRefusal::AccessPermissionDenied { .. } -> VERIFY_REFUSAL_ACCESS_CAPABILITY,
+        StageRefusal::AccessLifecycleInvalid { .. } -> VERIFY_REFUSAL_ACCESS_LIFECYCLE,
+        StageRefusal::AccessReferentInvalid { .. } -> VERIFY_REFUSAL_ACCESS_REFERENT,
+        StageRefusal::AccessViewPlanInvalid { .. } -> VERIFY_REFUSAL_PLACEMENT,
+        StageRefusal::AccessRamInvalid { .. } -> VERIFY_REFUSAL_PLACEMENT
+    }
+}
+
+public machine outcome_verify_code(
+    outcome: StageVerifyOutcome
+) -> u8
+    reaches none
+{
+    transition outcome {
+        StageVerifyOutcome::Admitted { .. } -> VERIFY_REFUSAL_NONE,
+        StageVerifyOutcome::Refused { reason } -> stage_refusal_verify_code(reason)
+    }
+}
+
+public machine substage_is_ok(
+    outcome: SubstageOutcome
+) -> bool8
+    reaches none
+{
+    transition outcome {
+        SubstageOutcome::Ok { .. } -> true,
+        SubstageOutcome::Refused { .. } -> false
+    }
+}
+
+public machine substage_checked_count(
+    outcome: SubstageOutcome
+) -> u64
+    reaches none
+{
+    transition outcome {
+        SubstageOutcome::Ok { checked_count } -> checked_count,
+        SubstageOutcome::Refused { .. } -> 0u64
+    }
+}
