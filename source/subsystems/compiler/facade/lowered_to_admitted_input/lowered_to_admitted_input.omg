@@ -8,6 +8,7 @@
 
 use lowering/blocks_and_machines.omg;
 use lowering/bridge_tables.omg;
+use lowering/tail_groups.omg;
 use {admit_native_pipeline}/external_imports.omg;
 use {backend_runtime_abi}/hosted_imports.omg;
 use {function_identity}/function_identity.omg;
@@ -34,6 +35,15 @@ public const BRIDGE_ERR_SPAN_OVERFLOW: u8 = |bridge_tables|::BRIDGE_ERR_SPAN_OVE
 public const BRIDGE_ERR_IMPORTS: u8 = |bridge_tables|::BRIDGE_ERR_IMPORTS;
 public const BRIDGE_ERR_UNRESOLVED_CALL: u8 = |bridge_tables|::BRIDGE_ERR_UNRESOLVED_CALL;
 
+// Saved while the instruction and argument rows of a wave are still live.
+// A nonzero call is a one-based operation index, never a source instruction.
+public data TailBlock [copy] {
+    call: u64;
+    registers: u64;
+    indirect_result: bool8;
+    link: u64;
+}
+
 public data AdmittedInputTables [linear] {
     program: |abstract_ir|::AdmittedNativeInputProgram;
     ad_types: |dynamic_buffer|::DynamicBuffer<u8>;
@@ -47,6 +57,7 @@ public data AdmittedInputTables [linear] {
     literal_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
     imports: |external_imports|::ExternalImportStorage;
     exit_patch_ops: |dynamic_buffer|::DynamicBuffer<u64>;
+    transfers: |dynamic_buffer|::DynamicBuffer<TailBlock>;
     next_obligation_id: u64;
     uses_process_exit: bool8;
     is_alpha_target: bool8;
@@ -204,8 +215,12 @@ public machine finish_admitted_lowering(
                         true -> patch_hosted_exit_targets(tables),
                         false -> true
                     };
-                    match !patch_ok {
-                        true -> BRIDGE_ERR_IMPORTS,
+                    let group_status: u8 = match patch_ok {
+                        true -> |tail_groups|::fold(tables),
+                        false -> BRIDGE_ERR_IMPORTS
+                    };
+                    match group_status != BRIDGE_OK {
+                        true -> group_status,
                         false -> {
                             tables.program.function_count = tables.ad_fns.length;
                             tables.program.block_count = tables.ad_blks.length;

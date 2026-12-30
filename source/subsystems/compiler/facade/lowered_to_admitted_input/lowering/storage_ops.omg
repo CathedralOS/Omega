@@ -531,7 +531,7 @@ public machine emit_internal_machine_call(
         true -> |bridge_tables|::BRIDGE_ERR_UNRESOLVED_CALL,
         false -> {
             |dynamic_buffer|::clear::<u64>(@mutable state.scratch_regs);
-            let collect_status: u8 = collect_call_arg_regs(lowered, tables, state, args_start, arg_count, 0u64);
+            let collect_status: u8 = collect_call_arg_regs(lowered, tables, state, args_start, arg_count, 0u64, callee_machine_id == state.machine_id);
             match collect_status != |bridge_tables|::BRIDGE_OK {
                 true -> collect_status,
                 false -> emit_call_with_collected_regs(lowered, tables, state, callee_machine_id, result_type_id, out_result)
@@ -546,7 +546,8 @@ public machine emit_internal_machine_call(
         state: @mutable |machine_state|::MachineLoweringState,
         args_start: u64,
         arg_count: u64,
-        arg_index: u64
+        arg_index: u64,
+        same_body: bool8
     ) -> u8
         requires arg_index <= arg_count
         reaches |virtual_memory|::OsPageMemory
@@ -560,20 +561,47 @@ public machine emit_internal_machine_call(
                 match arg_val.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED {
                     true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
                     false -> {
+                        let bytes: u64 = |types_and_layouts|::indirect_storage_bytes(lowered, arg_val.type_id, tables.selected_profile, tables.target_arch);
                         let append_status: u8 = match {
-                            arg_val.kind != |types_and_layouts|::VAL_KIND_STRUCTURAL || |types_and_layouts|::indirect_storage_bytes(lowered, arg_val.type_id, tables.selected_profile, tables.target_arch) == 0u64 ->
-                                load_value_leaf_regs(lowered, tables, state, arg_val),
+                            bytes == 0u64 -> load_value_leaf_regs(lowered, tables, state, arg_val),
                             arg_val.reg_a == 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                            same_body -> snapshot_argument(tables, state, arg_val.reg_a, bytes),
                             |dynamic_buffer|::push_in_place::<u64>(@mutable state.scratch_regs, arg_val.reg_a) -> |bridge_tables|::BRIDGE_OK,
                             _ -> |bridge_tables|::BRIDGE_ERR_ALLOC
                         };
                         match append_status != |bridge_tables|::BRIDGE_OK {
                             true -> append_status,
-                            false -> collect_call_arg_regs(lowered, tables, state, args_start, arg_count, arg_index + 1u64)
+                            false -> collect_call_arg_regs(lowered, tables, state, args_start, arg_count, arg_index + 1u64, same_body)
                         }
                     }
                 }
             }
+        };
+        outcome
+    }
+
+    // Distinct bodies have disjoint parameter homes. On a self edge the
+    // incoming addresses may be a permutation of those very homes. Capture
+    // all indirect values before the entry copies any of them back.
+    machine snapshot_argument(
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        source: u64,
+        bytes: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let destination: u64 = |machine_state|::alloc_reg(state);
+        let operation: u64 = |machine_state|::alloc_psi_op(state);
+        let frame: u8 = |bridge_tables|::emit_frame_address(tables, operation, destination, bytes);
+        let copied: u8 = match frame == |bridge_tables|::BRIDGE_OK {
+            true -> emit_copy_bytes(tables, state, source, destination, bytes),
+            false -> frame
+        };
+        let outcome: u8 = match {
+            copied != |bridge_tables|::BRIDGE_OK -> copied,
+            |dynamic_buffer|::push_in_place::<u64>(@mutable state.scratch_regs, destination) -> |bridge_tables|::BRIDGE_OK,
+            _ -> |bridge_tables|::BRIDGE_ERR_ALLOC
         };
         outcome
     }

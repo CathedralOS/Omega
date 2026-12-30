@@ -1,0 +1,122 @@
+use lowered_to_admitted_input.omg as facade;
+use lowering/bridge_tables.omg as emit;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use {system}/virtual_memory/virtual_memory.omg;
+use lowering/machine_state.omg;
+use lowering/types_and_layouts.omg as layouts;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/lowered_types.omg;
+
+// Only an identity continuation may disappear. A value join binds exactly
+// the preceding result. A unit join has neither instructions nor a payload.
+public machine returned_call(
+    lowered: @|lowered_ir|::LoweredProgram,
+    state: @|machine_state|::MachineLoweringState,
+    block: |lowered_ir|::LoweredBlock
+) -> bool8 {
+    let last: u64 = (block.inst_start as u64) +| (block.inst_count as u64);
+    let call: |lowered_ir|::LoweredInst = match block.inst_count != 0u32 {
+        true -> |lowered_ir|::insts_at(lowered, last -| 1u64),
+        false -> |lowered_ir|::LoweredInst { .. }
+    };
+    transition {
+        block.terminator_kind == |lowered_ir|::TERM_TAIL_CALL -> true,
+        call.op != |lowered_ir|::OP_CALL || call.type_id != state.return_type_id -> false,
+        (block.term_val_a as u64) != last && (block.term_val_a != 0u32 || call.type_id != |lowered_types|::TYPE_UNIT) -> false,
+        _ -> forwards(lowered, state, block, block.term_val_a == 0u32, state.block_count)
+    }
+}
+
+machine forwards(
+    lowered: @|lowered_ir|::LoweredProgram,
+    state: @|machine_state|::MachineLoweringState,
+    block: |lowered_ir|::LoweredBlock,
+    unit: bool8,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let target: u64 = block.term_target_true as u64;
+    let valid: bool8 = target > state.block_start && target -| state.block_start <= state.block_count;
+    let next: |lowered_ir|::LoweredBlock = match valid {
+        true -> |lowered_ir|::blocks_at(lowered, target -| 1u64),
+        false -> |lowered_ir|::LoweredBlock { .. }
+    };
+    let first: u64 = next.inst_start as u64;
+    let parameter: bool8 = next.inst_count > 0u32 && |lowered_ir|::insts_at(lowered, first).op == |lowered_ir|::OP_BLOCK_PARAM;
+    transition {
+        block.terminator_kind == |lowered_ir|::TERM_RETURN -> true,
+        remaining == 0u64 || block.terminator_kind != |lowered_ir|::TERM_JUMP || !valid -> false,
+        unit && next.inst_count == 0u32 && next.term_val_a == 0u32 -> forwards(lowered, state, next, unit, remaining - 1u64),
+        unit || !parameter -> false,
+        next.inst_count == 1u32 && (next.term_val_a as u64) == first +| 1u64 -> forwards(lowered, state, next, unit, remaining - 1u64),
+        next.inst_count == 3u32 && next.terminator_kind == |lowered_ir|::TERM_RETURN && (next.term_val_a as u64) == first +| 3u64 ->
+            local_result(lowered, state, first),
+        _ -> false
+    }
+}
+
+// A fresh local used solely to name the join result is also transparent.
+// A write through a reference or into a caller's parameter is observable.
+machine local_result(
+    lowered: @|lowered_ir|::LoweredProgram,
+    state: @|machine_state|::MachineLoweringState,
+    first: u64
+) -> bool8 {
+    let store: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(lowered, first +| 1u64);
+    let read: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(lowered, first +| 2u64);
+    let slot: |machine_state|::LocalSlot = |machine_state|::get_local_slot(state, store.arg_a);
+    store.op == |lowered_ir|::OP_STORE_LOCAL && read.op == |lowered_ir|::OP_LOAD_LOCAL && store.arg_a == read.arg_a && (store.arg_b as u64) == first +| 1u64
+        && !slot.is_param && !slot.needs_frame_home && slot.kind == |layouts|::VAL_KIND_SCALAR && slot.scalar_type == state.result_scalar_type
+        && read.type_id == state.return_type_id && store.type_id == |lowered_ir|::insts_at(lowered, first).type_id
+}
+
+public machine record(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @|machine_state|::MachineLoweringState,
+    candidate: bool8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = tables.ad_blks.length;
+    let status: u8 = match count == 0u64 || !|buffer|::ensure_len_zeroed_in_place::<|facade|::TailBlock>(@mutable tables.transfers, count) {
+        true -> |emit|::BRIDGE_ERR_ALLOC,
+        false -> {
+            let operations: @[|ir|::AdmittedOpInput] = |buffer|::as_slice::<|ir|::AdmittedOpInput>(@tables.ad_ops);
+            let sites: @mutable [|facade|::TailBlock] = |buffer|::as_mut_slice::<|facade|::TailBlock>(@mutable tables.transfers);
+            let call: u64 = match candidate {
+                true -> find_call(operations, state.current_block_ops_start as u64, operations.length),
+                false -> 0u64
+            };
+            match count <= sites.length {
+                true -> {
+                    sites[count - 1u64] = |facade|::TailBlock {
+                        call: call,
+                        registers: state.next_reg_id,
+                        link: 0u64,
+                        indirect_result: state.result_storage_bytes != 0u64
+                    };
+                    |emit|::BRIDGE_OK
+                },
+                false -> |emit|::BRIDGE_ERR_INVALID_CFG
+            }
+        }
+    };
+    status
+}
+
+machine find_call(
+    operations: @[|ir|::AdmittedOpInput],
+    start: u64,
+    limit: u64
+) -> u64
+    requires limit <= operations.length
+    terminates by limit
+{
+    transition {
+        limit <= start -> 0u64,
+        operations[limit - 1u64].operation_kind == |ir|::ADMIT_OP_CALL_MACHINE -> limit,
+        _ -> find_call(operations, start, limit - 1u64)
+    }
+}

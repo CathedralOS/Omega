@@ -1,0 +1,265 @@
+use lowered_to_admitted_input.omg as facade;
+use lowering/bridge_tables.omg as emit;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use {system}/virtual_memory/virtual_memory.omg;
+use {compiler_foundation}/graphs/proof_dag_waves.omg as dag;
+use lowering/tail_loops.omg as loops;
+
+// The edge list spans waves. Only calls with an identity continuation
+// participate. Other calls must remain visible to physical stack analysis.
+public machine fold(
+    tables: @mutable |facade|::AdmittedInputTables
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let size: u64 = tables.ad_fns.length +| 1u64;
+    let status: u8 = match |buffer|::allocate_zeroed::<u32>(size) {
+        |buffer|::CreateOutcome::Failed -> |emit|::BRIDGE_ERR_ALLOC,
+        |buffer|::CreateOutcome::Ok { buffer as initial_offsets } -> {
+            mutable offsets: |buffer|::DynamicBuffer<u32> = move initial_offsets;
+            let offsets_status: u8 = match |buffer|::allocate_zeroed::<u32>(tables.ad_blks.length) {
+                |buffer|::CreateOutcome::Failed -> |emit|::BRIDGE_ERR_ALLOC,
+                |buffer|::CreateOutcome::Ok { buffer as initial_targets } -> {
+                    mutable targets: |buffer|::DynamicBuffer<u32> = move initial_targets;
+                    let targets_status: u8 = match |buffer|::allocate_zeroed::<|dag|::ProofDagNode>(size) {
+                        |buffer|::CreateOutcome::Failed -> |emit|::BRIDGE_ERR_ALLOC,
+                        |buffer|::CreateOutcome::Ok { buffer as initial_nodes } -> {
+                            mutable nodes: |buffer|::DynamicBuffer<|dag|::ProofDagNode> = move initial_nodes;
+                            let nodes_status: u8 = match |buffer|::allocate_zeroed::<u32>(size) {
+                                |buffer|::CreateOutcome::Failed -> |emit|::BRIDGE_ERR_ALLOC,
+                                |buffer|::CreateOutcome::Ok { buffer as initial_components } -> {
+                                    mutable components: |buffer|::DynamicBuffer<u32> = move initial_components;
+                                    let components_status: u8 = match |buffer|::allocate_zeroed::<u32>(size) {
+                                        |buffer|::CreateOutcome::Failed -> |emit|::BRIDGE_ERR_ALLOC,
+                                        |buffer|::CreateOutcome::Ok { buffer as initial_waves } -> {
+                                            mutable waves: |buffer|::DynamicBuffer<u32> = move initial_waves;
+                                            let waves_status: u8 = match |buffer|::allocate_zeroed::<u32>(size) {
+                                                |buffer|::CreateOutcome::Failed -> |emit|::BRIDGE_ERR_ALLOC,
+                                                |buffer|::CreateOutcome::Ok { buffer as initial_order } -> {
+                                                    mutable order: |buffer|::DynamicBuffer<u32> = move initial_order;
+                                                    let order_status: u8 = match |buffer|::allocate_zeroed::<|loops|::Member>(size) {
+                                                        |buffer|::CreateOutcome::Failed -> |emit|::BRIDGE_ERR_ALLOC,
+                                                        |buffer|::CreateOutcome::Ok { buffer as initial_members } -> {
+                                                            mutable members: |buffer|::DynamicBuffer<|loops|::Member> = move initial_members;
+                                                            let members_status: u8 = plan(
+                                                                tables,
+                                                                |buffer|::as_mut_slice::<u32>(@mutable offsets),
+                                                                |buffer|::as_mut_slice::<u32>(@mutable targets),
+                                                                |buffer|::as_mut_slice::<|dag|::ProofDagNode>(@mutable nodes),
+                                                                |buffer|::as_mut_slice::<u32>(@mutable components),
+                                                                |buffer|::as_mut_slice::<u32>(@mutable waves),
+                                                                |buffer|::as_mut_slice::<u32>(@mutable order),
+                                                                |buffer|::as_mut_slice::<|loops|::Member>(@mutable members)
+                                                            );
+                                                            |buffer|::release::<|loops|::Member>(move members);
+                                                            members_status
+                                                        }
+                                                    };
+                                                    |buffer|::release::<u32>(move order);
+                                                    order_status
+                                                }
+                                            };
+                                            |buffer|::release::<u32>(move waves);
+                                            waves_status
+                                        }
+                                    };
+                                    |buffer|::release::<u32>(move components);
+                                    components_status
+                                }
+                            };
+                            |buffer|::release::<|dag|::ProofDagNode>(move nodes);
+                            nodes_status
+                        }
+                    };
+                    |buffer|::release::<u32>(move targets);
+                    targets_status
+                }
+            };
+            |buffer|::release::<u32>(move offsets);
+            offsets_status
+        }
+    };
+    status
+}
+
+machine plan(
+    tables: @mutable |facade|::AdmittedInputTables,
+    offsets: @mutable [u32],
+    targets: @mutable [u32],
+    nodes: @mutable [|dag|::ProofDagNode],
+    components: @mutable [u32],
+    waves: @mutable [u32],
+    order: @mutable [u32],
+    members: @mutable [|loops|::Member]
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = tables.ad_fns.length;
+    let functions: @[|ir|::AdmittedFunctionInput] = |buffer|::as_slice::<|ir|::AdmittedFunctionInput>(@tables.ad_fns);
+    let sites: @[|facade|::TailBlock] = |buffer|::as_slice::<|facade|::TailBlock>(@tables.transfers);
+    let operations: @[|ir|::AdmittedOpInput] = |buffer|::as_slice::<|ir|::AdmittedOpInput>(@tables.ad_ops);
+    let edges: u64 = collect(functions, sites, operations, offsets, targets, members, 0u64, 0u64);
+    let result: u8 = match {
+        edges == 0u64 -> |emit|::BRIDGE_OK,
+        edges > targets.length || count >= offsets.length -> |emit|::BRIDGE_ERR_INVALID_CFG,
+        _ -> {
+            let schedule: |dag|::ProofDagSchedule = |dag|::schedule_proof_dag(@offsets[..count + 1u64], @targets[..edges], nodes, components, waves, order);
+            let groups: u64 = match schedule.status == |dag|::WAVES_OK {
+                true -> link(components, order, members, 0u64, schedule.component_count, 0u64),
+                false -> 18446744073709551615u64
+            };
+            match {
+                groups > count -> |emit|::BRIDGE_ERR_INVALID_CFG,
+                groups == 0u64 -> |emit|::BRIDGE_OK,
+                _ -> |loops|::rewrite(tables, members)
+            }
+        }
+    };
+    result
+}
+
+machine collect(
+    functions: @[|ir|::AdmittedFunctionInput],
+    sites: @[|facade|::TailBlock],
+    operations: @[|ir|::AdmittedOpInput],
+    offsets: @mutable [u32],
+    targets: @mutable [u32],
+    members: @mutable [|loops|::Member],
+    index: u64,
+    cursor: u64
+) -> u64
+    requires index <= functions.length
+    terminates by functions.length - index
+{
+    let end: u64 = match index < functions.length && index < offsets.length && index < members.length && cursor <= 4294967295u64 {
+        true -> {
+            offsets[index] = cursor as u32;
+            let row: |ir|::AdmittedFunctionInput = functions[index];
+            let limit: u64 = row.blocks_start +| row.blocks_len;
+            match row.machine_id == index + 1u64 && limit <= sites.length && limit > row.blocks_start {
+                false -> 18446744073709551615u64,
+                true -> {
+                    members[index].registers = sites[limit - 1u64].registers;
+                    add_edges(sites, operations, targets, @mutable members[index], row.machine_id, row.blocks_start, limit, cursor)
+                }
+            }
+        },
+        false -> cursor
+    };
+    match index == functions.length && index < offsets.length && cursor <= 4294967295u64 {
+        true -> {
+            offsets[index] = cursor as u32;
+        },
+        false -> {}
+    };
+    transition {
+        index == functions.length || end > targets.length -> end,
+        _ -> collect(functions, sites, operations, offsets, targets, members, index + 1u64, end)
+    }
+}
+
+machine add_edges(
+    sites: @[|facade|::TailBlock],
+    operations: @[|ir|::AdmittedOpInput],
+    targets: @mutable [u32],
+    member: @mutable |loops|::Member,
+    owner: u64,
+    index: u64,
+    limit: u64,
+    cursor: u64
+) -> u64
+    requires index <= limit && limit <= sites.length
+    terminates by limit - index
+{
+    let call: u64 = match index < limit {
+        true -> sites[index].call,
+        false -> 0u64
+    };
+    let next: u64 = match {
+        call == 0u64 -> cursor,
+        call > operations.length || cursor >= targets.length -> 18446744073709551615u64,
+        _ -> {
+            let target: u64 = operations[call - 1u64].call_target_id;
+            match target > 0u64 && target <= 4294967295u64 {
+                true -> {
+                    targets[cursor] = (target -1u64) as u32;
+                    member.recursive = member.recursive || target == owner;
+                    cursor + 1u64
+                },
+                false -> 18446744073709551615u64
+            }
+        }
+    };
+    transition {
+        index == limit || next > targets.length -> next,
+        _ -> add_edges(sites, operations, targets, member, owner, index + 1u64, limit, next)
+    }
+}
+
+// A circular list lets each published entry start at its own body.
+machine link(
+    components: @[u32],
+    order: @[u32],
+    members: @mutable [|loops|::Member],
+    component: u64,
+    count: u64,
+    groups: u64
+) -> u64
+    requires component <= count
+    terminates by count - component
+{
+    let next: u64 = match {
+        component == count -> groups,
+        component >= components.length || component + 1u64 >= components.length -> 18446744073709551615u64,
+        _ -> {
+            let start: u64 = components[component] as u64;
+            let end: u64 = components[component + 1u64] as u64;
+            match {
+                start >= end || end > order.length -> 18446744073709551615u64,
+                !ring(order, members, start, start, end) -> 18446744073709551615u64,
+                (order[start] as u64) < members.length && members[order[start] as u64].recursive -> groups +| 1u64,
+                _ -> groups
+            }
+        }
+    };
+    transition {
+        component == count || next > count -> next,
+        _ -> link(components, order, members, component + 1u64, count, next)
+    }
+}
+
+machine ring(
+    order: @[u32],
+    members: @mutable [|loops|::Member],
+    start: u64,
+    index: u64,
+    end: u64
+) -> bool8
+    requires start <= index && index <= end && end <= order.length
+    terminates by end - index
+{
+    let ok: bool8 = match index < end {
+        false -> true,
+        true -> {
+            let current: u64 = order[index] as u64;
+            let successor: u64 = match index + 1u64 < end {
+                true -> index + 1u64,
+                false -> start
+            };
+            match current < members.length && successor < order.length {
+                true -> {
+                    members[current].group = start +| 1u64;
+                    members[current].next = order[successor] as u64;
+                    members[current].recursive = members[current].recursive || end -| start > 1u64;
+                    true
+                },
+                false -> false
+            }
+        }
+    };
+    transition {
+        index == end || !ok -> ok,
+        _ -> ring(order, members, start, index + 1u64, end)
+    }
+}
