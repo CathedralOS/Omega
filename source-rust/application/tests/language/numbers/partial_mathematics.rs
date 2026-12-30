@@ -100,3 +100,52 @@ fn proof_definitions_check_unused_bodies_against_the_declared_result() {
         }
     }
 }
+
+#[test]
+fn named_argument_refusals_preserve_the_call_site_and_dependent_types() {
+    let source =
+        include_str!("../../fixtures/partial_mathematics/fail/dependent_argument/main.omg");
+    let valid = source.replace("h: P(y)", "h: P(x)");
+    // The same variable positions and term handles can occur under different
+    // names in the next declaration. Select the failing declaration's scope.
+    let second = source.split_once("public let ").unwrap().1;
+    let renamed = second
+        .replace("keep<", "other<")
+        .replace("move", "send")
+        .replace("P", "Goal")
+        .replace("x", "left")
+        .replace("y:", "right:")
+        .replace("(y)", "(right)");
+    let separate = format!("{valid}public let {renamed}");
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(&valid, flags);
+        assert!(output.status.success(), "{report}");
+        for (program, callee, expected, actual) in [
+            (source.to_owned(), "move", "P(x)", "P(y)"),
+            (
+                source.replace("move(x, h)", "move(x, move(x, h))"),
+                "move",
+                "P(x)",
+                "P(y)",
+            ),
+            (separate.clone(), "send", "Goal(left)", "Goal(right)"),
+        ] {
+            let (output, report) = invoke(&program, flags);
+            assert_eq!(output.status.code(), Some(1), "{report}");
+            let line = program.lines().last().unwrap();
+            let column = line.rfind('h').unwrap() + 1;
+            let location = format!("main.omg:{}:{column}", program.lines().count());
+            assert!(report.contains(&location), "{report}");
+            assert!(report.contains("ArgumentTypeMismatch"), "{report}");
+            assert!(
+                report.contains(&format!("argument 2 of {callee}")),
+                "{report}"
+            );
+            assert!(
+                report.contains(&format!("Expected {expected}, found {actual}")),
+                "{report}"
+            );
+            assert!(!report.contains("arena_index"), "{report}");
+        }
+    }
+}

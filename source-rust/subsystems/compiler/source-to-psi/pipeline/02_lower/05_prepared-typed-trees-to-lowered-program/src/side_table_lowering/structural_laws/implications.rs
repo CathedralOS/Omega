@@ -7,6 +7,7 @@ use syntax_trees::item::{
     MathematicalTypeNode,
 };
 use syntax_trees::types::TypeReferenceNode;
+use terminal_check_tables::mathematics::{ArgumentBinder, ArgumentSite, ArgumentSources};
 mod parameters;
 use parameters::{Definition, Parameter};
 
@@ -68,6 +69,9 @@ pub(in crate::side_table_lowering) fn append(
             carriers: &mut carriers,
             layouts: &mut layouts,
             arena: &mut signature.arena,
+            declaration: signature.declarations.len(),
+            sources: &mut signature.argument_sources,
+            scope: None,
         };
         let mut domains = Vec::new();
         let layout = reader
@@ -75,6 +79,11 @@ pub(in crate::side_table_lowering) fn append(
             .ok_or_else(|| {
                 Unserved::Type("named implication static parameters").at_machine(entry)
             })?;
+        for (parameter, slot) in generics.iter().zip(layout.clone()) {
+            if matches!(reader.layouts[slot], Parameter::Carrier(_)) {
+                reader.bind_name(Some(parameter.name.as_str(syntax)));
+            }
+        }
         let level_arity = u32::try_from(reader.levels.len())
             .map_err(|_| Unserved::Type("named implication level arity").at_machine(entry))?;
         domains.extend(reader.domains(&mut binders, parameters).ok_or_else(|| {
@@ -132,9 +141,41 @@ struct Reader<'scope, 'syntax> {
     carriers: &'scope mut Vec<(SymbolId, Level)>,
     context: &'scope SideTableContext<'syntax>,
     arena: &'scope mut mathematical_kernel::TermArena,
+    declaration: usize,
+    sources: &'scope mut ArgumentSources,
+    scope: Option<usize>,
 }
 
 impl Reader<'_, '_> {
+    fn bind_name(&mut self, name: Option<&str>) {
+        let parent = self.scope;
+        self.scope = Some(self.sources.binders.len());
+        self.sources.binders.push(ArgumentBinder {
+            parent,
+            name: name.map(Into::into),
+        });
+    }
+
+    fn apply(
+        &mut self,
+        binders: &[Option<SymbolId>],
+        mut function: TermHandle,
+        inputs: &[ExpressionHandle],
+    ) -> Option<TermHandle> {
+        for (index, &input) in inputs.iter().enumerate() {
+            let argument = self.term(binders, input)?;
+            function = self.arena.insert(Term::Apply { function, argument });
+            self.sources.sites.push(ArgumentSite {
+                declaration: self.declaration,
+                application: function,
+                position: index + 1,
+                span: self.context.syntax.expressions.source_span(input),
+                scope: self.scope,
+            });
+        }
+        Some(function)
+    }
+
     fn domains(
         &mut self,
         binders: &mut Vec<Option<SymbolId>>,
@@ -149,6 +190,7 @@ impl Reader<'_, '_> {
                 .resolved
                 .parameter_symbol(parameter.name.source_span())?;
             binders.push(Some(binder));
+            self.bind_name(Some(parameter.name.as_str(self.context.syntax)));
             domains.push(domain);
         }
         Some(domains)
@@ -242,17 +284,20 @@ impl Reader<'_, '_> {
                     Some(name) => Some(context.resolved.parameter_symbol(name.source_span())?),
                     None => None,
                 });
+                let parent = self.scope;
+                self.bind_name(binder.as_ref().map(|name| name.as_str(syntax)));
                 let codomain = self.ty(binders, *codomain)?;
+                self.scope = parent;
                 binders.pop();
                 Some(self.arena.insert(Term::Pi { domain, codomain }))
             }
             MathematicalTypeNode::Application { callee, arguments } => {
-                let mut function = self.ty(binders, *callee)?;
-                for &input in syntax.expressions.expression_handles(*arguments) {
-                    let argument = self.term(binders, input)?;
-                    function = self.arena.insert(Term::Apply { function, argument });
-                }
-                Some(function)
+                let function = self.ty(binders, *callee)?;
+                self.apply(
+                    binders,
+                    function,
+                    syntax.expressions.expression_handles(*arguments),
+                )
             }
         }
     }
@@ -295,7 +340,7 @@ impl Reader<'_, '_> {
                 {
                     return None;
                 }
-                let mut function = if call.machine_arguments.is_empty() {
+                let function = if call.machine_arguments.is_empty() {
                     self.term(binders, call.callee)?
                 } else {
                     let ExpressionNode::Name {
@@ -313,11 +358,11 @@ impl Reader<'_, '_> {
                         .expression_symbol(context.dense_index, call.callee)?;
                     self.instantiate(binders, symbol, &call.machine_arguments)?
                 };
-                for &input in expressions.expression_handles(call.arguments) {
-                    let argument = self.term(binders, input)?;
-                    function = self.arena.insert(Term::Apply { function, argument });
-                }
-                Some(function)
+                self.apply(
+                    binders,
+                    function,
+                    expressions.expression_handles(call.arguments),
+                )
             }
             _ => None,
         }

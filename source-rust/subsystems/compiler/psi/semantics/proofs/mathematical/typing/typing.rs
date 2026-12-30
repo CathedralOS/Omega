@@ -228,6 +228,8 @@ pub enum CoreError {
         supplied: usize,
     },
     ArgumentTypeMismatch {
+        /// The application ending at the rejected argument, before substitution.
+        application: TermHandle,
         expected: TermHandle,
         actual: TermHandle,
     },

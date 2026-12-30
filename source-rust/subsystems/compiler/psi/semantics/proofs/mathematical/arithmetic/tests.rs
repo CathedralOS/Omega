@@ -935,7 +935,7 @@ fn ieee_div_and_sqrt_witness_verified_match_ieee754() {
     );
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
     let signature = check_signature_with_attribution(&mut arena, &decls, &mut budget).unwrap_or_else(|e| {
-        let extra = if let crate::typing::CoreError::ArgumentTypeMismatch { expected, actual }
+        let extra = if let crate::typing::CoreError::ArgumentTypeMismatch { expected, actual, .. }
         | crate::typing::CoreError::TypeMismatch { expected, actual } = e.error
         {
             format!(

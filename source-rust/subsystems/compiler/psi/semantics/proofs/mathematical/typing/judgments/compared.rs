@@ -297,6 +297,7 @@ pub(super) fn resume_compared(
             )
         }
         Compared::Argument {
+            application,
             domain,
             codomain,
             argument,
@@ -304,6 +305,7 @@ pub(super) fn resume_compared(
         } => {
             if !equal {
                 return Err(CoreError::ArgumentTypeMismatch {
+                    application,
                     expected: domain,
                     actual: argument_type,
                 });
@@ -322,6 +324,7 @@ pub(super) fn resume_compared(
             if !equal {
                 spines.truncate(state.args_start as usize);
                 return Err(CoreError::ArgumentTypeMismatch {
+                    application: state.current_application(arena),
                     expected: domain,
                     actual: argument_type,
                 });

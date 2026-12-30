@@ -1,0 +1,5 @@
+use {omega}/language/core/proof/foundation.omg as proof;
+public let keep<u: |proof|::Level, p: |proof|::Level, X: |proof|::Type<u>>(
+    P: X -> |proof|::Strict<p>, x: X, y: X,
+    move: (a: X) -> P(a) -> P(a), h: P(y)
+): P(x) = move(x, h);

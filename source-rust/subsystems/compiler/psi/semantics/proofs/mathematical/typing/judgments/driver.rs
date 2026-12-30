@@ -152,17 +152,11 @@ pub(super) fn advance_apply_spine(
                 };
                 let head = weak_head_normalize(arena, context.signature(), flushed, budget)?;
                 let KernelTerm::Pi { domain, codomain } = arena.node(head) else {
-                    let mut function = state.spine_root;
-                    for _ in 0..(end - argument_position) {
-                        if let KernelTerm::Apply {
-                            function: inner, ..
-                        } = arena.node(function)
-                        {
-                            function = inner.handle();
-                        } else {
-                            break;
-                        }
-                    }
+                    let application = state.current_application(arena);
+                    let function = match arena.node(application) {
+                        KernelTerm::Apply { function, .. } => function.handle(),
+                        _ => application,
+                    };
                     spines.truncate(start);
                     return Err(CoreError::NotAFunction {
                         function,
