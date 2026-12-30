@@ -1,0 +1,37 @@
+// A runtime selector refers to the same array at two distinct points.
+// Changing the store to hit the observed cell must invalidate preservation.
+use super::program;
+
+const PRESERVE: &str = r"
+machine write_later(bytes: @mutable [u8; 64], index: u64, earlier: u64, value: u8)
+    requires earlier < index && index < 64
+    ensures bytes[earlier] == old(bytes[earlier])
+{
+    bytes[index] = value;
+}
+
+machine main() {
+    mutable bytes: [u8; 64];
+    write_later(@mutable bytes, 5, 1, 7);
+}";
+
+#[test]
+fn a_write_above_the_selected_input_preserves_its_entry_byte() {
+    program::assert_silent_return(PRESERVE);
+}
+
+#[test]
+fn an_overwrite_cannot_reuse_the_current_byte_as_its_entry_value() {
+    let overwrite = PRESERVE.replace("bytes[index] = value", "bytes[earlier] = value");
+    let (output, report) = program::invoke(&overwrite, &["--check", "--verify"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("cannot prove ensures"), "{report}");
+}
+
+#[test]
+fn an_unguarded_selector_cannot_read_the_entry_array() {
+    let missing_bound = PRESERVE.replace("earlier < index && ", "");
+    let (output, report) = program::invoke(&missing_bound, &["--check", "--verify"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(!report.contains("unresolved indexed projection"), "{report}");
+}
