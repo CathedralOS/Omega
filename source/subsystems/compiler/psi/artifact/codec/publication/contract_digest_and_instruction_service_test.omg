@@ -14,7 +14,12 @@ use publication/canonical_publish.omg as canon;
 use publication/closed_module.omg;
 use publication/machines/encoding/block_encoding.omg as block_enc;
 use publication/machines/encoding/extended_operation_encoding.omg as ext_enc;
+use publication/machines/encoding/machine_signatures.omg as m_sig;
 use publication/machines/encoding/packed_and_descriptor_encoding.omg as packed_desc;
+use {psi_artifact_wire}/codecs/layout/native_record_places.omg as local_records;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as req_cond;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_crash_routes.omg as wire_routes;
+use {wire}/cursor.omg;
 use publication/machines/graph/proof_plan.omg;
 use publication/sections/tables/publication_lists.omg;
 use publication/sections/contracts/contract_digest.omg as declaration_digest;
@@ -924,6 +929,147 @@ public machine test_h5c_guarded_crash_route_commitments(
     };
     let d_bad_u8: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
     require_ok(|machine_decl|::is_zero_digest(@d_bad_u8));
+
+    // Positive twins for relation-tagged inequality guards (`LT`, `LE`, `GT`, `GE`):
+    // each produces a distinct non-zero contract commitment AND round-trips through
+    // Format 330 wire `write_guarded_crash_routes` -> `scalar_crash_routes::read`.
+    buffers.input.machines[0].abort_guard = |canon|::PublishedCrashGuard { .. };
+    buffers.input.machines[0].promises.crash_mask = |scalar|::CRASH_MASK_TRAP;
+
+    buffers.input.machines[0].trap_guard = |canon|::PublishedCrashGuard {
+        present: true,
+        relation: |canon|::CRASH_GUARD_EQ,
+        value_id: 1u64,
+        literal: 5u64,
+        carrier: u64_t,
+        ..
+    };
+    let d_rel_eq: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    buffers.input.machines[0].trap_guard.relation = |canon|::CRASH_GUARD_LT;
+    let d_rel_lt: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    buffers.input.machines[0].trap_guard.relation = |canon|::CRASH_GUARD_LE;
+    let d_rel_le: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    buffers.input.machines[0].trap_guard.relation = |canon|::CRASH_GUARD_GT;
+    let d_rel_gt: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    buffers.input.machines[0].trap_guard.relation = |canon|::CRASH_GUARD_GE;
+    let d_rel_ge: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(!|machine_decl|::is_zero_digest(@d_rel_eq) && !|machine_decl|::is_zero_digest(@d_rel_lt) && !|machine_decl|::is_zero_digest(@d_rel_le)
+        && !|machine_decl|::is_zero_digest(@d_rel_gt) && !|machine_decl|::is_zero_digest(@d_rel_ge));
+    require_ok(!|closed_module|::digest32_eq(@d_rel_eq, @d_rel_lt) && !|closed_module|::digest32_eq(@d_rel_lt, @d_rel_le) && !|closed_module|::digest32_eq(
+        @d_rel_lt,
+        @d_rel_gt
+    ) && !|closed_module|::digest32_eq(@d_rel_le, @d_rel_ge) && !|closed_module|::digest32_eq(@d_rel_gt, @d_rel_ge));
+
+    // Wire round-trip check across LT (upper=true), LE (upper=true), GT (upper=false), GE (upper=false).
+    mutable wire_buf: [u8; 256];
+    mutable empty_locals: |local_records|::Locals;
+    mutable decoded_routes: |wire_routes|::RoutePredicates;
+    let no_abort: |canon|::PublishedCrashGuard = |canon|::PublishedCrashGuard { .. };
+
+    let g_lt_w: |canon|::PublishedCrashGuard = |canon|::PublishedCrashGuard {
+        present: true,
+        relation: |canon|::CRASH_GUARD_LT,
+        value_id: 1u64,
+        literal: 5u64,
+        carrier: u64_t,
+        ..
+    };
+    let w_lt: |cbytes|::WriteResult = |m_sig|::write_guarded_crash_routes(
+        @mutable wire_buf[..],
+        |cbytes|::WriteResult { ok: true, next_pos: 0u64 },
+        |scalar|::CRASH_MASK_TRAP,
+        g_lt_w,
+        no_abort
+    );
+    require_ok(w_lt.ok && w_lt.next_pos > 0u64 && w_lt.next_pos <= wire_buf.length);
+    mutable cur_lt: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
+    require_ok(|wire_routes|::read(@wire_buf[..w_lt.next_pos], @mutable cur_lt, @empty_locals, @mutable decoded_routes) == |scalar|::CRASH_MASK_TRAP
+        && cur_lt.offset == w_lt.next_pos && decoded_routes.trap.relation == |decl_props|::LESS && decoded_routes.trap.upper && decoded_routes.trap.bits == 5u64
+        && (decoded_routes.trap.subject in |req_cond|::Term::Value));
+
+    let g_gt_w: |canon|::PublishedCrashGuard = |canon|::PublishedCrashGuard {
+        present: true,
+        relation: |canon|::CRASH_GUARD_GT,
+        value_id: 1u64,
+        literal: 5u64,
+        carrier: u64_t,
+        ..
+    };
+    let w_gt: |cbytes|::WriteResult = |m_sig|::write_guarded_crash_routes(
+        @mutable wire_buf[..],
+        |cbytes|::WriteResult { ok: true, next_pos: 0u64 },
+        |scalar|::CRASH_MASK_TRAP,
+        g_gt_w,
+        no_abort
+    );
+    require_ok(w_gt.ok && w_gt.next_pos > 0u64 && w_gt.next_pos <= wire_buf.length);
+    mutable cur_gt: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
+    require_ok(|wire_routes|::read(@wire_buf[..w_gt.next_pos], @mutable cur_gt, @empty_locals, @mutable decoded_routes) == |scalar|::CRASH_MASK_TRAP
+        && cur_gt.offset == w_gt.next_pos && decoded_routes.trap.relation == |decl_props|::LESS && !decoded_routes.trap.upper && decoded_routes.trap.bits == 5u64
+        && (decoded_routes.trap.subject in |req_cond|::Term::Value));
+
+    let g_ge_w: |canon|::PublishedCrashGuard = |canon|::PublishedCrashGuard {
+        present: true,
+        relation: |canon|::CRASH_GUARD_GE,
+        value_id: 1u64,
+        literal: 5u64,
+        carrier: u64_t,
+        ..
+    };
+    let w_ge: |cbytes|::WriteResult = |m_sig|::write_guarded_crash_routes(
+        @mutable wire_buf[..],
+        |cbytes|::WriteResult { ok: true, next_pos: 0u64 },
+        |scalar|::CRASH_MASK_TRAP,
+        g_ge_w,
+        no_abort
+    );
+    require_ok(w_ge.ok && w_ge.next_pos > 0u64 && w_ge.next_pos <= wire_buf.length);
+    mutable cur_ge: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
+    require_ok(|wire_routes|::read(@wire_buf[..w_ge.next_pos], @mutable cur_ge, @empty_locals, @mutable decoded_routes) == |scalar|::CRASH_MASK_TRAP
+        && cur_ge.offset == w_ge.next_pos && decoded_routes.trap.relation == |decl_props|::LESS_OR_EQUAL && !decoded_routes.trap.upper && decoded_routes.trap.bits == 5u64
+        && (decoded_routes.trap.subject in |req_cond|::Term::Value));
+
+    // Negative twin 6: inequality on boolean carrier fails closed in both commitment and wire encoding.
+    let g_bool_lt: |canon|::PublishedCrashGuard = |canon|::PublishedCrashGuard {
+        present: true,
+        relation: |canon|::CRASH_GUARD_LT,
+        value_id: 2u64,
+        literal: 1u64,
+        carrier: bool_t,
+        ..
+    };
+    buffers.input.machines[0].trap_guard = g_bool_lt;
+    let d_bool_lt: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(|machine_decl|::is_zero_digest(@d_bool_lt));
+    let w_bool_lt: |cbytes|::WriteResult = |m_sig|::write_guarded_crash_routes(
+        @mutable wire_buf[..],
+        |cbytes|::WriteResult { ok: true, next_pos: 0u64 },
+        |scalar|::CRASH_MASK_TRAP,
+        g_bool_lt,
+        no_abort
+    );
+    require_ok(!w_bool_lt.ok);
+
+    // Negative twin 7: unknown relation tag (`9u8`) fails closed in both commitment and wire encoding.
+    let g_bad_rel: |canon|::PublishedCrashGuard = |canon|::PublishedCrashGuard {
+        present: true,
+        relation: 9u8,
+        value_id: 1u64,
+        literal: 5u64,
+        carrier: u64_t,
+        ..
+    };
+    buffers.input.machines[0].trap_guard = g_bad_rel;
+    let d_bad_rel: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(|machine_decl|::is_zero_digest(@d_bad_rel));
+    let w_bad_rel: |cbytes|::WriteResult = |m_sig|::write_guarded_crash_routes(
+        @mutable wire_buf[..],
+        |cbytes|::WriteResult { ok: true, next_pos: 0u64 },
+        |scalar|::CRASH_MASK_TRAP,
+        g_bad_rel,
+        no_abort
+    );
+    require_ok(!w_bad_rel.ok);
 }
 
 machine read_le_u32(

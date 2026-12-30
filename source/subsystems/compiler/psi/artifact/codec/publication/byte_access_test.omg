@@ -924,6 +924,7 @@ public machine test_wave2_guarded_crash_route_twins(
         result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(64) },
         trap_guard: |canon|::PublishedCrashGuard {
             present: true,
+            relation: |canon|::CRASH_GUARD_EQ,
             value_id: 1u64,
             param_index: 0u32,
             literal: 0u64,

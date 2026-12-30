@@ -516,8 +516,15 @@ public data ScalarPromises [copy] {
     crash_mask: u8;
 }
 
+public const CRASH_GUARD_EQ: u8 = 0u8;
+public const CRASH_GUARD_LT: u8 = 1u8;
+public const CRASH_GUARD_LE: u8 = 2u8;
+public const CRASH_GUARD_GT: u8 = 3u8;
+public const CRASH_GUARD_GE: u8 = 4u8;
+
 public data PublishedCrashGuard [copy] {
     present: bool8;
+    relation: u8;
     value_id: u64;
     param_index: u32;
     literal: u64;
