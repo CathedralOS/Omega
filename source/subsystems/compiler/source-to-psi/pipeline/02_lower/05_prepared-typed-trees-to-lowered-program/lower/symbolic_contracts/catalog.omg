@@ -11,6 +11,7 @@ use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_side;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_side;
 use {syntax_trees_text}/declarations.omg as syntax_decl;
+use {syntax_trees_text}/mathematics.omg as syntax_math;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/storage/relocation.omg as reloc;
@@ -1840,5 +1841,1902 @@ public machine lower_machine_range_symbolic_contracts(
                 )
             }
         };
+    }
+}
+
+// ============================================================================
+// Mathematical signature lowering (`SymbolicCatalog.math_signature`):
+// Populates `MathematicalSignatureArena` (declarations, entries, laws,
+// licenses, integers, indexed families, identity tables, and de Bruijn kernel
+// term nodes) directly from Stage 01-04 prepared declarations, closing the
+// sole `W1-2` catalog gap (`W3B-1A`).
+// ============================================================================
+
+data MathBinderFrame [copy] {
+    symbol_id: u32;
+    domain_term: u32;
+}
+
+data MathTermLowerOutcome [copy] {
+    ok: bool8;
+    error_kind: u8;
+    term_index: u32;
+}
+
+machine math_term_err(
+    error_kind: u8
+) -> MathTermLowerOutcome
+    reaches none
+{
+    MathTermLowerOutcome { ok: false, error_kind: error_kind, term_index: 0u32 }
+}
+
+machine find_binder_debruijn(
+    binders: @[MathBinderFrame],
+    target_symbol: u32,
+    depth_from_top: u64
+) -> u64
+    requires depth_from_top <= binders.length
+    ensures result <= binders.length
+    reaches none
+    terminates by binders.length - depth_from_top
+{
+    let outcome: u64 = match depth_from_top == binders.length {
+        true -> binders.length,
+        false -> {
+            let slot: u64 = (binders.length - 1u64) - depth_from_top;
+            match binders[slot].symbol_id == target_symbol {
+                true -> depth_from_top,
+                false -> find_binder_debruijn(binders, target_symbol, depth_from_top + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_math_type_handle_to_term(
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    type_handle: |reloc|::PageHandle,
+    binders: @[MathBinderFrame],
+    signature: @mutable |sym_tables|::MathematicalSignatureArena
+) -> MathTermLowerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MathTermLowerOutcome = match type_handle.arena_index == 0u32 {
+        true -> {
+            let sort_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_SORT_TYPE,
+                    flags: 0u8,
+                    first: 0u32,
+                    second: 0u32,
+                    third: 0u32
+                }
+            );
+            match sort_res.ok {
+                true -> MathTermLowerOutcome {
+                        ok: true,
+                        error_kind: |sc|::SYM_LOWER_OK,
+                        term_index: sort_res.index
+                    },
+                false -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+            }
+        },
+        false -> {
+            let slot: u64 = (type_handle.arena_index - 1u32) as u64;
+            let resolved_sym: u32 = |resolved_side|::type_syms_get(resolved, slot);
+            match resolved_sym != |resolved_side|::SYMBOL_NONE {
+                true -> {
+                    let binder_pos: u64 = find_binder_debruijn(binders, resolved_sym, 0u64);
+                    match binder_pos < binders.length && binder_pos <= 4294967295u64 {
+                        true -> {
+                            let v_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                                signature,
+                                |sym_tables|::MathSigTermRow {
+                                    kind: |sym_tables|::MATH_SIG_TERM_VAR,
+                                    flags: 0u8,
+                                    first: binder_pos as u32,
+                                    second: 0u32,
+                                    third: 0u32
+                                }
+                            );
+                            match v_res.ok {
+                                true -> MathTermLowerOutcome {
+                                        ok: true,
+                                        error_kind: |sc|::SYM_LOWER_OK,
+                                        term_index: v_res.index
+                                    },
+                                false -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                            }
+                        },
+                        false -> {
+                            let found: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@$signature, resolved_sym);
+                            match found.found {
+                                true -> {
+                                    let c_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                                        signature,
+                                        |sym_tables|::MathSigTermRow {
+                                            kind: |sym_tables|::MATH_SIG_TERM_CONST,
+                                            flags: 0u8,
+                                            first: found.entry_index,
+                                            second: 0u32,
+                                            third: 0u32
+                                        }
+                                    );
+                                    match c_res.ok {
+                                        true -> MathTermLowerOutcome {
+                                                ok: true,
+                                                error_kind: |sc|::SYM_LOWER_OK,
+                                                term_index: c_res.index
+                                            },
+                                        false -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                    }
+                                },
+                                false -> {
+                                    let sort_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                                        signature,
+                                        |sym_tables|::MathSigTermRow {
+                                            kind: |sym_tables|::MATH_SIG_TERM_SORT_TYPE,
+                                            flags: 0u8,
+                                            first: 0u32,
+                                            second: 0u32,
+                                            third: 0u32
+                                        }
+                                    );
+                                    match sort_res.ok {
+                                        true -> MathTermLowerOutcome {
+                                                ok: true,
+                                                error_kind: |sc|::SYM_LOWER_OK,
+                                                term_index: sort_res.index
+                                            },
+                                        false -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let sort_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                        signature,
+                        |sym_tables|::MathSigTermRow {
+                            kind: |sym_tables|::MATH_SIG_TERM_SORT_TYPE,
+                            flags: 0u8,
+                            first: 0u32,
+                            second: 0u32,
+                            third: 0u32
+                        }
+                    );
+                    match sort_res.ok {
+                        true -> MathTermLowerOutcome {
+                                ok: true,
+                                error_kind: |sc|::SYM_LOWER_OK,
+                                term_index: sort_res.index
+                            },
+                        false -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+const MATH_EXPR_WORK_EVAL: u8 = 0u8;
+const MATH_EXPR_WORK_PUSH_CONST_SYM: u8 = 1u8;
+const MATH_EXPR_WORK_BUILD_ID: u8 = 2u8;
+const MATH_EXPR_WORK_APPLY_N: u8 = 3u8;
+
+data MathExprWorkItem [copy] {
+    kind: u8;
+    expr_handle: |reloc|::PageHandle;
+    aux_u32: u32;
+}
+
+machine lower_math_expr_to_sig_term(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    expr_handle: |reloc|::PageHandle,
+    carrier_term: u32,
+    binders: @[MathBinderFrame],
+    signature: @mutable |sym_tables|::MathematicalSignatureArena,
+    depth_budget: u64
+) -> MathTermLowerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MathTermLowerOutcome = match expr_handle.arena_index == 0u32 {
+        true -> math_term_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+        false ->
+            match |dynamic_buffer|::allocate::<MathExprWorkItem>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<MathExprWorkItem>(move work_init);
+                            math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY)
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as results_init } -> {
+                            mutable work: |dynamic_buffer|::DynamicBuffer<MathExprWorkItem> = move work_init;
+                            mutable results: |dynamic_buffer|::DynamicBuffer<u32> = move results_init;
+                            let pushed_root: bool8 = |dynamic_buffer|::push_in_place::<MathExprWorkItem>(
+                                @mutable work,
+                                MathExprWorkItem {
+                                    kind: MATH_EXPR_WORK_EVAL,
+                                    expr_handle: expr_handle,
+                                    aux_u32: 0u32
+                                }
+                            );
+                            let fuel: u64 = (depth_budget *| 8u64) +| 64u64;
+                            let step_res: MathTermLowerOutcome = match !pushed_root {
+                                true -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                false -> run_work_loop(tables, resolved, carrier_term, binders, signature, @mutable work, @mutable results, fuel)
+                            };
+                            |dynamic_buffer|::release::<u32>(move results);
+                            |dynamic_buffer|::release::<MathExprWorkItem>(move work);
+                            step_res
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine push_args_reverse(
+        tables: @|trees|::SyntaxTreeTables,
+        args_span: |reloc|::PageHandleSpan,
+        remaining: u32,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<MathExprWorkItem>
+    ) -> bool8
+        requires remaining <= args_span.count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let ok: bool8 = match remaining == 0u32 {
+            true -> true,
+            false -> {
+                let offset: u32 = remaining - 1u32;
+                let arg_slot: u64 = ((args_span.start.arena_index as u64) -| 1u64) +| (offset as u64);
+                match args_span.start.arena_index == 0u32 || arg_slot >= tables.expressions.expression_handles.length {
+                    true -> false,
+                    false -> {
+                        let arg_h: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, arg_slot);
+                        match |dynamic_buffer|::push_in_place::<MathExprWorkItem>(
+                                work,
+                                MathExprWorkItem { kind: MATH_EXPR_WORK_EVAL, expr_handle: arg_h, aux_u32: 0u32 }
+                            ) {
+                            false -> false,
+                            true -> push_args_reverse(tables, args_span, offset, work)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine fold_apply_chain(
+        results_slice: @[u32],
+        arg_start: u64,
+        arg_count: u64,
+        offset: u64,
+        cur_head: u32,
+        signature: @mutable |sym_tables|::MathematicalSignatureArena
+    ) -> MathTermLowerOutcome
+        requires arg_start <= results_slice.length && arg_count <= results_slice.length - arg_start && offset <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by arg_count - offset
+    {
+        let res: MathTermLowerOutcome = match offset == arg_count {
+            true -> MathTermLowerOutcome {
+                    ok: true,
+                    error_kind: |sc|::SYM_LOWER_OK,
+                    term_index: cur_head
+                },
+            false -> {
+                let arg_term: u32 = results_slice[arg_start + offset];
+                let app_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                    signature,
+                    |sym_tables|::MathSigTermRow {
+                        kind: |sym_tables|::MATH_SIG_TERM_APPLY,
+                        flags: 0u8,
+                        first: 0u32,
+                        second: cur_head,
+                        third: arg_term
+                    }
+                );
+                match !app_res.ok {
+                    true -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                    false -> fold_apply_chain(results_slice, arg_start, arg_count, offset + 1u64, app_res.index, signature)
+                }
+            }
+        };
+        res
+    }
+
+    machine run_work_loop(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        carrier_term: u32,
+        binders: @[MathBinderFrame],
+        signature: @mutable |sym_tables|::MathematicalSignatureArena,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<MathExprWorkItem>,
+        results: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        remaining_fuel: u64
+    ) -> MathTermLowerOutcome
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining_fuel
+    {
+        let res: MathTermLowerOutcome = match work.length == 0u64 {
+            true -> {
+                let res_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$results);
+                match res_slice.length == 1u64 {
+                    true -> MathTermLowerOutcome {
+                            ok: true,
+                            error_kind: |sc|::SYM_LOWER_OK,
+                            term_index: res_slice[0u64]
+                        },
+                    false -> math_term_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE)
+                }
+            },
+            false ->
+                match remaining_fuel == 0u64 {
+                    true -> math_term_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                    false -> {
+                        let top_idx: u64 = work.length - 1u64;
+                        let item: MathExprWorkItem = |dynamic_buffer|::as_slice::<MathExprWorkItem>(@$work)[top_idx];
+                        work.length = top_idx;
+                        match {
+                            item.kind == MATH_EXPR_WORK_PUSH_CONST_SYM -> {
+                                let entry_lookup: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@$signature, item.aux_u32);
+                                match !entry_lookup.found {
+                                    true -> math_term_err(|sc|::SYM_LOWER_ERR_UNRESOLVED_SYMBOL),
+                                    false -> {
+                                        let c_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                                            signature,
+                                            |sym_tables|::MathSigTermRow {
+                                                kind: |sym_tables|::MATH_SIG_TERM_CONST,
+                                                flags: 0u8,
+                                                first: entry_lookup.entry_index,
+                                                second: 0u32,
+                                                third: 0u32
+                                            }
+                                        );
+                                        match !c_res.ok || !|dynamic_buffer|::push_in_place::<u32>(results, c_res.index) {
+                                            true -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                            false -> run_work_loop(tables, resolved, carrier_term, binders, signature, work, results, remaining_fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            item.kind == MATH_EXPR_WORK_BUILD_ID ->
+                                match results.length < 2u64 {
+                                    true -> math_term_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                    false -> {
+                                        let r_len: u64 = results.length;
+                                        let left_t: u32 = |dynamic_buffer|::as_slice::<u32>(@$results)[r_len - 2u64];
+                                        let right_t: u32 = |dynamic_buffer|::as_slice::<u32>(@$results)[r_len - 1u64];
+                                        results.length = r_len - 2u64;
+                                        let id_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                                            signature,
+                                            |sym_tables|::MathSigTermRow {
+                                                kind: |sym_tables|::MATH_SIG_TERM_ID,
+                                                flags: 0u8,
+                                                first: carrier_term,
+                                                second: left_t,
+                                                third: right_t
+                                            }
+                                        );
+                                        match !id_res.ok || !|dynamic_buffer|::push_in_place::<u32>(results, id_res.index) {
+                                            true -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                            false -> run_work_loop(tables, resolved, carrier_term, binders, signature, work, results, remaining_fuel - 1u64)
+                                        }
+                                    }
+                                },
+                            item.kind == MATH_EXPR_WORK_APPLY_N -> {
+                                let arg_count: u64 = item.aux_u32 as u64;
+                                match results.length <= arg_count {
+                                    true -> math_term_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                    false -> {
+                                        let base_idx: u64 = (results.length - 1u64) - arg_count;
+                                        let head_term: u32 = |dynamic_buffer|::as_slice::<u32>(@$results)[base_idx];
+                                        let folded: MathTermLowerOutcome = fold_apply_chain(
+                                            |dynamic_buffer|::as_slice::<u32>(@$results),
+                                            base_idx + 1u64,
+                                            arg_count,
+                                            0u64,
+                                            head_term,
+                                            signature
+                                        );
+                                        match !folded.ok {
+                                            true -> folded,
+                                            false -> {
+                                                results.length = base_idx;
+                                                match !|dynamic_buffer|::push_in_place::<u32>(results, folded.term_index) {
+                                                    true -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_work_loop(tables, resolved, carrier_term, binders, signature, work, results, remaining_fuel - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ ->
+                                match item.expr_handle.arena_index == 0u32 || ((item.expr_handle.arena_index - 1u32) as u64) >= tables.expressions.count
+                                        || ((item.expr_handle.arena_index - 1u32) as u64) >= tables.expressions.nodes.length {
+                                    true -> math_term_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                    false -> {
+                                        let slot: u64 = (item.expr_handle.arena_index - 1u32) as u64;
+                                        let expr_node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
+                                        match expr_node {
+                                            |exprs|::ExpressionNode::Name { .. } -> {
+                                                let sym: u32 = |resolved_side|::expr_syms_get(resolved, slot);
+                                                match sym == |resolved_side|::SYMBOL_NONE {
+                                                    true -> math_term_err(|sc|::SYM_LOWER_ERR_UNRESOLVED_SYMBOL),
+                                                    false -> {
+                                                        let binder_pos: u64 = find_binder_debruijn(binders, sym, 0u64);
+                                                        match binder_pos < binders.length && binder_pos <= 4294967295u64 {
+                                                            true -> {
+                                                                let v_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                                                                    signature,
+                                                                    |sym_tables|::MathSigTermRow {
+                                                                        kind: |sym_tables|::MATH_SIG_TERM_VAR,
+                                                                        flags: 0u8,
+                                                                        first: binder_pos as u32,
+                                                                        second: 0u32,
+                                                                        third: 0u32
+                                                                    }
+                                                                );
+                                                                match !v_res.ok || !|dynamic_buffer|::push_in_place::<u32>(results, v_res.index) {
+                                                                    true -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                                    false ->
+                                                                        run_work_loop(
+                                                                            tables,
+                                                                            resolved,
+                                                                            carrier_term,
+                                                                            binders,
+                                                                            signature,
+                                                                            work,
+                                                                            results,
+                                                                            remaining_fuel - 1u64
+                                                                        )
+                                                                }
+                                                            },
+                                                            false -> {
+                                                                let entry_lookup: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(
+                                                                    @$signature,
+                                                                    sym
+                                                                );
+                                                                match !entry_lookup.found {
+                                                                    true -> math_term_err(|sc|::SYM_LOWER_ERR_UNRESOLVED_SYMBOL),
+                                                                    false -> {
+                                                                        let c_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                                                                            signature,
+                                                                            |sym_tables|::MathSigTermRow {
+                                                                                kind: |sym_tables|::MATH_SIG_TERM_CONST,
+                                                                                flags: 0u8,
+                                                                                first: entry_lookup.entry_index,
+                                                                                second: 0u32,
+                                                                                third: 0u32
+                                                                            }
+                                                                        );
+                                                                        match !c_res.ok || !|dynamic_buffer|::push_in_place::<u32>(results, c_res.index) {
+                                                                            true -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                                            false ->
+                                                                                run_work_loop(
+                                                                                    tables,
+                                                                                    resolved,
+                                                                                    carrier_term,
+                                                                                    binders,
+                                                                                    signature,
+                                                                                    work,
+                                                                                    results,
+                                                                                    remaining_fuel - 1u64
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            |exprs|::ExpressionNode::Boolean { value } -> {
+                                                let b_kind: u8 = match value {
+                                                    false -> |sym_tables|::MATH_SIG_TERM_TWO_ZERO,
+                                                    true -> |sym_tables|::MATH_SIG_TERM_TWO
+                                                };
+                                                let b_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                                                    signature,
+                                                    |sym_tables|::MathSigTermRow {
+                                                        kind: b_kind,
+                                                        flags: 0u8,
+                                                        first: 0u32,
+                                                        second: 0u32,
+                                                        third: 0u32
+                                                    }
+                                                );
+                                                match !b_res.ok || !|dynamic_buffer|::push_in_place::<u32>(results, b_res.index) {
+                                                    true -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_work_loop(tables, resolved, carrier_term, binders, signature, work, results, remaining_fuel - 1u64)
+                                                }
+                                            },
+                                            |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                                                let call_expr: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
+                                                let p_apply: bool8 = |dynamic_buffer|::push_in_place::<MathExprWorkItem>(
+                                                    work,
+                                                    MathExprWorkItem {
+                                                        kind: MATH_EXPR_WORK_APPLY_N,
+                                                        expr_handle: |reloc|::PageHandle { arena_index: 0u32, generation: 0u32 },
+                                                        aux_u32: call_expr.arguments.count
+                                                    }
+                                                );
+                                                let p_args: bool8 = match p_apply {
+                                                    false -> false,
+                                                    true -> push_args_reverse(tables, call_expr.arguments, call_expr.arguments.count, work)
+                                                };
+                                                let p_callee: bool8 = match p_args {
+                                                    false -> false,
+                                                    true ->
+                                                        match call_expr.callee.arena_index != 0u32 {
+                                                            true ->
+                                                                |dynamic_buffer|::push_in_place::<MathExprWorkItem>(
+                                                                    work,
+                                                                    MathExprWorkItem {
+                                                                        kind: MATH_EXPR_WORK_EVAL,
+                                                                        expr_handle: call_expr.callee,
+                                                                        aux_u32: 0u32
+                                                                    }
+                                                                ),
+                                                            false ->
+                                                                |dynamic_buffer|::push_in_place::<MathExprWorkItem>(
+                                                                    work,
+                                                                    MathExprWorkItem {
+                                                                        kind: MATH_EXPR_WORK_PUSH_CONST_SYM,
+                                                                        expr_handle: |reloc|::PageHandle { arena_index: 0u32, generation: 0u32 },
+                                                                        aux_u32: |resolved_side|::expr_syms_get(resolved, slot)
+                                                                    }
+                                                                )
+                                                        }
+                                                };
+                                                match !p_callee {
+                                                    true -> math_term_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                                    false ->
+                                                        run_work_loop(tables, resolved, carrier_term, binders, signature, work, results, remaining_fuel - 1u64)
+                                                }
+                                            },
+                                            |exprs|::ExpressionNode::Binary { expression } ->
+                                                match expression.operator in |exprs|::BinaryOperator::Equal && !expression.negation {
+                                                    false -> math_term_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+                                                    true -> {
+                                                        let ok_push: bool8 = |dynamic_buffer|::push_in_place::<MathExprWorkItem>(
+                                                            work,
+                                                            MathExprWorkItem {
+                                                                kind: MATH_EXPR_WORK_BUILD_ID,
+                                                                expr_handle: |reloc|::PageHandle { arena_index: 0u32, generation: 0u32 },
+                                                                aux_u32: 0u32
+                                                            }
+                                                        ) && |dynamic_buffer|::push_in_place::<MathExprWorkItem>(
+                                                            work,
+                                                            MathExprWorkItem {
+                                                                kind: MATH_EXPR_WORK_EVAL,
+                                                                expr_handle: expression.right,
+                                                                aux_u32: 0u32
+                                                            }
+                                                        ) && |dynamic_buffer|::push_in_place::<MathExprWorkItem>(
+                                                            work,
+                                                            MathExprWorkItem {
+                                                                kind: MATH_EXPR_WORK_EVAL,
+                                                                expr_handle: expression.left,
+                                                                aux_u32: 0u32
+                                                            }
+                                                        );
+                                                        match !ok_push {
+                                                            true -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                            false ->
+                                                                run_work_loop(
+                                                                    tables,
+                                                                    resolved,
+                                                                    carrier_term,
+                                                                    binders,
+                                                                    signature,
+                                                                    work,
+                                                                    results,
+                                                                    remaining_fuel - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                },
+                                            |exprs|::ExpressionNode::TypeExpression { type_reference } -> {
+                                                let ty_res: MathTermLowerOutcome = lower_math_type_handle_to_term(resolved, type_reference, binders, signature);
+                                                match !ty_res.ok {
+                                                    true -> ty_res,
+                                                    false ->
+                                                        match !|dynamic_buffer|::push_in_place::<u32>(results, ty_res.term_index) {
+                                                            true -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                            false ->
+                                                                run_work_loop(
+                                                                    tables,
+                                                                    resolved,
+                                                                    carrier_term,
+                                                                    binders,
+                                                                    signature,
+                                                                    work,
+                                                                    results,
+                                                                    remaining_fuel - 1u64
+                                                                )
+                                                        }
+                                                }
+                                            },
+                                            _ -> math_term_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        };
+        res
+    }
+}
+
+machine wrap_pi_binders_reverse(
+    binders: @[MathBinderFrame],
+    remaining: u64,
+    body_term: u32,
+    signature: @mutable |sym_tables|::MathematicalSignatureArena
+) -> MathTermLowerOutcome
+    requires remaining <= binders.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining
+{
+    let outcome: MathTermLowerOutcome = match remaining == 0u64 {
+        true -> MathTermLowerOutcome {
+                ok: true,
+                error_kind: |sc|::SYM_LOWER_OK,
+                term_index: body_term
+            },
+        false -> {
+            let dom_term: u32 = binders[remaining - 1u64].domain_term;
+            let pi_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_PI,
+                    flags: 0u8,
+                    first: 0u32,
+                    second: dom_term,
+                    third: body_term
+                }
+            );
+            match !pi_res.ok {
+                true -> math_term_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                false -> wrap_pi_binders_reverse(binders, remaining - 1u64, pi_res.index, signature)
+            }
+        }
+    };
+    outcome
+}
+
+// 1. Lower a Stage 04 `DataDefinition` into `catalog.math_signature` (Data,
+//    Record, Quotient, GenericData + Constructors + Encoding + IndexedFamily).
+public machine lower_math_data_declaration(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    definition: |syntax_decl|::DataDefinition,
+    data_symbol: u32,
+    index_arity: u32,
+    catalog: @mutable |sym_tables|::SymbolicCatalog
+) -> CatalogLowerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CatalogLowerOutcome = match data_symbol == |resolved_side|::SYMBOL_NONE {
+        true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+        false -> {
+            let existing: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@catalog.math_signature, data_symbol);
+            match existing.found {
+                true ->
+                    CatalogLowerOutcome {
+                        ok: true,
+                        error_kind: |sc|::SYM_LOWER_OK,
+                        lowered_clauses: 0u32,
+                        failed_clauses: 0u32,
+                        first_prop_id: existing.entry_index
+                    },
+                false -> {
+                    let is_quotient: bool8 = definition.quotient.carrier.arena_index != 0u32;
+                    let is_generic: bool8 = definition.generics.type_parameters.count > 0u32;
+                    let variant_count: u32 = count_data_variants(tables, definition.members, 0u32, 0u32);
+                    let entry_kind: u8 = match {
+                        is_quotient -> |sym_tables|::MATH_ENTRY_QUOTIENT,
+                        is_generic && variant_count > 0u32 -> |sym_tables|::MATH_ENTRY_GENERIC_DATA,
+                        variant_count > 0u32 -> |sym_tables|::MATH_ENTRY_DATA,
+                        _ -> |sym_tables|::MATH_ENTRY_RECORD
+                    };
+                    let decl_kind: u8 = match variant_count > 0u32 && !is_quotient {
+                        true -> |sym_tables|::MATH_DECL_INDUCTIVE,
+                        false -> |sym_tables|::MATH_DECL_OTHER
+                    };
+                    let ctor_flag: u8 = match variant_count > 255u32 {
+                        true -> 255u8,
+                        false -> variant_count as u8
+                    };
+                    let sort_term: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                        @mutable catalog.math_signature,
+                        |sym_tables|::MathSigTermRow {
+                            kind: |sym_tables|::MATH_SIG_TERM_SORT_TYPE,
+                            flags: 0u8,
+                            first: 0u32,
+                            second: 0u32,
+                            third: 0u32
+                        }
+                    );
+                    match !sort_term.ok {
+                        true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                        false -> {
+                            let pushed: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_declaration(
+                                @mutable catalog.math_signature,
+                                |sym_tables|::MathSignatureEntryRow {
+                                    kind: entry_kind,
+                                    flags: 0u8,
+                                    declaration_index: 0u32,
+                                    name_symbol: data_symbol
+                                },
+                                |sym_tables|::MathDeclarationRow {
+                                    entry_kind: decl_kind,
+                                    flags: ctor_flag,
+                                    term_handle: sort_term.index,
+                                    source_symbol: data_symbol
+                                }
+                            );
+                            match !pushed.ok {
+                                true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                false ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ctor_buf_init } -> {
+                                            mutable ctor_buf: |dynamic_buffer|::DynamicBuffer<u32> = move ctor_buf_init;
+                                            let ctors_ok: bool8 = push_variant_entries(
+                                                tables,
+                                                resolved,
+                                                definition.members,
+                                                data_symbol,
+                                                sort_term.index,
+                                                0u32,
+                                                0u32,
+                                                @mutable ctor_buf,
+                                                @mutable catalog.math_signature
+                                            );
+                                            let family_ok: bool8 = match ctors_ok && index_arity > 0u32 {
+                                                false -> ctors_ok,
+                                                true -> {
+                                                    let ctors_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@ctor_buf);
+                                                    |sym_tables|::math_signature_push_family(
+                                                        @mutable catalog.math_signature,
+                                                        data_symbol,
+                                                        index_arity,
+                                                        ctors_slice
+                                                    ).ok
+                                                }
+                                            };
+                                            let ctor_total: u64 = ctor_buf.length;
+                                            |dynamic_buffer|::release::<u32>(move ctor_buf);
+                                            match family_ok {
+                                                false -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                true -> {
+                                                    let clamped_ctors: u32 = match ctor_total > 4294967294u64 {
+                                                        true -> 4294967294u32,
+                                                        false -> ctor_total as u32
+                                                    };
+                                                    CatalogLowerOutcome {
+                                                        ok: true,
+                                                        error_kind: |sc|::SYM_LOWER_OK,
+                                                        lowered_clauses: 1u32 +| clamped_ctors,
+                                                        failed_clauses: 0u32,
+                                                        first_prop_id: pushed.index
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine count_data_variants(
+        tables: @|trees|::SyntaxTreeTables,
+        members_span: |reloc|::PageHandleSpan,
+        offset: u32,
+        acc: u32
+    ) -> u32
+        requires offset <= members_span.count
+        reaches none
+        terminates by members_span.count - offset
+    {
+        let total: u32 = match offset == members_span.count {
+            true -> acc,
+            false -> {
+                let slot: u64 = ((members_span.start.arena_index as u64) -| 1u64) +| (offset as u64);
+                let next_acc: u32 = match members_span.start.arena_index != 0u32 && slot < tables.data_member_count && |trees|::tables_data_members_get(
+                        tables,
+                        slot
+                    ) in |syntax_decl|::DataMember::Variant {
+                    true -> acc +| 1u32,
+                    false -> acc
+                };
+                count_data_variants(tables, members_span, offset + 1u32, next_acc)
+            }
+        };
+        total
+    }
+
+    machine push_variant_entries(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        members_span: |reloc|::PageHandleSpan,
+        data_symbol: u32,
+        type_term: u32,
+        offset: u32,
+        variant_ordinal: u32,
+        ctor_entries: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        signature: @mutable |sym_tables|::MathematicalSignatureArena
+    ) -> bool8
+        requires offset <= members_span.count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by members_span.count - offset
+    {
+        let ok: bool8 = match offset == members_span.count {
+            true -> true,
+            false -> {
+                let slot: u64 = ((members_span.start.arena_index as u64) -| 1u64) +| (offset as u64);
+                match members_span.start.arena_index == 0u32 || slot >= tables.data_member_count {
+                    true -> false,
+                    false ->
+                        match |trees|::tables_data_members_get(tables, slot) {
+                            |syntax_decl|::DataMember::Field { .. } ->
+                                push_variant_entries(
+                                    tables,
+                                    resolved,
+                                    members_span,
+                                    data_symbol,
+                                    type_term,
+                                    offset + 1u32,
+                                    variant_ordinal,
+                                    ctor_entries,
+                                    signature
+                                ),
+                            |syntax_decl|::DataMember::Variant { .. } -> {
+                                let var_sym: u32 = |resolved_side|::find_child_by_decl_and_kind(resolved, data_symbol, offset, |resolved_side|::KIND_VARIANT);
+                                let ctor_sym: u32 = match var_sym != |resolved_side|::SYMBOL_NONE {
+                                    true -> var_sym,
+                                    false -> data_symbol
+                                };
+                                let ctor_flag: u8 = match variant_ordinal > 255u32 {
+                                    true -> 255u8,
+                                    false -> variant_ordinal as u8
+                                };
+                                let ctor_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_declaration(
+                                    signature,
+                                    |sym_tables|::MathSignatureEntryRow {
+                                        kind: |sym_tables|::MATH_ENTRY_CONSTRUCTOR,
+                                        flags: ctor_flag,
+                                        declaration_index: 0u32,
+                                        name_symbol: ctor_sym
+                                    },
+                                    |sym_tables|::MathDeclarationRow {
+                                        entry_kind: |sym_tables|::MATH_DECL_OTHER,
+                                        flags: ctor_flag,
+                                        term_handle: type_term,
+                                        source_symbol: ctor_sym
+                                    }
+                                );
+                                match ctor_res.ok && |dynamic_buffer|::push_in_place::<u32>(ctor_entries, ctor_res.index) {
+                                    false -> false,
+                                    true ->
+                                        push_variant_entries(
+                                            tables,
+                                            resolved,
+                                            members_span,
+                                            data_symbol,
+                                            type_term,
+                                            offset + 1u32,
+                                            variant_ordinal +| 1u32,
+                                            ctor_entries,
+                                            signature
+                                        )
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// 2. Lower a Stage 01-04 `syntax_math::Definition` into `catalog.math_signature`:
+//    lowers formal binders, return/body kernel term (`Pi* -> Id` or `Sort`),
+//    pushes entry + declaration + optional `MathLawRow`, and when `auto_license`
+//    is true classifies commutativity/associativity/distributivity into `licenses`.
+public machine lower_math_definition(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    definition: |syntax_math|::Definition,
+    math_symbol: u32,
+    auto_license: bool8,
+    catalog: @mutable |sym_tables|::SymbolicCatalog
+) -> CatalogLowerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CatalogLowerOutcome = match math_symbol == |resolved_side|::SYMBOL_NONE {
+        true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+        false ->
+            match |dynamic_buffer|::allocate::<MathBinderFrame>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as binder_buf_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<MathBinderFrame>(move binder_buf_init);
+                            outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY)
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as formal_buf_init } -> {
+                            mutable binders: |dynamic_buffer|::DynamicBuffer<MathBinderFrame> = move binder_buf_init;
+                            mutable formals: |dynamic_buffer|::DynamicBuffer<u32> = move formal_buf_init;
+                            let params_ok: bool8 = collect_math_params(
+                                tables,
+                                resolved,
+                                definition.parameters,
+                                math_symbol,
+                                0u32,
+                                @mutable binders,
+                                @mutable formals,
+                                @mutable catalog.math_signature
+                            );
+                            let res_out: CatalogLowerOutcome = match !params_ok {
+                                true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                false -> {
+                                    let binder_slice: @[MathBinderFrame] = |dynamic_buffer|::as_slice::<MathBinderFrame>(@binders);
+                                    let default_carrier: u32 = match binder_slice.length > 0u64 {
+                                        true -> binder_slice[0u64].domain_term,
+                                        false -> 0u32
+                                    };
+                                    let body_term: MathTermLowerOutcome = match definition.body {
+                                        |syntax_math|::Body::Assumption ->
+                                            lower_math_type_handle_to_term(resolved, definition.result, binder_slice, @mutable catalog.math_signature),
+                                        |syntax_math|::Body::Definition { term } ->
+                                            lower_math_expr_to_sig_term(
+                                                tables,
+                                                resolved,
+                                                term,
+                                                default_carrier,
+                                                binder_slice,
+                                                @mutable catalog.math_signature,
+                                                tables.expressions.count +| 1u64
+                                            ),
+                                        |syntax_math|::Body::DependentArrow { term,.. } ->
+                                            lower_math_expr_to_sig_term(
+                                                tables,
+                                                resolved,
+                                                term,
+                                                default_carrier,
+                                                binder_slice,
+                                                @mutable catalog.math_signature,
+                                                tables.expressions.count +| 1u64
+                                            )
+                                    };
+                                    match !body_term.ok {
+                                        true -> outcome_error(body_term.error_kind),
+                                        false -> {
+                                            let closed_term: MathTermLowerOutcome = wrap_pi_binders_reverse(
+                                                binder_slice,
+                                                binder_slice.length,
+                                                body_term.term_index,
+                                                @mutable catalog.math_signature
+                                            );
+                                            match !closed_term.ok {
+                                                true -> outcome_error(closed_term.error_kind),
+                                                false -> {
+                                                    let is_assumption: bool8 = definition.body in |syntax_math|::Body::Assumption;
+                                                    let entry_kind: u8 = match is_assumption {
+                                                        true -> |sym_tables|::MATH_ENTRY_STATEMENT,
+                                                        false -> |sym_tables|::MATH_ENTRY_FUNCTION
+                                                    };
+                                                    let pushed: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_declaration(
+                                                        @mutable catalog.math_signature,
+                                                        |sym_tables|::MathSignatureEntryRow {
+                                                            kind: entry_kind,
+                                                            flags: 0u8,
+                                                            declaration_index: 0u32,
+                                                            name_symbol: math_symbol
+                                                        },
+                                                        |sym_tables|::MathDeclarationRow {
+                                                            entry_kind: |sym_tables|::MATH_DECL_OTHER,
+                                                            flags: 0u8,
+                                                            term_handle: closed_term.term_index,
+                                                            source_symbol: math_symbol
+                                                        }
+                                                    );
+                                                    match !pushed.ok {
+                                                        true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                        false -> {
+                                                            let det: |sym_tables|::OperandLawDetection = |sym_tables|::math_signature_detect_operand_law(
+                                                                @catalog.math_signature,
+                                                                closed_term.term_index
+                                                            );
+                                                            let empty_premises: [u32; 0] = [];
+                                                            let formals_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@formals);
+                                                            let law_ok: bool8 = match is_assumption || det.found {
+                                                                false -> true,
+                                                                true ->
+                                                                    |sym_tables|::math_signature_push_law(
+                                                                        @mutable catalog.math_signature,
+                                                                        |sym_tables|::MathLawRow {
+                                                                            machine_symbol: math_symbol,
+                                                                            clause_index: 0u32,
+                                                                            statement_entry: pushed.index,
+                                                                            formal_start: 0u32,
+                                                                            formal_len: 0u32,
+                                                                            premise_start: 0u32,
+                                                                            premise_len: 0u32,
+                                                                            goal_term: closed_term.term_index,
+                                                                            proof_kind: match is_assumption {
+                                                                                true -> |sym_tables|::MATH_LAW_PROOF_ASSUMPTION,
+                                                                                false -> |sym_tables|::MATH_LAW_PROOF_EXPRESSION
+                                                                            },
+                                                                            has_declared: false,
+                                                                            declared_goal_term: 0u32
+                                                                        },
+                                                                        formals_slice,
+                                                                        @empty_premises[..]
+                                                                    ).ok
+                                                            };
+                                                            let lic_ok: bool8 = match law_ok && auto_license && det.found {
+                                                                false -> law_ok,
+                                                                true ->
+                                                                    |sym_tables|::math_signature_push_license(
+                                                                        @mutable catalog.math_signature,
+                                                                        |sym_tables|::MathLicenseRow {
+                                                                            operation_entry: det.operation_entry,
+                                                                            statement_entry: pushed.index,
+                                                                            over_entry: det.over_entry,
+                                                                            law_kind: det.law_kind,
+                                                                            from_left: det.from_left,
+                                                                            product_first: det.product_first
+                                                                        }
+                                                                    ).ok
+                                                            };
+                                                            match !lic_ok {
+                                                                true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                                false ->
+                                                                    CatalogLowerOutcome {
+                                                                        ok: true,
+                                                                        error_kind: |sc|::SYM_LOWER_OK,
+                                                                        lowered_clauses: 1u32,
+                                                                        failed_clauses: 0u32,
+                                                                        first_prop_id: pushed.index
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            |dynamic_buffer|::release::<u32>(move formals);
+                            |dynamic_buffer|::release::<MathBinderFrame>(move binders);
+                            res_out
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine collect_math_params(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        params_span: |reloc|::PageHandleSpan,
+        owner_symbol: u32,
+        offset: u32,
+        binders: @mutable |dynamic_buffer|::DynamicBuffer<MathBinderFrame>,
+        formals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        signature: @mutable |sym_tables|::MathematicalSignatureArena
+    ) -> bool8
+        requires offset <= params_span.count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by params_span.count - offset
+    {
+        let ok: bool8 = match offset == params_span.count {
+            true -> true,
+            false -> {
+                let slot: u64 = ((params_span.start.arena_index as u64) -| 1u64) +| (offset as u64);
+                match params_span.start.arena_index == 0u32 || slot >= (tables.mathematics.used.parameters as u64) {
+                    true -> false,
+                    false -> {
+                        let param: |syntax_math|::Parameter = |syntax_math|::math_parameters_get(@tables.mathematics, slot);
+                        let param_sym: u32 = |resolved_side|::find_child_by_decl_and_kind(resolved, owner_symbol, offset, |resolved_side|::KIND_PARAMETER);
+                        let cur_slice: @[MathBinderFrame] = |dynamic_buffer|::as_slice::<MathBinderFrame>(@$binders);
+                        let dom_res: MathTermLowerOutcome = lower_math_type_handle_to_term(resolved, param.annotation, cur_slice, signature);
+                        match !dom_res.ok {
+                            true -> false,
+                            false -> {
+                                let pushed_b: bool8 = |dynamic_buffer|::push_in_place::<MathBinderFrame>(
+                                    binders,
+                                    MathBinderFrame { symbol_id: param_sym, domain_term: dom_res.term_index }
+                                );
+                                let pushed_f: bool8 = pushed_b && |dynamic_buffer|::push_in_place::<u32>(formals, dom_res.term_index);
+                                match !pushed_f {
+                                    true -> false,
+                                    false -> collect_math_params(tables, resolved, params_span, owner_symbol, offset + 1u32, binders, formals, signature)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// 3. Lower a Stage 04 law/guarantee `machine_decl::Machine` (`ensures` equality
+//    clauses + optional `requires` premises) into `catalog.math_signature`
+//    (`entries`, `declarations`, `laws`, optional `licenses`, and `has_body_law_contract`).
+public machine lower_math_machine_law(
+    tables: @|trees|::SyntaxTreeTables,
+    clauses: @|machine_decl|::ClausePage,
+    parameters: @|machine_decl|::ParameterPage,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    declaration: |machine_decl|::Machine,
+    machine_symbol: u32,
+    machine_id: u32,
+    is_trait_licensed: bool8,
+    catalog: @mutable |sym_tables|::SymbolicCatalog
+) -> CatalogLowerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CatalogLowerOutcome = match machine_symbol == |resolved_side|::SYMBOL_NONE {
+        true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+        false ->
+            match |dynamic_buffer|::allocate::<MathBinderFrame>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as b_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<MathBinderFrame>(move b_init);
+                            outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY)
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as f_init } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move f_init);
+                                    |dynamic_buffer|::release::<MathBinderFrame>(move b_init);
+                                    outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as p_init } -> {
+                                    mutable binders: |dynamic_buffer|::DynamicBuffer<MathBinderFrame> = move b_init;
+                                    mutable formals: |dynamic_buffer|::DynamicBuffer<u32> = move f_init;
+                                    mutable premises: |dynamic_buffer|::DynamicBuffer<u32> = move p_init;
+                                    let params_ok: bool8 = collect_machine_law_params(
+                                        tables,
+                                        parameters,
+                                        resolved,
+                                        declaration.parameters,
+                                        machine_symbol,
+                                        0u32,
+                                        @mutable binders,
+                                        @mutable formals,
+                                        @mutable catalog.math_signature
+                                    );
+                                    let res_out: CatalogLowerOutcome = match !params_ok {
+                                        true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                        false -> {
+                                            let binder_slice: @[MathBinderFrame] = |dynamic_buffer|::as_slice::<MathBinderFrame>(@binders);
+                                            let carrier_term: u32 = match binder_slice.length > 0u64 {
+                                                true -> binder_slice[0u64].domain_term,
+                                                false -> 0u32
+                                            };
+                                            let prem_ok: bool8 = collect_machine_law_premises(
+                                                tables,
+                                                clauses,
+                                                resolved,
+                                                declaration.clauses,
+                                                carrier_term,
+                                                binder_slice,
+                                                0u32,
+                                                @mutable premises,
+                                                @mutable catalog.math_signature
+                                            );
+                                            match !prem_ok {
+                                                true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_CLAUSE),
+                                                false -> {
+                                                    let formals_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@formals);
+                                                    let premises_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@premises);
+                                                    let lowered_laws: CatalogLowerOutcome = lower_machine_law_ensures(
+                                                        tables,
+                                                        clauses,
+                                                        resolved,
+                                                        declaration.clauses,
+                                                        machine_symbol,
+                                                        declaration.bodyless,
+                                                        is_trait_licensed,
+                                                        carrier_term,
+                                                        binder_slice,
+                                                        formals_slice,
+                                                        premises_slice,
+                                                        0u32,
+                                                        0u32,
+                                                        0u32,
+                                                        @mutable catalog.math_signature
+                                                    );
+                                                    match lowered_laws.ok && lowered_laws.lowered_clauses > 0u32 && machine_id != 0u32 {
+                                                        true -> mark_machine_body_law_contract(@mutable catalog.machine_spans, machine_id, 0u64),
+                                                        false -> {}
+                                                    };
+                                                    lowered_laws
+                                                }
+                                            }
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<u32>(move premises);
+                                    |dynamic_buffer|::release::<u32>(move formals);
+                                    |dynamic_buffer|::release::<MathBinderFrame>(move binders);
+                                    res_out
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine mark_machine_body_law_contract(
+        spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<|sym_tables|::MachineContractSpan>,
+        target_machine: u32,
+        cursor: u64
+    )
+        requires cursor <= spans_buf.length
+        reaches none
+        terminates by spans_buf.length - cursor
+    {
+        let spans: @mutable [|sym_tables|::MachineContractSpan] = |dynamic_buffer|::as_mut_slice::<|sym_tables|::MachineContractSpan>(spans_buf);
+        match cursor < spans.length {
+            false -> {},
+            true -> {
+                match spans[cursor].machine_id == target_machine {
+                    true -> {
+                        spans[cursor].has_body_law_contract = true;
+                    },
+                    false -> {}
+                };
+                mark_machine_body_law_contract(spans_buf, target_machine, cursor + 1u64)
+            }
+        };
+    }
+
+    machine collect_machine_law_params(
+        tables: @|trees|::SyntaxTreeTables,
+        parameters: @|machine_decl|::ParameterPage,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        params_span: |reloc|::PageHandleSpan,
+        owner_symbol: u32,
+        offset: u32,
+        binders: @mutable |dynamic_buffer|::DynamicBuffer<MathBinderFrame>,
+        formals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        signature: @mutable |sym_tables|::MathematicalSignatureArena
+    ) -> bool8
+        requires offset <= params_span.count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by params_span.count - offset
+    {
+        let ok: bool8 = match offset == params_span.count {
+            true -> true,
+            false -> {
+                let slot: u64 = ((params_span.start.arena_index as u64) -| 1u64) +| (offset as u64);
+                match params_span.start.arena_index == 0u32 || slot >= (parameters.used as u64) {
+                    true -> false,
+                    false -> {
+                        let param: |machine_decl|::StateParameterNode = |machine_decl|::param_items_get(parameters, slot);
+                        let param_sym: u32 = |resolved_side|::find_child_by_decl_and_kind(resolved, owner_symbol, offset, |resolved_side|::KIND_PARAMETER);
+                        let cur_slice: @[MathBinderFrame] = |dynamic_buffer|::as_slice::<MathBinderFrame>(@$binders);
+                        let dom_res: MathTermLowerOutcome = lower_math_type_handle_to_term(resolved, param.type_reference, cur_slice, signature);
+                        match !dom_res.ok {
+                            true -> false,
+                            false -> {
+                                let p_ok: bool8 = |dynamic_buffer|::push_in_place::<MathBinderFrame>(
+                                    binders,
+                                    MathBinderFrame { symbol_id: param_sym, domain_term: dom_res.term_index }
+                                ) && |dynamic_buffer|::push_in_place::<u32>(formals, dom_res.term_index);
+                                match !p_ok {
+                                    true -> false,
+                                    false ->
+                                        collect_machine_law_params(
+                                            tables,
+                                            parameters,
+                                            resolved,
+                                            params_span,
+                                            owner_symbol,
+                                            offset + 1u32,
+                                            binders,
+                                            formals,
+                                            signature
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine collect_machine_law_premises(
+        tables: @|trees|::SyntaxTreeTables,
+        clauses: @|machine_decl|::ClausePage,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        clauses_span: |reloc|::PageHandleSpan,
+        carrier_term: u32,
+        binders: @[MathBinderFrame],
+        offset: u32,
+        premises: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        signature: @mutable |sym_tables|::MathematicalSignatureArena
+    ) -> bool8
+        requires offset <= clauses_span.count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by clauses_span.count - offset
+    {
+        let ok: bool8 = match offset == clauses_span.count {
+            true -> true,
+            false -> {
+                let slot: u64 = ((clauses_span.start.arena_index as u64) -| 1u64) +| (offset as u64);
+                match clauses_span.start.arena_index == 0u32 || slot >= (clauses.used as u64) {
+                    true -> false,
+                    false -> {
+                        let clause: |machine_decl|::OperationalClause = |machine_decl|::clause_items_get(clauses, slot);
+                        let step_ok: bool8 = match clause.kind in |machine_decl|::ClauseKind::Requires {
+                            false -> true,
+                            true -> collect_req_facts(tables, clauses, resolved, clause.facts, carrier_term, binders, 0u32, premises, signature)
+                        };
+                        match !step_ok {
+                            true -> false,
+                            false ->
+                                collect_machine_law_premises(tables, clauses, resolved, clauses_span, carrier_term, binders, offset + 1u32, premises, signature)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+
+        machine collect_req_facts(
+            tables: @|trees|::SyntaxTreeTables,
+            clauses: @|machine_decl|::ClausePage,
+            resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+            facts_span: |reloc|::PageHandleSpan,
+            carrier_term: u32,
+            binders: @[MathBinderFrame],
+            f_off: u32,
+            premises: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            signature: @mutable |sym_tables|::MathematicalSignatureArena
+        ) -> bool8
+            requires f_off <= facts_span.count
+            reaches |virtual_memory|::OsPageMemory
+            terminates by facts_span.count - f_off
+        {
+            let f_ok: bool8 = match f_off == facts_span.count {
+                true -> true,
+                false -> {
+                    let f_slot: u64 = ((facts_span.start.arena_index as u64) -| 1u64) +| (f_off as u64);
+                    match facts_span.start.arena_index == 0u32 || f_slot >= (clauses.fact_count as u64) {
+                        true -> false,
+                        false ->
+                            match |machine_decl|::clause_facts_get(clauses, f_slot) {
+                                |machine_decl|::ProofFact::Membership { .. } ->
+                                    collect_req_facts(tables, clauses, resolved, facts_span, carrier_term, binders, f_off + 1u32, premises, signature),
+                                |machine_decl|::ProofFact::Expression { value } -> {
+                                    let term_res: MathTermLowerOutcome = lower_math_expr_to_sig_term(
+                                        tables,
+                                        resolved,
+                                        value,
+                                        carrier_term,
+                                        binders,
+                                        signature,
+                                        tables.expressions.count +| 1u64
+                                    );
+                                    match !term_res.ok || !|dynamic_buffer|::push_in_place::<u32>(premises, term_res.term_index) {
+                                        true -> false,
+                                        false ->
+                                            collect_req_facts(tables, clauses, resolved, facts_span, carrier_term, binders, f_off + 1u32, premises, signature)
+                                    }
+                                }
+                            }
+                    }
+                }
+            };
+            f_ok
+        }
+    }
+
+    machine lower_machine_law_ensures(
+        tables: @|trees|::SyntaxTreeTables,
+        clauses: @|machine_decl|::ClausePage,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        clauses_span: |reloc|::PageHandleSpan,
+        machine_symbol: u32,
+        is_bodyless: bool8,
+        is_trait_licensed: bool8,
+        carrier_term: u32,
+        binders: @[MathBinderFrame],
+        formals: @[u32],
+        premises: @[u32],
+        offset: u32,
+        lowered_count: u32,
+        first_entry: u32,
+        signature: @mutable |sym_tables|::MathematicalSignatureArena
+    ) -> CatalogLowerOutcome
+        requires offset <= clauses_span.count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by clauses_span.count - offset
+    {
+        let res: CatalogLowerOutcome = match offset == clauses_span.count {
+            true ->
+                CatalogLowerOutcome {
+                    ok: true,
+                    error_kind: |sc|::SYM_LOWER_OK,
+                    lowered_clauses: lowered_count,
+                    failed_clauses: 0u32,
+                    first_prop_id: first_entry
+                },
+            false -> {
+                let slot: u64 = ((clauses_span.start.arena_index as u64) -| 1u64) +| (offset as u64);
+                match clauses_span.start.arena_index == 0u32 || slot >= (clauses.used as u64) {
+                    true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                    false -> {
+                        let clause: |machine_decl|::OperationalClause = |machine_decl|::clause_items_get(clauses, slot);
+                        match clause.kind in |machine_decl|::ClauseKind::Ensures {
+                            false ->
+                                lower_machine_law_ensures(
+                                    tables,
+                                    clauses,
+                                    resolved,
+                                    clauses_span,
+                                    machine_symbol,
+                                    is_bodyless,
+                                    is_trait_licensed,
+                                    carrier_term,
+                                    binders,
+                                    formals,
+                                    premises,
+                                    offset + 1u32,
+                                    lowered_count,
+                                    first_entry,
+                                    signature
+                                ),
+                            true -> {
+                                let step: CatalogLowerOutcome = lower_ensures_fact_laws(
+                                    tables,
+                                    clauses,
+                                    resolved,
+                                    clause.facts,
+                                    machine_symbol,
+                                    offset,
+                                    is_bodyless,
+                                    is_trait_licensed,
+                                    carrier_term,
+                                    binders,
+                                    formals,
+                                    premises,
+                                    0u32,
+                                    0u32,
+                                    first_entry,
+                                    signature
+                                );
+                                match !step.ok {
+                                    true -> step,
+                                    false -> {
+                                        let next_first: u32 = match lowered_count == 0u32 && step.lowered_clauses > 0u32 {
+                                            true -> step.first_prop_id,
+                                            false -> first_entry
+                                        };
+                                        lower_machine_law_ensures(
+                                            tables,
+                                            clauses,
+                                            resolved,
+                                            clauses_span,
+                                            machine_symbol,
+                                            is_bodyless,
+                                            is_trait_licensed,
+                                            carrier_term,
+                                            binders,
+                                            formals,
+                                            premises,
+                                            offset + 1u32,
+                                            lowered_count +| step.lowered_clauses,
+                                            next_first,
+                                            signature
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        res
+
+        machine lower_ensures_fact_laws(
+            tables: @|trees|::SyntaxTreeTables,
+            clauses: @|machine_decl|::ClausePage,
+            resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+            facts_span: |reloc|::PageHandleSpan,
+            machine_symbol: u32,
+            clause_idx: u32,
+            is_bodyless: bool8,
+            is_trait_licensed: bool8,
+            carrier_term: u32,
+            binders: @[MathBinderFrame],
+            formals: @[u32],
+            premises: @[u32],
+            f_off: u32,
+            emitted: u32,
+            first_entry: u32,
+            signature: @mutable |sym_tables|::MathematicalSignatureArena
+        ) -> CatalogLowerOutcome
+            requires f_off <= facts_span.count
+            reaches |virtual_memory|::OsPageMemory
+            terminates by facts_span.count - f_off
+        {
+            let res: CatalogLowerOutcome = match f_off == facts_span.count {
+                true ->
+                    CatalogLowerOutcome {
+                        ok: true,
+                        error_kind: |sc|::SYM_LOWER_OK,
+                        lowered_clauses: emitted,
+                        failed_clauses: 0u32,
+                        first_prop_id: first_entry
+                    },
+                false -> {
+                    let f_slot: u64 = ((facts_span.start.arena_index as u64) -| 1u64) +| (f_off as u64);
+                    match facts_span.start.arena_index == 0u32 || f_slot >= (clauses.fact_count as u64) {
+                        true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                        false ->
+                            match |machine_decl|::clause_facts_get(clauses, f_slot) {
+                                |machine_decl|::ProofFact::Membership { .. } ->
+                                    lower_ensures_fact_laws(
+                                        tables,
+                                        clauses,
+                                        resolved,
+                                        facts_span,
+                                        machine_symbol,
+                                        clause_idx,
+                                        is_bodyless,
+                                        is_trait_licensed,
+                                        carrier_term,
+                                        binders,
+                                        formals,
+                                        premises,
+                                        f_off + 1u32,
+                                        emitted,
+                                        first_entry,
+                                        signature
+                                    ),
+                                |machine_decl|::ProofFact::Expression { value } -> {
+                                    let body_res: MathTermLowerOutcome = lower_math_expr_to_sig_term(
+                                        tables,
+                                        resolved,
+                                        value,
+                                        carrier_term,
+                                        binders,
+                                        signature,
+                                        tables.expressions.count +| 1u64
+                                    );
+                                    match !body_res.ok {
+                                        true -> outcome_error(body_res.error_kind),
+                                        false -> {
+                                            let closed: MathTermLowerOutcome = wrap_pi_binders_reverse(binders, binders.length, body_res.term_index, signature);
+                                            match !closed.ok {
+                                                true -> outcome_error(closed.error_kind),
+                                                false -> {
+                                                    let stmt_kind: u8 = match is_bodyless {
+                                                        true -> |sym_tables|::MATH_ENTRY_STATEMENT,
+                                                        false -> |sym_tables|::MATH_ENTRY_BODY_GUARANTEE
+                                                    };
+                                                    let stmt_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_declaration(
+                                                        signature,
+                                                        |sym_tables|::MathSignatureEntryRow {
+                                                            kind: stmt_kind,
+                                                            flags: 0u8,
+                                                            declaration_index: 0u32,
+                                                            name_symbol: machine_symbol
+                                                        },
+                                                        |sym_tables|::MathDeclarationRow {
+                                                            entry_kind: |sym_tables|::MATH_DECL_OTHER,
+                                                            flags: 0u8,
+                                                            term_handle: closed.term_index,
+                                                            source_symbol: machine_symbol
+                                                        }
+                                                    );
+                                                    match !stmt_res.ok {
+                                                        true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                        false -> {
+                                                            let law_res: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_law(
+                                                                signature,
+                                                                |sym_tables|::MathLawRow {
+                                                                    machine_symbol: machine_symbol,
+                                                                    clause_index: clause_idx,
+                                                                    statement_entry: stmt_res.index,
+                                                                    formal_start: 0u32,
+                                                                    formal_len: 0u32,
+                                                                    premise_start: 0u32,
+                                                                    premise_len: 0u32,
+                                                                    goal_term: closed.term_index,
+                                                                    proof_kind: match is_bodyless {
+                                                                        true -> |sym_tables|::MATH_LAW_PROOF_ASSUMPTION,
+                                                                        false -> |sym_tables|::MATH_LAW_PROOF_BODY
+                                                                    },
+                                                                    has_declared: false,
+                                                                    declared_goal_term: 0u32
+                                                                },
+                                                                formals,
+                                                                premises
+                                                            );
+                                                            let det: |sym_tables|::OperandLawDetection = |sym_tables|::math_signature_detect_operand_law(
+                                                                @$signature,
+                                                                closed.term_index
+                                                            );
+                                                            let lic_ok: bool8 = match law_res.ok && is_trait_licensed && det.found {
+                                                                false -> law_res.ok,
+                                                                true ->
+                                                                    |sym_tables|::math_signature_push_license(
+                                                                        signature,
+                                                                        |sym_tables|::MathLicenseRow {
+                                                                            operation_entry: det.operation_entry,
+                                                                            statement_entry: stmt_res.index,
+                                                                            over_entry: det.over_entry,
+                                                                            law_kind: det.law_kind,
+                                                                            from_left: det.from_left,
+                                                                            product_first: det.product_first
+                                                                        }
+                                                                    ).ok
+                                                            };
+                                                            match !lic_ok {
+                                                                true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                                false -> {
+                                                                    let next_first: u32 = match emitted == 0u32 {
+                                                                        true -> stmt_res.index,
+                                                                        false -> first_entry
+                                                                    };
+                                                                    lower_ensures_fact_laws(
+                                                                        tables,
+                                                                        clauses,
+                                                                        resolved,
+                                                                        facts_span,
+                                                                        machine_symbol,
+                                                                        clause_idx,
+                                                                        is_bodyless,
+                                                                        is_trait_licensed,
+                                                                        carrier_term,
+                                                                        binders,
+                                                                        formals,
+                                                                        premises,
+                                                                        f_off + 1u32,
+                                                                        emitted +| 1u32,
+                                                                        next_first,
+                                                                        signature
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            };
+            res
+        }
+    }
+}
+
+// 4. Populate `catalog.math_signature.integers` (`MathIntegerPositionsRow`) by
+//    resolving all 10 integer vocabulary declaration symbols fail-closed.
+public machine lower_math_integer_vocabulary(
+    carrier_symbol: u32,
+    less_than_symbol: u32,
+    less_or_equal_symbol: u32,
+    add_symbol: u32,
+    subtract_symbol: u32,
+    multiply_symbol: u32,
+    numeral_zero_symbol: u32,
+    numeral_double_symbol: u32,
+    numeral_odd_symbol: u32,
+    numeral_negate_symbol: u32,
+    catalog: @mutable |sym_tables|::SymbolicCatalog
+) -> CatalogLowerOutcome
+    reaches none
+{
+    let c_ent: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@catalog.math_signature, carrier_symbol);
+    let lt_ent: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@catalog.math_signature, less_than_symbol);
+    let le_ent: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@catalog.math_signature, less_or_equal_symbol);
+    let add_ent: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@catalog.math_signature, add_symbol);
+    let sub_ent: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@catalog.math_signature, subtract_symbol);
+    let mul_ent: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@catalog.math_signature, multiply_symbol);
+    let z_ent: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@catalog.math_signature, numeral_zero_symbol);
+    let d_ent: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@catalog.math_signature, numeral_double_symbol);
+    let o_ent: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@catalog.math_signature, numeral_odd_symbol);
+    let n_ent: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@catalog.math_signature, numeral_negate_symbol);
+    let all_found: bool8 = c_ent.found && lt_ent.found && le_ent.found && add_ent.found && sub_ent.found && mul_ent.found && z_ent.found && d_ent.found
+        && o_ent.found && n_ent.found;
+    let outcome: CatalogLowerOutcome = match !all_found {
+        true -> outcome_error(|sc|::SYM_LOWER_ERR_UNRESOLVED_SYMBOL),
+        false -> {
+            let committed: bool8 = |sym_tables|::math_signature_set_integers(
+                @mutable catalog.math_signature,
+                |sym_tables|::MathIntegerPositionsRow {
+                    carrier: c_ent.entry_index,
+                    less_than: lt_ent.entry_index,
+                    less_or_equal: le_ent.entry_index,
+                    add: add_ent.entry_index,
+                    subtract: sub_ent.entry_index,
+                    multiply: mul_ent.entry_index,
+                    numeral_zero: z_ent.entry_index,
+                    numeral_double: d_ent.entry_index,
+                    numeral_odd: o_ent.entry_index,
+                    numeral_negate: n_ent.entry_index
+                }
+            );
+            match committed {
+                true ->
+                    CatalogLowerOutcome {
+                        ok: true,
+                        error_kind: |sc|::SYM_LOWER_OK,
+                        lowered_clauses: 10u32,
+                        failed_clauses: 0u32,
+                        first_prop_id: c_ent.entry_index
+                    },
+                false -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE)
+            }
+        }
+    };
+    outcome
+}
+
+// 5. Populate one generic check-form `MathIdentityTableRow` in
+//    `catalog.math_signature.identities` by validating every supplier, carrier,
+//    operation symbol, and law index fail-closed.
+public machine lower_math_identity_table(
+    declaration_index: u32,
+    form_index: u32,
+    supplier_symbols: @[u32],
+    carrier_symbols: @[u32],
+    operation_symbols: @[u32],
+    law_indices: @[u32],
+    catalog: @mutable |sym_tables|::SymbolicCatalog
+) -> CatalogLowerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CatalogLowerOutcome = match !all_nonzero_u32(supplier_symbols, 0u64) || !all_laws_valid(law_indices, catalog.math_signature.laws.length, 0u64) {
+        true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as c_buf_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move c_buf_init);
+                            outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY)
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as o_buf_init } -> {
+                            mutable carrier_entries: |dynamic_buffer|::DynamicBuffer<u32> = move c_buf_init;
+                            mutable op_entries: |dynamic_buffer|::DynamicBuffer<u32> = move o_buf_init;
+                            let c_ok: bool8 = resolve_symbols_to_entries(@catalog.math_signature, carrier_symbols, 0u64, @mutable carrier_entries);
+                            let o_ok: bool8 = c_ok && resolve_symbols_to_entries(@catalog.math_signature, operation_symbols, 0u64, @mutable op_entries);
+                            let res: CatalogLowerOutcome = match !o_ok {
+                                true -> outcome_error(|sc|::SYM_LOWER_ERR_UNRESOLVED_SYMBOL),
+                                false -> {
+                                    let c_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@carrier_entries);
+                                    let o_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@op_entries);
+                                    let pushed: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_identity(
+                                        @mutable catalog.math_signature,
+                                        declaration_index,
+                                        form_index,
+                                        supplier_symbols,
+                                        c_slice,
+                                        o_slice,
+                                        law_indices
+                                    );
+                                    match pushed.ok {
+                                        true ->
+                                            CatalogLowerOutcome {
+                                                ok: true,
+                                                error_kind: |sc|::SYM_LOWER_OK,
+                                                lowered_clauses: 1u32,
+                                                failed_clauses: 0u32,
+                                                first_prop_id: pushed.index
+                                            },
+                                        false -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                    }
+                                }
+                            };
+                            |dynamic_buffer|::release::<u32>(move op_entries);
+                            |dynamic_buffer|::release::<u32>(move carrier_entries);
+                            res
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine all_nonzero_u32(
+        items: @[u32],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= items.length
+        reaches none
+        terminates by items.length - cursor
+    {
+        let ok: bool8 = match cursor < items.length {
+            false -> true,
+            true ->
+                match items[cursor] == 0u32 {
+                    true -> false,
+                    false -> all_nonzero_u32(items, cursor + 1u64)
+                }
+        };
+        ok
+    }
+
+    machine all_laws_valid(
+        indices: @[u32],
+        law_count: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= indices.length
+        reaches none
+        terminates by indices.length - cursor
+    {
+        let ok: bool8 = match cursor < indices.length {
+            false -> true,
+            true ->
+                match (indices[cursor] as u64) < law_count {
+                    false -> false,
+                    true -> all_laws_valid(indices, law_count, cursor + 1u64)
+                }
+        };
+        ok
+    }
+
+    machine resolve_symbols_to_entries(
+        signature: @|sym_tables|::MathematicalSignatureArena,
+        symbols: @[u32],
+        cursor: u64,
+        out_entries: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires cursor <= symbols.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by symbols.length - cursor
+    {
+        let ok: bool8 = match cursor < symbols.length {
+            false -> true,
+            true -> {
+                let lookup: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(signature, symbols[cursor]);
+                match lookup.found && |dynamic_buffer|::push_in_place::<u32>(out_entries, lookup.entry_index) {
+                    false -> false,
+                    true -> resolve_symbols_to_entries(signature, symbols, cursor + 1u64, out_entries)
+                }
+            }
+        };
+        ok
     }
 }
