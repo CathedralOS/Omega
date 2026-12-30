@@ -8,6 +8,23 @@ const SOURCE: &str =
     include_str!("../../../fixtures/numbers/fail/out_of_reach_bound_search/main.omg");
 
 #[test]
+fn computed_index_keeps_the_remaining_length_bound() {
+    let scan = include_str!("../../../fixtures/numbers/run/remaining_length_scan/main.omg");
+    program::assert_silent_return(scan);
+    let too_far = scan.replace("row.offset + 8", "row.offset + 9");
+    program::assert_check_refused(
+        &too_far,
+        &["exact arithmetic in machine `scan`", "may overflow `u64`"],
+    );
+    // A nonzero base can make these two reads observe different entries.
+    let other_entry = scan.replace("row.offset + 8", "entries[index].offset + 8");
+    program::assert_check_refused(
+        &other_entry,
+        &["exact arithmetic in machine `scan`", "may overflow `u64`"],
+    );
+}
+
+#[test]
 fn an_out_of_reach_range_goal_reports_its_exhausted_budget() {
     let (output, report) = program::invoke(SOURCE, &["--check"]);
     assert_eq!(output.status.code(), Some(1), "{report}");

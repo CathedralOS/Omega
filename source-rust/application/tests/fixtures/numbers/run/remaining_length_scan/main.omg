@@ -1,0 +1,41 @@
+data Entry [copy] {
+    offset: u64;
+}
+
+machine scan(
+    entries: @[Entry],
+    pool: @[u8],
+    start: u64,
+    length: u64,
+    base: u64,
+    count: u64,
+    index: u64,
+    end: u64
+) -> bool8
+    requires index <= count && base <= entries.length && count <= entries.length - base && start <= pool.length && length <= pool.length - start
+    terminates by count - index
+{
+    let result_value: bool8 = match index < count {
+        true -> {
+            let row: Entry = entries[base + index];
+            match row.offset >= end && row.offset <= length && 8u64 <= length - row.offset {
+                true -> {
+                    let absolute: u64 = start + row.offset;
+                    match absolute <= pool.length && 8 <= pool.length - absolute {
+                        true -> scan(entries, pool, start, length, base, count, index + 1, row.offset + 8),
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        },
+        false -> true
+    };
+    result_value
+}
+
+machine main() {
+    let entries: [Entry; 1] = [Entry { offset: 0 }];
+    let pool: [u8; 8];
+    _ = scan(@entries[..], @pool[..], 0, 8, 0, 1, 0, 0);
+}
