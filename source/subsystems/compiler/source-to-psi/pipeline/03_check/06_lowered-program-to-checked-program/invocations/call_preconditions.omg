@@ -1,4 +1,5 @@
 use engine/compound_proof.omg;
+use engine/proof_terms.omg;
 use bounds/scalar_facts.omg;
 use proofs/bounds/structural/projection_bounds.omg;
 use proofs/bounds/arithmetic/difference_bounds.omg as difference;
@@ -46,7 +47,7 @@ machine check_preconditions(
         !|cverdict|::is_ok(verdict) -> {},
         index == 0 || index > program.machines.length || index > program.machine_meta.length ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, callee_id),
-        |lowered_program|::residual_requires_at(program, index - 1) || block >= workspace.dominators.length || !|guards|::admits(block_idx, machine_idx, program, facts, verdict, workspace, block, inst_id, |lowered_program|::LoweredInst { op: |lowered_program|::OP_CALL, arg_a: callee_id, arg_b: base,.. }, program.guard_count) || (!|embed_equations|::proves_call_requires(program, facts, verdict, workspace, machine_idx, block, callee_id, base) && !|cp_compare|::embed_window_proves_call_requires(program, facts, verdict, machine_idx, callee_id, base)) ->
+        |lowered_program|::residual_requires_at(program, index - 1) || block >= workspace.dominators.length || !|guards|::admits(block_idx, machine_idx, program, facts, verdict, workspace, block, inst_id, |lowered_program|::LoweredInst { op: |lowered_program|::OP_CALL, arg_a: callee_id, arg_b: base,.. }) || (!|embed_equations|::proves_call_requires(program, facts, verdict, workspace, machine_idx, block, callee_id, base) && !|cp_compare|::embed_window_proves_call_requires(program, facts, verdict, machine_idx, callee_id, base)) ->
             refuse(verdict, machine_idx, block_idx, inst_id, callee_id, callee_id, 0),
         _ -> {
             let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, index - 1);
@@ -68,37 +69,20 @@ machine check_preconditions(
                         workspace,
                         verdict
                     );
-                    match |lowered_program|::comparison_index_ready(program) {
-                        true ->
-                            prove_comparisons_chain(
-                                program,
-                                facts,
-                                workspace,
-                                block,
-                                base,
-                                index - 1,
-                                machine_idx,
-                                block_idx,
-                                inst_id,
-                                |lowered_program|::first_comparison_for_owner(program, index - 1),
-                                program.comparison_count,
-                                verdict
-                            ),
-                        false ->
-                            prove_comparisons(
-                                program,
-                                facts,
-                                workspace,
-                                block,
-                                base,
-                                index - 1,
-                                machine_idx,
-                                block_idx,
-                                inst_id,
-                                program.comparison_count,
-                                verdict
-                            )
-                    };
+                    prove_comparisons_chain(
+                        program,
+                        facts,
+                        workspace,
+                        block,
+                        base,
+                        index - 1,
+                        machine_idx,
+                        block_idx,
+                        inst_id,
+                        |lowered_program|::first_comparison_for_owner(program, index - 1),
+                        program.comparisons.length,
+                        verdict
+                    );
                     match |lowered_program|::param_field_bound_index_ready(program) {
                         true ->
                             prove_param_field_bounds_indexed(
@@ -239,39 +223,39 @@ machine check_preconditions(
             true -> (owner + 1) as u32,
             false -> 0u32
         };
-        match comparison_holds(
-                program,
-                facts,
-                workspace,
-                machine_idx,
-                block_idx,
-                block,
-                pair.carrier,
-                pair.relation,
-                left,
-                pair.left_length,
-                right,
-                pair.right_length,
-                verdict
-            ) || (left != 0 && right != 0 && pair.owner == owner && callee_id != 0u32 && (implied_order(program, callee_id, pair) || |compound_proof|::prove(
-                program,
-                facts,
-                verdict,
-                workspace,
-                |compound_proof|::Query {
-                    machine_id: machine_idx,
-                    block: block,
-                    carrier: pair.carrier,
-                    relation: pair.relation,
-                    left: left,
-                    left_length: pair.left_length,
-                    right: right,
-                    right_length: pair.right_length,
-                    ..
-                }
-            ))) {
-            true -> |check_workspace|::record_discharged_obligation(verdict),
-            false -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, left, 0)
+        let holds: bool8 = comparison_holds(
+            program,
+            facts,
+            workspace,
+            machine_idx,
+            block_idx,
+            block,
+            pair.carrier,
+            pair.relation,
+            left,
+            pair.left_length,
+            right,
+            pair.right_length,
+            verdict
+        );
+        let valid: bool8 = left != 0 && right != 0 && pair.owner == owner && callee_id != 0u32;
+        let implied: bool8 = !holds && valid && implied_order(program, callee_id, pair);
+        let needs_order: bool8 = workspace.floor_only && (implied || (holds && needs_order_proof(
+            program,
+            verdict,
+            workspace,
+            left,
+            pair.left_length,
+            right,
+            pair.right_length,
+            pair.relation
+        )));
+        match {
+            (holds || implied) && !needs_order -> |check_workspace|::record_discharged_obligation(verdict),
+            valid && |compound_proof|::prove(program, facts, verdict, workspace, |compound_proof|::Query { machine_id: machine_idx, block: block, carrier: pair.carrier, relation: pair.relation, left: left, left_length: pair.left_length, right: right, right_length: pair.right_length,.. }) ->
+                |check_workspace|::record_discharged_obligation(verdict),
+            needs_order -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_BEYOND_FLOOR, machine_idx, block_idx, inst_id, left),
+            _ -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, left, 0)
         };
     }
 
@@ -283,25 +267,19 @@ machine check_preconditions(
         callee: u32,
         pair: |lowered_program|::ParameterComparison
     ) -> bool8 {
-        let indexed: bool8 = |lowered_program|::guard_index_ready(program);
-        let first: u64 = match indexed {
-            true -> |lowered_program|::first_guard_for_machine(program, callee),
-            false -> program.guard_count
-        };
+        let first: u64 = |lowered_program|::first_guard_for_machine(program, callee);
         pair.carrier == |lowered_types|::TYPE_U64 && pair.relation in |lowered_program|::ParameterRelation::LessOrEqual && !pair.left_length && visit(
             program,
             callee,
             pair,
-            indexed,
             first,
-            program.guard_count
+            program.guards.length
         )
 
         machine visit(
             program: @|lowered_program|::LoweredProgram,
             callee: u32,
             pair: |lowered_program|::ParameterComparison,
-            indexed: bool8,
             slot: u64,
             remaining: u64
         ) -> bool8
@@ -317,13 +295,10 @@ machine check_preconditions(
                                 && !left_b.is_length && left_a.field == 0 && left_b.field == 0 && (left_a.local == pair.left || left_b.local == pair.left),
                         _ -> false
                     };
-                    let next: u64 = match indexed {
-                        true -> |lowered_program|::next_guard_for_machine(program, slot),
-                        false -> slot - 1
-                    };
+                    let next: u64 = |lowered_program|::next_guard_for_machine(program, slot);
                     match implied {
                         true -> true,
-                        false -> visit(program, callee, pair, indexed, next, remaining - 1)
+                        false -> visit(program, callee, pair, next, remaining - 1)
                     }
                 }
             };
@@ -528,42 +503,6 @@ machine check_preconditions(
                 let bound: |lowered_program|::ParameterFieldBound = |lowered_program|::param_field_bounds_at(program, remaining - 1u64);
                 prove_one_param_field_bound(program, facts, workspace, block, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
                 prove_param_field_bounds(program, facts, workspace, block, base, owner, callee_id, machine_idx, block_idx, inst_id, remaining - 1u64, verdict)
-            }
-        };
-    }
-
-    machine prove_comparisons(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|lowered_types|::LoweredTypes,
-        workspace: @|check_workspace|::MachineCheckWorkspace,
-        block: u64,
-        base: u32,
-        owner: u64,
-        machine_idx: u32,
-        block_idx: u32,
-        inst_id: u32,
-        remaining: u64,
-        verdict: @mutable |cverdict|::CheckedProgramVerdict
-    )
-        terminates by remaining
-    {
-        match {
-            remaining == 0 || !|cverdict|::is_ok(verdict) -> {},
-            remaining > program.comparisons.length || owner >= program.machines.length ->
-                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
-            _ -> {
-                let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, remaining - 1);
-                match (pair.owner >= (program.machine_count as u64)) {
-                    true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
-                    false ->
-                        match (pair.owner == owner) {
-                            true -> {
-                                prove_pair(program, facts, workspace, block, base, owner, pair, machine_idx, block_idx, inst_id, verdict);
-                            },
-                            false -> {}
-                        }
-                };
-                prove_comparisons(program, facts, workspace, block, base, owner, machine_idx, block_idx, inst_id, remaining - 1, verdict)
             }
         };
     }
@@ -863,6 +802,76 @@ machine exact_sum_contains(
         }
     };
     outcome
+}
+
+// Ranges decide some comparisons before an order proof is needed. For a
+// variable sum, difference or window, algebraic simplification alone cannot
+// discharge a floor-only obligation. The order graph can still prove it from
+// premises on the exact values, including facts established by a branch.
+public machine needs_order_proof(
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    left: u32,
+    left_length: bool8,
+    right: u32,
+    right_length: bool8,
+    relation: |lowered_program|::ParameterRelation
+) -> bool8 {
+    (variable(program, verdict, left, left_length) || variable(program, verdict, right, right_length)) && !interval_order(
+        bounds(workspace, verdict, left, left_length),
+        bounds(workspace, verdict, right, right_length),
+        relation
+    )
+
+    machine variable(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        value: u32,
+        length: bool8
+    ) -> bool8 {
+        let row: |lowered_program|::LoweredInst = |proof_terms|::instruction(program, |branch_bounds|::unique_immutable_init(program, value));
+        let outcome: bool8 = match {
+            length -> row.op == |lowered_program|::OP_COLLECTION_WINDOW,
+            row.op == |lowered_program|::OP_COLLECTION_LENGTH ->
+                |proof_terms|::instruction(program, |branch_bounds|::unique_immutable_init(program, row.arg_a)).op == |lowered_program|::OP_COLLECTION_WINDOW,
+            row.op == |lowered_program|::OP_ADD || row.op == |lowered_program|::OP_SUB -> {
+                !|proof_terms|::constant_operand(program, verdict, row.arg_b, row.type_id).known && !(row.op == |lowered_program|::OP_ADD && |proof_terms|::constant_operand(
+                    program,
+                    verdict,
+                    row.arg_a,
+                    row.type_id
+                ).known)
+            },
+            _ -> row.op == |lowered_program|::OP_MUL
+        };
+        outcome
+    }
+}
+
+machine bounds(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    value: u32,
+    length: bool8
+) -> |cverdict|::Interval {
+    transition {
+        value == 0 -> |cverdict|::Interval { .. },
+        length -> |check_workspace|::collection_length_at(workspace, (value as u64) - 1),
+        _ -> |cverdict|::value_range_at(verdict, (value as u64) - 1)
+    }
+}
+
+machine interval_order(
+    first: |cverdict|::Interval,
+    second: |cverdict|::Interval,
+    relation: |lowered_program|::ParameterRelation
+) -> bool8 {
+    first.known && second.known && first.minimum <= first.maximum && second.minimum <= second.maximum && match relation {
+        |lowered_program|::ParameterRelation::Equal -> first.minimum == first.maximum && second.minimum == second.maximum && first.minimum == second.minimum,
+        |lowered_program|::ParameterRelation::Less -> first.maximum < second.minimum,
+        |lowered_program|::ParameterRelation::LessOrEqual -> first.maximum <= second.minimum
+    }
 }
 
 public machine comparison_holds(
@@ -1288,10 +1297,7 @@ machine call_any_upper_bound_holds_direct(
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     let callee_machine_id: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
-    let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-        true -> program.result_upper_bound_count,
-        false -> program.result_upper_bounds.length
-    };
+    let limit: u64 = program.result_upper_bounds.length;
     let outcome: bool8 = match callee_machine_id == 0u64 || callee_machine_id >(program.machine_count as u64) || callee_machine_id > program.machines.length
             || callee_machine_id > program.machine_meta.length || |lowered_program|::residual_ensures_at(program, callee_machine_id - 1u64) || limit == 0u64 {
         true -> false,
@@ -1563,10 +1569,7 @@ machine call_upper_chain_holds_direct(
                             true -> true,
                             false -> {
                                 let cid: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
-                                let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-                                    true -> program.result_upper_bound_count,
-                                    false -> program.result_upper_bounds.length
-                                };
+                                let limit: u64 = program.result_upper_bounds.length;
                                 let next_count: u64 = match cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length
                                         || cid > program.machine_meta.length || |lowered_program|::residual_ensures_at(program, cid - 1u64) || limit == 0u64
                                         || |lowered_program|::machines_at(program, cid - 1u64).return_type != call_inst.type_id || call_inst.type_id != carrier {
@@ -1609,6 +1612,34 @@ machine call_upper_chain_holds_direct(
     }
 }
 
+public machine upper_parameter(
+    program: @|lowered_program|::LoweredProgram,
+    owner: u64
+) -> |lowered_program|::ResultUpperBound {
+    first(|lowered_program|::result_upper_bounds_slice(program), owner, 0)
+
+    machine first(
+        rows: @[|lowered_program|::ResultUpperBound],
+        owner: u64,
+        index: u64
+    ) -> |lowered_program|::ResultUpperBound
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: |lowered_program|::ResultUpperBound = match index == rows.length {
+            true -> |lowered_program|::ResultUpperBound { .. },
+            false -> {
+                let row: |lowered_program|::ResultUpperBound = rows[index];
+                match row.owner == owner && row.offset == 0 && !row.has_sentinel && row.sub_param_local == 0 && row.field_offset == 0 {
+                    true -> row,
+                    false -> first(rows, owner, index + 1)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine resolve_call_upper_arg(
     program: @|lowered_program|::LoweredProgram,
     carrier: u32,
@@ -1616,17 +1647,13 @@ machine resolve_call_upper_arg(
 ) -> CallUpperArg {
     let callee_machine_id: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
     let outcome: CallUpperArg = match callee_machine_id == 0u64 || callee_machine_id >(program.machine_count as u64) || callee_machine_id > program.machines.length
-            || callee_machine_id > program.machine_meta.length || callee_machine_id > program.machine_meta.length || callee_machine_id > program.machine_meta.length
-            || |lowered_program|::residual_ensures_at(program, callee_machine_id - 1u64) || |lowered_program|::result_upper_param_at(
-            program,
-            callee_machine_id - 1u64
-        ) == 0u32 {
+            || callee_machine_id > program.machine_meta.length || |lowered_program|::residual_ensures_at(program, callee_machine_id - 1u64) {
         true -> CallUpperArg { .. },
         false -> {
             let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_machine_id - 1u64);
-            let up_local: u64 = |lowered_program|::result_upper_param_at(program, callee_machine_id - 1u64) as u64;
+            let bound: |lowered_program|::ResultUpperBound = upper_parameter(program, callee_machine_id - 1u64);
+            let up_local: u64 = bound.param_local as u64;
             let pstart: u64 = callee.param_start as u64;
-            let up_is_length: bool8 = |lowered_program|::result_upper_param_is_length_at(program, callee_machine_id - 1u64);
             let parameter_offset: u64 = (up_local -| pstart) -| 1u64;
             match callee.return_type != call_inst.type_id || call_inst.type_id != carrier || up_local <= pstart || parameter_offset >= (callee.param_count as u64) {
                 true -> CallUpperArg { .. },
@@ -1640,7 +1667,7 @@ machine resolve_call_upper_arg(
                         false -> CallUpperArg {
                                 found: true,
                                 arg_val: |lowered_program|::args_at(program, argument_position),
-                                is_length: up_is_length
+                                is_length: bound.is_length
                             }
                     }
                 }
@@ -1779,6 +1806,13 @@ machine comparison_holds_direct(
         left_length_target,
         right_length_target
     ));
+    let window_le_right: bool8 = match carrier == |lowered_types|::TYPE_U64 && left_length_target != 0 && right_length_target == 0 && relation in |lowered_program|::ParameterRelation::LessOrEqual {
+        true -> {
+            let span: |proof_terms|::Window = |proof_terms|::window(program, left_length_target, true);
+            span.end != 0 && same_window_bound(program, facts, workspace, verdict, span.end, eff_right)
+        },
+        false -> false
+    };
     let sum_le_right: bool8 = match (relation in |lowered_program|::ParameterRelation::LessOrEqual || relation in |lowered_program|::ParameterRelation::Less)
             && !eff_left_length && block < workspace.dominators.length && effective_left_initializer > 0 && effective_left_initializer <= program.insts.length
             && (effective_left_initializer - 1) < |cverdict|::exact_arithmetic_proved_len(verdict) && |cverdict|::exact_arithmetic_proved_at(
@@ -2082,14 +2116,8 @@ machine comparison_holds_direct(
             let signed_carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, true);
             let first: |cverdict|::Interval = |cverdict|::value_range_at(verdict, left_value - 1u64);
             let second: |cverdict|::Interval = |cverdict|::value_range_at(verdict, right_value - 1u64);
-            let signed_range_holds: bool8 = signed_carrier.known && first.known && second.known && first.minimum <= first.maximum && second.minimum <= second.maximum
-                && first.minimum >= signed_carrier.minimum && first.maximum <= signed_carrier.maximum && second.minimum >= signed_carrier.minimum
-                && second.maximum <= signed_carrier.maximum && match relation {
-                |lowered_program|::ParameterRelation::Equal ->
-                    first.minimum == first.maximum && second.minimum == second.maximum && first.minimum == second.minimum,
-                |lowered_program|::ParameterRelation::Less -> first.maximum < second.minimum,
-                |lowered_program|::ParameterRelation::LessOrEqual -> first.maximum <= second.minimum
-            };
+            let signed_range_holds: bool8 = signed_carrier.known && first.minimum >= signed_carrier.minimum && first.maximum <= signed_carrier.maximum
+                && second.minimum >= signed_carrier.minimum && second.maximum <= signed_carrier.maximum && interval_order(first, second, relation);
             let signed_guarded: bool8 = match relation {
                 |lowered_program|::ParameterRelation::Equal -> guarded_equal(program, facts, workspace, block, eff_left, false, eff_right, false, verdict),
                 |lowered_program|::ParameterRelation::Less -> guarded(program, facts, workspace, block, eff_left, false, eff_right, false, true, verdict),
@@ -2120,7 +2148,7 @@ machine comparison_holds_direct(
         relation in |lowered_program|::ParameterRelation::Equal && !eff_left_length && !eff_right_length && |guards|::payload_equal(program, facts, verdict, eff_left, eff_right) ->
             true,
         same_measured_eq -> !(relation in |lowered_program|::ParameterRelation::Less),
-        sum_le_right || sub_le_right || div_le_right || mod_lt_right -> true,
+        window_le_right || sum_le_right || sub_le_right || div_le_right || mod_lt_right -> true,
         // Passing the field instead of its record preserves the very same
         // ordered pair. Match the original receiver and the actual upper argument.
         carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lowered_program|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && effective_left_initializer > 0 && effective_left_initializer <= (program.inst_count as u64) && effective_left_initializer <= program.insts.length && |lowered_program|::insts_at(program, effective_left_initializer - 1).op == |lowered_program|::OP_FIELD_READ && |lowered_program|::insts_at(program, effective_left_initializer - 1).imm_u64 == 0 && |lowered_program|::insts_at(program, effective_left_initializer - 1).type_id == carrier && |lowered_program|::insts_at(program, effective_left_initializer - 1).arg_b < 4294967295 && |record_limits|::proves(program, facts, verdict, match eff_right_length && eff_right > 0u32 { true -> |check_workspace|::collection_length_at(workspace, (eff_right as u64) - 1u64), false -> |cverdict|::Interval { .. } }, caller_machine_idx, |lowered_program|::insts_at(program, effective_left_initializer - 1).arg_a, |lowered_program|::insts_at(program, effective_left_initializer - 1).arg_b +| 1, 0, eff_right, eff_right_length, |check_workspace|::branches_slice(workspace), @incoming_dominators.positive, @incoming_dominators.negative) ->
@@ -2149,14 +2177,8 @@ machine comparison_holds_direct(
         against_length && block < 4294967294u64 && !(relation in |lowered_program|::ParameterRelation::Equal) && |index_bounds|::guarded_index_below_length(program, facts, workspace, verdict, caller_machine_idx, block_idx, block, length_right_value, eff_left, 1) ->
             true,
         _ -> {
-            let first: |cverdict|::Interval = match eff_left_length {
-                true -> |check_workspace|::collection_length_at(workspace, left_value - 1),
-                false -> |cverdict|::value_range_at(verdict, left_value - 1)
-            };
-            let second: |cverdict|::Interval = match eff_right_length {
-                true -> |check_workspace|::collection_length_at(workspace, right_value - 1),
-                false -> |cverdict|::value_range_at(verdict, right_value - 1)
-            };
+            let first: |cverdict|::Interval = bounds(workspace, verdict, eff_left, eff_left_length);
+            let second: |cverdict|::Interval = bounds(workspace, verdict, eff_right, eff_right_length);
             let unsigned_right: bool8 = eff_right_length || (|lowered_types|::type_kind(@facts.pool, carrier) == |lowered_types|::TY_KIND_INT
                 && |lowered_types|::type_data_a(@facts.pool, carrier) == 0u32);
             let zero_le_unsigned: bool8 = relation in |lowered_program|::ParameterRelation::LessOrEqual && !eff_left_length && unsigned_right
@@ -2172,8 +2194,7 @@ machine comparison_holds_direct(
             // Collection lengths retain their full range even beside a narrower formal.
             let scalar_limit: i128 = |s6_kb|::all_bits_u64(width) as i128;
             let length_limit: i128 = |s6_kb|::all_bits_u64(64) as i128;
-            let range_holds: bool8 = first.known && second.known && first.minimum <= first.maximum && second.minimum <= second.maximum && first.minimum >= 0
-                && second.minimum >= 0 && first.maximum <= (
+            let range_holds: bool8 = interval_order(first, second, relation) && first.minimum >= 0 && second.minimum >= 0 && first.maximum <= (
                 match left_length {
                     true -> length_limit,
                     false -> scalar_limit
@@ -2183,12 +2204,7 @@ machine comparison_holds_direct(
                     true -> length_limit,
                     false -> scalar_limit
                 }
-            ) && match relation {
-                |lowered_program|::ParameterRelation::Equal ->
-                    first.minimum == first.maximum && second.minimum == second.maximum && first.minimum == second.minimum,
-                |lowered_program|::ParameterRelation::Less -> first.maximum < second.minimum,
-                |lowered_program|::ParameterRelation::LessOrEqual -> first.maximum <= second.minimum
-            };
+            );
             let parameter_order_strict: bool8 = relation in |lowered_program|::ParameterRelation::Less && !eff_left_length && right_local != |lowered_program|::LOCAL_NONE
                 && block < workspace.dominators.length && |order_proof|::below(
                 program,
@@ -2428,9 +2444,9 @@ machine caller_has_unsigned_below(
     upper_length: bool8
 ) -> bool8 {
     let owner: u64 = (caller_machine_idx as u64) -| 1u64;
-    transition caller_machine_idx == 0u32 || upper_local == |lowered_program|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+    transition caller_machine_idx == 0u32 || upper_local == |lowered_program|::LOCAL_NONE || program.comparisons.length == 0u64 {
         true -> false,
-        false -> scan_below(program, owner, carrier, upper_local, upper_length, program.comparison_count)
+        false -> scan_below(program, owner, carrier, upper_local, upper_length, program.comparisons.length)
     }
 
     machine scan_below(
@@ -3837,35 +3853,20 @@ public machine inherited_comparison(
     right_length: bool8
 ) -> bool8 {
     let outcome: bool8 = match caller_machine_idx == 0u32 || left_local == |lowered_program|::LOCAL_NONE || right_local == |lowered_program|::LOCAL_NONE
-            || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+            || program.comparisons.length == 0u64 {
         true -> false,
         false -> {
-            match |lowered_program|::comparison_index_ready(program) {
-                true ->
-                    scan_caller_chain(
-                        program,
-                        carrier,
-                        relation,
-                        left_local,
-                        left_length,
-                        right_local,
-                        right_length,
-                        |lowered_program|::first_comparison_for_owner(program, (caller_machine_idx - 1u32) as u64),
-                        program.comparison_count
-                    ),
-                false ->
-                    scan_caller(
-                        program,
-                        (caller_machine_idx - 1u32) as u64,
-                        carrier,
-                        relation,
-                        left_local,
-                        left_length,
-                        right_local,
-                        right_length,
-                        program.comparison_count
-                    )
-            }
+            scan_caller_chain(
+                program,
+                carrier,
+                relation,
+                left_local,
+                left_length,
+                right_local,
+                right_length,
+                |lowered_program|::first_comparison_for_owner(program, (caller_machine_idx - 1u32) as u64),
+                program.comparisons.length
+            )
         }
     };
     outcome
@@ -3911,43 +3912,6 @@ public machine inherited_comparison(
                             |lowered_program|::next_comparison_for_owner(program, slot_one_based),
                             fuel - 1u64
                         )
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan_caller(
-        program: @|lowered_program|::LoweredProgram,
-        owner: u64,
-        carrier: u32,
-        relation: |lowered_program|::ParameterRelation,
-        left_local: u32,
-        left_length: bool8,
-        right_local: u32,
-        right_length: bool8,
-        remaining: u64
-    ) -> bool8
-        requires remaining <= program.comparisons.length
-        terminates by remaining
-    {
-        let outcome: bool8 = match remaining == 0u64 {
-            true -> false,
-            false -> {
-                let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, remaining - 1u64);
-                let direct_match: bool8 = pair.owner == owner && pair.carrier == carrier && pair.left == left_local && pair.right == right_local
-                    && pair.left_length == left_length && pair.right_length == right_length;
-                let symbol_equal: bool8 = pair.owner == owner && pair.carrier == carrier && pair.relation in |lowered_program|::ParameterRelation::Equal
-                    && pair.left == right_local && pair.right == left_local && pair.left_length == right_length && pair.right_length == left_length;
-                let entails: bool8 = match relation {
-                    |lowered_program|::ParameterRelation::Equal ->
-                        (direct_match && pair.relation in |lowered_program|::ParameterRelation::Equal) || symbol_equal,
-                    |lowered_program|::ParameterRelation::Less -> direct_match && pair.relation in |lowered_program|::ParameterRelation::Less,
-                    |lowered_program|::ParameterRelation::LessOrEqual -> direct_match || symbol_equal
-                };
-                match entails {
-                    true -> true,
-                    false -> scan_caller(program, owner, carrier, relation, left_local, left_length, right_local, right_length, remaining - 1u64)
                 }
             }
         };
@@ -4561,10 +4525,7 @@ machine collection_min_via_guarded_field(
     requires block_local < workspace.dominators.length
 {
     let col_local: u32 = |branch_bounds|::stable_collection_local(program, facts, actual);
-    let guard_limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let guard_limit: u64 = program.guards.length;
     col_local != 0u32 && scan_guards_for_col_min(program, facts, verdict, workspace, machine_idx, block_local, col_local, min_req, 0u64, guard_limit)
 }
 
@@ -5138,10 +5099,7 @@ machine value_strictly_below_by_caller_guards(
         true -> |branch_bounds|::stable_collection_local(program, facts, right_val),
         false -> |branch_bounds|::stable_local(program, right_val)
     };
-    let limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let limit: u64 = program.guards.length;
     caller_machine_idx != 0u32 && carrier == |lowered_types|::TYPE_U64 && lo_local != 0u32 && hi_local != 0u32 && scan(
         program,
         caller_machine_idx,

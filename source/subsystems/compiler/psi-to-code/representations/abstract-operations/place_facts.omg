@@ -372,6 +372,7 @@ machine pf_classify_depth(
         stack: @mutable [PfClassifyFrame]
     ) -> PfLayoutResult
         requires stack.length == 16u64 && frame_length < 16u64
+        terminates by 16u64 - frame_length
     {
         let outcome: PfLayoutResult = match decl.shape_kind == PF_SHAPE_PRIMITIVE_SCALAR {
             true -> unwind(@stack[..], frame_length, pf_scalar_layout(decl.scalar)),
@@ -396,6 +397,7 @@ machine pf_classify_depth(
         stack: @mutable [PfClassifyFrame]
     ) -> PfLayoutResult
         requires stack.length == 16u64 && frame_length < 16u64
+        terminates by 16u64 - frame_length
     {
         let outcome: PfLayoutResult = match !decl.has_literal_length || decl.array_length > 4294967295u64 {
             true -> unwind(@stack[..], frame_length, pf_aggregate_layout()),
@@ -415,6 +417,7 @@ machine pf_classify_depth(
         stack: @mutable [PfClassifyFrame]
     ) -> PfLayoutResult
         requires stack.length == 16u64 && frame_length < 16u64
+        terminates by 16u64 - frame_length
     {
         let ok_range: bool8 = decl.fields_start <= all_fields.length && decl.fields_count <= all_fields.length - decl.fields_start;
         let outcome: PfLayoutResult = match !ok_range {
@@ -438,6 +441,7 @@ machine pf_classify_depth(
         stack: @mutable [PfClassifyFrame]
     ) -> PfLayoutResult
         requires stack.length == 16u64 && frame_length < 16u64
+        terminates by 16u64 - frame_length
     {
         // #28516 (`33a76efa`): single-field scalar/float wrappers stay Aggregate.
         let outcome: PfLayoutResult = match field.field_kind == PF_FIELD_SCALAR {

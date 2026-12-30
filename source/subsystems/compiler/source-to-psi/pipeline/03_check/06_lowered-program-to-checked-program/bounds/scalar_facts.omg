@@ -437,7 +437,7 @@ machine difference_order(
     let first: u64 = left as u64;
     let second: u64 = right as u64;
     let outcome: |branch_bounds|::Order = match {
-        !prior.less || program.comparison_count == 0 || program.comparison_count > program.comparisons.length -> prior,
+        !prior.less || program.comparisons.length == 0 -> prior,
         machine_slot == 0 || machine_slot > program.machine_count as u64 || machine_slot > program.machines.length -> prior,
         first == 0 || second == 0 || first > program.locals.length || second > program.locals.length -> prior,
         (left_is_length || right_is_length) && carrier != |lowered_types|::TYPE_U64 -> prior,
@@ -472,11 +472,7 @@ machine difference_order(
                 _ -> {
                     // A direct edge is cheap and can also address parameters
                     // outside the transitive proof's bit set.
-                    let indexed: bool8 = |lowered_program|::comparison_index_ready(program);
-                    let head: u64 = match indexed {
-                        true -> |lowered_program|::first_comparison_for_owner(program, machine_slot - 1),
-                        false -> program.comparison_count
-                    };
+                    let head: u64 = |lowered_program|::first_comparison_for_owner(program, machine_slot - 1);
                     let direct: |branch_bounds|::Order = direct_order(
                         program,
                         machine_slot - 1,
@@ -485,9 +481,8 @@ machine difference_order(
                         right_is_length,
                         left,
                         left_is_length,
-                        indexed,
                         head,
-                        program.comparison_count
+                        program.comparisons.length
                     );
                     let bound: |branch_bounds|::Order = match direct.greater && head != 0 && target.param_count >= 3 {
                         true -> |parameter_order|::typed_entry_order(program, machine_id, carrier, right, right_is_length, left, left_is_length),
@@ -516,13 +511,12 @@ machine difference_order(
         lower_length: bool8,
         upper: u32,
         upper_length: bool8,
-        indexed: bool8,
         slot: u64,
         remaining: u64
     ) -> |branch_bounds|::Order
         terminates by remaining
     {
-        let outcome: |branch_bounds|::Order = match slot == 0 || slot > program.comparison_count || slot > program.comparisons.length || remaining == 0 {
+        let outcome: |branch_bounds|::Order = match slot == 0 || slot > program.comparisons.length || remaining == 0 {
             true -> |branch_bounds|::Order { less: true, equal: true, greater: true },
             false -> {
                 let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, slot - 1);
@@ -536,11 +530,8 @@ machine difference_order(
                             ..
                         },
                     false -> {
-                        let next: u64 = match indexed {
-                            true -> |lowered_program|::next_comparison_for_owner(program, slot),
-                            false -> slot - 1
-                        };
-                        direct_order(program, owner, carrier, lower, lower_length, upper, upper_length, indexed, next, remaining - 1)
+                        let next: u64 = |lowered_program|::next_comparison_for_owner(program, slot);
+                        direct_order(program, owner, carrier, lower, lower_length, upper, upper_length, next, remaining - 1)
                     }
                 }
             }

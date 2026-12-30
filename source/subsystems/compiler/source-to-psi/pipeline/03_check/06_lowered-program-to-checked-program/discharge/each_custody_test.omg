@@ -1,8 +1,7 @@
 // Positive + negative twin tests for Stage 06 `Each` / `EachAt` / `SparseEach` /
-// `SparseEachAt` / `EachQuantity` custody checking (`each_custody.omg` and `discharge.omg`).
+// `SparseEachAt` / `EachQuantity` custody checking (`each_custody.omg`).
 
 use each_custody.omg;
-use discharge.omg;
 
 public trait EachCustodyTests {
     machine run()
@@ -98,7 +97,6 @@ data CustodyWorkspace {
 }
 
 machine run_custody_operation(
-    use_facade: bool8,
     workspace: @mutable CustodyWorkspace,
     counts: |each_custody|::CustodyStateCounts,
     operation: |each_custody|::CoreEachOpInput
@@ -107,30 +105,16 @@ machine run_custody_operation(
     ensures result.counts.domain_count <= 8u64 && result.counts.interval_count <= 16u64 && result.counts.loan_count <= 8u64
 {
     let empty_facts: [|each_custody|::TermRelationFact; 1] = [|each_custody|::TermRelationFact { left: |each_custody|::term_literal(0u64), right: |each_custody|::term_literal(0u64), relation: |each_custody|::TERM_REL_EQUAL }];
-    transition use_facade {
-        false ->
-            |each_custody|::check_core_each_operation(
-                @mutable workspace.fields[..],
-                operation,
-                @mutable workspace.domains[..],
-                @mutable workspace.intervals[..],
-                @mutable workspace.loans[..],
-                @mutable workspace.scratch[..],
-                counts,
-                @empty_facts[0u64..0u64]
-            ),
-        true ->
-            |discharge|::discharge_check_core_each_operation(
-                @mutable workspace.fields[..],
-                operation,
-                @mutable workspace.domains[..],
-                @mutable workspace.intervals[..],
-                @mutable workspace.loans[..],
-                @mutable workspace.scratch[..],
-                counts,
-                @empty_facts[0u64..0u64]
-            )
-    }
+    |each_custody|::check_core_each_operation(
+        @mutable workspace.fields[..],
+        operation,
+        @mutable workspace.domains[..],
+        @mutable workspace.intervals[..],
+        @mutable workspace.loans[..],
+        @mutable workspace.scratch[..],
+        counts,
+        @empty_facts[0u64..0u64]
+    )
 }
 
 machine run_custody_ok(
@@ -142,7 +126,7 @@ machine run_custody_ok(
     ensures result.domain_count <= 8u64 && result.interval_count <= 16u64 && result.loan_count <= 8u64
     crashes? Trap
 {
-    let outcome: |each_custody|::CustodyCheckOutcome = run_custody_operation(false, workspace, counts, operation);
+    let outcome: |each_custody|::CustodyCheckOutcome = run_custody_operation(workspace, counts, operation);
     assert_true(outcome.status == |each_custody|::CUSTODY_OK);
     outcome.counts
 }
@@ -176,7 +160,7 @@ machine assert_sparse_operations_loop(
     match index < operations.length {
         false -> {},
         true -> {
-            assert_true(|discharge|::discharge_core_each_is_sparse(operations[index]));
+            assert_true(|each_custody|::core_each_is_sparse(operations[index]));
             assert_sparse_operations_loop(operations, index + 1u64)
         }
     };
@@ -232,12 +216,12 @@ public machine test_core_each_25_op_classifications_and_unknown_fail_closed()
     assert_true(!|each_custody|::core_each_is_mutable_borrow(|each_custody|::CORE_EACH_BORROW_ONE));
 
     // Negative twins: unknown operation tags fail closed.
-    assert_true(!|discharge|::discharge_core_each_is_valid(25u8));
-    assert_true(!|discharge|::discharge_core_each_is_valid(255u8));
+    assert_true(!|each_custody|::core_each_is_valid(25u8));
+    assert_true(!|each_custody|::core_each_is_valid(255u8));
     assert_true(|each_custody|::core_each_operation_family(25u8) == |each_custody|::FAMILY_UNKNOWN);
 
     mutable workspace: CustodyWorkspace;
-    assert_true(run_custody_operation(true, @mutable workspace, |each_custody|::empty_counts(), base_operation_input(25u8, 99u64)).status == |each_custody|::CUSTODY_REFUSE_UNKNOWN_OP);
+    assert_true(run_custody_operation(@mutable workspace, |each_custody|::empty_counts(), base_operation_input(25u8, 99u64)).status == |each_custody|::CUSTODY_REFUSE_UNKNOWN_OP);
 }
 
 public machine test_sparse_split_merge_coalesce_and_negative_twins()
@@ -289,7 +273,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
     bad_borrow_op.index_is_integer = true;
     bad_borrow_op.index_term = |each_custody|::term_literal(2u64);
     bad_borrow_op.loan_id = 100u64;
-    assert_true(run_custody_operation(false, @mutable workspace, counts_3, bad_borrow_op).status == |each_custody|::CUSTODY_REFUSE_INDEX_NOT_CONTAINED);
+    assert_true(run_custody_operation(@mutable workspace, counts_3, bad_borrow_op).status == |each_custody|::CUSTODY_REFUSE_INDEX_NOT_CONTAINED);
 
     // 5. Positive SparseMerge of rest ([0,2) U [3,5)) and place 12 ([2,3)) into place 13.
     let merge_op: |each_custody|::CoreEachOpInput = make_sparse_merge_op(5u64, rest_key_result.key, |each_custody|::key_root(12u64), 13u64);
@@ -316,7 +300,7 @@ public machine test_sparse_split_merge_coalesce_and_negative_twins()
         |each_custody|::key_root(21u64),
         22u64
     );
-    assert_true(run_custody_operation(false, @mutable workspace, counts_8, overlapping_merge_op).status == |each_custody|::CUSTODY_REFUSE_NOT_DISJOINT);
+    assert_true(run_custody_operation(@mutable workspace, counts_8, overlapping_merge_op).status == |each_custody|::CUSTODY_REFUSE_NOT_DISJOINT);
 }
 
 public machine test_loans_retire_conservation_and_loop_join()
@@ -352,7 +336,7 @@ public machine test_loans_retire_conservation_and_loop_join()
     mutable overlapping_borrow: |each_custody|::CoreEachOpInput = borrow_mut_index_one;
     overlapping_borrow.operation_tag = |each_custody|::CORE_EACH_BORROW_ONE;
     overlapping_borrow.loan_id = 3u64;
-    assert_true(run_custody_operation(false, @mutable workspace, counts_loan_2, overlapping_borrow).status == |each_custody|::CUSTODY_REFUSE_OVERLAPPING_LOAN);
+    assert_true(run_custody_operation(@mutable workspace, counts_loan_2, overlapping_borrow).status == |each_custody|::CUSTODY_REFUSE_OVERLAPPING_LOAN);
 
     // Negative twin: retiring while loans remain active refuses with UNRETURNED_LOAN.
     mutable retire_op: |each_custody|::CoreEachOpInput = base_operation_input(|each_custody|::CORE_EACH_RETIRE_EMPTY, 11u64);
@@ -362,7 +346,7 @@ public machine test_loans_retire_conservation_and_loop_join()
     retire_op.start_term = |each_custody|::term_literal(0u64);
     retire_op.has_end_arg = true;
     retire_op.end_term = |each_custody|::term_literal(0u64);
-    assert_true(run_custody_operation(false, @mutable workspace, counts_loan_2, retire_op).status == |each_custody|::CUSTODY_REFUSE_UNRETURNED_LOAN);
+    assert_true(run_custody_operation(@mutable workspace, counts_loan_2, retire_op).status == |each_custody|::CUSTODY_REFUSE_UNRETURNED_LOAN);
 
     // Release both loans -> empty retirement passes, non-empty retirement refuses.
     assert_true(|each_custody|::release_position_loan(@mutable workspace.loans[..], counts_loan_2.loan_count, 1u64));
@@ -370,7 +354,7 @@ public machine test_loans_retire_conservation_and_loop_join()
     let counts_after_retire: |each_custody|::CustodyStateCounts = run_custody_ok(@mutable workspace, counts_loan_2, retire_op);
 
     retire_op.end_term = |each_custody|::term_literal(1u64);
-    assert_true(run_custody_operation(false, @mutable workspace, counts_after_retire, retire_op).status == |each_custody|::CUSTODY_REFUSE_NOT_EMPTY_ON_RETIRE);
+    assert_true(run_custody_operation(@mutable workspace, counts_after_retire, retire_op).status == |each_custody|::CUSTODY_REFUSE_NOT_EMPTY_ON_RETIRE);
 
     // Contiguous split & shift conservation (positive + negative twins).
     mutable contiguous_split: |each_custody|::CoreEachOpInput = base_operation_input(|each_custody|::CORE_EACH_SPLIT, 12u64);
@@ -383,7 +367,7 @@ public machine test_loans_retire_conservation_and_loop_join()
     let counts_after_split: |each_custody|::CustodyStateCounts = run_custody_ok(@mutable workspace, counts_after_retire, contiguous_split);
 
     contiguous_split.mid_term = |each_custody|::term_literal(7u64);
-    assert_true(run_custody_operation(false, @mutable workspace, counts_after_split, contiguous_split).status == |each_custody|::CUSTODY_REFUSE_CONSERVATION_MISMATCH);
+    assert_true(run_custody_operation(@mutable workspace, counts_after_split, contiguous_split).status == |each_custody|::CUSTODY_REFUSE_CONSERVATION_MISMATCH);
 
     // Loop-header join marks carried loans conservative -> blocks borrowing even a distinct index!
     let left_loans: [|each_custody|::ActiveLoanEntry; 1] = [|each_custody|::ActiveLoanEntry { occupied: true, loan_id: 77u64, carrier_key: |each_custody|::key_root(30u64), has_exact_index: true, index_term: |each_custody|::term_literal(1u64), is_mutable: true, is_conservative_join: false }];
@@ -416,10 +400,10 @@ public machine test_loans_retire_conservation_and_loop_join()
     );
     assert_true(joined.status == |each_custody|::CUSTODY_OK && joined.counts.loan_count == 1u64 && joined_workspace.loans[0u64].is_conservative_join);
     assert_true(joined.counts.domain_count <= 8u64 && joined.counts.interval_count <= 16u64 && joined.counts.loan_count <= 8u64);
-    assert_true(run_custody_operation(false, @mutable joined_workspace, joined.counts, borrow_mut_index_three).status == |each_custody|::CUSTODY_REFUSE_OVERLAPPING_LOAN);
+    assert_true(run_custody_operation(@mutable joined_workspace, joined.counts, borrow_mut_index_three).status == |each_custody|::CUSTODY_REFUSE_OVERLAPPING_LOAN);
 }
 
-public machine test_use_verdict_merge_and_facade()
+public machine test_use_verdict_merge()
     satisfies EachCustodyTests::run
     crashes? Trap
 {
@@ -443,7 +427,7 @@ public machine test_use_verdict_merge_and_facade()
         empty_use
     ];
     // Overwrites existing OK at op 10.
-    let first_merge: |each_custody|::UseMergeResult = |discharge|::discharge_merge_custody_use_verdict(
+    let first_merge: |each_custody|::UseMergeResult = |each_custody|::merge_custody_use_verdict(
         @mutable uses[..],
         2u64,
         10u64,
@@ -453,7 +437,7 @@ public machine test_use_verdict_merge_and_facade()
     assert_true(uses[0u64].verdict_state == |each_custody|::USE_VERDICT_ERR && uses[0u64].detail_code == |each_custody|::CUSTODY_REFUSE_INDEX_NOT_CONTAINED);
 
     // Preserves earlier ERR at op 20.
-    let second_merge: |each_custody|::UseMergeResult = |discharge|::discharge_merge_custody_use_verdict(
+    let second_merge: |each_custody|::UseMergeResult = |each_custody|::merge_custody_use_verdict(
         @mutable uses[..],
         first_merge.use_count,
         20u64,
@@ -462,7 +446,7 @@ public machine test_use_verdict_merge_and_facade()
     assert_true(second_merge.status == |each_custody|::CUSTODY_OK && second_merge.use_count == 2u64 && uses[1u64].detail_code == |each_custody|::CUSTODY_REFUSE_NOT_DISJOINT);
 
     // Appends new ERR at op 30.
-    let third_merge: |each_custody|::UseMergeResult = |discharge|::discharge_merge_custody_use_verdict(
+    let third_merge: |each_custody|::UseMergeResult = |each_custody|::merge_custody_use_verdict(
         @mutable uses[..],
         second_merge.use_count,
         30u64,
@@ -609,7 +593,7 @@ public machine test_non_empty_drop_simultaneous_swap_and_machine_driver_twins()
         alias_count: 0u64,
         loan_count: 0u64
     };
-    let swapped: |each_custody|::CustodyCheckOutcome = |discharge|::discharge_apply_edge_bindings_simultaneous(
+    let swapped: |each_custody|::CustodyCheckOutcome = |each_custody|::apply_edge_bindings_simultaneous(
         @mutable fields[..],
         @swap_bindings[..],
         @mutable swap_domains[..],
@@ -628,7 +612,7 @@ public machine test_non_empty_drop_simultaneous_swap_and_machine_driver_twins()
         |each_custody|::empty_loan_entry(),
         |each_custody|::empty_loan_entry()
     ];
-    let exit_non_empty: u8 = |discharge|::discharge_check_all_domains_retired_on_exit(
+    let exit_non_empty: u8 = |each_custody|::check_all_domains_retired_on_exit(
         @fields[..],
         @swap_domains[..],
         swapped.counts.domain_count,
@@ -813,7 +797,7 @@ public machine test_non_empty_drop_simultaneous_swap_and_machine_driver_twins()
         zero_iv
     ];
     mutable drv_uses: [|each_custody|::StorageUseRow; 4] = [empty_use, empty_use, empty_use, empty_use];
-    let pos_res: |each_custody|::MachineCustodyResult = |discharge|::discharge_check_machine_each_custody(
+    let pos_res: |each_custody|::MachineCustodyResult = |each_custody|::check_machine_each_custody(
         @mutable fields[..],
         @pos_steps[..],
         @mutable drv_domains[..],
@@ -847,7 +831,7 @@ public machine test_non_empty_drop_simultaneous_swap_and_machine_driver_twins()
             drop_key: |each_custody|::key_root(0u64)
         }
     ];
-    let neg_res: |each_custody|::MachineCustodyResult = |discharge|::discharge_check_machine_each_custody(
+    let neg_res: |each_custody|::MachineCustodyResult = |each_custody|::check_machine_each_custody(
         @mutable fields[..],
         @neg_steps[..],
         @mutable drv_domains[..],

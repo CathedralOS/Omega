@@ -219,10 +219,7 @@ machine call_param_field_bound_extra(
                     field_one_based,
                     program.inst_count as u64
                 );
-                let glim: u64 = match program.guard_count <= program.guards.length {
-                    true -> program.guard_count,
-                    false -> program.guards.length
-                };
+                let glim: u64 = program.guards.length;
                 unchanged_field && field_one_based < 65536u64 && scan_lr_guards(
                     program,
                     caller_machine_idx,

@@ -321,7 +321,7 @@ public machine test_shared_ref_depth2_capacity_and_swap_buffer_lowering_twins()
     // 1. Positive: `capacity(buffer: @Buf)` lowers `ensures result == buffer.run.count`.
     |support|::lower_postcondition_bound(@tables, @resolved, @typed, @prepared, @clauses, 1u64, 0u64, @mutable program);
     |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0u64));
-    |support|::require_ok(program.result_upper_bound_count == 1u64);
+    |support|::require_ok(program.result_upper_bounds.length == 1u64);
     let result_upper_bound: |lowered_program|::ResultUpperBound = |lowered_program|::result_upper_bounds_at(@program, 0u64);
     |support|::require_ok(result_upper_bound.owner == 0u64 && result_upper_bound.param_local == capacity_local && result_upper_bound.equal && !result_upper_bound.strict
         && result_upper_bound.field_offset == 1u32 && result_upper_bound.field_offset_inner == 1u32);

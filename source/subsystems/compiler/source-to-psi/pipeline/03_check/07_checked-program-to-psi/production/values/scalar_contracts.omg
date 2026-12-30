@@ -216,49 +216,104 @@ machine emit_param_comparison(
     first_require: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
-    let outcome: bool8 = match cmp.owner != machine_slot || cmp.left_length || cmp.right_length || cmp.left == 0u32 || cmp.right == 0u32 {
-        true -> true,
+    let arm: |lowered_program|::OrderArm = |lowered_program|::OrderArm {
+        left: |lowered_program|::GuardSubject { local: cmp.left, is_length: cmp.left_length, .. },
+        comparison: match cmp.relation {
+            |lowered_program|::ParameterRelation::Equal -> |lowered_program|::OP_EQ,
+            |lowered_program|::ParameterRelation::Less -> |lowered_program|::OP_LT,
+            |lowered_program|::ParameterRelation::LessOrEqual -> |lowered_program|::OP_LE
+        },
+        right: |lowered_program|::OrderOperand::Subject {
+            value: |lowered_program|::GuardSubject { local: cmp.right, is_length: cmp.right_length, .. }
+        }
+    };
+    let prop: |facts|::ScalarContractProp = scalar_comparison(arm, param_start, param_count, arenas);
+    let outcome: bool8 = cmp.owner != machine_slot || prop.relation_tag == 0 || prop.left_value_id == prop.right_value_id || push_unique_require(
+        input,
+        first_require,
+        prop
+    );
+    outcome
+}
+
+// Whole scalar parameters have published value IDs. A projection or
+// length belongs to a different kind of contract, never to its root ID.
+machine scalar_comparison(
+    arm: |lowered_program|::OrderArm,
+    param_start: u64,
+    param_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas
+) -> |facts|::ScalarContractProp {
+    let left: u64 = parameter_slot(arm.left, param_start, param_count);
+    let op: u8 = arm.comparison;
+    let tag: u8 = match {
+        op == |lowered_program|::OP_EQ -> |facts|::SCALAR_PROP_EQUAL,
+        op == |lowered_program|::OP_LT || op == |lowered_program|::OP_GT -> |facts|::SCALAR_PROP_LESS_THAN,
+        op == |lowered_program|::OP_LE || op == |lowered_program|::OP_GE -> |facts|::SCALAR_PROP_LESS_OR_EQUAL,
+        _ -> 0
+    };
+    let outcome: |facts|::ScalarContractProp = match tag == 0 || !|arenas_mod|::contains_local(arenas, left) {
+        true -> |facts|::ScalarContractProp { .. },
         false -> {
-            let left_slot: u64 = (cmp.left as u64) -| 1u64;
-            let right_slot: u64 = (cmp.right as u64) -| 1u64;
-            let in_range: bool8 = left_slot >= param_start && (left_slot -| param_start) < param_count && right_slot >= param_start && (right_slot -| param_start) < param_count
-                && |arenas_mod|::contains_local(arenas, left_slot) && |arenas_mod|::contains_local(arenas, right_slot);
-            match !in_range {
-                true -> true,
-                false -> {
-                    let lv: u64 = |arenas_mod|::local_val_at(arenas, left_slot);
-                    let return_value: u64 = |arenas_mod|::local_val_at(arenas, right_slot);
-                    let first_scalar_type: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, left_slot));
-                    let second_scalar_type: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, right_slot));
-                    match lv == 0u64 || return_value == 0u64 || lv == return_value || !is_integer_carrier(first_scalar_type) || !|scalar|::same_type(
-                            first_scalar_type,
-                            second_scalar_type
+            let carrier: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, left));
+            let lhs: u64 = |arenas_mod|::local_val_at(arenas, left);
+            let reverse: bool8 = op == |lowered_program|::OP_GT || op == |lowered_program|::OP_GE;
+            let rhs: u64 = match arm.right {
+                |lowered_program|::OrderOperand::Literal { .. } -> 0,
+                |lowered_program|::OrderOperand::Subject { value } -> {
+                    let right: u64 = parameter_slot(value, param_start, param_count);
+                    match |arenas_mod|::contains_local(arenas, right) && |scalar|::same_type(
+                            carrier,
+                            |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, right))
                         ) {
-                        true -> true,
-                        false -> {
-                            let rel_tag: u8 = match cmp.relation {
-                                |lowered_program|::ParameterRelation::Equal -> |facts|::SCALAR_PROP_EQUAL,
-                                |lowered_program|::ParameterRelation::Less -> |facts|::SCALAR_PROP_LESS_THAN,
-                                |lowered_program|::ParameterRelation::LessOrEqual -> |facts|::SCALAR_PROP_LESS_OR_EQUAL
-                            };
-                            push_unique_require(
-                                input,
-                                first_require,
-                                |facts|::ScalarContractProp {
-                                    relation_tag: rel_tag,
-                                    left_value_id: lv,
-                                    right_value_id: return_value,
-                                    carrier: first_scalar_type,
-                                    ..
-                                }
-                            )
-                        }
+                        true -> |arenas_mod|::local_val_at(arenas, right),
+                        false -> 0
                     }
                 }
+            };
+            let literal: i128 = match arm.right {
+                |lowered_program|::OrderOperand::Literal { value } -> value,
+                |lowered_program|::OrderOperand::Subject { .. } -> 0
+            };
+            match lhs == 0 || !is_integer_carrier(carrier) || (rhs == 0 && arm.right in |lowered_program|::OrderOperand::Subject) {
+                true -> |facts|::ScalarContractProp { .. },
+                false ->
+                    match reverse {
+                        true ->
+                            |facts|::ScalarContractProp {
+                                relation_tag: tag,
+                                left_value_id: rhs,
+                                left_literal: literal,
+                                right_value_id: lhs,
+                                carrier: carrier,
+                                ..
+                            },
+                        false ->
+                            |facts|::ScalarContractProp {
+                                relation_tag: tag,
+                                left_value_id: lhs,
+                                right_value_id: rhs,
+                                right_literal: literal,
+                                carrier: carrier,
+                                ..
+                            }
+                    }
             }
         }
     };
     outcome
+
+    machine parameter_slot(
+        value: |lowered_program|::GuardSubject,
+        start: u64,
+        count: u64
+    ) -> u64 {
+        let slot: u64 = (value.local as u64) -| 1;
+        transition value.local != 0 && value.field == 0 && !value.is_length && slot >= start && slot - start < count {
+            true -> slot,
+            false -> 18446744073709551615u64
+        }
+    }
 }
 
 machine emit_param_embedded_sums(
@@ -275,27 +330,24 @@ machine emit_param_embedded_sums(
         true -> false,
         false -> {
             let target_id: u32 = (machine_slot + 1u64) as u32;
-            match |lowered_program|::guard_index_ready(program) {
-                true ->
-                    walk_guard_chain(
-                        program,
-                        target_id,
-                        param_start,
-                        param_count,
-                        arenas,
-                        first_require,
-                        first_raw,
-                        |lowered_program|::first_guard_for_machine(program, target_id),
-                        program.guard_count,
-                        input
-                    ),
-                false -> scan_guards_linear(program, target_id, param_start, param_count, arenas, first_require, first_raw, 0u64, program.guard_count, input)
-            }
+            walk_guard_chain(
+                program,
+                target_id,
+                param_start,
+                param_count,
+                arenas,
+                first_require,
+                first_raw,
+                |lowered_program|::first_guard_for_machine(program, target_id),
+                program.guards.length,
+                input
+            )
         }
     };
     outcome
 
     machine emit_guard(
+        program: @|lowered_program|::LoweredProgram,
         guard: |lowered_program|::EntryGuard,
         target_id: u32,
         param_start: u64,
@@ -312,8 +364,8 @@ machine emit_param_embedded_sums(
                     |lowered_program|::ScalarGuard::EmbeddedSum { factor, scale, addend, endpoint } ->
                         emit_embedded_sum_prop(factor, scale, addend, endpoint, param_start, param_count, arenas, first_require, input),
                     |lowered_program|::ScalarGuard::Ordered { .. } -> true,
-                    |lowered_program|::ScalarGuard::Alternative { first, first_max, second, second_max } ->
-                        emit_alternative_prop(first, first_max, second, second_max, param_start, param_count, arenas, first_raw, input),
+                    |lowered_program|::ScalarGuard::Alternative { start, count } ->
+                        emit_alternative_prop(|lowered_program|::alternative_arms(program, start, count), param_start, param_count, arenas, first_raw, input),
                     |lowered_program|::ScalarGuard::Affine { .. } -> true,
                     |lowered_program|::ScalarGuard::LengthBound { .. } -> true,
                     |lowered_program|::ScalarGuard::Window { .. } -> true,
@@ -378,58 +430,49 @@ machine emit_param_embedded_sums(
     }
 
     machine emit_alternative_prop(
-        first: |lowered_program|::GuardSubject,
-        first_max: u64,
-        second: |lowered_program|::GuardSubject,
-        second_max: u64,
+        arms: @[|lowered_program|::OrderArm],
         param_start: u64,
         param_count: u64,
         arenas: @|arenas_mod|::Stage07TranslationArenas,
         first_raw: u64,
         input: @mutable |codec|::CanonicalPublishInput
     ) -> bool8 {
-        let invalid_subject: bool8 = first.field != 0u32 || first.is_length || second.field != 0u32 || second.is_length || first.local == 0u32
-            || second.local == 0u32;
-        let first_slot: u64 = (first.local as u64) -| 1u64;
-        let second_slot: u64 = (second.local as u64) -| 1u64;
-        let in_range: bool8 = !invalid_subject && first_slot >= param_start && (first_slot -| param_start) < param_count && second_slot >= param_start
-            && (second_slot -| param_start) < param_count && |arenas_mod|::contains_local(arenas, first_slot) && |arenas_mod|::contains_local(
-            arenas,
-            second_slot
-        );
-        let outcome: bool8 = match !in_range {
-            true -> true,
-            false -> {
-                let first_val: u64 = |arenas_mod|::local_val_at(arenas, first_slot);
-                let second_val: u64 = |arenas_mod|::local_val_at(arenas, second_slot);
-                let first_ty: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, first_slot));
-                let second_ty: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, second_slot));
-                let first_range: |facts|::CarrierRange = |facts|::scalar_carrier_range(first_ty);
-                let second_range: |facts|::CarrierRange = |facts|::scalar_carrier_range(second_ty);
-                match first_val == 0u64 || second_val == 0u64 || !first_range.valid || !second_range.valid || first_ty.signed || second_ty.signed
-                        || first_ty.width > 64u16 || second_ty.width > 64u16 || (first_max as i128) > first_range.maximum || (second_max as i128) > second_range.maximum {
-                    true -> true,
-                    false -> {
-                        mutable encoded_buf: [u8; 160];
-                        let encoded: |facts|::RawEncodedProp = |facts|::encode_raw_alternative_disjunction(
-                            first_val,
-                            first_ty,
-                            first_max,
-                            second_val,
-                            second_ty,
-                            second_max,
-                            @mutable encoded_buf[..]
-                        );
-                        encoded.ok && encoded.len <= encoded_buf.length && |codec|::push_unique_machine_raw_require(
-                            input,
-                            first_raw,
-                            @encoded_buf[..encoded.len]
-                        )
-                    }
-                }
+        mutable props: [|facts|::ScalarContractProp; 64];
+        let outcome: bool8 = match {
+            arms.length < 2 || arms.length > props.length -> false,
+            !translate(arms, param_start, param_count, arenas, @mutable props[..], 0) -> true,
+            _ -> {
+                mutable bytes: [u8; 8192];
+                let encoded: |facts|::RawEncodedProp = |facts|::encode_raw_alternative_disjunction(@props[..arms.length], @mutable bytes[..]);
+                encoded.ok && encoded.len <= bytes.length && |codec|::push_unique_machine_raw_require(input, first_raw, @bytes[..encoded.len])
             }
         };
         outcome
+
+        machine translate(
+            arms: @[|lowered_program|::OrderArm],
+            start: u64,
+            count: u64,
+            arenas: @|arenas_mod|::Stage07TranslationArenas,
+            props: @mutable [|facts|::ScalarContractProp],
+            index: u64
+        ) -> bool8
+            requires index <= arms.length && arms.length <= props.length
+            terminates by arms.length - index
+        {
+            let outcome: bool8 = match index == arms.length {
+                true -> true,
+                false -> {
+                    let prop: |facts|::ScalarContractProp = scalar_comparison(arms[index], start, count, arenas);
+                    props[index] = prop;
+                    match prop.relation_tag != 0 {
+                        true -> translate(arms, start, count, arenas, props, index + 1),
+                        false -> false
+                    }
+                }
+            };
+            outcome
+        }
     }
 
     machine walk_guard_chain(
@@ -451,6 +494,7 @@ machine emit_param_embedded_sums(
             fuel == 0u64 || slot_one_based > program.guards.length -> false,
             _ ->
                 match emit_guard(
+                        program,
                         |lowered_program|::guards_at(program, slot_one_based - 1u64),
                         target_id,
                         param_start,
@@ -478,31 +522,6 @@ machine emit_param_embedded_sums(
         };
         outcome
     }
-
-    machine scan_guards_linear(
-        program: @|lowered_program|::LoweredProgram,
-        target_id: u32,
-        param_start: u64,
-        param_count: u64,
-        arenas: @|arenas_mod|::Stage07TranslationArenas,
-        first_require: u64,
-        first_raw: u64,
-        index: u64,
-        limit: u64,
-        input: @mutable |codec|::CanonicalPublishInput
-    ) -> bool8
-        terminates by limit -| index
-    {
-        let outcome: bool8 = match {
-            index >= limit || index >= program.guards.length -> true,
-            _ ->
-                match emit_guard(|lowered_program|::guards_at(program, index), target_id, param_start, param_count, arenas, first_require, first_raw, input) {
-                    false -> false,
-                    true -> scan_guards_linear(program, target_id, param_start, param_count, arenas, first_require, first_raw, index + 1u64, limit, input)
-                }
-        };
-        outcome
-    }
 }
 
 machine emit_param_comparisons(
@@ -512,28 +531,20 @@ machine emit_param_comparisons(
     param_count: u64,
     arenas: @|arenas_mod|::Stage07TranslationArenas,
     first_require: u64,
-    index: u64,
     limit: u64,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool8
-    requires index <= limit, limit <= program.comparisons.length
-    terminates by limit - index
-{
-    let outcome: bool8 = match index == 0u64 && |lowered_program|::comparison_index_ready(program) {
-        true ->
-            walk_chain(
-                program,
-                machine_slot,
-                param_start,
-                param_count,
-                arenas,
-                first_require,
-                |lowered_program|::first_comparison_for_owner(program, machine_slot),
-                limit,
-                input
-            ),
-        false -> scan_linear(program, machine_slot, param_start, param_count, arenas, first_require, index, limit, input)
-    };
+) -> bool8 {
+    let outcome: bool8 = walk_chain(
+        program,
+        machine_slot,
+        param_start,
+        param_count,
+        arenas,
+        first_require,
+        |lowered_program|::first_comparison_for_owner(program, machine_slot),
+        limit,
+        input
+    );
     outcome
 
     machine walk_chain(
@@ -575,40 +586,6 @@ machine emit_param_comparisons(
                             fuel - 1u64,
                             input
                         )
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan_linear(
-        program: @|lowered_program|::LoweredProgram,
-        machine_slot: u64,
-        param_start: u64,
-        param_count: u64,
-        arenas: @|arenas_mod|::Stage07TranslationArenas,
-        first_require: u64,
-        index: u64,
-        limit: u64,
-        input: @mutable |codec|::CanonicalPublishInput
-    ) -> bool8
-        requires index <= limit, limit <= program.comparisons.length
-        terminates by limit - index
-    {
-        let outcome: bool8 = match index >= limit {
-            true -> true,
-            false -> {
-                match emit_param_comparison(
-                        |lowered_program|::comparisons_at(program, index),
-                        machine_slot,
-                        param_start,
-                        param_count,
-                        arenas,
-                        first_require,
-                        input
-                    ) {
-                    false -> false,
-                    true -> scan_linear(program, machine_slot, param_start, param_count, arenas, first_require, index + 1u64, limit, input)
                 }
             }
         };
@@ -682,7 +659,7 @@ machine count_wire_result_upper_bounds(
     terminates by program.result_upper_bounds.length - offset
 {
     let outcome: u64 = match {
-        offset >= program.result_upper_bound_count || offset >= program.result_upper_bounds.length -> total,
+        offset >= program.result_upper_bounds.length -> total,
         _ -> {
             let bound: |lowered_program|::ResultUpperBound = |lowered_program|::result_upper_bounds_at(program, offset);
             let step: u64 = match bound.owner == owner && is_direct_scalar_upper_bound(bound) {
@@ -737,16 +714,9 @@ public machine first_body_obligation_for_machine(
                 true -> 1u64,
                 false -> 0u64
             };
-            let upper_param_count: u64 = match |lowered_program|::result_upper_param_at(program, machine_slot) != 0u32 && !|lowered_program|::result_upper_param_is_length_at(
-                    program,
-                    machine_slot
-                ) {
-                true -> 1u64,
-                false -> 0u64
-            };
             let upper_bound_count: u64 = count_wire_result_upper_bounds(program, machine_slot, 0u64, 0u64);
             let lower_bound_count: u64 = count_wire_result_lower_bounds(program, machine_slot, 0u64, 0u64);
-            let stage06_count: u64 = embedding_count +| upper_param_count +| upper_bound_count +| lower_bound_count;
+            let stage06_count: u64 = embedding_count +| upper_bound_count +| lower_bound_count;
             let interval_slots: u64 = match interval {
                 |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
                     let shape: ResultBounds = result_bounds(|facts|::scalar_carrier_range(ty), minimum, maximum);
@@ -2812,7 +2782,7 @@ machine emit_stage06_upper_bound_ensures(
     terminates by program.result_upper_bounds.length - offset
 {
     let outcome: Stage06WireEnsures = match {
-        !accumulated.ok || offset >= program.result_upper_bound_count || offset >= program.result_upper_bounds.length -> accumulated,
+        !accumulated.ok || offset >= program.result_upper_bounds.length -> accumulated,
         _ -> {
             let bound: |lowered_program|::ResultUpperBound = |lowered_program|::result_upper_bounds_at(program, offset);
             let next_state: Stage06WireEnsures = match bound.owner != machine_slot {
@@ -2971,7 +2941,7 @@ machine emit_stage06_lower_bound_ensures(
 }
 
 // Emit canonical wire `ScalarContractProp` ensures for Stage-06-proved scalar
-// result postconditions (`result_embedding`, `result_upper_param`,
+// result postconditions (`result_embedding`,
 // `result_upper_bounds`, `result_lower_bounds`) whenever codec-verifiable.
 machine emit_stage06_wire_ensures(
     program: @|lowered_program|::LoweredProgram,
@@ -3019,37 +2989,6 @@ machine emit_stage06_wire_ensures(
                 scratch
             )
     };
-    let upper_param_local: u32 = |lowered_program|::result_upper_param_at(program, machine_slot);
-    let after_upper_param: Stage06WireEnsures = match {
-        !after_embedding.ok || upper_param_local == 0u32 -> after_embedding,
-        |lowered_program|::result_upper_param_is_length_at(program, machine_slot) ->
-            merge_stage06_wire_ensures(after_embedding, Stage06WireEnsures { ok: true, has_valid_row: true, has_invalid_row: false }),
-        _ ->
-            merge_stage06_wire_ensures(
-                after_embedding,
-                try_emit_stage06_param_ensure(
-                    program,
-                    param_start,
-                    param_count,
-                    arenas,
-                    spec,
-                    destination,
-                    first_requirement,
-                    requirement_count,
-                    declared_result_id,
-                    return_scalar_type,
-                    first_block,
-                    block_count,
-                    block_ext_count,
-                    first_ens,
-                    upper_param_local,
-                    |facts|::SCALAR_PROP_LESS_OR_EQUAL,
-                    true,
-                    input,
-                    scratch
-                )
-            )
-    };
     let after_upper_bounds: Stage06WireEnsures = emit_stage06_upper_bound_ensures(
         program,
         machine_slot,
@@ -3067,7 +3006,7 @@ machine emit_stage06_wire_ensures(
         block_ext_count,
         first_ens,
         0u64,
-        after_upper_param,
+        after_embedding,
         input,
         scratch
     );
@@ -3515,10 +3454,7 @@ public machine declare_requirements(
     let invalid: EmittedContract = EmittedContract { .. };
     let first_requirement: u64 = input.contract_require_count;
     let first_raw: u64 = input.machine_require_span_count;
-    let comparison_limit: u64 = match program.comparison_count <= program.comparisons.length {
-        true -> program.comparison_count,
-        false -> program.comparisons.length
-    };
+    let comparison_limit: u64 = program.comparisons.length;
     let outcome: EmittedContract = match machine_slot >= program.machine_meta.length {
         true -> invalid,
         false -> {
@@ -3530,11 +3466,10 @@ public machine declare_requirements(
                 param_count,
                 arenas,
                 first_requirement,
-                0u64,
                 comparison_limit,
                 input
             ));
-            let requirement_valid: bool8 = cmps_ok && (program.guard_count == 0u64 || emit_param_embedded_sums(
+            let requirement_valid: bool8 = cmps_ok && (program.guards.length == 0u64 || emit_param_embedded_sums(
                 program,
                 machine_slot,
                 param_start,
@@ -3972,7 +3907,7 @@ machine has_result_sum_bound(
     terminates by program.result_sum_bounds.length - offset
 {
     let outcome: bool8 = match {
-        offset >= program.result_sum_bound_count || offset >= program.result_sum_bounds.length -> false,
+        offset >= program.result_sum_bounds.length -> false,
         |lowered_program|::result_sum_bounds_at(program, offset).owner == owner -> true,
         _ -> has_result_sum_bound(program, owner, offset + 1u64)
     };
@@ -4004,7 +3939,7 @@ machine has_ensures_comparison(
     terminates by program.ensures_comparisons.length - offset
 {
     let outcome: bool8 = match {
-        offset >= program.ensures_comparison_count || offset >= program.ensures_comparisons.length -> false,
+        offset >= program.ensures_comparisons.length -> false,
         |lowered_program|::ensures_comparisons_at(program, offset).owner == owner -> true,
         _ -> has_ensures_comparison(program, owner, offset + 1u64)
     };
@@ -4174,7 +4109,7 @@ machine guards_all_alternative(
 {
     let outcome: bool8 = match {
         slot_one_based == 0u64 -> true,
-        fuel == 0u64 || slot_one_based > program.guard_count || slot_one_based > program.guards.length -> false,
+        fuel == 0u64 || slot_one_based > program.guards.length -> false,
         |lowered_program|::guards_at(program, slot_one_based - 1u64).predicate in |lowered_program|::ScalarGuard::Alternative ->
             guards_all_alternative(program, |lowered_program|::next_guard_for_machine(program, slot_one_based), fuel - 1u64),
         _ -> false
@@ -4191,11 +4126,11 @@ machine interval_edges(
         true -> {
             let progress: |lowered_program|::MachineProgress = |lowered_program|::progress_at(program, machine_slot);
             let rank_ok: bool8 = progress.rank_count == 0u32 || (!progress.may_diverge && !progress.derive_termination);
-            let guards_ok: bool8 = program.guard_count == 0u64 || (|lowered_program|::guard_index_ready(program) && guards_all_alternative(
+            let guards_ok: bool8 = guards_all_alternative(
                 program,
                 |lowered_program|::first_guard_for_machine(program, (machine_slot + 1u64) as u32),
-                program.guard_count
-            ));
+                program.guards.length
+            );
             rank_ok && guards_ok
         }
     };

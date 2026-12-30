@@ -1,19 +1,9 @@
 // 1:1 port of Stage 06 `verdict/affine.rs` and `verdict/witnesses.rs`:
-// - `reference_end_refusal_reason` (Unsupported vs ForeignIdentity IR defect)
 // - `Unsupported` deduplicated first-refusal collector per machine
 // - `plan_affine_order` deterministic cancellation on first deciding refusal
 // - `schedule_witness_buckets` (LARGE_WITNESS_BLOCKS = 500 small/large bucketing,
 //   descending block-count scheduling, and input-order index restoration)
 // - `partition_template_forms` O(log F) stable template matching + caller witness slice
-
-public const REASON_UNSUPPORTED: u8 = 1u8;
-public const REASON_FOREIGN_IDENTITY: u8 = 2u8;
-
-public const REF_END_CYCLIC_ANCESTRY: u8 = 1u8;
-public const REF_END_NO_FINITE_SLOTS: u8 = 2u8;
-public const REF_END_NO_LIVE_BACKING: u8 = 3u8;
-public const REF_END_MISSING_DECL: u8 = 4u8;
-public const REF_END_NON_DENSE_TABLE: u8 = 5u8;
 
 public const AFFINE_OK: u8 = 0u8;
 public const AFFINE_UNSUPPORTED: u8 = 1u8;
@@ -64,16 +54,6 @@ public data FormTemplateEntry [copy] {
 public data TemplateRange [copy] {
     start: u64;
     count: u64;
-}
-
-// 1:1 port of `verdict/affine.rs::reference_end_refusal_reason`.
-public machine reference_end_refusal_reason(
-    detail_kind: u8
-) -> u8 {
-    transition {
-        detail_kind == REF_END_CYCLIC_ANCESTRY || detail_kind == REF_END_NO_FINITE_SLOTS || detail_kind == REF_END_NO_LIVE_BACKING -> REASON_UNSUPPORTED,
-        _ -> REASON_FOREIGN_IDENTITY
-    }
 }
 
 machine unsupported_contains(

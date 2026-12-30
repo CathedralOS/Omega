@@ -55,13 +55,55 @@ public const CHECK_REFUSAL_TERMINATION_CEILING: u8 = 22;
 public const CHECK_REFUSAL_MUST_SUSPEND: u8 = 23;
 public const CHECK_REFUSAL_MUST_BLOCK: u8 = 24;
 public const CHECK_REFUSAL_UNUSED_RESULT: u8 = 25;
+public const CHECK_REFUSAL_BEYOND_FLOOR: u8 = 26;
 
 // Evidence belongs to the first refusal, independently of reused proof slots.
 public data RefusalEvidence [copy] {
     case Unknown;
     case ExactIndex(index: u64, length: u64);
+    case IndexCounterexample(index: u64, length: u64);
+    case OrderCounterexample;
     case Requires(callee: u32, range_parameter: u64);
     case IndexExtent(length: u64);
+}
+
+// A parameter order may span an arbitrary chain. Only a failed proof
+// needs storage for the assignment that witnesses its first refusal.
+public data OrderSubject [copy] {
+    case Parameter(symbol: u32);
+    case Result;
+}
+
+public data OrderBinding [copy] {
+    subject: OrderSubject;
+    value: i128;
+}
+
+public data OrderModel {
+    case Absent;
+    case Present(entries: |dynamic_buffer|::DynamicBuffer<OrderBinding>);
+}
+
+public machine exchange_model(
+    slot: @mutable OrderModel,
+    replacement: OrderModel
+) -> OrderModel
+    reaches none
+{
+    let previous: OrderModel = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+public machine release_model(
+    model: OrderModel
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match move model {
+        OrderModel::Absent -> {},
+        OrderModel::Present { entries } -> |dynamic_buffer|::release::<OrderBinding>(move entries)
+    };
 }
 
 public data CheckRefusal [copy] {
@@ -247,6 +289,7 @@ public data CheckedProgramVerdict [linear] {
     machine_unsafe_atoms_count: u32;
     machine_unsafe_atoms_packed: |dynamic_buffer|::DynamicBuffer<u8>;
     refusal: CheckRefusal;
+    order_model: OrderModel;
 }
 
 public data VerdictCreateOutcome {
@@ -603,6 +646,7 @@ public machine verdict_create(
                         progress_calls: move progress_calls,
                         machine_unsafe_atoms_count: 0u32,
                         machine_unsafe_atoms_packed: move machine_unsafe_atoms_packed,
+                        order_model: OrderModel::Absent,
                         refusal: CheckRefusal {
                             kind: CHECK_REFUSAL_NONE,
                             machine_index: 0u32,
@@ -642,8 +686,10 @@ public machine verdict_release(
         progress_calls,
         machine_unsafe_atoms_count as _,
         machine_unsafe_atoms_packed,
-        refusal as _
+        refusal as _,
+        order_model
     } = move verdict;
+    release_model(move order_model);
     |dynamic_buffer|::release::<u8>(move machine_unsafe_atoms_packed);
     release_sparse_progress_table(move progress_calls);
     let { count as _, edges as call_edges } = move calls;
@@ -760,38 +806,6 @@ public machine checked_call_at(
     }
 }
 
-public machine checked_calls_slice_of(
-    calls: @CheckedCalls
-) -> @[CheckedCall]
-    reaches none
-    ensures result.length == calls.edges.length
-{
-    |dynamic_buffer|::as_slice::<CheckedCall>(@calls.edges)
-}
-
-public machine checked_calls_set_at(
-    calls: @mutable CheckedCalls,
-    slot: u64,
-    call: CheckedCall
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: bool8 = match slot == 18446744073709551615u64 {
-        true -> false,
-        false -> {
-            match |dynamic_buffer|::ensure_len_zeroed_in_place::<CheckedCall>(@mutable calls.edges, slot + 1u64) {
-                false -> false,
-                true -> {
-                    let edges: @mutable [CheckedCall] = |dynamic_buffer|::as_mut_slice::<CheckedCall>(@mutable calls.edges);
-                    edges[slot] = call;
-                    true
-                }
-            }
-        }
-    };
-    outcome
-}
-
 public machine checked_calls_prepare(
     calls: @mutable CheckedCalls,
     needed: u64
@@ -883,30 +897,6 @@ public machine checked_calls_slice(
     reaches none
 {
     |dynamic_buffer|::as_slice::<CheckedCall>(@verdict.calls.edges)
-}
-
-public machine checked_calls_mut_slice(
-    verdict: @mutable CheckedProgramVerdict
-) -> @mutable [CheckedCall]
-    reaches none
-{
-    |dynamic_buffer|::as_mut_slice::<CheckedCall>(@mutable verdict.calls.edges)
-}
-
-public machine push_checked_call(
-    verdict: @mutable CheckedProgramVerdict,
-    call: CheckedCall
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: bool8 = match |dynamic_buffer|::push_in_place::<CheckedCall>(@mutable verdict.calls.edges, call) {
-        true -> {
-            verdict.calls.count = |dynamic_buffer|::len::<CheckedCall>(@verdict.calls.edges);
-            true
-        },
-        false -> false
-    };
-    outcome
 }
 
 public machine set_checked_call(
@@ -1013,6 +1003,7 @@ machine init_checked_verdict_with_extent(
     verdict.machine_unsafe_atoms_count = 0u32;
     verdict.wave_instruction_base = 0u64;
     verdict.exposed_values = next_extent;
+    release_model(exchange_model(@mutable verdict.order_model, OrderModel::Absent));
     verdict.refusal = CheckRefusal {
         kind: CHECK_REFUSAL_NONE,
         machine_index: 0u32,

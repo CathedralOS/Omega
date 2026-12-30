@@ -1355,109 +1355,126 @@ public machine publish_record_requirements(
         reaches |virtual_memory|::OsPageMemory
     {
         let guard_slot: u64 = (guard_one_based as u64) -| 1u64;
-        let outcome: bool8 = match guard_one_based == 0u32 || guard_slot >= program.guard_count || guard_slot >= program.guards.length {
+        let outcome: bool8 = match guard_one_based == 0u32 || guard_slot >= program.guards.length {
             true -> false,
             false -> {
                 let guard: |lowered_ir|::EntryGuard = |lowered_ir|::guards_at(program, guard_slot);
                 match guard.predicate {
-                    |lowered_ir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
-                        let first_offset: u64 = (first.field as u64) -| 1u64;
-                        let second_offset: u64 = (second.field as u64) -| 1u64;
-                        let first_slot: u64 = spec.first_field +| first_offset;
-                        let second_slot: u64 = spec.first_field +| second_offset;
-                        match first.field == 0u32 || second.field == 0u32 || first.local != 0u32 || second.local != 0u32 || first_offset >= spec.field_count
-                                || second_offset >= spec.field_count || first_slot >= input.structural_field_count || first_slot >= input.structural_fields.length
-                                || second_slot >= input.structural_field_count || second_slot >= input.structural_fields.length {
-                            true -> false,
-                            false -> {
-                                let first_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[first_slot];
-                                let second_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[second_slot];
-                                let first_scalar: FixedScalar = field_fixed_scalar(first_field.field_type, first_slot, base_field_slot, field_scalars);
-                                let second_scalar: FixedScalar = field_fixed_scalar(second_field.field_type, second_slot, base_field_slot, field_scalars);
-                                match !first_scalar.valid || !second_scalar.valid {
+                    |lowered_ir|::ScalarGuard::Alternative { start as arm_start, count as arm_count } ->
+                        match |lowered_ir|::alternative_ceilings(program, arm_start, arm_count) {
+                            |lowered_ir|::AlternativeCeilings::Other -> false,
+                            |lowered_ir|::AlternativeCeilings::Pair { first, first_max, second, second_max } -> {
+                                let first_offset: u64 = (first.field as u64) -| 1u64;
+                                let second_offset: u64 = (second.field as u64) -| 1u64;
+                                let first_slot: u64 = spec.first_field +| first_offset;
+                                let second_slot: u64 = spec.first_field +| second_offset;
+                                match first.field == 0u32 || second.field == 0u32 || first.local != 0u32 || second.local != 0u32 || first_offset >= spec.field_count
+                                        || second_offset >= spec.field_count || first_slot >= input.structural_field_count || first_slot >= input.structural_fields.length
+                                        || second_slot >= input.structural_field_count || second_slot >= input.structural_fields.length {
                                     true -> false,
-                                    false ->
-                                        match |dynamic_buffer|::allocate::<u8>(128u64) {
-                                            |dynamic_buffer|::CreateOutcome::Failed -> false,
-                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as ab } -> {
-                                                mutable atom_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move ab;
-                                                mutable pair: [ClauseSpan; 2];
-                                                let s0: u64 = atom_bytes.length;
-                                                let ok0: bool8 = write_bound_atom(
-                                                    @mutable atom_bytes,
-                                                    0u64,
-                                                    first_field.id,
-                                                    first_scalar,
-                                                    false,
-                                                    false,
-                                                    first_max
-                                                );
-                                                pair[0] = ClauseSpan { start: s0, end: atom_bytes.length, rows: 1u64 };
-                                                let s1: u64 = atom_bytes.length;
-                                                let ok1: bool8 = match ok0 {
-                                                    true ->
-                                                        write_bound_atom(@mutable atom_bytes, 0u64, second_field.id, second_scalar, false, false, second_max),
-                                                    false -> false
-                                                };
-                                                pair[1] = ClauseSpan { start: s1, end: atom_bytes.length, rows: 1u64 };
-                                                let emitted: bool8 = match !ok1 {
-                                                    true -> false,
-                                                    false -> {
-                                                        let unique: u64 = sort_and_dedup_spans(
-                                                            |dynamic_buffer|::as_slice::<u8>(@atom_bytes),
-                                                            @mutable pair[..],
-                                                            2u64
+                                    false -> {
+                                        let first_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[first_slot];
+                                        let second_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[second_slot];
+                                        let first_scalar: FixedScalar = field_fixed_scalar(first_field.field_type, first_slot, base_field_slot, field_scalars);
+                                        let second_scalar: FixedScalar = field_fixed_scalar(
+                                            second_field.field_type,
+                                            second_slot,
+                                            base_field_slot,
+                                            field_scalars
+                                        );
+                                        match !first_scalar.valid || !second_scalar.valid {
+                                            true -> false,
+                                            false ->
+                                                match |dynamic_buffer|::allocate::<u8>(128u64) {
+                                                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as ab } -> {
+                                                        mutable atom_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move ab;
+                                                        mutable pair: [ClauseSpan; 2];
+                                                        let s0: u64 = atom_bytes.length;
+                                                        let ok0: bool8 = write_bound_atom(
+                                                            @mutable atom_bytes,
+                                                            0u64,
+                                                            first_field.id,
+                                                            first_scalar,
+                                                            false,
+                                                            false,
+                                                            first_max
                                                         );
-                                                        let start: u64 = clause_bytes.length;
-                                                        match {
-                                                            unique == 1u64 -> {
-                                                                let copied: bool8 = copy_spans_sequential(
-                                                                    |dynamic_buffer|::as_slice::<u8>(@atom_bytes),
-                                                                    @pair[..],
+                                                        pair[0] = ClauseSpan { start: s0, end: atom_bytes.length, rows: 1u64 };
+                                                        let s1: u64 = atom_bytes.length;
+                                                        let ok1: bool8 = match ok0 {
+                                                            true ->
+                                                                write_bound_atom(
+                                                                    @mutable atom_bytes,
                                                                     0u64,
-                                                                    1u64,
-                                                                    clause_bytes
-                                                                );
-                                                                match copied {
-                                                                    true ->
-                                                                        |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                                                            clause_spans,
-                                                                            ClauseSpan { start: start, end: clause_bytes.length, rows: 1u64 }
-                                                                        ),
-                                                                    false -> false
-                                                                }
-                                                            },
-                                                            unique == 2u64 -> {
-                                                                let copied: bool8 = copy_spans_sequential(
+                                                                    second_field.id,
+                                                                    second_scalar,
+                                                                    false,
+                                                                    false,
+                                                                    second_max
+                                                                ),
+                                                            false -> false
+                                                        };
+                                                        pair[1] = ClauseSpan { start: s1, end: atom_bytes.length, rows: 1u64 };
+                                                        let emitted: bool8 = match !ok1 {
+                                                            true -> false,
+                                                            false -> {
+                                                                let unique: u64 = sort_and_dedup_spans(
                                                                     |dynamic_buffer|::as_slice::<u8>(@atom_bytes),
-                                                                    @pair[..],
-                                                                    0u64,
-                                                                    2u64,
-                                                                    clause_bytes
+                                                                    @mutable pair[..],
+                                                                    2u64
                                                                 );
-                                                                match copied {
-                                                                    true ->
-                                                                        append_u8(clause_bytes, PROP_DISJUNCTION) && append_u32_le(clause_bytes, 2u32)
-                                                                            && append_u32_le(clause_bytes, 0u32) && append_u32_le(clause_bytes, 1u32)
-                                                                            && |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                                                            clause_spans,
-                                                                            ClauseSpan { start: start, end: clause_bytes.length, rows: 3u64 }
-                                                                        ),
-                                                                    false -> false
+                                                                let start: u64 = clause_bytes.length;
+                                                                match {
+                                                                    unique == 1u64 -> {
+                                                                        let copied: bool8 = copy_spans_sequential(
+                                                                            |dynamic_buffer|::as_slice::<u8>(@atom_bytes),
+                                                                            @pair[..],
+                                                                            0u64,
+                                                                            1u64,
+                                                                            clause_bytes
+                                                                        );
+                                                                        match copied {
+                                                                            true ->
+                                                                                |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                                                                    clause_spans,
+                                                                                    ClauseSpan { start: start, end: clause_bytes.length, rows: 1u64 }
+                                                                                ),
+                                                                            false -> false
+                                                                        }
+                                                                    },
+                                                                    unique == 2u64 -> {
+                                                                        let copied: bool8 = copy_spans_sequential(
+                                                                            |dynamic_buffer|::as_slice::<u8>(@atom_bytes),
+                                                                            @pair[..],
+                                                                            0u64,
+                                                                            2u64,
+                                                                            clause_bytes
+                                                                        );
+                                                                        match copied {
+                                                                            true ->
+                                                                                append_u8(clause_bytes, PROP_DISJUNCTION) && append_u32_le(clause_bytes, 2u32)
+                                                                                    && append_u32_le(clause_bytes, 0u32) && append_u32_le(clause_bytes, 1u32)
+                                                                                    && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                                                                    clause_spans,
+                                                                                    ClauseSpan { start: start, end: clause_bytes.length, rows: 3u64 }
+                                                                                ),
+                                                                            false -> false
+                                                                        }
+                                                                    },
+                                                                    _ -> false
                                                                 }
-                                                            },
-                                                            _ -> false
-                                                        }
+                                                            }
+                                                        };
+                                                        |dynamic_buffer|::release::<u8>(move atom_bytes);
+                                                        emitted
                                                     }
-                                                };
-                                                |dynamic_buffer|::release::<u8>(move atom_bytes);
-                                                emitted
-                                            }
+                                                }
                                         }
+                                    }
                                 }
                             }
-                        }
-                    },
+                        },
                     _ -> false
                 }
             }

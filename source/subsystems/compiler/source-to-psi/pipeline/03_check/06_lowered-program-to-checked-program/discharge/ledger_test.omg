@@ -8,7 +8,6 @@ use knowledge_index.omg;
 use substitution.omg;
 use verification.omg;
 use ledger.omg;
-use discharge.omg;
 
 public trait LedgerReuseTests {
     machine run()
@@ -615,9 +614,9 @@ public machine test_psialn_v4_roundtrip_and_tamper_rejection()
     let spec_commit: [u8; 32] = fill_digest(0x44u8);
 
     // Identity hash determinism, domain separation, and empty-name zero rule.
-    let identity_alpha: [u8; 32] = |discharge|::discharge_compute_machine_identity_hash("alpha", "root", false, @spec_commit);
-    let identity_alpha_specialized: [u8; 32] = |discharge|::discharge_compute_machine_identity_hash("alpha", "root", true, @spec_commit);
-    let identity_empty: [u8; 32] = |discharge|::discharge_compute_machine_identity_hash("", "root", false, @spec_commit);
+    let identity_alpha: [u8; 32] = |ledger|::compute_machine_identity_hash("alpha", "root", false, @spec_commit);
+    let identity_alpha_specialized: [u8; 32] = |ledger|::compute_machine_identity_hash("alpha", "root", true, @spec_commit);
+    let identity_empty: [u8; 32] = |ledger|::compute_machine_identity_hash("", "root", false, @spec_commit);
     assert_true(!|ledger|::digest_is_zero(@identity_alpha));
     assert_true(!|ledger|::digest_equal(@identity_alpha, @identity_alpha_specialized));
     assert_true(|ledger|::digest_is_zero(@identity_empty));
@@ -674,13 +673,13 @@ public machine test_psialn_v4_roundtrip_and_tamper_rejection()
     // Tamper 1: flip a single body byte without rehashing -> BAD_TRAILER.
     let saved_byte: u8 = wire_buffer[20u64];
     wire_buffer[20u64] = saved_byte ^ 0x01u8;
-    assert_true(|discharge|::discharge_verify_psialn_v4_commitment(@wire_buffer[0u64..total_written]) == |ledger|::LEDGER_ERR_BAD_TRAILER);
+    assert_true(|ledger|::verify_psialn_v4_commitment(@wire_buffer[0u64..total_written]) == |ledger|::LEDGER_ERR_BAD_TRAILER);
     wire_buffer[20u64] = saved_byte;
 
     // Tamper 2: downgrade revision to 3 (even with rehashed trailer!) -> BAD_REVISION (zero retrofit!).
     _ = |codec_bytes|::write_u32(@mutable wire_buffer[..], 8u64, 3u32);
     rehash_psialn_trailer(@mutable wire_buffer[..], total_written);
-    assert_true(|discharge|::discharge_verify_psialn_v4_commitment(@wire_buffer[0u64..total_written]) == |ledger|::LEDGER_ERR_BAD_REVISION);
+    assert_true(|ledger|::verify_psialn_v4_commitment(@wire_buffer[0u64..total_written]) == |ledger|::LEDGER_ERR_BAD_REVISION);
     _ = |codec_bytes|::write_u32(@mutable wire_buffer[..], 8u64, 4u32);
     rehash_psialn_trailer(@mutable wire_buffer[..], total_written);
 
@@ -693,7 +692,7 @@ public machine test_psialn_v4_roundtrip_and_tamper_rejection()
     rehash_psialn_trailer(@mutable wire_buffer[..], total_written);
 
     // Tamper 4: truncated slice -> TOO_SHORT.
-    assert_true(|discharge|::discharge_verify_psialn_v4_commitment(@wire_buffer[0u64..100u64]) == |ledger|::LEDGER_ERR_TOO_SHORT);
+    assert_true(|ledger|::verify_psialn_v4_commitment(@wire_buffer[0u64..100u64]) == |ledger|::LEDGER_ERR_TOO_SHORT);
 
     // Tamper 5: `has_identity_hashes = true` with all-zero identities refused at encode.
     let zero_identity_keys: [|ledger|::MachineKey; 1] = [make_machine_key(0x71u8, 0x72u8, |ledger|::zero_digest())];
@@ -727,49 +726,24 @@ public machine test_section4_psioevd_v3_framing_and_rejection()
     _ = |codec_bytes|::write_u16(@mutable payload[..], 22u64, 11u16);
     _ = |codec_bytes|::write_bytes(@mutable payload[..], 24u64, @program_fingerprint[..]);
 
-    let valid_view: |ledger|::Section4EvidenceView = |discharge|::discharge_extract_section4_psioevd_v3(
-        @payload[0u64..56u64],
-        11u16,
-        @program_fingerprint,
-        true
-    );
+    let valid_view: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v3(@payload[0u64..56u64], 11u16, @program_fingerprint, true);
     assert_true(valid_view.status == |ledger|::LEDGER_STATUS_OK);
     assert_true(valid_view.evidence_offset == 12u64 && valid_view.evidence_len == 44u64);
 
-    let fingerprint_bad: |ledger|::Section4EvidenceView = |discharge|::discharge_extract_section4_psioevd_v3(
-        @payload[0u64..56u64],
-        11u16,
-        @wrong_fingerprint,
-        true
-    );
+    let fingerprint_bad: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v3(@payload[0u64..56u64], 11u16, @wrong_fingerprint, true);
     assert_true(fingerprint_bad.status == |ledger|::LEDGER_ERR_FINGERPRINT_MISMATCH);
 
-    let vocabulary_bad: |ledger|::Section4EvidenceView = |discharge|::discharge_extract_section4_psioevd_v3(
-        @payload[0u64..56u64],
-        12u16,
-        @program_fingerprint,
-        true
-    );
+    let vocabulary_bad: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v3(@payload[0u64..56u64], 12u16, @program_fingerprint, true);
     assert_true(vocabulary_bad.status == |ledger|::LEDGER_ERR_VOCAB_MISMATCH);
 
     // Legacy v2 marker -> strictly rejected (zero retrofit!).
     _ = |codec_bytes|::write_u16(@mutable payload[..], 20u64, 2u16);
-    let legacy_revision_bad: |ledger|::Section4EvidenceView = |discharge|::discharge_extract_section4_psioevd_v3(
-        @payload[0u64..56u64],
-        11u16,
-        @program_fingerprint,
-        true
-    );
+    let legacy_revision_bad: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v3(@payload[0u64..56u64], 11u16, @program_fingerprint, true);
     assert_true(legacy_revision_bad.status == |ledger|::LEDGER_ERR_BAD_REVISION);
 
     // Out-of-bounds metadata_len -> rejected without wraparound.
     _ = |codec_bytes|::write_u64(@mutable payload[..], 0u64, 1000u64);
-    let out_of_bounds_bad: |ledger|::Section4EvidenceView = |discharge|::discharge_extract_section4_psioevd_v3(
-        @payload[0u64..56u64],
-        11u16,
-        @program_fingerprint,
-        true
-    );
+    let out_of_bounds_bad: |ledger|::Section4EvidenceView = |ledger|::extract_section4_psioevd_v3(@payload[0u64..56u64], 11u16, @program_fingerprint, true);
     assert_true(out_of_bounds_bad.status == |ledger|::LEDGER_ERR_BAD_PUBLICATION_PAYLOAD);
 }
 
@@ -911,7 +885,7 @@ public machine test_retain_unique_obligation_seals()
         make_simple_seal_entry(1u32, 0x01u8, 0x11u8)
     ];
 
-    let kept: u32 = |discharge|::discharge_retain_unique_obligation_seals(@mutable entries[..], 5u32);
+    let kept: u32 = |ledger|::retain_unique_obligation_seals(@mutable entries[..], 5u32);
     assert_true(kept == 2u32);
     assert_true(entries[0u64].obligation_id == 1u32);
     assert_true(entries[1u64].obligation_id == 3u32);
@@ -1007,7 +981,7 @@ public machine test_pass_one_reuse_stdlib_and_tamper_rejection()
     };
     mutable identity_entries: [|ledger|::ExternalMachineEntry; 1];
     mutable content_entries: [|ledger|::ExternalMachineEntry; 1];
-    let counts_entries: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+    let counts_entries: |ledger|::ExternalIndexCounts = |ledger|::build_external_indices(
         @compiler_identity,
         true,
         @stdlib_entries[..],
@@ -1364,7 +1338,7 @@ public machine test_stdlib_lookup_checks_each_matching_machine_at_live_and_shift
     let stdlib_one: [|ledger|::ExternalMachineEntry; 1] = [make_external_machine_entry(identity, current_key.abi_hash, current_key.content_sha256, compiler_identity, fill_digest(0x02u8), 0u32, 0u32, 1u32)];
     mutable identity_one: [|ledger|::ExternalMachineEntry; 1];
     mutable content_one: [|ledger|::ExternalMachineEntry; 1];
-    let counts_one: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+    let counts_one: |ledger|::ExternalIndexCounts = |ledger|::build_external_indices(
         @compiler_identity,
         true,
         @stdlib_one[..],
@@ -1384,7 +1358,7 @@ public machine test_stdlib_lookup_checks_each_matching_machine_at_live_and_shift
     ];
     mutable identity_both: [|ledger|::ExternalMachineEntry; 2];
     mutable content_both: [|ledger|::ExternalMachineEntry; 2];
-    let counts_both: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+    let counts_both: |ledger|::ExternalIndexCounts = |ledger|::build_external_indices(
         @compiler_identity,
         true,
         @stdlib_both[..],
@@ -1397,7 +1371,7 @@ public machine test_stdlib_lookup_checks_each_matching_machine_at_live_and_shift
         |ledger|::proof_session_new(|ledger|::CHECK_MODE_STANDARD, compiler_identity, false),
         counts_both
     );
-    let range_both: |ledger|::StdlibCandidateRange = |discharge|::discharge_lookup_stdlib_candidates(@identity_both[..], counts_both.identity_count, @identity);
+    let range_both: |ledger|::StdlibCandidateRange = |ledger|::lookup_stdlib_candidates(@identity_both[..], counts_both.identity_count, @identity);
     assert_true(range_both.start == 0u32 && range_both.count == 2u32);
 
     let all_dirty: |ledger|::DirtyPropagationOutcome = make_all_dirty_outcome();
@@ -1524,7 +1498,7 @@ public machine test_stdlib_rejects_unrelated_evidence_identity_before_rebinding(
     let stdlib_entries: [|ledger|::ExternalMachineEntry; 1] = [make_external_machine_entry(identity, current_key.abi_hash, current_key.content_sha256, compiler_identity, fill_digest(0x02u8), 0u32, 0u32, 1u32)];
     mutable identity_entries: [|ledger|::ExternalMachineEntry; 1];
     mutable content_entries: [|ledger|::ExternalMachineEntry; 1];
-    let counts_entries: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+    let counts_entries: |ledger|::ExternalIndexCounts = |ledger|::build_external_indices(
         @compiler_identity,
         true,
         @stdlib_entries[..],
@@ -1633,10 +1607,10 @@ public machine test_stdlib_index_filtering_same_ledger_duplicates_and_reuse_acco
         make_external_machine_entry(shared_identity, fill_digest(0x1Au8), fill_digest(0x1Bu8), compiler_valid, source_valid, 0u32, 9u32, 3u32)
     ];
 
-    let kept: u32 = |discharge|::discharge_build_stdlib_index(@compiler_valid, @mutable entries[..], 6u32);
+    let kept: u32 = |ledger|::build_stdlib_index(@compiler_valid, @mutable entries[..], 6u32);
     assert_true(kept == 2u32);
     assert_true(entries[0u64].stdlib_machine_id == 4u32 && entries[1u64].stdlib_machine_id == 9u32);
-    let range: |ledger|::StdlibCandidateRange = |discharge|::discharge_lookup_stdlib_candidates(@entries[..], kept, @shared_identity);
+    let range: |ledger|::StdlibCandidateRange = |ledger|::lookup_stdlib_candidates(@entries[..], kept, @shared_identity);
     assert_true(range.start == 0u32 && range.count == 2u32);
 
     // Reuse accounting: zero-hit stdlib candidate does NOT inflate `reused_machines`;
@@ -1651,12 +1625,12 @@ public machine test_stdlib_index_filtering_same_ledger_duplicates_and_reuse_acco
         // Machine 3: same-program prior clean machine with 0 hits -> reused (not stdlib candidate).
         make_reuse_state(true, 1u32, 0u32, false, 0u32)
     ];
-    assert_true(!|discharge|::discharge_machine_counts_as_reused(states[0u64]));
-    assert_true(|discharge|::discharge_machine_counts_as_reused(states[1u64]));
-    assert_true(!|discharge|::discharge_machine_counts_as_reused(states[2u64]));
-    assert_true(|discharge|::discharge_machine_counts_as_reused(states[3u64]));
+    assert_true(!|ledger|::machine_counts_as_reused(states[0u64]));
+    assert_true(|ledger|::machine_counts_as_reused(states[1u64]));
+    assert_true(!|ledger|::machine_counts_as_reused(states[2u64]));
+    assert_true(|ledger|::machine_counts_as_reused(states[3u64]));
 
-    let report: |ledger|::StdlibReuseReport = |discharge|::discharge_summarize_stdlib_reuse(@states[..], 4u32);
+    let report: |ledger|::StdlibReuseReport = |ledger|::summarize_stdlib_reuse(@states[..], 4u32);
     assert_true(report.candidates == 3u32);
     assert_true(report.multiple_rows == 1u32);
     assert_true(report.with_verified_certificates == 2u32);
@@ -1671,12 +1645,12 @@ public machine test_premise_free_redundant_certificate_suppression_when_recordin
     satisfies LedgerReuseTests::run
     crashes? Trap
 {
-    assert_true(!|discharge|::discharge_should_use_premise_free_fast_path(true, true, |goals|::EVIDENCE_MODE_NONE));
-    assert_true(|discharge|::discharge_should_use_premise_free_fast_path(true, false, |goals|::EVIDENCE_MODE_NONE));
-    assert_true(|discharge|::discharge_should_use_premise_free_fast_path(true, true, |goals|::EVIDENCE_MODE_COLLECTION));
-    assert_true(|discharge|::discharge_should_use_premise_free_fast_path(true, true, |goals|::EVIDENCE_MODE_RETAINED));
-    assert_true(!|discharge|::discharge_should_use_premise_free_fast_path(false, false, |goals|::EVIDENCE_MODE_NONE));
-    assert_true(!|discharge|::discharge_should_use_premise_free_fast_path(true, false, 99u8));
+    assert_true(!|goals|::should_use_premise_free_fast_path(true, true, |goals|::EVIDENCE_MODE_NONE));
+    assert_true(|goals|::should_use_premise_free_fast_path(true, false, |goals|::EVIDENCE_MODE_NONE));
+    assert_true(|goals|::should_use_premise_free_fast_path(true, true, |goals|::EVIDENCE_MODE_COLLECTION));
+    assert_true(|goals|::should_use_premise_free_fast_path(true, true, |goals|::EVIDENCE_MODE_RETAINED));
+    assert_true(!|goals|::should_use_premise_free_fast_path(false, false, |goals|::EVIDENCE_MODE_NONE));
+    assert_true(!|goals|::should_use_premise_free_fast_path(true, false, 99u8));
 
     mutable fixture: ProofCertificateFixture = make_single_block_fixture();
     mutable goal_state: |goals|::Goals;
@@ -1693,7 +1667,7 @@ public machine test_premise_free_redundant_certificate_suppression_when_recordin
     let stdlib_entries: [|ledger|::ExternalMachineEntry; 1] = [make_external_machine_entry(identity, current_key.abi_hash, current_key.content_sha256, compiler_identity, fill_digest(0x64u8), 0u32, 0u32, 1u32)];
     mutable identity_entries: [|ledger|::ExternalMachineEntry; 1];
     mutable content_entries: [|ledger|::ExternalMachineEntry; 1];
-    let counts_entries: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+    let counts_entries: |ledger|::ExternalIndexCounts = |ledger|::build_external_indices(
         @compiler_identity,
         true,
         @stdlib_entries[..],
@@ -1818,7 +1792,7 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
     let foreign_raw: [|ledger|::ExternalMachineEntry; 1] = [make_external_machine_entry(identity, abi_hash, content_sha256, compiler_foreign, |ledger|::zero_digest(), 0u32, 2u32, 1u32)];
     mutable foreign_identity_index: [|ledger|::ExternalMachineEntry; 2];
     mutable foreign_content_index: [|ledger|::ExternalMachineEntry; 2];
-    let foreign_counts: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+    let foreign_counts: |ledger|::ExternalIndexCounts = |ledger|::build_external_indices(
         @compiler_valid,
         false,
         @foreign_raw[..],
@@ -1838,12 +1812,12 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
         make_external_machine_entry(identity, fill_digest(0x11u8), fill_digest(0x22u8), compiler_valid, |ledger|::zero_digest(), 0u32, 2u32, 1u32)
     ];
     mutable strict_stdlib_copy: [|ledger|::ExternalMachineEntry; 2] = by_identity_raw;
-    assert_true(|discharge|::discharge_build_stdlib_index(@compiler_valid, @mutable strict_stdlib_copy[..], 2u32) == 0u32);
+    assert_true(|ledger|::build_stdlib_index(@compiler_valid, @mutable strict_stdlib_copy[..], 2u32) == 0u32);
 
     // Build Mode A identity index (different roster size = 2, machine_id = 2 -> live 0, obligation 9 -> live 17).
     mutable identity_index_first: [|ledger|::ExternalMachineEntry; 2];
     mutable content_index_first: [|ledger|::ExternalMachineEntry; 2];
-    let counts_by_identity: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+    let counts_by_identity: |ledger|::ExternalIndexCounts = |ledger|::build_external_indices(
         @compiler_valid,
         false,
         @by_identity_raw[..],
@@ -1873,7 +1847,7 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
     ];
     mutable identity_index_second: [|ledger|::ExternalMachineEntry; 2];
     mutable content_index_second: [|ledger|::ExternalMachineEntry; 2];
-    let counts_by_content: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+    let counts_by_content: |ledger|::ExternalIndexCounts = |ledger|::build_external_indices(
         @compiler_valid,
         false,
         @by_content_raw[..],
@@ -1883,7 +1857,7 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
     );
     assert_true(counts_by_content.identity_count == 0u32 && counts_by_content.content_count == 2u32 && counts_by_content.has_dependency);
 
-    let external_lookup_identity: |ledger|::ExternalCandidateRange = |discharge|::discharge_lookup_external_candidates(
+    let external_lookup_identity: |ledger|::ExternalCandidateRange = |ledger|::lookup_external_candidates(
         @identity_index_first[..],
         counts_by_identity.identity_count,
         @content_index_first[..],
@@ -1892,7 +1866,7 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
     );
     assert_true(external_lookup_identity.match_kind == |ledger|::EXTERNAL_CANDIDATE_IDENTITY && external_lookup_identity.count == 1u32);
 
-    let external_lookup_content: |ledger|::ExternalCandidateRange = |discharge|::discharge_lookup_external_candidates(
+    let external_lookup_content: |ledger|::ExternalCandidateRange = |ledger|::lookup_external_candidates(
         @identity_index_second[..],
         counts_by_content.identity_count,
         @content_index_second[..],
@@ -1941,9 +1915,9 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
         // Zero-hit dependency candidate MUST NOT count as reused!
         make_reuse_state(false, 0u32, 1u32, false, 0u32)
     ];
-    assert_true(|discharge|::discharge_machine_counts_as_reused(dependency_states[0u64]));
-    assert_true(!|discharge|::discharge_machine_counts_as_reused(dependency_states[1u64]));
-    let dependency_report: |ledger|::StdlibReuseReport = |discharge|::discharge_summarize_stdlib_reuse(@dependency_states[..], 2u32);
+    assert_true(|ledger|::machine_counts_as_reused(dependency_states[0u64]));
+    assert_true(!|ledger|::machine_counts_as_reused(dependency_states[1u64]));
+    let dependency_report: |ledger|::StdlibReuseReport = |ledger|::summarize_stdlib_reuse(@dependency_states[..], 2u32);
     assert_true(dependency_report.candidates == 0u32 && dependency_report.reused_machines == 1u32 && dependency_report.verified_certificates == 1u64);
     |ledger|::proof_session_record_pass_one_stats(@mutable proof_session_identity, dependency_report.reused_machines, dependency_report.verified_certificates);
     let reuse_stats: |ledger|::PassOneReuseStats = |ledger|::proof_session_pass_one_reuse_stats(@proof_session_identity);

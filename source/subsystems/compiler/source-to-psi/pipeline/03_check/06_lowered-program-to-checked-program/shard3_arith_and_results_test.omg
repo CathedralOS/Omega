@@ -105,9 +105,8 @@ public machine test_step_const_upper_sub_margin_twins()
         let length_local: u32 = |support|::add_parameter(@mutable program, 1u32, |lowered_types|::TYPE_U64);
         let limit_local: u32 = |support|::add_parameter(@mutable program, 2u32, |lowered_types|::TYPE_U64);
         let index_local: u32 = |support|::add_parameter(@mutable program, 3u32, |lowered_types|::TYPE_U64);
-        _ = |lowered_program|::set_guards_at(
+        _ = |lowered_program|::append_guard(
             @mutable program,
-            0u64,
             |lowered_program|::EntryGuard {
                 machine_id: 1u32,
                 carrier: |lowered_types|::TYPE_U64,
@@ -116,9 +115,9 @@ public machine test_step_const_upper_sub_margin_twins()
                     upper: |support|::guard_local(length_local),
                     delta: 2u64
                 }
-            }
+            },
+            0
         );
-        program.guard_count = 1u64;
 
         let entry_block: u32 = |lowered_program|::append_block(@mutable program);
         let then_block: u32 = |lowered_program|::append_block(@mutable program);
@@ -253,9 +252,8 @@ machine run_find_case(
     let index_local: u32 = |support|::add_parameter(@mutable program, 6u32, |lowered_types|::TYPE_U64);
     let helper_input_local: u32 = |support|::add_parameter(@mutable program, 8u32, reference_type);
 
-    _ = |lowered_program|::set_result_upper_bounds_at(
+    _ = |lowered_program|::append_result_upper_bound(
         @mutable program,
-        0u64,
         |lowered_program|::ResultUpperBound {
             owner: 0u64,
             param_local: first_reference_parameter_local,
@@ -263,9 +261,8 @@ machine run_find_case(
             ..
         }
     );
-    _ = |lowered_program|::set_result_upper_bounds_at(
+    _ = |lowered_program|::append_result_upper_bound(
         @mutable program,
-        1u64,
         |lowered_program|::ResultUpperBound {
             owner: 1u64,
             param_local: helper_input_local,
@@ -276,11 +273,9 @@ machine run_find_case(
             ..
         }
     );
-    program.result_upper_bound_count = 2u64;
 
-    _ = |lowered_program|::set_guards_at(
+    _ = |lowered_program|::append_guard(
         @mutable program,
-        0u64,
         |lowered_program|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -295,9 +290,9 @@ machine run_find_case(
                 ),
                 upper_prefix: 0u32
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
 
     let entry_block: u32 = |lowered_program|::append_block(@mutable program);
     let return_true_block: u32 = |lowered_program|::append_block(@mutable program);
@@ -508,9 +503,8 @@ public machine test_u128_nonzero_div_twins()
         let second_u128_parameter_local: u32 = |support|::add_parameter(@mutable program, 2u32, u128_type);
         match mode == 1u8 {
             true -> {
-                _ = |lowered_program|::set_guards_at(
+                _ = |lowered_program|::append_guard(
                     @mutable program,
-                    0u64,
                     |lowered_program|::EntryGuard {
                         machine_id: 1u32,
                         carrier: u128_type,
@@ -518,9 +512,9 @@ public machine test_u128_nonzero_div_twins()
                             subject: |support|::guard_local(second_u128_parameter_local),
                             value: 0i128
                         }
-                    }
+                    },
+                    0
                 );
-                program.guard_count = 1u64;
             },
             false -> {}
         };
@@ -712,9 +706,8 @@ public machine test_direct_sub_const_upper_add_twins()
         mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
         let length_local: u32 = |support|::add_parameter(@mutable program, 1u32, |lowered_types|::TYPE_U64);
         let index_local: u32 = |support|::add_parameter(@mutable program, 2u32, |lowered_types|::TYPE_U64);
-        _ = |lowered_program|::set_guards_at(
+        _ = |lowered_program|::append_guard(
             @mutable program,
-            0u64,
             |lowered_program|::EntryGuard {
                 machine_id: 1u32,
                 carrier: |lowered_types|::TYPE_U64,
@@ -723,9 +716,9 @@ public machine test_direct_sub_const_upper_add_twins()
                     upper: |support|::guard_local(length_local),
                     delta: 3u64
                 }
-            }
+            },
+            0
         );
-        program.guard_count = 1u64;
         let block: u32 = |lowered_program|::append_block(@mutable program);
         let index_parameter: u32 = |support|::emit_u64_param(@mutable program, block, index_local);
         let unsigned_constant: u32 = |support|::emit_u64_const(@mutable program, block, added_constant);
@@ -858,7 +851,7 @@ public machine test_const_le_nonzero_param_twins()
     {
         mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
         let count_local: u32 = |support|::add_parameter(@mutable program, 1u32, |lowered_types|::TYPE_U64);
-        _ = |lowered_program|::set_result_upper_param(@mutable program, 0u64, count_local);
+        _ = |lowered_program|::append_result_upper_bound(@mutable program, |lowered_program|::ResultUpperBound { owner: 0u64, param_local: count_local,.. });
         let entry_block: u32 = |lowered_program|::append_block(@mutable program);
         let then_block: u32 = |lowered_program|::append_block(@mutable program);
         let else_block: u32 = |lowered_program|::append_block(@mutable program);
@@ -926,9 +919,8 @@ public machine test_entry_guard_ordered_field_sub_twins()
         |support|::terminate_return(@mutable program, entry_block, difference);
         match with_guard {
             true -> {
-                _ = |lowered_program|::set_guards_at(
+                _ = |lowered_program|::append_guard(
                     @mutable program,
-                    0u64,
                     |lowered_program|::EntryGuard {
                         machine_id: 1u32,
                         carrier: |lowered_types|::TYPE_U64,
@@ -937,9 +929,9 @@ public machine test_entry_guard_ordered_field_sub_twins()
                             collection: |support|::guard_length(output_local),
                             strict: false
                         }
-                    }
+                    },
+                    0
                 );
-                program.guard_count = 1u64;
             },
             false -> {}
         };
@@ -996,9 +988,8 @@ public machine test_transitive_sub_gap_sum_twins()
         let zero: u32 = |support|::emit_u64_const(@mutable program, else_block, 0u64);
         |support|::terminate_return(@mutable program, else_block, zero);
 
-        _ = |lowered_program|::set_guards_at(
+        _ = |lowered_program|::append_guard(
             @mutable program,
-            0u64,
             |lowered_program|::EntryGuard {
                 machine_id: 1u32,
                 carrier: |lowered_types|::TYPE_U64,
@@ -1007,9 +998,9 @@ public machine test_transitive_sub_gap_sum_twins()
                     lower: |support|::guard_local(base_local),
                     upper: |support|::guard_local(limit_local)
                 }
-            }
+            },
+            0
         );
-        program.guard_count = 1u64;
         _ = |lowered_program|::set_machines_at(
             @mutable program,
             0u64,
@@ -1171,9 +1162,8 @@ public machine test_exact_add_sub_gap_cast_twins()
         let zero: u32 = |support|::emit_uint_const(@mutable program, else_block, |lowered_types|::TYPE_U32, 0u64);
         |support|::terminate_return(@mutable program, else_block, zero);
 
-        _ = |lowered_program|::set_guards_at(
+        _ = |lowered_program|::append_guard(
             @mutable program,
-            0u64,
             |lowered_program|::EntryGuard {
                 machine_id: 1u32,
                 carrier: |lowered_types|::TYPE_U64,
@@ -1182,9 +1172,9 @@ public machine test_exact_add_sub_gap_cast_twins()
                     lower: |support|::guard_local(base_local),
                     upper: |support|::guard_local(limit_local)
                 }
-            }
+            },
+            0
         );
-        program.guard_count = 1u64;
         _ = |lowered_program|::set_machines_at(
             @mutable program,
             0u64,
@@ -1221,9 +1211,8 @@ public machine test_linear_relation_cast_twins()
         let _p_used: u32 = |support|::emit_u64_param(@mutable program, entry_block, used_local);
         let narrowed: u32 = |support|::emit_cast(@mutable program, entry_block, |lowered_types|::TYPE_U32, count_parameter);
         |support|::terminate_return(@mutable program, entry_block, narrowed);
-        _ = |lowered_program|::set_guards_at(
+        _ = |lowered_program|::append_guard(
             @mutable program,
-            0u64,
             |lowered_program|::EntryGuard {
                 machine_id: 1u32,
                 carrier: |lowered_types|::TYPE_U64,
@@ -1234,9 +1223,9 @@ public machine test_linear_relation_cast_twins()
                     right_const: capacity,
                     equal: false
                 }
-            }
+            },
+            0
         );
-        program.guard_count = 1u64;
         _ = |lowered_program|::set_machines_at(
             @mutable program,
             0u64,
@@ -1417,9 +1406,8 @@ public machine test_lower_add_strict_twins()
         let helper_current_parameter: u32 = |support|::emit_u64_param(@mutable program, h_entry, helper_cursor);
         |support|::terminate_return(@mutable program, h_entry, helper_current_parameter);
 
-        _ = |lowered_program|::set_comparisons_at(
+        _ = |lowered_program|::append_comparison(
             @mutable program,
-            0u64,
             |lowered_program|::ParameterComparison {
                 relation: |lowered_program|::ParameterRelation::Less,
                 owner: 0u64,
@@ -1428,9 +1416,9 @@ public machine test_lower_add_strict_twins()
                 left_length: false,
                 right_length: false,
                 carrier: |lowered_types|::TYPE_U64
-            }
+            },
+            0
         );
-        program.comparison_count = 1u64;
         _ = |lowered_program|::set_result_lower_bounds_at(
             @mutable program,
             0u64,
@@ -1539,9 +1527,8 @@ public machine test_window_field_peer_sum_twins()
         let h_rec: u32 = |support|::emit_struct_init(@mutable program, h_entry, record_type, 1u32, 2u32);
         |support|::terminate_return(@mutable program, h_entry, h_rec);
 
-        _ = |lowered_program|::set_guards_at(
+        _ = |lowered_program|::append_guard(
             @mutable program,
-            0u64,
             |lowered_program|::EntryGuard {
                 machine_id: 1u32,
                 carrier: |lowered_types|::TYPE_U64,
@@ -1550,11 +1537,11 @@ public machine test_window_field_peer_sum_twins()
                     upper: |support|::guard_local(second_u64_parameter_local),
                     upper_prefix: 0u32
                 }
-            }
+            },
+            0
         );
-        _ = |lowered_program|::set_guards_at(
+        _ = |lowered_program|::append_guard(
             @mutable program,
-            1u64,
             |lowered_program|::EntryGuard {
                 machine_id: 1u32,
                 carrier: |lowered_types|::TYPE_U64,
@@ -1563,12 +1550,11 @@ public machine test_window_field_peer_sum_twins()
                     collection: |support|::guard_length(text_local),
                     strict: false
                 }
-            }
+            },
+            0
         );
-        program.guard_count = 2u64;
-        _ = |lowered_program|::set_comparisons_at(
+        _ = |lowered_program|::append_comparison(
             @mutable program,
-            0u64,
             |lowered_program|::ParameterComparison {
                 relation: |lowered_program|::ParameterRelation::LessOrEqual,
                 owner: 0u64,
@@ -1577,11 +1563,11 @@ public machine test_window_field_peer_sum_twins()
                 left_length: false,
                 right_length: false,
                 carrier: |lowered_types|::TYPE_U64
-            }
+            },
+            0
         );
-        _ = |lowered_program|::set_comparisons_at(
+        _ = |lowered_program|::append_comparison(
             @mutable program,
-            1u64,
             |lowered_program|::ParameterComparison {
                 relation: |lowered_program|::ParameterRelation::LessOrEqual,
                 owner: 0u64,
@@ -1590,9 +1576,9 @@ public machine test_window_field_peer_sum_twins()
                 left_length: false,
                 right_length: true,
                 carrier: |lowered_types|::TYPE_U64
-            }
+            },
+            0
         );
-        program.comparison_count = 2u64;
         mutable ensures_field_bound: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound {
             owner: 1u64,
             prefix_depth: 1u64,
@@ -1674,9 +1660,8 @@ machine run_result_sub_bound_window_case(
     let zero_constant: u32 = |support|::emit_u64_const(@mutable program, else_block, 0u64);
     |support|::terminate_return(@mutable program, else_block, zero_constant);
 
-    _ = |lowered_program|::set_guards_at(
+    _ = |lowered_program|::append_guard(
         @mutable program,
-        0u64,
         |lowered_program|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -1685,12 +1670,11 @@ machine run_result_sub_bound_window_case(
                 upper: |support|::guard_length(bytes_local),
                 upper_prefix: 0u32
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         @mutable program,
-        0u64,
         |lowered_program|::ParameterComparison {
             relation: |lowered_program|::ParameterRelation::Less,
             owner: 0u64,
@@ -1699,10 +1683,19 @@ machine run_result_sub_bound_window_case(
             left_length: false,
             right_length: true,
             carrier: |lowered_types|::TYPE_U64
-        }
+        },
+        0
     );
-    program.comparison_count = 1u64;
-    |support|::require_true(|lowered_program|::append_result_upper_bound_sub(@mutable program, 0u64, bytes_local, true, index_local));
+    |support|::require_true(|lowered_program|::append_result_upper_bound(
+        @mutable program,
+        |lowered_program|::ResultUpperBound {
+            owner: 0u64,
+            param_local: bytes_local,
+            is_length: true,
+            sub_param_local: index_local,
+            ..
+        }
+    ));
     _ = |lowered_program|::set_machines_at(
         @mutable program,
         0u64,
@@ -1776,10 +1769,8 @@ machine run_callee_sub_bound_add_case(
     let second_zero_constant: u32 = |support|::emit_u64_const(@mutable program, h_entry, 0u64);
     |support|::terminate_return(@mutable program, h_entry, second_zero_constant);
 
-    program.guard_count = 0u64;
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         @mutable program,
-        0u64,
         |lowered_program|::ParameterComparison {
             relation: |lowered_program|::ParameterRelation::LessOrEqual,
             owner: 1u64,
@@ -1788,11 +1779,11 @@ machine run_callee_sub_bound_add_case(
             left_length: false,
             right_length: true,
             carrier: |lowered_types|::TYPE_U64
-        }
+        },
+        0
     );
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         @mutable program,
-        1u64,
         |lowered_program|::ParameterComparison {
             relation: |lowered_program|::ParameterRelation::Less,
             owner: 0u64,
@@ -1801,12 +1792,21 @@ machine run_callee_sub_bound_add_case(
             left_length: false,
             right_length: true,
             carrier: |lowered_types|::TYPE_U64
-        }
+        },
+        0
     );
-    program.comparison_count = 2u64;
     match with_sub {
         true -> {
-            |support|::require_true(|lowered_program|::append_result_upper_bound_sub(@mutable program, 1u64, h_bytes, true, second_u64_parameter_local));
+            |support|::require_true(|lowered_program|::append_result_upper_bound(
+                @mutable program,
+                |lowered_program|::ResultUpperBound {
+                    owner: 1u64,
+                    param_local: h_bytes,
+                    is_length: true,
+                    sub_param_local: second_u64_parameter_local,
+                    ..
+                }
+            ));
         },
         false -> {}
     };
@@ -1885,7 +1885,10 @@ machine run_bit_and_param_upper_case(
     |lowered_program|::begin_block_insts(@mutable program, zero_block);
     let second_zero_constant: u32 = |support|::emit_u64_const(@mutable program, zero_block, 0u64);
     |support|::terminate_return(@mutable program, zero_block, second_zero_constant);
-    |support|::require_true(|lowered_program|::append_result_upper_bound(@mutable program, 0u64, second_u64_parameter_local, false));
+    |support|::require_true(|lowered_program|::append_result_upper_bound(
+        @mutable program,
+        |lowered_program|::ResultUpperBound { owner: 0u64, param_local: second_u64_parameter_local, .. }
+    ));
     _ = |lowered_program|::set_machines_at(
         @mutable program,
         0u64,
@@ -2141,9 +2144,8 @@ machine run_param_field_diff_sum_case(
     let zero_constant: u32 = |support|::emit_u64_const(@mutable program, done_block, 0u64);
     |support|::terminate_return(@mutable program, done_block, zero_constant);
 
-    _ = |lowered_program|::set_guards_at(
+    _ = |lowered_program|::append_guard(
         @mutable program,
-        0u64,
         |lowered_program|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -2152,9 +2154,9 @@ machine run_param_field_diff_sum_case(
                 lower: |support|::guard_local(first_local),
                 upper: |support|::guard_subject(reference_record_parameter_local, 1u32, projected_length)
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
     _ = |lowered_program|::set_machines_at(
         @mutable program,
         0u64,
@@ -2918,7 +2920,16 @@ machine run_exact_offset_call_chain_case(
         @mutable program,
         |fixture|::row(801u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, first_machine_block, 1u32))
     );
-    _ = |lowered_program|::append_result_upper_bound_exact(@mutable program, 0u64, first_u64_parameter_local, false, 4u64, false, true);
+    _ = |lowered_program|::append_result_upper_bound(
+        @mutable program,
+        |lowered_program|::ResultUpperBound {
+            owner: 0u64,
+            param_local: first_u64_parameter_local,
+            offset: 4u64,
+            equal: true,
+            ..
+        }
+    );
 
     // Machine 2 (spec 802): (pos: u64) -> u64 { let p1 = f(pos); f(p1) } ensures result == pos + expected_offset
     let second_u64_parameter_local: u32 = |support|::add_parameter(@mutable program, 2u32, |lowered_types|::TYPE_U64);
@@ -2940,7 +2951,16 @@ machine run_exact_offset_call_chain_case(
         @mutable program,
         |fixture|::row(802u32, |lowered_types|::TYPE_U64, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, second_machine_block, 1u32))
     );
-    _ = |lowered_program|::append_result_upper_bound_exact(@mutable program, 1u64, second_u64_parameter_local, false, expected_offset, false, true);
+    _ = |lowered_program|::append_result_upper_bound(
+        @mutable program,
+        |lowered_program|::ResultUpperBound {
+            owner: 1u64,
+            param_local: second_u64_parameter_local,
+            offset: expected_offset,
+            equal: true,
+            ..
+        }
+    );
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -3265,16 +3285,15 @@ machine run_window_cast_u32_case(
     let position_parameter: u32 = |support|::emit_u64_param(@mutable program, block, position_local);
     let converted_value: u32 = |support|::emit_cast(@mutable program, block, |lowered_types|::TYPE_U32, position_parameter);
     |support|::terminate_return(@mutable program, block, converted_value);
-    _ = |lowered_program|::set_guards_at(
+    _ = |lowered_program|::append_guard(
         @mutable program,
-        0u64,
         |lowered_program|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
             predicate: |lowered_program|::ScalarGuard::Window { start: position_local, buffer: buffer_local, count: 8u64 }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
     _ = |lowered_program|::append_machine(
         @mutable program,
         |fixture|::row(1u32, |lowered_types|::TYPE_U32, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, block, 1u32))
@@ -3322,7 +3341,16 @@ machine run_result_sum_bound_chain_case(
         @mutable program,
         |fixture|::row(901u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, first_machine_block, 1u32))
     );
-    _ = |lowered_program|::append_result_sum_bound(@mutable program, 0u64, first_u64_parameter_local, second_u64_parameter_local, false);
+    _ = |lowered_program|::append_result_sum_bound(
+        @mutable program,
+        |lowered_program|::ResultSumBound {
+            owner: 0u64,
+            base_local: first_u64_parameter_local,
+            add_local: second_u64_parameter_local,
+            length_operand: |lowered_program|::SumLength::Neither,
+            ..
+        }
+    );
 
     // Machine 2 (spec 902): (pos: u64) -> u64 { let p1 = write_zero(pos, 4); write_zero(p1, 24) } ensures result == pos + expected_offset
     let third_u64_parameter_local: u32 = |support|::add_parameter(@mutable program, 3u32, |lowered_types|::TYPE_U64);
@@ -3348,7 +3376,16 @@ machine run_result_sum_bound_chain_case(
         @mutable program,
         |fixture|::row(902u32, |lowered_types|::TYPE_U64, |fixture|::parameters(2u32, 1u32), |fixture|::block_range(1u32, second_machine_block, 1u32))
     );
-    _ = |lowered_program|::append_result_upper_bound_exact(@mutable program, 1u64, third_u64_parameter_local, false, expected_offset, false, true);
+    _ = |lowered_program|::append_result_upper_bound(
+        @mutable program,
+        |lowered_program|::ResultUpperBound {
+            owner: 1u64,
+            param_local: third_u64_parameter_local,
+            offset: expected_offset,
+            equal: true,
+            ..
+        }
+    );
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -3630,9 +3667,8 @@ machine run_window_sub_offset_postcond_case(
         @mutable program,
         |fixture|::row(913u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, entry_block, 4u32))
     );
-    _ = |lowered_program|::set_guards_at(
+    _ = |lowered_program|::append_guard(
         @mutable program,
-        0u64,
         |lowered_program|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -3641,12 +3677,15 @@ machine run_window_sub_offset_postcond_case(
                 upper: |support|::guard_local(second_u64_parameter_local),
                 upper_prefix: 0u32
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
     _ = |lowered_program|::set_result_lower_bounds_at(@mutable program, 0u64, |lowered_program|::ResultLowerBound { owner: 0u64, param_local: index_local,.. });
     program.result_lower_bound_count = 1u64;
-    _ = |lowered_program|::append_result_upper_bound_exact(@mutable program, 0u64, second_u64_parameter_local, false, 0u64, false, false);
+    _ = |lowered_program|::append_result_upper_bound(
+        @mutable program,
+        |lowered_program|::ResultUpperBound { owner: 0u64, param_local: second_u64_parameter_local, .. }
+    );
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -4065,9 +4104,8 @@ machine run_entry_cond_order_mod_case(
         @mutable program,
         |fixture|::row(941u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 4u32), |fixture|::block_range(0u32, first_block, 3u32))
     );
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         @mutable program,
-        0u64,
         |lowered_program|::ParameterComparison {
             owner: 0u64,
             carrier: |lowered_types|::TYPE_U64,
@@ -4075,9 +4113,9 @@ machine run_entry_cond_order_mod_case(
             right: count_local,
             relation: |lowered_program|::ParameterRelation::Less,
             ..
-        }
+        },
+        0
     );
-    program.comparison_count = 1u64;
     _ = |lowered_program|::append_entry_cond_order(
         @mutable program,
         |lowered_program|::EntryCondOrder {
@@ -4298,7 +4336,16 @@ machine run_upper_sum_bound_case(
         @mutable program,
         |fixture|::row(945u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, first_block, 3u32))
     );
-    _ = |lowered_program|::append_result_sum_bound_ext(@mutable program, 0u64, first_u64_parameter_local, align_local, false, true);
+    _ = |lowered_program|::append_result_sum_bound(
+        @mutable program,
+        |lowered_program|::ResultSumBound {
+            owner: 0u64,
+            base_local: first_u64_parameter_local,
+            add_local: align_local,
+            length_operand: |lowered_program|::SumLength::Neither,
+            is_upper: true
+        }
+    );
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -4339,7 +4386,16 @@ machine run_result_field_eq_case(
         @mutable program,
         |fixture|::row(950u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, block, 1u32))
     );
-    _ = |lowered_program|::append_result_upper_bound_field(@mutable program, 0u64, record_parameter_local, 1u32, false, true);
+    _ = |lowered_program|::append_result_upper_bound(
+        @mutable program,
+        |lowered_program|::ResultUpperBound {
+            owner: 0u64,
+            param_local: record_parameter_local,
+            field_offset: 1u32,
+            equal: true,
+            ..
+        }
+    );
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -4586,7 +4642,16 @@ machine run_generic_result_field_limit_case(
         @mutable program,
         |fixture|::row(954u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, block, 1u32))
     );
-    _ = |lowered_program|::append_result_upper_bound_field(@mutable program, 0u64, record_parameter_local, 1u32, false, true);
+    _ = |lowered_program|::append_result_upper_bound(
+        @mutable program,
+        |lowered_program|::ResultUpperBound {
+            owner: 0u64,
+            param_local: record_parameter_local,
+            field_offset: 1u32,
+            equal: true,
+            ..
+        }
+    );
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -4750,7 +4815,17 @@ machine run_result_field2_eq_case(
         @mutable program,
         |fixture|::row(960u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, block, 1u32))
     );
-    _ = |lowered_program|::append_result_upper_bound_field2(@mutable program, 0u64, outer_parameter_local, 1u32, 1u32, true);
+    _ = |lowered_program|::append_result_upper_bound(
+        @mutable program,
+        |lowered_program|::ResultUpperBound {
+            owner: 0u64,
+            param_local: outer_parameter_local,
+            field_offset: 1u32,
+            field_offset_inner: 1u32,
+            equal: true,
+            ..
+        }
+    );
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -5196,9 +5271,8 @@ machine run_guard_ordered_pfb_cast_case(
         }
     );
     program.param_field_bound_count = 1u64;
-    _ = |lowered_program|::set_guards_at(
+    _ = |lowered_program|::append_guard(
         @mutable program,
-        0u64,
         |lowered_program|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -5207,9 +5281,9 @@ machine run_guard_ordered_pfb_cast_case(
                 upper: |support|::guard_field(work_local, 1u32),
                 upper_prefix: 0u32
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -5628,9 +5702,8 @@ machine run_field_nonzero_guard_div_case(
     );
     match with_guard {
         true -> {
-            _ = |lowered_program|::set_guards_at(
+            _ = |lowered_program|::append_guard(
                 @mutable program,
-                0u64,
                 |lowered_program|::EntryGuard {
                     machine_id: 1u32,
                     carrier: |lowered_types|::TYPE_U32,
@@ -5638,9 +5711,9 @@ machine run_field_nonzero_guard_div_case(
                         subject: |support|::guard_field(main_local, 1u32),
                         value: 0i128
                     }
-                }
+                },
+                0
             );
-            program.guard_count = 1u64;
         },
         false -> {}
     };
@@ -5702,9 +5775,8 @@ machine run_window_sum_sub_cancel_case(
         (first_u64_parameter_local -| 1u32) as u64,
         |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: want_max }
     );
-    _ = |lowered_program|::set_guards_at(
+    _ = |lowered_program|::append_guard(
         @mutable program,
-        0u64,
         |lowered_program|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -5713,9 +5785,9 @@ machine run_window_sum_sub_cancel_case(
                 upper: |support|::guard_local(want_local),
                 upper_prefix: 0u32
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -5759,9 +5831,8 @@ machine run_param_field_col_len_guard_case(
         @mutable program,
         |fixture|::row(977u32, |lowered_types|::TYPE_F64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, block, 1u32))
     );
-    _ = |lowered_program|::set_guards_at(
+    _ = |lowered_program|::append_guard(
         @mutable program,
-        0u64,
         |lowered_program|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -5770,9 +5841,9 @@ machine run_param_field_col_len_guard_case(
                 collection: |support|::guard_field(input_local, 1u32),
                 strict: strict_guard
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -5814,9 +5885,8 @@ machine run_param_ordered_record_field_bound_case(
         @mutable program,
         |fixture|::row(978u32, |lowered_types|::TYPE_U32, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, block, 1u32))
     );
-    _ = |lowered_program|::set_guards_at(
+    _ = |lowered_program|::append_guard(
         @mutable program,
-        0u64,
         |lowered_program|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U32,
@@ -5825,9 +5895,9 @@ machine run_param_ordered_record_field_bound_case(
                 upper: |support|::guard_field(grid_local, 1u32),
                 upper_prefix: 0u32
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
     match with_field_bound {
         true -> {
             _ = |lowered_program|::set_field_bounds_at(
@@ -6334,14 +6404,16 @@ public machine test_branch_disjunction_domain_twins()
     |support|::require_true(run_branch_disjunction_domain_case(70u64) == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 }
 
-// `Nat::IncreasingTo(16)` (`fixed_limit = 16`) on a ranked machine propagates into
-// an unranked SCC helper state forwarding the cursor and proves termination when the
-// helper calls back with `pos + 1`, while failing closed when it calls back with `pos`.
-machine s06_re_s3_run_increasing_to_scc_inherit_case(
+// Both transfers share the rank 16 - position. A helper without a
+// declaration cannot supply a comparison, even if it forwards position.
+machine build_cursor_cycle(
     program: @mutable |lowered_program|::LoweredProgram,
-
-    step_by_one: bool8
-) {
+    step_by_one: bool8,
+    ranked_helper: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     |support|::initialize_test_program(program);
     let scan_local: u32 = |support|::add_parameter(program, 1u32, |lowered_types|::TYPE_U64);
     |lowered_program|::set_local_entry_range(program, (scan_local -| 1u32) as u64, |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 16i128 });
@@ -6363,29 +6435,7 @@ machine s06_re_s3_run_increasing_to_scc_inherit_case(
         program,
         |fixture|::row(986u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, first_block, 3u32))
     );
-    _ = |lowered_program|::set_rank_components_at(
-        program,
-        0u64,
-        |lowered_program|::RankingComponent {
-            rank_local: scan_local,
-            bounded_distance: true,
-            fixed_limit: 16u64,
-            rank_scale: 1u64,
-            rank_offset: 0u64,
-            ..
-        }
-    );
-    program.rank_component_count = 1u32;
-    _ = |lowered_program|::set_progress(
-        program,
-        0u64,
-        |lowered_program|::MachineProgress {
-            may_diverge: false,
-            derive_termination: false,
-            rank_start: 0u32,
-            rank_count: 1u32
-        }
-    );
+    cursor_rank(program, 0u64, scan_local);
 
     let step_local: u32 = |support|::add_parameter(program, 2u32, |lowered_types|::TYPE_U64);
     |lowered_program|::set_local_entry_range(program, (step_local -| 1u32) as u64, |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 15i128 });
@@ -6407,37 +6457,44 @@ machine s06_re_s3_run_increasing_to_scc_inherit_case(
         program,
         |fixture|::row(987u32, |lowered_types|::TYPE_U64, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(3u32, fourth_block, 1u32))
     );
-    _ = |lowered_program|::set_progress(
-        program,
-        1u64,
-        |lowered_program|::MachineProgress {
-            may_diverge: false,
-            derive_termination: false,
-            rank_start: 0u32,
-            rank_count: 0u32
-        }
-    );
+    match ranked_helper {
+        true -> cursor_rank(program, 1u64, step_local),
+        false -> {}
+    };
+
+    machine cursor_rank(
+        program: @mutable |lowered_program|::LoweredProgram,
+        slot: u64,
+        local: u32
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let first: u32 = program.rank_component_count;
+        |support|::require_true(|lowered_program|::append_rank_component(
+            program,
+            |lowered_program|::RankingComponent {
+                rank_local: local,
+                bounded_distance: true,
+                fixed_limit: 16u64,
+                rank_scale: 1u64,
+                ..
+            }
+        ));
+        |support|::require_true(|lowered_program|::set_progress(program, slot, |lowered_program|::MachineProgress { rank_start: first, rank_count: 1u32,.. }));
+    }
 }
 
-machine run_increasing_to_scc_inherit_case(
+machine check_cursor_cycle(
+    ranked_helper: bool8,
     step_by_one: bool8
 ) -> u8
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable program: |lowered_program|::LoweredProgram = match |lowered_program|::lowered_program_create() {
-        |lowered_program|::LoweredProgramCreateOutcome::Ok { program } -> move program,
-        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
-            crash Trap;
-        }
-    };
-    s06_re_s3_run_increasing_to_scc_inherit_case(@mutable program, step_by_one);
-    mutable verdict: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
-        |verdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
-        |verdict|::VerdictCreateOutcome::Failed -> {
-            |lowered_program|::lowered_program_release(move program);
-            crash Trap;
-        }
-    };
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_lowered_program();
+    build_cursor_cycle(@mutable program, step_by_one, ranked_helper);
+    mutable verdict: |verdict|::CheckedProgramVerdict = |support|::create_checked_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
     let kind: u8 = verdict.refusal.kind;
     |verdict|::verdict_release(move verdict);
@@ -6445,12 +6502,14 @@ machine run_increasing_to_scc_inherit_case(
     kind
 }
 
-public machine test_increasing_to_scc_inherit_twins()
+public machine test_joint_rank_requires_every_member_and_a_strict_transfer()
     satisfies Shard3ArithAndResultsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |support|::require_true(run_increasing_to_scc_inherit_case(true) == |verdict|::CHECK_REFUSAL_NONE);
-    |support|::require_true(run_increasing_to_scc_inherit_case(false) == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+    |support|::require_true(check_cursor_cycle(true, true) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(check_cursor_cycle(true, false) == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+    |support|::require_true(check_cursor_cycle(false, true) == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
 }
 
 // Strict `mid < hi` (`ParameterRelation::Less`) discharges unsigned `hi - (mid + 1)`,
@@ -10515,7 +10574,7 @@ public machine test_boundary_req_fixed_array_len_and_nonzero_twins()
 
 // The caller and helper occupy the same SSA slots in different waves.
 // Both call sites must survive replacement of every value.
-machine check_inherited_progress_waves(
+machine check_joint_rank_waves(
     decreasing: bool8,
     finish_early: bool8
 ) -> u8
@@ -10523,7 +10582,7 @@ machine check_inherited_progress_waves(
     crashes? Trap
 {
     mutable program: |lowered_program|::LoweredProgram = |support|::create_lowered_program();
-    s06_re_s3_run_increasing_to_scc_inherit_case(@mutable program, decreasing);
+    build_cursor_cycle(@mutable program, decreasing, true);
     mutable verdict: |verdict|::CheckedProgramVerdict = |support|::create_checked_verdict();
     mutable scratch: |checker|::MachineCheckScratch = match |checker|::machine_check_scratch_create() {
         |checker|::MachineCheckScratchCreateOutcome::Failed -> {
@@ -10583,14 +10642,14 @@ machine check_inherited_progress_waves(
     refusal
 }
 
-public machine test_inherited_progress_across_value_waves()
+public machine test_joint_rank_across_value_waves()
     satisfies MachineWaveTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |support|::require_true(check_inherited_progress_waves(true, false) == |verdict|::CHECK_REFUSAL_NONE);
-    |support|::require_true(check_inherited_progress_waves(false, false) == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
-    |support|::require_true(check_inherited_progress_waves(true, true) == |verdict|::CHECK_REFUSAL_CAPACITY);
+    |support|::require_true(check_joint_rank_waves(true, false) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(check_joint_rank_waves(false, false) == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+    |support|::require_true(check_joint_rank_waves(true, true) == |verdict|::CHECK_REFUSAL_CAPACITY);
 }
 
 public machine test_diagnostics_ignore_retired_and_unlowered_bodies()

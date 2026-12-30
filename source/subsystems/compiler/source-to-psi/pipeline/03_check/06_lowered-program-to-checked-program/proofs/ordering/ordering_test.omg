@@ -1,7 +1,6 @@
 // Tests for Stage 06 premise-order CSR difference graph and counterexample solver.
 
 use counterexample.omg;
-use ordering.omg;
 use premise_order.omg;
 
 public trait OrderingTests {
@@ -263,7 +262,7 @@ machine run_spfa_solve(
     requires edge_count <= edges.length
     requires edge_count <= edge_capacity
 {
-    |ordering|::ordering_solve_spfa_csr(
+    |counterexample|::solve_spfa_csr(
         edges,
         edge_count,
         node_count,
@@ -291,7 +290,7 @@ machine run_spfa_lower(
     requires edge_count <= edges.length
     requires edge_count <= edge_capacity
 {
-    |ordering|::ordering_lower_endpoint_spfa_csr(
+    |counterexample|::lower_endpoint_spfa_csr(
         edges,
         edge_count,
         carriers,
@@ -777,7 +776,7 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
     mutable overflow_offsets: [u64; 5];
     mutable overflow_edges: [|premise_order|::DirEdge; 4];
 
-    let empty_summary: |premise_order|::OverflowDirEdgeSummary = |ordering|::ordering_build_overflow_dir_edges_csr_with_scratch(
+    let empty_summary: |premise_order|::OverflowDirEdgeSummary = |premise_order|::build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         0u64,
         @mutable scratch[..],
@@ -787,7 +786,7 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
     );
     assert_true(empty_summary.key_count == 0u64 && empty_summary.edge_count == 0u64 && overflow_offsets[0u64] == 0u64);
 
-    let summary: |premise_order|::OverflowDirEdgeSummary = |ordering|::ordering_build_overflow_dir_edges_csr_with_scratch(
+    let summary: |premise_order|::OverflowDirEdgeSummary = |premise_order|::build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         4u64,
         @mutable scratch[..],
@@ -842,17 +841,17 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
     assert_true(!better_after_spill.overflow && !better_after_spill.was_new && better_after_spill.improved);
 }
 
-public machine test_wired_ordering_entrypoints()
+public machine test_checked_addition_and_signed_carrier_limits()
     satisfies OrderingTests::run
     crashes? Trap
 {
-    let ok_sum: |premise_order|::OptI64 = |ordering|::ordering_checked_add_i64(40i64, 2i64);
+    let ok_sum: |premise_order|::OptI64 = |premise_order|::checked_add_i64(40i64, 2i64);
     assert_true(ok_sum.present && ok_sum.value == 42i64);
-    assert_true(!|ordering|::ordering_checked_add_i64(9223372036854775807i64, 1i64).present);
-    let minimum_i8: |premise_order|::OptI64 = |ordering|::ordering_carrier_min_i64(|premise_order|::CARRIER_I8);
-    let maximum_i8: |premise_order|::OptI64 = |ordering|::ordering_carrier_max_i64(|premise_order|::CARRIER_I8);
+    assert_true(!|premise_order|::checked_add_i64(9223372036854775807i64, 1i64).present);
+    let minimum_i8: |premise_order|::OptI64 = |counterexample|::carrier_min_i64(|premise_order|::CARRIER_I8);
+    let maximum_i8: |premise_order|::OptI64 = |counterexample|::carrier_max_i64(|premise_order|::CARRIER_I8);
     assert_true(minimum_i8.present && minimum_i8.value == -128i64 && maximum_i8.present && maximum_i8.value == 127i64);
-    assert_true(!|ordering|::ordering_carrier_min_i64(999u64).present);
+    assert_true(!|counterexample|::carrier_min_i64(999u64).present);
 }
 
 public machine test_overflow_dir_edges_csr_with_scratch_stable()
@@ -873,7 +872,7 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
     mutable offsets: [u64; 5];
     mutable edges: [|premise_order|::DirEdge; 7];
 
-    let summary_empty: |premise_order|::OverflowDirEdgeSummary = |ordering|::ordering_build_overflow_dir_edges_csr_with_scratch(
+    let summary_empty: |premise_order|::OverflowDirEdgeSummary = |premise_order|::build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         0u64,
         @mutable scratch[..],
@@ -883,7 +882,7 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
     );
     assert_true(summary_empty.key_count == 0u64 && summary_empty.edge_count == 0u64 && offsets[0u64] == 0u64);
 
-    let summary: |premise_order|::OverflowDirEdgeSummary = |ordering|::ordering_build_overflow_dir_edges_csr_with_scratch(
+    let summary: |premise_order|::OverflowDirEdgeSummary = |premise_order|::build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         7u64,
         @mutable scratch[..],
@@ -907,7 +906,7 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
     assert_true(edges[4u64].fact_index == 101u64 && edges[5u64].fact_index == 103u64 && edges[6u64].fact_index == 106u64);
 
     // Re-running on already-sorted rows hits the O(N) fast path and yields identical CSR.
-    let summary_sorted: |premise_order|::OverflowDirEdgeSummary = |ordering|::ordering_build_overflow_dir_edges_csr_with_scratch(
+    let summary_sorted: |premise_order|::OverflowDirEdgeSummary = |premise_order|::build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         7u64,
         @mutable scratch[..],

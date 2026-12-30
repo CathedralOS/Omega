@@ -1136,6 +1136,7 @@ public machine dag_compute_block_exits(
             && word_count <= scratch_live.length
             && word_count <= scratch_entry.length
             && word_count <= scratch_zero.length
+        terminates by block_index
     {
         let info: DagBlockInfo = blocks[block_index];
         let outcome: u8 = match block_index <= DAG_MAX_U64 / word_count {

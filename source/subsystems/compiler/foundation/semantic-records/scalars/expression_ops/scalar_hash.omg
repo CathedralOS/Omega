@@ -97,6 +97,7 @@ public machine scalar_term_hash_into_slice(
         next_steps: u64
     ) -> u64
         requires node_idx < nodes.length && stack_len < hash_stack.length
+        terminates by next_steps
     {
         let kind: u8 = nodes[node_idx].kind;
         let with_kind: u64 = |eops|::hash_mix_u8(state, kind);
@@ -283,6 +284,7 @@ public machine scalar_term_hash_into_slice(
         next_steps: u64
     ) -> u64
         requires node_idx < nodes.length && stack_len < hash_stack.length
+        terminates by next_steps
     {
         let start: u64 = nodes[node_idx].child_start as u64;
         let count: u64 = nodes[node_idx].child_len as u64;

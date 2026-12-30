@@ -5,6 +5,16 @@ use transport.omg;
 
 public const CASE_COMBINATION_BUDGET: u64 = 64u64;
 
+public machine alternatives(
+    rows: @[|graph|::Cell],
+    slot: u32
+) -> u64 {
+    transition (slot as u64) < rows.length {
+        true -> rows[slot as u64].alternatives as u64,
+        false -> 0
+    }
+}
+
 machine candidate(
     rows: @[|graph|::Cell],
     remaining: u64
@@ -89,18 +99,25 @@ machine decompose(
                 branch >= rows.length && |graph|::relation(node.kind) && level == 2u64 -> Advance { .. },
                 branch < rows.length && cases >= 2u64 -> {
                     let split: |graph|::Node = rows[branch].node;
+                    let left: u64 = alternatives(@rows[..], split.left.subject);
+                    let right: u64 = alternatives(@rows[..], split.right.subject);
+                    let total: u64 = left +| right;
+                    let each: u64 = match total == 0 {
+                        true -> 0,
+                        false -> cases / total
+                    };
                     Advance {
                         descend: true,
                         child: |graph|::Frame {
                             goal: request.goal,
                             extra: split.left.subject,
-                            cases: cases / 2u64,
+                            cases: each *| left,
                             ..
                         },
                         continuation: |graph|::Frame {
                             goal: request.goal,
                             extra: split.right.subject,
-                            cases: cases / 2u64,
+                            cases: each *| right,
                             continuation: BOTH
                         },
                         ..

@@ -858,9 +858,9 @@ public machine collect(
                                 _ -> false
                             },
                         expression.operator in |exprs|::BinaryOperator::Or ->
-                            |ensures_and_linear|::alternative(tables, resolved, typed, prepared, target, id - 1, program) || match target {
+                            match target {
                                 Target::Record { symbol, subject } ->
-                                    |ensures_and_linear|::case_equality(
+                                    |ensures_and_linear|::alternative(tables, resolved, typed, prepared, target, id - 1, program) || |ensures_and_linear|::case_equality(
                                         tables,
                                         resolved,
                                         typed,
@@ -925,8 +925,9 @@ public machine collect(
                                         program
                                     ) || retain_const_set_disjunction(tables, resolved, typed, prepared, target, machine_index, generation, id - 1, program)
                                         || retain_align_of_set_disjunction(tables, resolved, typed, prepared, machine_index, generation, id - 1, program)
-                                        || retain_merge_extents_adj(tables, resolved, typed, prepared, target, machine_index, generation, id - 1, program)))
-                                        || (postcondition && (|result_bounds|::retain_result_zero_or_lower(
+                                        || retain_merge_extents_adj(tables, resolved, typed, prepared, target, machine_index, generation, id - 1, program)
+                                        || |ensures_and_linear|::alternative(tables, resolved, typed, prepared, target, id - 1, program))) || (postcondition
+                                        && (|result_bounds|::retain_result_zero_or_lower(
                                         tables,
                                         resolved,
                                         typed,
@@ -1031,6 +1032,7 @@ public machine collect(
                         _ -> {
                             let left_operand: u64 = left_expression_index - 1;
                             let right_operand: u64 = right_expression_index - 1;
+                            |ensures_and_linear|::require_shift_bounds(tables, resolved, typed, prepared, target, id - 1, program);
                             |region_and_no_wrap|::retain_u64_no_wrap(
                                 tables,
                                 resolved,
@@ -5672,7 +5674,7 @@ machine retain_const_set_disjunction(
                 false -> {
                     let span_u64: u64 = (max_v - min_v) as u64;
                     let excluded: u64 = count_excluded(@values[..], constant_set_scan.count, min_v, span_u64, 0u64);
-                    let room_ok: bool8 = program.guard_count <= 4294967294u64 && excluded <= 4294967294u64 - program.guard_count;
+                    let room_ok: bool8 = program.guards.length <= 4294967294u64 && excluded <= 4294967294u64 - program.guards.length;
                     match !room_ok {
                         true -> false,
                         false -> {

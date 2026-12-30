@@ -3741,21 +3741,31 @@ public machine test_stage07_wave2_raw_requires_alternative_and_param_field_bound
                                 ..
                             };
                             ws.input.structural_type_count = 2u64;
-                            require_ok(|lowered|::set_guards_at(
-                                @mutable program,
-                                0u64,
-                                |lowered|::EntryGuard {
-                                    machine_id: 1u32,
-                                    predicate: |lowered|::ScalarGuard::Alternative {
-                                        first: |lowered|::GuardSubject { local: 1u32, .. },
-                                        first_max: 60u64,
-                                        second: |lowered|::GuardSubject { local: 2u32, .. },
-                                        second_max: 60u64
-                                    },
-                                    ..
+                            require_ok(|dynamic_buffer|::push_in_place::<|lowered|::OrderArm>(
+                                @mutable program.order_arms,
+                                |lowered|::OrderArm {
+                                    left: |lowered|::GuardSubject { local: 1u32, .. },
+                                    comparison: |lowered|::OP_LE,
+                                    right: |lowered|::OrderOperand::Literal { value: 60 }
                                 }
                             ));
-                            program.guard_count = 1u64;
+                            require_ok(|dynamic_buffer|::push_in_place::<|lowered|::OrderArm>(
+                                @mutable program.order_arms,
+                                |lowered|::OrderArm {
+                                    left: |lowered|::GuardSubject { local: 2u32, .. },
+                                    comparison: |lowered|::OP_LE,
+                                    right: |lowered|::OrderOperand::Literal { value: 60 }
+                                }
+                            ));
+                            require_ok(|lowered|::append_guard(
+                                @mutable program,
+                                |lowered|::EntryGuard {
+                                    machine_id: 1u32,
+                                    predicate: |lowered|::ScalarGuard::Alternative { start: 0, count: 2 },
+                                    ..
+                                },
+                                0
+                            ));
                             require_ok(|lowered|::set_param_field_bounds_at(
                                 @mutable program,
                                 0u64,

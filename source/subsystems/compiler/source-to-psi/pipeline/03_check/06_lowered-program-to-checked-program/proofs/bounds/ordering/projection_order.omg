@@ -385,7 +385,7 @@ machine endpoint(
     value: u32,
     strict: bool8
 ) -> Endpoint {
-    let subject: |lowered_program|::GuardSubject = match program.guard_count > 0u64 && count(program, value) {
+    let subject: |lowered_program|::GuardSubject = match program.guards.length > 0u64 && count(program, value) {
         true -> field_or_param_subject(program, @program.types, value),
         false -> |lowered_program|::GuardSubject { .. }
     };
@@ -418,12 +418,8 @@ machine extend_guards(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let indexed: bool8 = |lowered_program|::guard_index_ready(program);
-    let first: u64 = match indexed {
-        true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
-        false -> program.guard_count
-    };
-    machine_idx == 0u32 || subject.local == 0u32 || scan(program, machine_idx, subject, strict, pending, indexed, first, program.guard_count)
+    let first: u64 = |lowered_program|::first_guard_for_machine(program, machine_idx);
+    machine_idx == 0u32 || subject.local == 0u32 || scan(program, machine_idx, subject, strict, pending, first, program.guards.length)
 
     machine scan(
         program: @|lowered_program|::LoweredProgram,
@@ -431,7 +427,6 @@ machine extend_guards(
         subject: |lowered_program|::GuardSubject,
         strict: bool8,
         pending: @mutable |dynamic_buffer|::DynamicBuffer<Endpoint>,
-        indexed: bool8,
         slot: u64,
         remaining: u64
     ) -> bool8
@@ -440,7 +435,7 @@ machine extend_guards(
     {
         let outcome: bool8 = match {
             slot == 0u64 -> true,
-            remaining == 0u64 || slot > program.guard_count || slot > program.guards.length -> false,
+            remaining == 0u64 || slot > program.guards.length -> false,
             _ -> {
                 let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
                 let upper: |lowered_program|::GuardSubject = guard_edge_upper(guard, machine_idx, subject);
@@ -449,15 +444,12 @@ machine extend_guards(
                     |lowered_program|::ScalarGuard::LengthBound { strict as below,.. } -> strict || below,
                     _ -> strict
                 };
-                let next: u64 = match indexed {
-                    true -> |lowered_program|::next_guard_for_machine(program, slot),
-                    false -> slot - 1u64
-                };
+                let next: u64 = |lowered_program|::next_guard_for_machine(program, slot);
                 match upper.local == 0u32 || contains_subject(|dynamic_buffer|::as_slice::<Endpoint>(pending), upper, stronger, 0u64) || |dynamic_buffer|::push_in_place::<Endpoint>(
                         pending,
                         Endpoint { subject: upper, strict: stronger, .. }
                     ) {
-                    true -> scan(program, machine_idx, subject, strict, pending, indexed, next, remaining - 1u64),
+                    true -> scan(program, machine_idx, subject, strict, pending, next, remaining - 1u64),
                     false -> false
                 }
             }
@@ -478,7 +470,7 @@ machine guard_subject_le(
     let outcome: bool8 = match {
         machine_idx == 0u32 || lhs.local == 0u32 || rhs.local == 0u32 -> false,
         same_guard_subject(lhs, rhs) -> true,
-        program.guard_count == 0u64 -> false,
+        program.guards.length == 0u64 -> false,
         _ -> {
             match |dynamic_buffer|::allocate::<Endpoint>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
@@ -503,7 +495,7 @@ machine guard_subject_le(
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::push_in_place::<Endpoint>(pending, Endpoint { subject: lhs,.. }) {
-            true -> search(program, machine_idx, rhs, pending, 0u64, (program.guard_count *| 2u64) +| 1u64),
+            true -> search(program, machine_idx, rhs, pending, 0u64, (program.guards.length *| 2u64) +| 1u64),
             false -> false
         };
         outcome
@@ -692,7 +684,7 @@ machine prove_order(
                 pending,
                 0u64,
                 // Each endpoint is visited at most once per strength.
-                (instructions +| program.guard_count) *| 2u64
+                (instructions +| program.guards.length) *| 2u64
             )
     };
     outcome

@@ -300,7 +300,7 @@ public machine discharge(
 {
     match {
         index == pending.length || !|lowered_program|::is_ok(program) -> {},
-        owner >= program.machine_count as u64 || owner >= program.machines.length || first_comparison > program.comparison_count || program.comparison_count > program.comparisons.length ->
+        owner >= program.machine_count as u64 || owner >= program.machines.length || first_comparison > program.comparisons.length ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         _ -> {
             let obligation: Obligation = pending[index];
@@ -320,7 +320,7 @@ public machine discharge(
                 _ -> {
                     let left: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, obligation.left);
                     let right: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, obligation.right);
-                    let admitted: u8 = entry_orders(program, owner, first_comparison, program.comparison_count, left, right, obligation.carrier, ALL);
+                    let admitted: u8 = entry_orders(program, owner, first_comparison, program.comparisons.length, left, right, obligation.carrier, ALL);
                     immutable(program, left, obligation.carrier) && immutable(program, right, obligation.carrier) && admitted != 0 && (admitted & obligation.covered) == admitted
                 }
             };

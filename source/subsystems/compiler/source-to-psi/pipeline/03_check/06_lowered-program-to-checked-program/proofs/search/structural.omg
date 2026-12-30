@@ -32,21 +32,39 @@ public machine initialize(
     remaining: u64
 ) -> bool8
     requires remaining <= rows.length
-    terminates by remaining
 {
-    let outcome: bool8 = match {
-        remaining == 0u64 -> true,
-        !valid(rows, remaining - 1u64) -> false,
-        _ -> {
-            let row: |graph|::Cell = rows[remaining - 1u64];
-            rows[remaining - 1u64].level = match !row.pruned && (row.premise || row.node.kind == |tables|::PROP_TRUTH) {
-                true -> 1u64,
-                false -> 0u64
-            };
-            initialize(rows, remaining - 1u64)
-        }
-    };
-    outcome
+    fill(@mutable rows[..remaining], remaining)
+
+    // Both inputs precede their parent. Count once while validating the
+    // graph, saturating above the 64-case budget even for shared subtrees.
+    machine fill(
+        rows: @mutable [|graph|::Cell],
+        remaining: u64
+    ) -> bool8
+        requires remaining <= rows.length
+        terminates by remaining
+    {
+        let index: u64 = rows.length - remaining;
+        let outcome: bool8 = match {
+            remaining == 0 -> true,
+            index >= rows.length || !valid(rows, index) -> false,
+            _ -> {
+                let row: |graph|::Cell = rows[index];
+                let left: u64 = row.node.left.subject as u64;
+                let right: u64 = row.node.right.subject as u64;
+                rows[index].alternatives = match row.node.kind == |tables|::PROP_DISJUNCTION && left < rows.length && right < rows.length {
+                    false -> 1u8,
+                    true -> rows[left].alternatives +| rows[right].alternatives
+                };
+                rows[index].level = match !row.pruned && (row.premise || row.node.kind == |tables|::PROP_TRUTH) {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                fill(rows, remaining - 1)
+            }
+        };
+        outcome
+    }
 }
 
 // Both directions must fix the actual difference before reduction. Never

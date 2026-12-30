@@ -713,10 +713,10 @@ machine build_signed_min_max_program(
 
     match is_max {
         false -> {
-            _ = |lpir|::append_result_upper_bound_exact(program, 0u64, left_local, false, 0u64, false, false);
+            _ = |lpir|::append_result_upper_bound(program, |lpir|::ResultUpperBound { owner: 0u64, param_local: left_local,.. });
             match unsound_zero {
                 false -> {
-                    _ = |lpir|::append_result_upper_bound_exact(program, 0u64, right_local, false, 0u64, false, false);
+                    _ = |lpir|::append_result_upper_bound(program, |lpir|::ResultUpperBound { owner: 0u64, param_local: right_local,.. });
                     mutable eq_row: |lpir|::ResultGuardedEquality = |lpir|::ResultGuardedEquality { owner: 0u64, arm_count: 2u8, .. };
                     eq_row.result_params[0] = left_local;
                     eq_row.cmp_counts[0] = 1u8;

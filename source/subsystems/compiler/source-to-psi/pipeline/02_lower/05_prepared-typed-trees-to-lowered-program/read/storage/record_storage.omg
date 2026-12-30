@@ -3236,9 +3236,9 @@ machine retain_from_region_generic(
                         owner,
                         |references|::tref_arguments_get(@tables.type_references, a_start + 3u64)
                     );
-                    match base_ord != 0u32 && length_ordering != 0u32 && program.guard_count < 4294967294u64 {
+                    match base_ord != 0u32 && length_ordering != 0u32 && program.guards.length < 4294967294u64 {
                         true -> {
-                            let g_slot: u64 = program.guard_count;
+                            let g_slot: u64 = program.guards.length;
                             let predicate: |lowered_program|::ScalarGuard = |lowered_program|::ScalarGuard::NoWrap {
                                 base: |lowered_program|::GuardSubject { local: 0u32, field: base_ord, is_length: false },
                                 length: |lowered_program|::GuardSubject { local: 0u32, field: length_ordering, is_length: false },

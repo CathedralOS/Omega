@@ -1,7 +1,9 @@
+use deadlock_graph.omg as deadlock;
 use graph.omg;
 use arrivals.omg;
 use rankings.omg;
-use control_flow.omg;
+use {stage06_joins_scope}/inference.omg as roots;
+use {stage06_joins_scope}/scope.omg;
 
 public trait ControlFlowTests {
     machine run()
@@ -764,29 +766,37 @@ public machine test_block_dominated_by_entry()
     assert_eq_u8(|graph|::block_dominated_by_entry(0u64, 1u64, 3u64, @dominance_intervals[..]), |graph|::DOM_ERR_FOREIGN);
 }
 
-public machine test_wired_joins_scope_entrypoints()
+public machine test_join_views_dominance_and_admission()
     satisfies ControlFlowTests::run
     crashes? Trap
 {
+    let left: |roots|::ViewRootState = |roots|::ViewRootState {
+        kind: |roots|::VIEW_ROOT_FORMAL,
+        formal_place: 4,
+        exact: true
+    };
+    let right: |roots|::ViewRootState = |roots|::ViewRootState {
+        kind: |roots|::VIEW_ROOT_FORMAL,
+        formal_place: 5,
+        exact: true
+    };
     // scope::dom_dominates positive + negative twins
-    assert_true(|control_flow|::joins_dom_dominates(1u64, 10u64, 3u64, 7u64));
-    assert_true(!|control_flow|::joins_dom_dominates(1u64, 5u64, 6u64, 9u64));
+    assert_true(|scope|::dom_dominates(|scope|::DomInterval { enter: 1u64, exit: 10u64 }, |scope|::DomInterval { enter: 3u64, exit: 7u64 }));
+    assert_true(!|scope|::dom_dominates(|scope|::DomInterval { enter: 1u64, exit: 5u64 }, |scope|::DomInterval { enter: 6u64, exit: 9u64 }));
 
     // inference::propagate_edge_view_root & merge_view_root positive + negative twins
-    assert_true(|control_flow|::joins_propagate_formal_view_root_exact(4u64, true, true));
-    assert_true(!|control_flow|::joins_propagate_formal_view_root_exact(4u64, true, false));
-    // Same formal root stays VIEW_ROOT_FORMAL (1); differing formals drop to VIEW_ROOT_NONE (2).
-    assert_eq_u8(|control_flow|::joins_merge_formal_view_roots_kind(4u64, 4u64), 1u8);
-    assert_eq_u8(|control_flow|::joins_merge_formal_view_roots_kind(4u64, 5u64), 2u8);
+    assert_true(|roots|::propagate_edge_view_root(left, true).exact);
+    assert_true(!|roots|::propagate_edge_view_root(left, false).exact);
+    assert_eq_u8(|roots|::merge_view_root(left, left).kind, |roots|::VIEW_ROOT_FORMAL);
+    assert_eq_u8(|roots|::merge_view_root(left, right).kind, |roots|::VIEW_ROOT_NONE);
 
-    // Direct modules `arrivals`, `graph`, `rankings` via facade.
     let no_values: [u64; 0] = [];
     let no_origins: [|arrivals|::ValueOriginRow; 0] = [];
     let no_arrivals: [|arrivals|::ArrivalRow; 0] = [];
     let no_obligations: [|arrivals|::ObligationRow; 0] = [];
     mutable scratch_edges: [u64; 1];
     assert_eq_u8(
-        |control_flow|::cf_admit_block_invariant(
+        |arrivals|::admit_block_invariant(
             0u64,
             0u64,
             2u64,
@@ -808,7 +818,7 @@ public machine test_wired_joins_scope_entrypoints()
     let edges_out_of_range: [|graph|::EdgeRow; 1] = [make_edge(1u64, 5u64)];
     mutable csr_scratch: SmallCsrScratch;
     assert_eq_u8(
-        |control_flow|::cf_build_csr_topology(
+        |graph|::build_csr_topology(
             2u64,
             1u64,
             @edges_ok[..],
@@ -823,7 +833,7 @@ public machine test_wired_joins_scope_entrypoints()
         |graph|::TOPO_OK
     );
     assert_eq_u8(
-        |control_flow|::cf_build_csr_topology(
+        |graph|::build_csr_topology(
             2u64,
             1u64,
             @edges_out_of_range[..],
@@ -839,7 +849,7 @@ public machine test_wired_joins_scope_entrypoints()
     );
 
     let no_callees: [|rankings|::CalleeContractSummary; 0] = [];
-    assert_eq_u8(|control_flow|::cf_admit_pure_callee(1u64, 1u64, @no_callees[..], 0u64), |rankings|::CALLEE_ERR_SELF);
+    assert_eq_u8(|rankings|::admit_pure_callee(1u64, 1u64, @no_callees[..], 0u64), |rankings|::CALLEE_ERR_SELF);
 }
 
 machine fill_reverse_arrivals_step(
@@ -955,4 +965,127 @@ public machine test_entry_dominance_dedup_and_binary_coverage()
     assert_true(!|graph|::entry_dominance_covers(@intervals[..], kept, make_dom_interval(1u64, 2u64, 0u64)));
     assert_true(!|graph|::entry_dominance_covers(@intervals[..], kept, make_dom_interval(9u64, 9u64, 0u64)));
     assert_true(!|graph|::entry_dominance_covers(@intervals[..], kept, make_dom_interval(6u64, 9u64, 0u64)));
+}
+
+public machine test_deadlock_graph_machine_activation_and_reuse()
+    satisfies ControlFlowTests::run
+    crashes? Trap
+{
+    mutable sync: |deadlock|::SyncState;
+    assert_true(sync in |deadlock|::SyncState::Idle);
+    assert_true(|deadlock|::finish_machine(@mutable sync) == |deadlock|::DEADLOCK_OK);
+    |deadlock|::record_atomic(@mutable sync);
+    match sync in |deadlock|::SyncState::HasSyncOps {
+        true -> {
+            |deadlock|::record_lock_acquire(@mutable sync.graph, 0, false);
+            |deadlock|::record_lock_acquire(@mutable sync.graph, 0, false);
+        },
+        false -> assert_true(false)
+    };
+    // A second atomic must not erase earlier evidence.
+    |deadlock|::record_atomic(@mutable sync);
+    assert_true(|deadlock|::finish_machine(@mutable sync) == |deadlock|::DEADLOCK_SELF_LOOP);
+    assert_true(sync in |deadlock|::SyncState::Idle);
+    |deadlock|::record_atomic(@mutable sync);
+    assert_true(|deadlock|::finish_machine(@mutable sync) == |deadlock|::DEADLOCK_OK);
+}
+
+public machine test_deadlock_graph_gated_skip_and_cycles()
+    satisfies ControlFlowTests::run
+    crashes? Trap
+{
+    mutable graph: |deadlock|::DeadlockGraph;
+    // O(1) gated skip when !has_sync_ops.
+    assert_true(!graph.has_sync_ops);
+    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_OK);
+
+    // Positive twin: ordered acquisition 0 -> 1 -> 2, release, then 1 -> 2.
+    |deadlock|::record_lock_acquire(@mutable graph, 0u64, false);
+    |deadlock|::record_lock_acquire(@mutable graph, 1u64, false);
+    |deadlock|::record_lock_acquire(@mutable graph, 2u64, false);
+    |deadlock|::record_lock_release(@mutable graph, 2u64);
+    |deadlock|::record_lock_release(@mutable graph, 1u64);
+    |deadlock|::record_lock_release(@mutable graph, 0u64);
+    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_OK);
+
+    // Negative twin: multi-worker 3-lock cycle (2 -> 0 closes 0 -> 1 -> 2 -> 0).
+    |deadlock|::record_lock_acquire(@mutable graph, 2u64, false);
+    |deadlock|::record_lock_acquire(@mutable graph, 0u64, false);
+    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_LOCK_CYCLE);
+
+    // O(dirty) reset restores clean non-sync state.
+    |deadlock|::reset_deadlock_graph(@mutable graph);
+    assert_true(!graph.has_sync_ops && graph.lock_count == 0u64);
+    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_OK);
+
+    // Negative twin: lock self-loop.
+    |deadlock|::record_lock_acquire(@mutable graph, 3u64, false);
+    |deadlock|::record_lock_acquire(@mutable graph, 3u64, false);
+    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_SELF_LOOP);
+    |deadlock|::reset_deadlock_graph(@mutable graph);
+
+    // Negative twin: resettable signal wait and held-lock wait.
+    |deadlock|::record_signal_wait(@mutable graph, true);
+    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_SIGNAL_RESET);
+    |deadlock|::reset_deadlock_graph(@mutable graph);
+
+    |deadlock|::record_lock_acquire(@mutable graph, 1u64, false);
+    |deadlock|::record_signal_wait(@mutable graph, false);
+    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_HELD_WAIT);
+    |deadlock|::reset_deadlock_graph(@mutable graph);
+
+    // Negative twin: callback invoked while holding a lock.
+    |deadlock|::record_lock_acquire(@mutable graph, 4u64, false);
+    |deadlock|::record_callback_invoke(@mutable graph);
+    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_CALLBACK_UNPROVED);
+    |deadlock|::reset_deadlock_graph(@mutable graph);
+
+    // Negative twin: IRQ preemption (same lock acquired unmasked and in IRQ).
+    |deadlock|::record_lock_acquire(@mutable graph, 5u64, false);
+    |deadlock|::record_lock_release(@mutable graph, 5u64);
+    |deadlock|::record_lock_acquire(@mutable graph, 5u64, true);
+    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_IRQ_PREEMPT);
+    |deadlock|::reset_deadlock_graph(@mutable graph);
+
+    // The highest bit must participate in ordering and reset.
+    |deadlock|::record_lock_acquire(@mutable graph, 63, false);
+    |deadlock|::record_lock_acquire(@mutable graph, 0, false);
+    |deadlock|::record_lock_release(@mutable graph, 0);
+    |deadlock|::record_lock_release(@mutable graph, 63);
+    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_OK);
+    |deadlock|::record_lock_acquire(@mutable graph, 0, false);
+    |deadlock|::record_lock_acquire(@mutable graph, 63, false);
+    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_LOCK_CYCLE);
+    |deadlock|::reset_deadlock_graph(@mutable graph);
+    assert_true(|deadlock|::check_deadlock_graph(@graph) == |deadlock|::DEADLOCK_OK);
+}
+
+public machine test_csr_cycle_and_invalid_descendant_range()
+    satisfies ControlFlowTests::run
+    crashes? Trap
+{
+    mutable offsets: [u64; 71];
+    mutable targets: [u64; 3];
+    mutable color: [u8; 70];
+    mutable stack_node: [u64; 70];
+    mutable stack_edge: [u64; 70];
+    // Lock 65 -> 68, Lock 68 -> 69 (acyclic).
+    offsets[66] = 1u64;
+    offsets[67] = 1u64;
+    offsets[68] = 1u64;
+    offsets[69] = 2u64;
+    offsets[70] = 2u64;
+    targets[0] = 68u64;
+    targets[1] = 69u64;
+    assert_true(|graph|::is_csr_acyclic(70, @offsets[..], @targets[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
+    offsets[70] = 3;
+    targets[2] = 65;
+    assert_true(!|graph|::is_csr_acyclic(70, @offsets[..], @targets[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
+    // 69 is already visited by the time the outer walk reaches it.
+    // Its invalid range must be caught while following the edge from 68.
+    offsets[70] = 1;
+    assert_true(!|graph|::is_csr_acyclic(70, @offsets[..], @targets[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
+    offsets[70] = 4;
+    targets[2] = 67;
+    assert_true(!|graph|::is_csr_acyclic(70, @offsets[..], @targets[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
 }

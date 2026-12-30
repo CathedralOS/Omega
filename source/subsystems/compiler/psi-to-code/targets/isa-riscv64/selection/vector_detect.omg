@@ -715,6 +715,7 @@ machine advance_after_body_block(
     requires
     blocks.length <= preds.length && next_body_count <= body_blocks.length && scan.def_count <= body_definitions.length && hops_left > 0u64
     ensures result.body_count <= body_blocks.length && result.def_count <= body_definitions.length
+    terminates by hops_left
 {
     let outcome: BodyChainResult = match block.when_true_target == header_block_id {
         true ->

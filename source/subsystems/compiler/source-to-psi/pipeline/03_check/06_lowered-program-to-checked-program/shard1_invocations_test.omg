@@ -227,7 +227,7 @@ machine compound_use(
     {
         match site == QUERY_RESULT {
             true -> {
-                _ = |lowered_program|::append_result_upper_bound(program, 1, limit, false);
+                _ = |lowered_program|::append_result_upper_bound(program, |lowered_program|::ResultUpperBound { owner: 1, param_local: limit,.. });
             },
             false -> {}
         };
@@ -407,7 +407,16 @@ machine check_chained_window_offset(
         },
         0u32
     );
-    _ = |lowered_program|::append_result_upper_bound_exact(@mutable program, 0u64, first_position_local, false, 4u64, false, true);
+    _ = |lowered_program|::append_result_upper_bound(
+        @mutable program,
+        |lowered_program|::ResultUpperBound {
+            owner: 0u64,
+            param_local: first_position_local,
+            offset: 4u64,
+            equal: true,
+            ..
+        }
+    );
 
     let second_output_local: u32 = |support|::add_parameter(@mutable program, 3u32, slice_reference);
     let second_position_local: u32 = |support|::add_parameter(@mutable program, 4u32, |types|::TYPE_U64);
@@ -738,7 +747,7 @@ machine check_scalar_range_via_result_upper(
             |fixture|::block_range(first_machine_block -| 1u32, first_machine_block, 1u32)
         )
     );
-    _ = |lowered_program|::append_result_upper_bound(@mutable program, 0u64, mask_local, false);
+    _ = |lowered_program|::append_result_upper_bound(@mutable program, |lowered_program|::ResultUpperBound { owner: 0u64, param_local: mask_local,.. });
 
     let slot_local: u32 = |support|::add_parameter(@mutable program, 3u32, |types|::TYPE_U64);
     |lowered_program|::set_local_entry_range(
@@ -1217,9 +1226,8 @@ machine run_diff_bound_const_window(
         },
         901u32
     );
-    _ = |lowered_program|::set_result_upper_bounds_at(
+    _ = |lowered_program|::append_result_upper_bound(
         @mutable program,
-        0,
         |lowered_program|::ResultUpperBound {
             owner: 0u64,
             param_local: first_position_local,
@@ -1229,7 +1237,6 @@ machine run_diff_bound_const_window(
             ..
         }
     );
-    program.result_upper_bound_count = 1u64;
 
     // Machine 2 (write_zero_bytes, spec 902): (out, pos, count) with DifferenceBound(pos <= out.length - count)
     let second_output_local: u32 = |support|::add_parameter(@mutable program, 3u32, slice_reference);
@@ -2234,7 +2241,10 @@ machine run_depth2_rec_inv_case(
             |fixture|::block_range(first_block -| 1u32, first_block, 1u32)
         )
     );
-    _ = |lowered_program|::append_result_upper_bound_exact(@mutable program, 0u64, second_u64_parameter_local, false, 0u64, false, false);
+    _ = |lowered_program|::append_result_upper_bound(
+        @mutable program,
+        |lowered_program|::ResultUpperBound { owner: 0u64, param_local: second_u64_parameter_local, .. }
+    );
 
     // Machine 2 (spec 948): zero_subrange(run, end) requires end <= run.count (field 1 -> 1-based 2)
     let inner_parameter_local: u32 = |support|::add_parameter(@mutable program, 3u32, inner_type);
@@ -2626,9 +2636,8 @@ machine check_scu_call_offset_chain(
             |fixture|::block_range(first_block -| 1u32, first_block, 1u32)
         )
     );
-    _ = |lowered_program|::set_result_upper_bounds_at(
+    _ = |lowered_program|::append_result_upper_bound(
         @mutable program,
-        0,
         |lowered_program|::ResultUpperBound {
             owner: (first_machine_id -| 1u32) as u64,
             param_local: first_u64_parameter_local,
@@ -2637,7 +2646,6 @@ machine check_scu_call_offset_chain(
             ..
         }
     );
-    program.result_upper_bound_count = 1u64;
 
     // Callee (spec 967): write4(out: @[u8], pos: u64) requires pos <= out.length - 4
     let first_reference_slice_parameter_local: u32 = |support|::add_parameter(@mutable program, 2u32, reference_slice);
@@ -4961,7 +4969,15 @@ machine s06_re_s1_run_prefix_bp_call_case(
     );
     match callee_has_rub {
         true -> {
-            _ = |lowered_program|::append_result_upper_bound_exact(program, (first_machine_id as u64) -| 1u64, sp_buffer_local, true, 0u64, false, false);
+            _ = |lowered_program|::append_result_upper_bound(
+                program,
+                |lowered_program|::ResultUpperBound {
+                    owner: (first_machine_id as u64) -| 1u64,
+                    param_local: sp_buffer_local,
+                    is_length: true,
+                    ..
+                }
+            );
         },
         false -> {}
     };

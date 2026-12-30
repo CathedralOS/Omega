@@ -8,6 +8,7 @@ use driver/source_batch/stages/lower_source_batch.omg as lower_batch;
 use driver/source_batch/stages/prepare_source_batch.omg as prepare_batch;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/bundled_files.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg;
@@ -18,6 +19,259 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {lowered_program_to_checked_program}/check_lowered.omg as lowered_checker;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+
+public trait FloorSourceTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_floor_checks_required_order_range_and_split_proofs()
+    satisfies FloorSourceTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    workspace.floor_only = true;
+    let order_accepted_sources: [@[u8]; 9] = [
+        "machine get(items: @[u8], i: u64, n: u64) -> u8 requires i < n && n <= items.length { items[i] }",
+        "machine area(count: u32, size: u32) -> u32 requires count <= 1000u32 && size <= 1000u32 ensures result <= 1000000u32 { count * size }",
+        "machine chain(a: u64, b: u64, c: u64, d: u64) -> u64 requires a < b && b <= c && c < d ensures a < d && a != d { a }",
+        "machine chain(a:u64,b:u64,c:u64)->u64 requires a < b && b <= c ensures c != a { a }",
+        "machine check(a:u64,b:u64,c:u64)->u64 requires b>=7 && c<=7 && a<=c ensures a<=b {a}",
+        "machine check(a:u64,b:u64,c:u64)->u64 requires b>=7 && c<=7 && a<c ensures a<b {a}",
+        "machine check(a:u8,b:u8,c:u8)->u8 requires a<=b && b<=c && a>=255u8 ensures a==c {a}",
+        "machine check(a:u64,b:u64,c:u64)->u64 requires a<=10 && c<=7 && b>=9 && a<=c ensures result < b {a + 1}",
+        "machine check(a:i64,b:i64,c:i64)->i64 requires a<b && b<=c ensures a<c {a}"
+    ];
+    |envelope_test_helpers|::expect_stage06_ok_all(@mutable workspace, @order_accepted_sources[..]);
+    let order_postcondition_refused: [@[u8]; 3] = [
+        "machine check(a:u64,b:u64,c:u64)->u64 requires b>=7 && c<=7 && a<=c ensures a<b {a}",
+        "machine check(a:i64,b:i64,c:i64)->i64 requires a<=b && b<=c ensures a<c {a}",
+        "machine chain(a:u64,b:u64,c:u64)->u64 requires a <= b && b <= c ensures a != c { a }"
+    ];
+    |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_POSTCONDITION, @order_postcondition_refused[..]);
+    |test_helpers|::require_true(workspace.verdict.refusal.evidence in |checked_verdict|::RefusalEvidence::OrderCounterexample);
+    match @workspace.verdict.order_model {
+        |checked_verdict|::OrderModel::Absent -> {
+            crash Trap;
+        },
+        |checked_verdict|::OrderModel::Present { entries } -> {
+            let model: @[|checked_verdict|::OrderBinding] = |dynamic_buffer|::as_slice::<|checked_verdict|::OrderBinding>(@entries);
+            |test_helpers|::require_true(model.length == 3 && model[0].value == model[1].value && model[1].value == model[2].value);
+        }
+    };
+    |envelope_test_helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "machine view(items:@[u8], start:u64, end:u64) -> u64 requires start <= end && end <= items.length && start > 0u64 ensures result < end { let part:@[u8]=@items[start..end]; part.length }"
+    );
+    |test_helpers|::require_true(workspace.verdict.order_model in |checked_verdict|::OrderModel::Absent);
+    let accepted_sources: [@[u8]; 14] = [
+        "machine split(x: u64) -> u64 requires x == 1u64 || x == 2u64 || x == 3u64 ensures result <= 10u64 { x + 7u64 }",
+        "machine step(a:u64) -> u64 requires a < 1000u64 ensures result > a { a + 1u64 }",
+        "machine step(a:u64) -> u64 requires a < 1000u64 ensures result > a { 1u64 + a }",
+        "machine sum(a:u64, b:u64) -> u64 requires a <= 1000u64 && b == 1u64 ensures result >= a { a + b }",
+        "machine sum(a:u64, b:u64) -> u64 requires a <= 1000u64 && b == 0u64 ensures result == a { a + b }",
+        "machine sum(a:u64,b:u64) -> u64 requires a <= 10u64 && b <= 10u64 && b > 0u64 ensures result > a { a + b }",
+        "machine sum(a:u64,b:u64) -> u64 requires a <= 10u64 && b <= 10u64 ensures result == a + b { a + b }",
+        "machine sum(a:u64,b:u64) -> u64 requires a <= 10u64 && b == 3u64 ensures result == b + a { a + b }",
+        "machine sum(a:u64,items:@[u8]) -> u64 requires a <= 10u64 && items.length <= 10u64 ensures result == a + items.length { a + items.length }",
+        "machine band(x:u64)->u64 requires x >= 112u64 && x <= 127u64 ensures result >= 48u64 && result <= 63u64 { x & 63u64 }",
+        "machine plus(x:u64)->u64 requires x >= 4u64 && x <= 5u64 ensures result >= 6u64 && result <= 7u64 { x + 2u64 }",
+        "machine minus(x:u64)->u64 requires x >= 4u64 && x <= 5u64 ensures result >= 2u64 && result <= 3u64 { x - 2u64 }",
+        "machine up(a:u64) -> u64 { (a & 255u64) << 8u32 }",
+        "machine div_mask(a:u64, b:u64) -> u64 { a / ((b & 255u64) | 256u64) }"
+    ];
+    |envelope_test_helpers|::expect_stage06_ok_all(@mutable workspace, @accepted_sources[..]);
+    let postcondition_refused: [@[u8]; 2] = [
+        "machine band(x:u64)->u64 requires x >= 112u64 && x <= 127u64 ensures result < 63u64 { x & 63u64 }",
+        "machine band(x:u64)->u64 requires x >= 112u64 && x <= 127u64 ensures result > 48u64 { x & 63u64 }"
+    ];
+    |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_POSTCONDITION, @postcondition_refused[..]);
+    |envelope_test_helpers|::expect_stage06_case(
+        @mutable workspace,
+        "machine bad_get(items: @[u8], i: u64, n: u64) -> u8 requires i <= n && n <= items.length { items[i] }",
+        |checked_verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+    match workspace.verdict.refusal.evidence {
+        |checked_verdict|::RefusalEvidence::IndexCounterexample { index, length } -> |test_helpers|::require_true(index == length),
+        _ -> {
+            crash Trap;
+        }
+    };
+    workspace.floor_only = false;
+    |envelope_test_helpers|::expect_stage06_case(
+        @mutable workspace,
+        "machine shifted(items: @[u8], i: u64, n: u64) -> u8 requires i >= 7u64 && i <= n && n <= items.length { items[i] }",
+        |checked_verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+    match workspace.verdict.refusal.evidence {
+        |checked_verdict|::RefusalEvidence::IndexCounterexample { index, length } -> |test_helpers|::require_true(index == length && length >= 7),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_floor_splits_all_order_arms()
+    satisfies FloorSourceTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    workspace.floor_only = true;
+    |envelope_test_helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "machine ok(a:u64,b:u64,c:u64,d:u64)->u64 requires (a < b || a < c) && b <= d && c <= d ensures a < d {a}"
+    );
+    |envelope_test_helpers|::expect_stage06_case(
+        @mutable workspace,
+        "machine bad(a:u64,b:u64,c:u64,d:u64)->u64 requires (a < b || a <= c) && b <= d && c <= d ensures a < d {a}",
+        |checked_verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |test_helpers|::require_true(workspace.verdict.refusal.evidence in |checked_verdict|::RefusalEvidence::OrderCounterexample);
+    |envelope_test_helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "machine ok(a:u64,b:u64,c:u64,d:u64)->u64 requires (a < b || a < c) && (b <= d || b <= c) && c<=d ensures a < d {a}"
+    );
+    |envelope_test_helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "machine check(a:u64,b:u64,c:u64,d:u64)->u64 requires (a<b || a==c || a<d) && c<b && d<=b ensures a<b {d}"
+    );
+    |envelope_test_helpers|::expect_stage06_case(
+        @mutable workspace,
+        "machine check(a:u64,b:u64,c:u64,d:u64)->u64 requires (a<b || a==c || a<d) && c<=b && d<=b ensures a<b {d}",
+        |checked_verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |test_helpers|::require_true(workspace.verdict.refusal.evidence in |checked_verdict|::RefusalEvidence::OrderCounterexample);
+    let accepted_sources: [@[u8]; 4] = [
+        "machine check(a:i16,b:i16,c:i16)->i16 requires (a<b || a<=-3i16) && b>=-2i16 ensures a<b {c}",
+        "machine get(items:@[u8],i:u64,n:u64,m:u64)->u8 requires (i<n || i<m || i<items.length) && n<=items.length && m<=items.length { items[i] }",
+        "machine take(a:u64,b:u64,c:u64) requires a<b || a<c {} machine ok(a:u64,b:u64,c:u64) requires a<b || a<c { take(a,b,c); }",
+        "machine take(a:i16,b:i16,c:i16) requires a<b || a<c {} machine ok(a:i16,b:i16,c:i16) requires a<b { take(a,b,c); }"
+    ];
+    |envelope_test_helpers|::expect_stage06_ok_all(@mutable workspace, @accepted_sources[..]);
+    |envelope_test_helpers|::expect_stage06_case(
+        @mutable workspace,
+        "machine check(a:i16,b:i16,c:i16)->i16 requires (a<b || a<=-2i16) && b>=-2i16 ensures a<b {c}",
+        |checked_verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |envelope_test_helpers|::expect_stage06_case(
+        @mutable workspace,
+        "machine get(items:@[u8],i:u64,n:u64,m:u64)->u8 requires (i<n || i<=m) && n<=items.length && m<=items.length { items[i] }",
+        |checked_verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+    let precondition_refused: [@[u8]; 2] = [
+        "machine take(a:u64,b:u64,c:u64) requires a<b || a<c {} machine bad(a:u64,b:u64,c:u64) requires a<=b { take(a,b,c); }",
+        "machine take(a:i16,b:i16,c:i16) requires a<b || a<c {} machine bad(a:i16,b:i16,c:i16) requires a<=b { take(a,b,c); }"
+    ];
+    |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_PRECONDITION, @precondition_refused[..]);
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_floor_proves_offsets_from_independent_premises()
+    satisfies FloorSourceTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    workspace.floor_only = true;
+    let accepted_sources: [@[u8]; 9] = [
+        "machine get(xs:@[u8],i:u64)->u8 requires i < 100 && i + 5 <= xs.length { xs[i + 4] }",
+        "machine get(xs:@[u8],i:u64,n:u64)->u8 requires i < 100 && i + 3 <= n && n <= xs.length { xs[i+2] }",
+        "machine ok(a:u64,b:u64,c:u64)->u64 requires a <= 100 && a + 1 <= b && b<=c ensures a<c {a}",
+        "machine take(a:u64,b:u64) requires a<b {} machine ok(x:u64,y:u64,z:u64) requires x<20 && x+2<=y && y<=z {take(x+1,z);}",
+        "machine get(xs:@[u8],i:u64)->u8 requires i < 100 && i + 1 < xs.length { xs[i+1] }",
+        "machine get(xs:@[u8],i:u64)->u8 requires i + 1 < xs.length && i < 100 { xs[i+1] }",
+        "machine get(xs:@[u8],i:u64)->u8 requires i + 1 < xs.length requires i < 100 { xs[i+1] }",
+        "machine ok(i:u64,n:u64)->u64 requires i < n && i + 1 <= n { i }",
+        "machine ok(i:u64,n:u64)->u64 requires i < n - 1 && n >= 1 { i }"
+    ];
+    |envelope_test_helpers|::expect_stage06_ok_all(@mutable workspace, @accepted_sources[..]);
+    |envelope_test_helpers|::expect_stage06_case(
+        @mutable workspace,
+        "machine get(xs:@[u8],i:u64)->u8 requires i < 100 && i + 5 <= xs.length { xs[i + 5] }",
+        |checked_verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+    |envelope_test_helpers|::expect_stage06_case(
+        @mutable workspace,
+        "machine take(a:u64,b:u64) requires a<b {} machine bad(x:u64,y:u64,z:u64) requires x<20 && x+2<=y && y<=z {take(x+2,z);}",
+        |checked_verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    let unproved_arithmetic_refused: [@[u8]; 4] = [
+        "machine get(xs:@[u8],i:u64)->u8 requires i + 1 < xs.length { xs[i+1] }",
+        "machine ok(i:u64,n:u64)->u64 requires i + 1 < n { i }",
+        "machine ok(i:u64,n:u64)->u64 requires i<=n && i + 1 <= n { i }",
+        "machine ok(i:u64,n:u64)->u64 requires i < n - 1 { i }"
+    ];
+    |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC, @unproved_arithmetic_refused[..]);
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_floor_checks_the_same_source_with_and_without_cancellation()
+    satisfies FloorSourceTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    let cancel: @[u8] = "machine cancel_addend(a: u64, b: u64) -> u64 requires a <= 1000u64 && b <= 1000u64 ensures result == a { (a + b) - b }";
+    let strong: @[u8] = "machine cancel_addend(a: u64, b: u64) -> u64 requires a >= 1000u64 && a <= 2000u64 && b <= 1000u64 ensures result == a { (a + b) - b }";
+    let linear: @[u8] = "machine sum(a:u64, b:u64) -> u64 requires a <= 1000u64 && b <= 1000u64 ensures result >= a { a + b }";
+    let reordered: @[u8] = "machine sum(a:u64,b:u64) -> u64 requires a <= 10u64 && b <= 10u64 ensures result == b + a { a + b }";
+    let length_first: @[u8] = "machine sum(a:u64,items:@[u8]) -> u64 requires a <= 10u64 && items.length <= 10u64 ensures result == items.length + a { a + items.length }";
+    beyond(@mutable workspace, cancel);
+    beyond(@mutable workspace, strong);
+    beyond(@mutable workspace, linear);
+    beyond(@mutable workspace, reordered);
+    beyond(@mutable workspace, length_first);
+    beyond(@mutable workspace, "machine plus(a:u64,b:u64) -> u64 requires a <= 10u64 && b <= 10u64 && b >= 1u64 ensures result >= a { a * b }");
+    beyond(
+        @mutable workspace,
+        "machine window(items:@[u8], start:u64, end:u64) -> u64 requires start <= end && end <= items.length ensures result <= end { let view:@[u8]=@items[start..end]; view.length }"
+    );
+    beyond(@mutable workspace, "machine minus(a:u64,b:u64) -> u64 requires b <= a ensures result <= a { a-b }");
+    beyond(
+        @mutable workspace,
+        "machine take(a:u64,b:u64) requires a == b { } machine caller(a:u64,b:u64) requires a >= 1000u64 && a <= 2000u64 && b <= 1000u64 { take((a+b)-b,a); }"
+    );
+    beyond(
+        @mutable workspace,
+        "machine take(a:u64,b:u64) requires a <= b { } machine caller(a:u64,b:u64) requires a <= 1000u64 && b <= 1000u64 { take(a,a+b); }"
+    );
+    |envelope_test_helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "machine take(a:u64,b:u64) requires a < b { } machine caller(a:u64,b:u64,c:u64) requires a < b && b <= c { take(a,c); }"
+    );
+    beyond(
+        @mutable workspace,
+        "machine take(a:u64,b:u64) requires a <= b { } machine caller(a:u64,b:u64) requires a <= 1000u64 && b <= 1000u64 && a > 0u64 && b>0u64 { take(a,b+a); }"
+    );
+    |envelope_test_helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "machine take(a:u64,b:u64) requires a <= b { } machine caller(a:u64,b:u64) requires a <= 1000u64 && b <= 1000u64 && a > 0u64 && b>0u64 { take(a,a+b); }"
+    );
+    |envelope_test_helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "machine take(a:u64,b:u64) requires a <= b { } machine caller(a:u64,b:u64,c:u64) requires a <= 1000u64 && b <= 1000u64 && b > 0u64 && c<=a { take(c,a+b); }"
+    );
+    |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, "machine f(a:u64,b:u64)->u64 requires b<=a && b > 0u64 ensures result <= a { a-b }");
+    workspace.floor_only = false;
+    |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, cancel);
+    |envelope_test_helpers|::expect_stage06_case(
+        @mutable workspace,
+        "machine f(a:u64,b:u64)->u64 requires a <= 100u64 && b <= 10u64 ensures result == b { (a+b)-b }",
+        |checked_verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+
+    machine beyond(
+        state: @mutable |envelope|::Stage06Workspace,
+        source: @[u8]
+    )
+        crashes? Trap
+    {
+        state.floor_only = false;
+        |envelope_test_helpers|::expect_stage06_ok(state, source);
+        state.floor_only = true;
+        |envelope_test_helpers|::expect_stage06_case(state, source, |checked_verdict|::CHECK_REFUSAL_BEYOND_FLOOR);
+    }
+}
 
 public trait ParameterBoundsTests {
     machine run()
@@ -891,12 +1145,16 @@ public machine test_positive_rank_division_requires_a_strictly_smaller_quotient(
     satisfies ParameterBoundsTests::run
     crashes? Trap
 {
-    let accepted_sources: [@[u8]; 3] = [
+    let accepted_sources: [@[u8]; 5] = [
+        "machine step(n:u64,k:u64) requires k > 0 terminates by n { let next:u64=n/k; transition n == 0 || k < 2 { true -> {}, _ -> step(next,k) } }",
+        "machine step(n:u64) terminates by n { let half:u64=n/2; let next:u64=half; transition n>0 { true -> step(next), _ -> {} } }",
         "machine step(n: u64) -> u64 terminates by n { transition n == 0 { true -> 0, false -> step(n / 2) } }",
         "machine step(n: u64, k: u64) -> u64 terminates by n { transition n == 0 || k < 2 { true -> 0, false -> step(n / k, k) } }",
         "machine step(n: u64) -> u64 terminates by n { let half: u64 = n / 2; transition n == 0 { true -> 0, false -> step(half) } }"
     ];
-    let refused_sources: [@[u8]; 4] = [
+    let refused_sources: [@[u8]; 6] = [
+        "machine step(n:u64,k:u64) requires k > 0 terminates by n { let next:u64=n/k; transition n == 0 { true -> {}, _ -> step(next,k) } }",
+        "machine step(n:u64) terminates by n { let half:u64=n/2; transition n>0 { true -> {}, _ -> step(half) } }",
         "machine step(n: u64) -> u64 terminates by n { transition n == 0 { true -> 0, false -> step(n / 1) } }",
         "machine step(n: u64) -> u64 terminates by n { step(n / 2) }",
         "machine step(n: u64, k: u64) -> u64 terminates by n { transition n == 0 { true -> 0, false -> step(k / 2, k) } }",
@@ -1364,7 +1622,7 @@ machine identity_case(
     };
     |lower_batch|::lower_prepared_file(source, @workspace.parsed, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered);
     |test_helpers|::require_true(|lowered_ir|::is_ok(@workspace.lowered));
-    |test_helpers|::require_true(workspace.lowered.comparison_count == count);
+    |test_helpers|::require_true(workspace.lowered.comparisons.length == count);
     |test_helpers|::require_true(|lowered_ir|::residual_requires_at(@workspace.lowered, 0u64) == residual);
     |lowered_checker|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
     match admit {
@@ -1436,19 +1694,28 @@ public machine test_ordered_parameters_require_all_actual_values_to_fit()
     |envelope_test_helpers|::verify_stage06_ok_and_refused(@accepted_sources[..], |checked_verdict|::CHECK_REFUSAL_PRECONDITION, @precondition_refused[..]);
 }
 
+public machine test_recursive_helpers_need_their_own_rank()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    let accepted: [@[u8]; 1] = ["machine f(n:u64) terminates by n { transition n==0 { true -> {}, _ -> g(n) } machine g(n:u64) requires n>0 terminates by n { f(n-1) } }"];
+    let refused: [@[u8]; 1] = ["machine f(n:u64) terminates by n { transition n==0 { true -> {}, _ -> g(n) } machine g(n:u64) requires n>0 { f(n-1) } }"];
+    |envelope_test_helpers|::verify_stage06_ok_and_refused(@accepted[..], |checked_verdict|::CHECK_REFUSAL_UNRANKED_CYCLE, @refused[..]);
+}
+
 public machine test_accumulator_steps_respect_the_guard_and_every_incoming_value()
     satisfies ParameterBoundsTests::run
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
     let accepted_sources: [@[u8]; 3] = [
-        "data Row [copy] { has_declaration: bool8; has_value: bool8; } machine count_bad_reads(rs: @[Row], idx: u64, acc: u64) -> u64 requires idx <= rs.length && acc <= idx terminates by rs.length - idx { transition idx < rs.length { true -> inspect(rs, idx, acc), _ -> acc } machine inspect(rs: @[Row], idx: u64, acc: u64) -> u64 requires idx < rs.length && acc <= idx { let r: Row = rs[idx]; let next: u64 = match !r.has_declaration || !r.has_value { true -> acc + 1u64, _ -> acc }; count_bad_reads(rs, idx + 1u64, next) } }",
+        "data Row [copy] { has_declaration: bool8; has_value: bool8; } machine count_bad_reads(rs: @[Row], idx: u64, acc: u64) -> u64 requires idx <= rs.length && acc <= idx terminates by rs.length - idx { transition idx < rs.length { true -> inspect(rs, idx, acc), _ -> acc } machine inspect(rs: @[Row], idx: u64, acc: u64) -> u64 requires idx < rs.length && acc <= idx terminates by rs.length - idx { let r: Row = rs[idx]; let next: u64 = match !r.has_declaration || !r.has_value { true -> acc + 1u64, _ -> acc }; count_bad_reads(rs, idx + 1u64, next) } }",
         "machine inc(rs: @[u8], idx: u64, acc: u64) -> u64 requires acc <= idx { let selected_output: u64 = match idx < rs.length { true -> acc + 1, false -> acc }; selected_output }",
         "machine take(i: u64, n: u64) requires n <= i {} machine use_bound(idx: u64, acc: u64, end: u64, cond: bool8) requires acc <= idx && idx < end { let next: u64 = match cond { true -> acc + 1, false -> acc }; take(idx + 1, next); }"
     ];
     let overflow_refused: [@[u8]; 2] = [
         "machine inc(rs: @[u8], idx: u64, acc: u64) -> u64 requires acc <= idx { let selected_output: u64 = match idx <= rs.length { true -> acc + 1, false -> acc }; selected_output }",
-        "machine count(rs: @[u8], idx: u64, acc: u64) -> u64 requires idx <= rs.length && acc <= idx terminates by rs.length - idx { transition idx < rs.length { true -> inspect(rs, idx, acc), _ -> acc } machine inspect(rs: @[u8], idx: u64, acc: u64) -> u64 requires idx < rs.length && acc <= idx { let next: u64 = match rs[idx] == 0 { true -> acc + 2u64, _ -> acc }; count(rs, idx + 1u64, next) } }"
+        "machine count(rs: @[u8], idx: u64, acc: u64) -> u64 requires idx <= rs.length && acc <= idx terminates by rs.length - idx { transition idx < rs.length { true -> inspect(rs, idx, acc), _ -> acc } machine inspect(rs: @[u8], idx: u64, acc: u64) -> u64 requires idx < rs.length && acc <= idx terminates by rs.length - idx { let next: u64 = match rs[idx] == 0 { true -> acc + 2u64, _ -> acc }; count(rs, idx + 1u64, next) } }"
     ];
     let precondition_refused: [@[u8]; 2] = [
         "machine take(i: u64, n: u64) requires n <= i {} machine use_bound(idx: u64, acc: u64, end: u64, cond: bool8) requires acc <= idx && idx < end { let next: u64 = match cond { true -> acc + 1, false -> end }; take(idx + 1, next); }",
@@ -2404,14 +2671,14 @@ public machine test_unproved_linear_arguments()
     crashes? Trap
 {
     let accepted_sources: [@[u8]; 2] = [
-        "machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args() { take(0, 4, 4); }",
-        "machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args(x: u64) { take(x, 0, x); }"
+        "machine take(a: u64, b: u64, c: u64) requires b <= c && a == c - b {} machine use_args() { take(0, 4, 4); }",
+        "machine take(a: u64, b: u64, c: u64) requires b <= c && a == c - b {} machine use_args(x: u64) { take(x, 0, x); }"
     ];
     let precondition_refused: [@[u8]; 4] = [
-        "data R [copy] { n: u64; } machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args(r: R) { take(r.n, 0, 0); }",
-        "data R [copy] { n: u64; } machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args(r: R) { take(0, r.n, 0); }",
-        "data R [copy] { n: u64; } machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args(r: R) { take(0, 0, r.n); }",
-        "data R [copy] { n: u64; } machine take(a: u64, b: u64, c: u64) requires a == c - b {} machine use_args(r: R, x: u64) { take(x, r.n, x); }"
+        "data R [copy] { n: u64; } machine take(a: u64, b: u64, c: u64) requires b <= c && a == c - b {} machine use_args(r: R) { take(r.n, 0, 0); }",
+        "data R [copy] { n: u64; } machine take(a: u64, b: u64, c: u64) requires b <= c && a == c - b {} machine use_args(r: R) { take(0, r.n, 0); }",
+        "data R [copy] { n: u64; } machine take(a: u64, b: u64, c: u64) requires b <= c && a == c - b {} machine use_args(r: R) { take(0, 0, r.n); }",
+        "data R [copy] { n: u64; } machine take(a: u64, b: u64, c: u64) requires b <= c && a == c - b {} machine use_args(r: R, x: u64) { take(x, r.n, x); }"
     ];
     |envelope_test_helpers|::verify_stage06_ok_and_refused(@accepted_sources[..], |checked_verdict|::CHECK_REFUSAL_PRECONDITION, @precondition_refused[..]);
 }
@@ -2487,14 +2754,14 @@ public machine test_unsigned_transfer_preserves_proved_bounds()
     let accepted_sources: [@[u8]; 3] = [
         "machine take(s: @mutable [u8], i: u64, n: u64) requires i <= s.length && n == s.length - i && s.length == 8 {} machine write(s: @mutable [u8]) { match s.length > 0 { true -> { s[0] = 1; }, false -> {} }; } machine step(s: @mutable [u8], i: u64, n: u64, k: u64) requires i <= s.length && n == s.length - i && s.length == 8 { write(s); transition k <= n && k <= s.length - i { true -> take(s, i + k, n - k), false -> {} } }",
         "data Step { case Read(count: u64, other: u64); case End; } machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine step(s: @[u8], i: u64, n: u64, result_step: Step) requires i <= s.length && n == s.length - i { match result_step { Step::End -> {}, Step::Read { count, other } -> { match count <= n && count <= s.length - i && other <= n { true -> { take(s, i + count, n - count); }, false -> {} } } }; }",
-        "machine take(a: u64, b: u64, r: u64) requires a <= r && b <= r && a + b <= r {} machine step(a: u64, b: u64, r: u64) requires a + b <= r { take(a, b, r); }"
+        "machine take(a: u64, b: u64, r: u64) requires a <= 100 && b <= 100 && a <= r && b <= r && a + b <= r {} machine step(a: u64, b: u64, r: u64) requires a <= 100 && b <= 100 && a + b <= r { take(a, b, r); }"
     ];
     let precondition_refused: [@[u8]; 5] = [
         "machine take(s: @mutable [u8], i: u64, n: u64) requires i < s.length && n == s.length - i && s.length == 8 {} machine write(s: @mutable [u8]) { match s.length > 0 { true -> { s[0] = 1; }, false -> {} }; } machine step(s: @mutable [u8], i: u64, n: u64, k: u64) requires i <= s.length && n == s.length - i && s.length == 8 { write(s); transition k <= n && k <= s.length - i { true -> take(s, i + k, n - k), false -> {} } }",
         "machine take(s: @mutable [u8], i: u64, n: u64) requires i <= s.length && n == s.length - i && s.length == 9 {} machine write(s: @mutable [u8]) { match s.length > 0 { true -> { s[0] = 1; }, false -> {} }; } machine step(s: @mutable [u8], i: u64, n: u64, k: u64) requires i <= s.length && n == s.length - i && s.length == 8 { write(s); transition k <= n && k <= s.length - i { true -> take(s, i + k, n - k), false -> {} } }",
         "data Step { case Read(count: u64, other: u64); case End; } machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine step(s: @[u8], i: u64, n: u64, result_step: Step) requires i <= s.length && n == s.length - i { match result_step { Step::End -> {}, Step::Read { count, other } -> { match count <= n && count <= s.length - i && other <= n { true -> { take(s, i + count, n - other); }, false -> {} } } }; }",
-        "machine take(a: u64, b: u64, r: u64) requires a <= r && b <= r && a + b <= r + 1 {} machine step(a: u64, b: u64, r: u64) requires a + b <= r + 1 { take(a, b, r); }",
-        "machine take(a: u64, b: u64, r: u64) requires a < r && b <= r && a + b <= r {} machine step(a: u64, b: u64, r: u64) requires a + b <= r { take(a, b, r); }"
+        "machine take(a: u64, b: u64, r: u64) requires a <= 100 && b <= 100 && r < 18446744073709551615 && a <= r && b <= r && a + b <= r + 1 {} machine step(a: u64, b: u64, r: u64) requires a <= 100 && b <= 100 && r < 18446744073709551615 && a + b <= r + 1 { take(a, b, r); }",
+        "machine take(a: u64, b: u64, r: u64) requires a <= 100 && b <= 100 && a < r && b <= r && a + b <= r {} machine step(a: u64, b: u64, r: u64) requires a <= 100 && b <= 100 && a + b <= r { take(a, b, r); }"
     ];
     |envelope_test_helpers|::verify_stage06_ok_and_refused(@accepted_sources[..], |checked_verdict|::CHECK_REFUSAL_PRECONDITION, @precondition_refused[..]);
 }

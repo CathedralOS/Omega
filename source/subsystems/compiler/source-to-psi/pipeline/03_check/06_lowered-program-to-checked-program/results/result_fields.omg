@@ -20,9 +20,6 @@ public machine proves(
 ) -> bool8 {
     let outcome: bool8 = match {
         owner >= program.machines.length || owner >= program.machine_meta.length -> false,
-        !proves_embedding(program, facts, verdict, workspace, owner, block) -> false,
-        |lowered_program|::result_binary_at(program, owner).left != 0 && !proves_binary(program, facts, |lowered_program|::machines_at(program, owner), block, |lowered_program|::result_binary_at(program, owner)) ->
-            false,
         _ -> proves_all_field_identities(program, facts, verdict, workspace, machine_idx, block_local_slot, owner, block, 0u64)
     };
     outcome
@@ -185,6 +182,27 @@ machine scalar_initializer(
     outcome
 }
 
+public machine immutable_input_type(
+    program: @|lowered_program|::LoweredProgram,
+    row: |lowered_program|::LoweredMachine,
+    parameter: u32
+) -> u32 {
+    let parameter_id: u64 = parameter as u64;
+    let first: u64 = row.param_start as u64;
+    let carrier: u32 = match parameter_id > first && parameter_id <= first + (row.param_count as u64) && parameter_id <= program.locals.length
+            && parameter_id <= (program.local_count as u64) {
+        false -> |types|::TYPE_NONE,
+        true -> {
+            let local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, parameter_id - 1);
+            match local.is_param && !local.is_mutable {
+                true -> local.type_id,
+                false -> |types|::TYPE_NONE
+            }
+        }
+    };
+    carrier
+}
+
 machine reads_input(
     program: @|lowered_program|::LoweredProgram,
     row: |lowered_program|::LoweredMachine,
@@ -194,14 +212,9 @@ machine reads_input(
     parameter: u32,
     carrier: u32
 ) -> bool8 {
-    let parameter_id: u64 = parameter as u64;
-    let first: u64 = row.param_start as u64;
     let entry_index: u64 = definition(program, start, value as u64, carrier);
     let outcome: bool8 = match {
-        parameter_id == 0 || parameter_id <= first || parameter_id > first + (row.param_count as u64) || parameter_id > program.locals.length || parameter_id >(program.local_count as u64) ->
-            false,
-        !|lowered_program|::locals_at(program, parameter_id - 1).is_param || |lowered_program|::locals_at(program, parameter_id - 1).is_mutable || |lowered_program|::locals_at(program, parameter_id - 1).type_id != carrier ->
-            false,
+        carrier == |types|::TYPE_NONE || immutable_input_type(program, row, parameter) != carrier -> false,
         (value as u64) >= before || entry_index == 0 || entry_index > program.insts.length -> false,
         _ -> {
             let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, entry_index - 1);
@@ -211,7 +224,7 @@ machine reads_input(
     outcome
 }
 
-machine proves_binary(
+public machine proves_binary(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     row: |lowered_program|::LoweredMachine,
@@ -299,42 +312,6 @@ public machine returned_formal(
     ).op == |lowered_program|::OP_LOAD_LOCAL && |flow|::inst_slot_in_window(workspace, index - 1) && |flow|::val_origin_local_at(workspace, index - 1) == parameter
 }
 
-machine proves_embedding(
-    program: @|lowered_program|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
-    verdict: @|checks|::CheckedProgramVerdict,
-    workspace: @|flow|::MachineCheckWorkspace,
-    owner: u64,
-    block: |lowered_program|::LoweredBlock
-) -> bool8 {
-    let start: u64 = block.inst_start as u64;
-    let end: u64 = block.term_val_a as u64;
-    let outcome: bool8 = match {
-        owner >= program.machine_meta.length || owner >= program.machines.length -> false,
-        |lowered_program|::result_embedding_at(program, owner) == 0 -> true,
-        end == 0 || end > program.insts.length || end >(program.inst_count as u64) || end <= start || start + (block.inst_count as u64) != end -> false,
-        _ -> {
-            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
-            let first: u64 = row.param_start as u64;
-            let parameter: u64 = |lowered_program|::result_embedding_at(program, owner) as u64;
-            let last: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, end - 1);
-            match {
-                parameter == 0 || parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
-                    false,
-                !|lowered_program|::locals_at(program, parameter - 1).is_param || |lowered_program|::locals_at(program, parameter - 1).is_mutable -> false,
-                _ ->
-                    last.type_id == row.return_type && (returned_formal(
-                        program,
-                        workspace,
-                        block.term_val_a,
-                        |lowered_program|::result_embedding_at(program, owner)
-                    ) || returns_parameter(program, facts, verdict, start, end, parameter))
-            }
-        }
-    };
-    outcome
-}
-
 // The declared relation selects one argument snapshot. Reuse the same
 // substitution for ranges, known bits and forwarded result identities.
 // No body facts or residual promises cross the call boundary.
@@ -397,7 +374,7 @@ machine actual_argument(
 
 // Follow only exact integer values inside this return block. A call
 // contributes its written equality, subject to the callee's own verdict.
-machine returns_parameter(
+public machine returns_parameter(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,

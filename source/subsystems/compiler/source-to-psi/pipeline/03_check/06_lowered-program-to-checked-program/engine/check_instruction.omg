@@ -16,7 +16,8 @@ use proofs/bounds/structural/record_limits.omg;
 use proofs/bounds/arithmetic/subtraction.omg;
 use results/result_fields.omg;
 use invocations/call_progress.omg;
-use engine/deadlock_graph.omg;
+use {stage06_control_flow_check}/deadlock_graph.omg;
+use engine/compound_proof.omg;
 use proofs/bounds/structural/collection_bounds.omg;
 use proofs/bounds/structural/projection_bounds.omg;
 use proofs/bounds/arithmetic/integer_bounds.omg;
@@ -806,10 +807,7 @@ machine sub_const_upper_proves_ge(
 ) -> bool8 {
     let u_loc: u32 = |branch_bounds|::stable_local(program, lhs);
     let parts: SubConstAddParts = decompose_rhs(program, carrier, rhs);
-    let glim: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let glim: u64 = program.guards.length;
     machine_idx != 0u32 && carrier == |lowered_types|::TYPE_U64 && u_loc != 0u32 && parts.valid && scan_guards(
         program,
         machine_idx,
@@ -937,10 +935,7 @@ machine sub_const_margin_of(
         }
     };
     let right_operand_local: u32 = |branch_bounds|::stable_local(program, rhs);
-    let guard_limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let guard_limit: u64 = program.guards.length;
     let from_guard: u64 = match right_operand_local == 0u32 || machine_idx == 0u32 {
         true -> 0u64,
         false -> scan_sub_const_margin_guards(program, machine_idx, carrier, right_operand_local, 0u64, guard_limit, 0u64)
@@ -1985,10 +1980,10 @@ machine sub_or_field_guard_proves_cast_fits(
                 true -> false,
                 false -> {
                     let target_max: u64 = target_iv.maximum as u64;
-                    let from_win: OptCastUpper = scan_window_cast_upper(program, machine_idx, source, target_max, program.guard_count);
+                    let from_win: OptCastUpper = scan_window_cast_upper(program, machine_idx, source, target_max, program.guards.length);
                     let from_lin: OptCastUpper = match from_win.found {
                         true -> from_win,
-                        false -> scan_linear_upper(program, facts, machine_idx, source, target_max, program.guard_count)
+                        false -> scan_linear_upper(program, facts, machine_idx, source, target_max, program.guards.length)
                     };
                     let from_sub: OptCastUpper = match from_lin.found {
                         true -> from_lin,
@@ -2713,7 +2708,7 @@ machine sub_or_field_guard_proves_cast_fits(
         let from_branch: OptCastUpper = scan_bound(program, facts, verdict, idx, add_max, target_max, branches, dominators, 0u64);
         transition from_branch.found {
             true -> from_branch,
-            false -> scan_guard_ordered_cast_upper(program, facts, verdict, machine_idx, idx, add_max, target_max, branches, dominators, program.guard_count)
+            false -> scan_guard_ordered_cast_upper(program, facts, verdict, machine_idx, idx, add_max, target_max, branches, dominators, program.guards.length)
         }
 
         machine branch_proves_ne_subject(
@@ -3160,7 +3155,7 @@ machine sub_or_field_guard_proves_cast_fits(
         let from_branch: OptCastUpper = scan_branch_sub_gap_upper(program, facts, verdict, carrier, base, offset, target_max, branches, dominators, 0u64);
         transition from_branch.found {
             true -> from_branch,
-            false -> scan_guard_diff_upper(program, facts, verdict, machine_idx, carrier, base, offset, target_max, branches, dominators, program.guard_count)
+            false -> scan_guard_diff_upper(program, facts, verdict, machine_idx, carrier, base, offset, target_max, branches, dominators, program.guards.length)
         }
 
         machine scan_branch_sub_gap_upper(
@@ -3882,10 +3877,7 @@ machine direct_nonzero_guard(
         false -> is_signed
     };
     let div_local: u32 = |branch_bounds|::stable_local(program, eff_divisor);
-    let first_guard_limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let first_guard_limit: u64 = program.guards.length;
     let dslot: u64 = (div_local as u64) -| 1u64;
     let by_entry_range: bool8 = div_local != 0u32 && dslot < program.locals.length && match |lowered_program|::local_entry_range_at(program, dslot) {
         |lowered_program|::EntryRange::Bounded { minimum, maximum } -> minimum >= 1i128 || (eff_signed && maximum < 0i128),
@@ -4356,7 +4348,7 @@ machine direct_nonzero_guard(
                 (machine_idx as u64) - 1u64,
                 target_local,
                 0u64,
-                program.comparison_count
+                program.comparisons.length
             );
             let outcome: bool8 = match by_entry || by_parameter_comparison {
                 true -> true,
@@ -5377,6 +5369,103 @@ machine check_boundary_provider_invoked_param(
     };
 }
 
+// The second query on a failed floor proof can only classify the refusal.
+// It cannot publish an inferred range or discharge the obligation.
+machine subtraction_order(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_idx: u32,
+    block_local_slot: u64,
+    instruction: |lowered_program|::LoweredInst,
+    current: @|check_workspace|::Dominators,
+    left: |branch_bounds|::Operand,
+    right: |branch_bounds|::Operand,
+    is_signed: bool8,
+    floor_only: bool8
+) -> |branch_bounds|::Order {
+    let base_ord: |branch_bounds|::Order = |subtraction|::order(
+        program,
+        facts,
+        verdict,
+        machine_idx,
+        block_idx,
+        instruction,
+        is_signed,
+        floor_only,
+        left,
+        right,
+        workspace,
+        |check_workspace|::branches_slice(workspace),
+        current,
+        @workspace.history
+    );
+    let outcome: |branch_bounds|::Order = match base_ord.less && !is_signed && ((floor_only && |compound_proof|::prove(
+            program,
+            facts,
+            verdict,
+            workspace,
+            |compound_proof|::Query {
+                machine_id: machine_idx,
+                block: block_local_slot,
+                carrier: instruction.type_id as u32,
+                relation: |lowered_program|::ParameterRelation::LessOrEqual,
+                left: instruction.arg_b,
+                right: instruction.arg_a,
+                ..
+            }
+        )) || (!floor_only && |embed_equations|::proves_value_le(
+            program,
+            facts,
+            verdict,
+            workspace,
+            machine_idx,
+            block_local_slot,
+            instruction.arg_b,
+            instruction.arg_a
+        )) || |guards|::values_ordered_in_guards(program, facts, machine_idx, instruction.type_id as u32, instruction.arg_b, false, instruction.arg_a, false)
+            || branch_proves_unsigned_ge_rhs(
+            program,
+            facts,
+            verdict,
+            instruction.arg_a,
+            instruction.arg_b,
+            |check_workspace|::branches_slice(workspace),
+            current
+        ) || strict_lt_plus_one_le(
+            program,
+            facts,
+            verdict,
+            machine_idx,
+            instruction.type_id as u32,
+            instruction.arg_a,
+            instruction.arg_b,
+            |check_workspace|::branches_slice(workspace),
+            current
+        ) || strict_lt_minus_one_ge(
+            program,
+            facts,
+            verdict,
+            machine_idx,
+            instruction.type_id as u32,
+            instruction.arg_a,
+            instruction.arg_b,
+            |check_workspace|::branches_slice(workspace),
+            current
+        ) || guard_field_ge_param_unmodified(program, facts, machine_idx, block_idx, instruction.type_id as u32, instruction.arg_a, instruction.arg_b)
+            || sub_const_upper_proves_ge(program, machine_idx, instruction.type_id as u32, instruction.arg_a, instruction.arg_b)) {
+        true -> |branch_bounds|::Order {
+                less: false,
+                equal: base_ord.equal,
+                greater: base_ord.greater
+            },
+        false -> base_ord
+    };
+    outcome
+}
+
 machine check_instruction(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -6114,8 +6203,7 @@ machine check_instruction(
                         @current.negative,
                         right,
                         |branch_bounds|::zero()
-                    ).equal || |guards|::proves_arithmetic_relation(block_idx, program, @workspace.history, machine_idx, instruction, program.guard_count))))
-                        || |guards|::fixed_field_branch_nonzero(
+                    ).equal || |guards|::proves_arithmetic_relation(block_idx, program, @workspace.history, machine_idx, instruction)))) || |guards|::fixed_field_branch_nonzero(
                         program,
                         facts,
                         verdict,
@@ -6280,85 +6368,22 @@ machine check_instruction(
                             );
                             let relation: |branch_bounds|::Order = match operation_code == |lowered_program|::OP_SUB {
                                 false -> |branch_bounds|::Order { less: true, equal: true, greater: true },
-                                true -> {
-                                    let base_ord: |branch_bounds|::Order = |subtraction|::order(
+                                true ->
+                                    subtraction_order(
                                         program,
                                         facts,
                                         verdict,
+                                        workspace,
                                         machine_idx,
                                         block_idx,
+                                        block_local_slot,
                                         instruction,
-                                        is_signed,
+                                        current,
                                         left,
                                         right,
-                                        workspace,
-                                        |check_workspace|::branches_slice(workspace),
-                                        current,
-                                        @workspace.history
-                                    );
-                                    match base_ord.less && !is_signed && (|embed_equations|::proves_value_le(
-                                            program,
-                                            facts,
-                                            verdict,
-                                            workspace,
-                                            machine_idx,
-                                            block_local_slot,
-                                            instruction.arg_b,
-                                            instruction.arg_a
-                                        ) || |guards|::values_ordered_in_guards(
-                                            program,
-                                            facts,
-                                            machine_idx,
-                                            instruction.type_id as u32,
-                                            instruction.arg_b,
-                                            false,
-                                            instruction.arg_a,
-                                            false
-                                        ) || branch_proves_unsigned_ge_rhs(
-                                            program,
-                                            facts,
-                                            verdict,
-                                            instruction.arg_a,
-                                            instruction.arg_b,
-                                            |check_workspace|::branches_slice(workspace),
-                                            current
-                                        ) || strict_lt_plus_one_le(
-                                            program,
-                                            facts,
-                                            verdict,
-                                            machine_idx,
-                                            instruction.type_id as u32,
-                                            instruction.arg_a,
-                                            instruction.arg_b,
-                                            |check_workspace|::branches_slice(workspace),
-                                            current
-                                        ) || strict_lt_minus_one_ge(
-                                            program,
-                                            facts,
-                                            verdict,
-                                            machine_idx,
-                                            instruction.type_id as u32,
-                                            instruction.arg_a,
-                                            instruction.arg_b,
-                                            |check_workspace|::branches_slice(workspace),
-                                            current
-                                        ) || guard_field_ge_param_unmodified(
-                                            program,
-                                            facts,
-                                            machine_idx,
-                                            block_idx,
-                                            instruction.type_id as u32,
-                                            instruction.arg_a,
-                                            instruction.arg_b
-                                        ) || sub_const_upper_proves_ge(program, machine_idx, instruction.type_id as u32, instruction.arg_a, instruction.arg_b)) {
-                                        true -> |branch_bounds|::Order {
-                                                less: false,
-                                                equal: base_ord.equal,
-                                                greater: base_ord.greater
-                                            },
-                                        false -> base_ord
-                                    }
-                                }
+                                        is_signed,
+                                        workspace.floor_only
+                                    )
                             };
                             // Unsigned `a >= b` (`!relation.less`) implies `a >= b.minimum`, so clamping `a.minimum`
                             // avoids throwing away the proved upper bound `a.maximum - b.minimum`.
@@ -6368,8 +6393,8 @@ machine check_instruction(
                                 false -> a
                             };
                             let independent: |cverdict|::Interval = |integer_bounds|::exact(operation_code, sub_a, b, relation, effective_width, is_signed);
-                            let branch_diff: |difference|::DifferenceBound = match operation_code == |lowered_program|::OP_ADD && !is_signed && carrier.known
-                                    && block_local_slot < workspace.dominators.length {
+                            let branch_diff: |difference|::DifferenceBound = match !workspace.floor_only && operation_code == |lowered_program|::OP_ADD
+                                    && !is_signed && carrier.known && block_local_slot < workspace.dominators.length {
                                 true ->
                                     |difference|::branch_difference_bound(
                                         program,
@@ -6562,7 +6587,7 @@ machine check_instruction(
                                 |check_workspace|::branches_slice(workspace),
                                 current
                             ) || branch_diff.proved);
-                            let base_result: |cverdict|::Interval = match sum {
+                            let base_result: |cverdict|::Interval = match sum && !workspace.floor_only {
                                 true -> {
                                     let strict_midpoint: bool8 = carrier.maximum > carrier.minimum && (|scalar_facts|::strictly_fits_distance(
                                         @mutable workspace.calls,
@@ -6616,8 +6641,8 @@ machine check_instruction(
                                 true -> |cverdict|::Interval { known: true, minimum: base_result.minimum, maximum: diff_max },
                                 false -> base_result
                             };
-                            let lin_upper: |record_index|::LinearSumUpper = match diff_result.known && operation_code == |lowered_program|::OP_ADD
-                                    && !is_signed && instruction.type_id == |lowered_types|::TYPE_U64 && diff_result.minimum >= 0i128 && program.guard_count > 0u64
+                            let lin_upper: |record_index|::LinearSumUpper = match !workspace.floor_only && diff_result.known && operation_code == |lowered_program|::OP_ADD
+                                    && !is_signed && instruction.type_id == |lowered_types|::TYPE_U64 && diff_result.minimum >= 0i128 && program.guards.length > 0u64
                                     && block_local_slot < workspace.dominators.length {
                                 true ->
                                     |record_index|::linear_sum_upper_bound(
@@ -6638,8 +6663,8 @@ machine check_instruction(
                                     },
                                 false -> diff_result
                             };
-                            let post_branch_sub: |cverdict|::Interval = match pre_sub.known && operation_code == |lowered_program|::OP_SUB && !is_signed
-                                    && instruction.imm_u64 == 0u64 && block_local_slot < workspace.dominators.length {
+                            let post_branch_sub: |cverdict|::Interval = match !workspace.floor_only && pre_sub.known && operation_code == |lowered_program|::OP_SUB
+                                    && !is_signed && instruction.imm_u64 == 0u64 && block_local_slot < workspace.dominators.length {
                                 true ->
                                     |subtraction|::tighten_by_branch(
                                         program,
@@ -6653,8 +6678,8 @@ machine check_instruction(
                                     ),
                                 false -> pre_sub
                             };
-                            let result: |cverdict|::Interval = match post_branch_sub.known && operation_code == |lowered_program|::OP_SUB && !is_signed
-                                    && instruction.imm_u64 == 0u64 && program.guard_count > 0u64 && machine_idx > 0u32 {
+                            let result: |cverdict|::Interval = match !workspace.floor_only && post_branch_sub.known && operation_code == |lowered_program|::OP_SUB
+                                    && !is_signed && instruction.imm_u64 == 0u64 && program.guards.length > 0u64 && machine_idx > 0u32 {
                                 true -> tighten_sub_by_linear_guards(program, facts, machine_idx, instruction, post_branch_sub),
                                 false -> post_branch_sub
                             };
@@ -6734,8 +6759,8 @@ machine check_instruction(
                                         instruction.arg_a,
                                         instruction.arg_b
                                     );
-                                    let disjunctive_u64_add_valid: bool8 = !embed_u64_add_ok && operation_code == |lowered_program|::OP_ADD && instruction.imm_u64 == 0u64
-                                        && !is_signed && bit_width == 64u32 && disjunctive_u64_add_fits(
+                                    let disjunctive_u64_add_valid: bool8 = (workspace.floor_only || !embed_u64_add_ok) && operation_code == |lowered_program|::OP_ADD
+                                        && instruction.imm_u64 == 0u64 && !is_signed && bit_width == 64u32 && disjunctive_u64_add_fits(
                                         program,
                                         facts,
                                         verdict,
@@ -6768,23 +6793,33 @@ machine check_instruction(
                                     );
                                     let embed_or_disj_u64: bool8 = embed_u64_multiplication_valid || embed_u64_add_ok || embed_u64_sub_ok || disjunctive_u64_add_valid
                                         || efb_sub_u64_add_ok || lin_u64_add_ok;
-                                    match (operation_code == |lowered_program|::OP_MUL && instruction.imm_u64 == 0u64 && is_signed && bit_width == 128u32
-                                            && i128_mul_fits(
-                                            program,
-                                            facts,
-                                            verdict,
-                                            instruction.arg_a,
-                                            instruction.arg_b,
-                                            |check_workspace|::branches_slice(workspace),
-                                            current
-                                        )) || (!is_signed && bit_width == 128u32 && instruction.imm_u64 == 0u64 && (u128_exact_fits(
-                                            program,
-                                            verdict,
-                                            instruction,
-                                            a,
-                                            b
-                                        ) || (operation_code == |lowered_program|::OP_SUB && !relation.less))) || embed_or_disj_u64 {
-                                        true -> {
+                                    let needs_automation: bool8 = workspace.floor_only && !disjunctive_u64_add_valid && (sum || embed_or_disj_u64
+                                        || (operation_code == |lowered_program|::OP_SUB && !is_signed && relation.less && !subtraction_order(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        workspace,
+                                        machine_idx,
+                                        block_idx,
+                                        block_local_slot,
+                                        instruction,
+                                        current,
+                                        left,
+                                        right,
+                                        is_signed,
+                                        false
+                                    ).less));
+                                    match {
+                                        needs_automation ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_BEYOND_FLOOR,
+                                                machine_idx,
+                                                block_idx,
+                                                instruction_id,
+                                                instruction.arg_b
+                                            ),
+                                        (operation_code == |lowered_program|::OP_MUL && instruction.imm_u64 == 0u64 && is_signed && bit_width == 128u32 && i128_mul_fits(program, facts, verdict, instruction.arg_a, instruction.arg_b, |check_workspace|::branches_slice(workspace), current)) || (!is_signed && bit_width == 128u32 && instruction.imm_u64 == 0u64 && (u128_exact_fits(program, verdict, instruction, a, b) || (operation_code == |lowered_program|::OP_SUB && !relation.less))) || embed_or_disj_u64 -> {
                                             match embed_or_disj_u64 {
                                                 true ->
                                                     |cverdict|::set_value_range(
@@ -6813,7 +6848,7 @@ machine check_instruction(
                                             |cverdict|::set_exact_arithmetic_proved(verdict, inst_slot, true);
                                             |check_workspace|::record_discharged_obligation(verdict);
                                         },
-                                        false ->
+                                        _ ->
                                             match ((|cverdict|::range_known_at(verdict, left_operand_slot) && |cverdict|::range_known_at(
                                                     verdict,
                                                     right_operand_slot
@@ -8839,8 +8874,8 @@ machine check_instruction(
             };
         },
         operation_code == |lowered_program|::OP_INDIRECT_CALL -> {
-            match workspace.deadlock.state in |deadlock_graph|::SyncState::HasSyncOps {
-                true -> |deadlock_graph|::record_callback_invoke(@mutable workspace.deadlock.state.graph),
+            match workspace.deadlock in |deadlock_graph|::SyncState::HasSyncOps {
+                true -> |deadlock_graph|::record_callback_invoke(@mutable workspace.deadlock.graph),
                 false -> {}
             };
             |ssa|::check_ssa_use(instruction.arg_a, instruction_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
@@ -9519,7 +9554,7 @@ machine check_instruction(
                 true -> |verdict_checks|::record_unproved_arithmetic(machine_idx, block_idx, instruction_id, workspace, verdict),
                 false -> {}
             };
-            match program.guard_count > 0 && (operation_code == |lowered_program|::OP_ADD || operation_code == |lowered_program|::OP_LOAD_LOCAL)
+            match program.guards.length > 0 && (operation_code == |lowered_program|::OP_ADD || operation_code == |lowered_program|::OP_LOAD_LOCAL)
                     && bit_width > 0 && bit_width <= 64 {
                 true -> {
                     let prior: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, instruction_id).range;
@@ -9533,8 +9568,7 @@ machine check_instruction(
                         @current.negative,
                         machine_idx,
                         instruction_id,
-                        prior,
-                        program.guard_count
+                        prior
                     );
                     match narrowed.known && (narrowed.minimum != prior.minimum || narrowed.maximum != prior.maximum) {
                         true -> |cverdict|::set_value_range(verdict, instruction_id, narrowed),
@@ -9834,10 +9868,7 @@ machine tighten_field_from_entry_guard(
     carrier: |cverdict|::Interval,
     prior: |cverdict|::Interval
 ) -> |cverdict|::Interval {
-    let guard_limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let guard_limit: u64 = program.guards.length;
     let receiver_local: u32 = |projection_bounds|::local_subject(program, receiver_val);
     let receiver_slot: u64 = (receiver_local as u64) -| 1u64;
     let immutable_param_receiver: bool8 = receiver_local != 0u32 && receiver_slot < program.locals.length && |lowered_program|::locals_at(
@@ -9988,10 +10019,7 @@ machine tighten_param_from_record_field_guard(
     carrier: |cverdict|::Interval,
     prior: |cverdict|::Interval
 ) -> |cverdict|::Interval {
-    let guard_limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let guard_limit: u64 = program.guards.length;
     let fblim: u64 = match program.field_bound_count <= program.field_bounds.length {
         true -> program.field_bound_count,
         false -> program.field_bounds.length
@@ -10268,10 +10296,7 @@ machine param_field_diff_fits_sum(
     branches: @[|branch_bounds|::Branch],
     dominators: @|check_workspace|::Dominators
 ) -> bool8 {
-    let guard_limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let guard_limit: u64 = program.guards.length;
     transition machine_idx == 0u32 || guard_limit == 0u64 {
         true -> false,
         false -> scan_guards(program, facts, verdict, machine_idx, base, addend, branches, dominators, guard_limit, guard_limit)
@@ -10563,10 +10588,7 @@ machine callee_sub_bound_fits_sum(
         false -> {
             let call_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, add_raw_id - 1u64);
             let callee_machine_id: u64 = |lowered_program|::find_machine_by_spec(program, call_instruction.arg_a) as u64;
-            let result_upper_bound_limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-                true -> program.result_upper_bound_count,
-                false -> program.result_upper_bounds.length
-            };
+            let result_upper_bound_limit: u64 = program.result_upper_bounds.length;
             match callee_machine_id == 0u64 || callee_machine_id >(program.machine_count as u64) || callee_machine_id > program.machines.length
                     || callee_machine_id > program.machine_meta.length || |lowered_program|::residual_ensures_at(program, callee_machine_id - 1u64) {
                 true -> false,
@@ -14072,10 +14094,7 @@ machine exact_add_sub_upper_cast(
             |lowered_program|::EntryRange::Bounded { minimum, maximum } -> minimum >= 0i128 && maximum >= 0i128 && maximum <= (target_max as i128),
             |lowered_program|::EntryRange::Unrestricted -> false
         };
-        let guard_limit: u64 = match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        };
+        let guard_limit: u64 = program.guards.length;
         let by_guard: bool8 = !by_iv && !by_entry && machine_idx != 0u32 && scan_len_guard_max(
             program,
             facts,
@@ -15549,10 +15568,7 @@ machine field_strict_upper_guard(
     base_val: u32
 ) -> bool8 {
     let bid: u64 = base_val as u64;
-    let guard_limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let guard_limit: u64 = program.guards.length;
     let outcome: bool8 = match bid == 0u64 || bid > program.insts.length || guard_limit == 0u64 || |lowered_program|::insts_at(program, bid - 1u64).op != |lowered_program|::OP_FIELD_READ
             || |lowered_program|::insts_at(program, bid - 1u64).imm_u64 != 0u64 {
         true -> false,
@@ -15805,10 +15821,7 @@ machine guard_field_ge_param_unmodified(
     rhs_val: u32
 ) -> bool8 {
     let left_operand_value_id: u64 = lhs_val as u64;
-    let guard_limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let guard_limit: u64 = program.guards.length;
     let right_operand_local: u32 = |branch_bounds|::stable_local(program, rhs_val);
     let outcome: bool8 = match left_operand_value_id == 0u64 || left_operand_value_id > program.insts.length || right_operand_local == 0u32 || guard_limit == 0u64
             || |lowered_program|::insts_at(program, left_operand_value_id - 1u64).op != |lowered_program|::OP_FIELD_READ || |lowered_program|::insts_at(
@@ -15925,10 +15938,7 @@ machine disjunctive_u64_add_fits(
     ) -> bool8
         requires block_local_slot < 4294967294u64
     {
-        let limit: u64 = match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        };
+        let limit: u64 = program.guards.length;
         machine_idx != 0u32 && delta > 0u64 && scan_add_guards(program, facts, workspace, machine_idx, block_local_slot, base_val, delta, 0u64, limit)
     }
 
@@ -16398,45 +16408,45 @@ machine disjunctive_u64_add_fits(
         term: ScaledAddTerm,
         addend_val: u32,
         addend_max: i128,
-        indexed: bool8,
         slot: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining
     {
-        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
+        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guards.length {
             true -> false,
             false -> {
                 let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
                 let guard_matches: bool8 = guard.machine_id == machine_idx && match guard.predicate {
-                    |lowered_program|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
-                        let third_stable_local_id: u32 = |branch_bounds|::stable_local(program, term.base_val);
-                        let addend_local: u32 = |branch_bounds|::stable_local(program, addend_val);
-                        let fwd: bool8 = !first.is_length && first.field == 0u32 && first.local != 0u32 && first.local == third_stable_local_id
-                            && !second.is_length && second.field == 0u32 && second.local != 0u32 && second.local == addend_local && pair_fits_u64(
-                            term,
-                            addend_max,
-                            first_max as i128,
-                            second_max as i128
-                        );
-                        let rev: bool8 = !second.is_length && second.field == 0u32 && second.local != 0u32 && second.local == third_stable_local_id
-                            && !first.is_length && first.field == 0u32 && first.local != 0u32 && first.local == addend_local && pair_fits_u64(
-                            term,
-                            addend_max,
-                            second_max as i128,
-                            first_max as i128
-                        );
-                        fwd || rev
-                    },
+                    |lowered_program|::ScalarGuard::Alternative { start as arm_start, count as arm_count } ->
+                        match |lowered_program|::alternative_ceilings(program, arm_start, arm_count) {
+                            |lowered_program|::AlternativeCeilings::Other -> false,
+                            |lowered_program|::AlternativeCeilings::Pair { first, first_max, second, second_max } -> {
+                                let third_stable_local_id: u32 = |branch_bounds|::stable_local(program, term.base_val);
+                                let addend_local: u32 = |branch_bounds|::stable_local(program, addend_val);
+                                let fwd: bool8 = !first.is_length && first.field == 0u32 && first.local != 0u32 && first.local == third_stable_local_id
+                                    && !second.is_length && second.field == 0u32 && second.local != 0u32 && second.local == addend_local && pair_fits_u64(
+                                    term,
+                                    addend_max,
+                                    first_max as i128,
+                                    second_max as i128
+                                );
+                                let rev: bool8 = !second.is_length && second.field == 0u32 && second.local != 0u32 && second.local == third_stable_local_id
+                                    && !first.is_length && first.field == 0u32 && first.local != 0u32 && first.local == addend_local && pair_fits_u64(
+                                    term,
+                                    addend_max,
+                                    second_max as i128,
+                                    first_max as i128
+                                );
+                                fwd || rev
+                            }
+                        },
                     _ -> false
                 };
-                let next_slot: u64 = match indexed {
-                    true -> |lowered_program|::next_guard_for_machine(program, slot),
-                    false -> slot - 1u64
-                };
+                let next_slot: u64 = |lowered_program|::next_guard_for_machine(program, slot);
                 match guard_matches {
                     true -> true,
-                    false -> check_alt_guards(program, verdict, machine_idx, term, addend_val, addend_max, indexed, next_slot, remaining - 1u64)
+                    false -> check_alt_guards(program, verdict, machine_idx, term, addend_val, addend_max, next_slot, remaining - 1u64)
                 }
             }
         };
@@ -16505,23 +16515,10 @@ machine disjunctive_u64_add_fits(
     ) -> bool8
         requires block_local_slot < 4294967294u64
     {
-        let indexed: bool8 = |lowered_program|::guard_index_ready(program);
-        let first: u64 = match indexed {
-            true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
-            false -> program.guard_count
-        };
-        let budget: u64 = program.guard_count;
-        (machine_idx != 0u32 && program.guard_count > 0u64 && check_alt_guards(
-            program,
-            verdict,
-            machine_idx,
-            term,
-            addend_val,
-            addend_max,
-            indexed,
-            first,
-            budget
-        )) || check_branches(program, verdict, workspace, block_local_slot, term, addend_val, addend_max, 0u64) || check_cfg_join_disj(
+        let first: u64 = |lowered_program|::first_guard_for_machine(program, machine_idx);
+        let budget: u64 = program.guards.length;
+        (machine_idx != 0u32 && program.guards.length > 0u64 && check_alt_guards(program, verdict, machine_idx, term, addend_val, addend_max, first, budget))
+            || check_branches(program, verdict, workspace, block_local_slot, term, addend_val, addend_max, 0u64) || check_cfg_join_disj(
             program,
             verdict,
             workspace,
@@ -16881,10 +16878,7 @@ machine tighten_sub_by_linear_guards(
     inst: |lowered_program|::LoweredInst,
     seed: |cverdict|::Interval
 ) -> |cverdict|::Interval {
-    let lim: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let lim: u64 = program.guards.length;
     scan(program, facts, machine_idx, inst, 0u64, lim, seed)
 
     machine peel_col(
@@ -17030,19 +17024,19 @@ machine permits_hw_service_symbol(
 machine record_sync_call_waiting(
     facts: @|lowered_types|::LoweredTypes,
     callee_sym: u32,
-    sync: @mutable |deadlock_graph|::MachineSync
+    sync: @mutable |deadlock_graph|::SyncState
 ) {
     let owner: u64 = callee_sym as u64;
-    match (sync.state in |deadlock_graph|::SyncState::HasSyncOps) && owner > 0u64 && owner <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
+    match ($sync in |deadlock_graph|::SyncState::HasSyncOps) && owner > 0u64 && owner <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
         false -> {},
         true -> {
             let contract: |lowered_types|::WaitingContract = |lowered_types|::waiting_at(facts, owner - 1u64);
             match contract.block_modality != |semantics|::MODALITY_NEVER {
-                true -> |deadlock_graph|::sync_record_signal_wait(sync, false),
+                true -> |deadlock_graph|::record_signal_wait(@mutable sync.graph, false),
                 false -> {}
             };
             match contract.suspend_modality != |semantics|::MODALITY_NEVER {
-                true -> |deadlock_graph|::sync_record_suspend(sync),
+                true -> |deadlock_graph|::record_lock_suspend(@mutable sync.graph),
                 false -> {}
             };
         }
@@ -17208,17 +17202,23 @@ machine check_register_access_obligations(
                                     };
                                 },
                                 false ->
-                                    // Interrupt mask disable (`cli` = 0x0401) / enable (`sti` = 0x0402): hook `#30133` deadlock graph.
-                                    match catalog_tag == 0x0401u16 {
+                                    match catalog_tag == 0x0401u16 || catalog_tag == 0x0402u16 {
                                         true -> {
                                             |deadlock_graph|::record_atomic(@mutable workspace.deadlock);
-                                            |deadlock_graph|::sync_set_irq_masked(@mutable workspace.deadlock, true);
-                                        },
-                                        false ->
-                                            match catalog_tag == 0x0402u16 {
-                                                true -> |deadlock_graph|::sync_set_irq_masked(@mutable workspace.deadlock, false),
-                                                false -> {}
+                                            match workspace.deadlock in |deadlock_graph|::SyncState::HasSyncOps {
+                                                true -> |deadlock_graph|::set_irq_masked(@mutable workspace.deadlock.graph, catalog_tag == 0x0401u16),
+                                                false ->
+                                                    |cverdict|::record_refusal(
+                                                        verdict,
+                                                        |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                                        machine_idx,
+                                                        block_idx,
+                                                        instruction_id,
+                                                        0u32
+                                                    )
                                             }
+                                        },
+                                        false -> {}
                                     }
                             }
                     }

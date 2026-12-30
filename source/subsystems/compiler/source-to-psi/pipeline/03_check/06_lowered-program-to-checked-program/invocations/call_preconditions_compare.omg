@@ -250,10 +250,7 @@ machine comparison_extra_holds(
             true -> |branch_bounds|::stable_collection_local(program, facts, right),
             false -> |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, right))
         };
-        let limit: u64 = match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        };
+        let limit: u64 = program.guards.length;
         let direct_ok: bool8 = l_loc != 0u32 && r_loc != 0u32 && scan_cg(program, caller_machine_idx, l_loc, left_len, r_loc, right_len, strict, 0u64, limit);
         direct_ok || (!left_len && r_loc != 0u32 && add_const_guard_proves_pair(
             program,
@@ -554,10 +551,7 @@ machine comparison_extra_holds(
         l_loc: u32,
         r_loc: u32
     ) -> bool8 {
-        let limit: u64 = match program.comparison_count <= program.comparisons.length {
-            true -> program.comparison_count,
-            false -> program.comparisons.length
-        };
+        let limit: u64 = program.comparisons.length;
         scan_le(program, owner, l_loc, r_loc, 0u64, limit)
     }
 
@@ -761,10 +755,7 @@ machine comparison_extra_holds(
         r_loc: u32,
         r_len: bool8
     ) -> bool8 {
-        let limit: u64 = match program.comparison_count <= program.comparisons.length {
-            true -> program.comparison_count,
-            false -> program.comparisons.length
-        };
+        let limit: u64 = program.comparisons.length;
         scan_lt(program, owner, l_loc, r_loc, r_len, 0u64, limit)
     }
 
@@ -1348,10 +1339,7 @@ machine comparison_pass2_holds(
         s_loc: u32,
         b_loc: u32
     ) -> bool8 {
-        let limit: u64 = match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        };
+        let limit: u64 = program.guards.length;
         scan_tdg(program, caller_machine_idx, l_loc, s_loc, b_loc, 0u64, limit)
     }
 
@@ -1649,10 +1637,7 @@ machine comparison_pass2_holds(
         r_len: bool8,
         want_lt: bool8
     ) -> bool8 {
-        let limit: u64 = match program.comparison_count <= program.comparisons.length {
-            true -> program.comparison_count,
-            false -> program.comparisons.length
-        };
+        let limit: u64 = program.comparisons.length;
         scan_ce(program, owner, l_loc, l_len, r_loc, r_len, want_lt, 0u64, limit)
     }
 
@@ -1793,10 +1778,7 @@ machine comparison_pass2_holds(
     ) -> bool8 {
         let fourth_stable_local_id: u32 = |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, eff_left));
         let third_facts_local: u32 = |branch_bounds|::stable_collection_local(program, facts, eff_right);
-        let limit: u64 = match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        };
+        let limit: u64 = program.guards.length;
         fourth_stable_local_id != 0u32 && third_facts_local != 0u32 && scan_lrl(
             program,
             caller_machine_idx,
@@ -2614,14 +2596,8 @@ machine comparison_pass3_holds(
             true -> false,
             false -> {
                 let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
-                let primary_param: u32 = |lowered_program|::result_upper_param_at(program, owner);
-                let primary_is_len: bool8 = |lowered_program|::result_upper_param_is_length_at(program, owner);
-                let primary_hit: bool8 = !primary_is_len && param_matches_buf_field(program, facts, call, callee, primary_param, buf_arg, field_off);
-                let lim: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-                    true -> program.result_upper_bound_count,
-                    false -> program.result_upper_bounds.length
-                };
-                primary_hit || scan_upper_for_buf_field(program, facts, owner, call, callee, buf_arg, field_off, lim)
+                let lim: u64 = program.result_upper_bounds.length;
+                scan_upper_for_buf_field(program, facts, owner, call, callee, buf_arg, field_off, lim)
             }
         };
         outcome
@@ -3198,10 +3174,7 @@ machine embed_window_proves_call_requires(
                     true -> peeled.delta + need_delta,
                     false -> 0u64
                 };
-                let guard_limit: u64 = match program.guard_count <= program.guards.length {
-                    true -> program.guard_count,
-                    false -> program.guards.length
-                };
+                let guard_limit: u64 = program.guards.length;
                 start_local != 0u32 && facts_local != 0u32 && total_delta > 0u64 && scan_caller_windows(
                     program,
                     caller_machine_idx,
@@ -3897,10 +3870,7 @@ machine cp_lt_add_holds(
         let left_local: u32 = |branch_bounds|::stable_local(program, left_val);
         let right_local: u32 = |branch_bounds|::stable_local(program, right_val);
         let owner: u64 = (caller_machine_idx as u64) -| 1u64;
-        let limit: u64 = match program.comparison_count <= program.comparisons.length {
-            true -> program.comparison_count,
-            false -> program.comparisons.length
-        };
+        let limit: u64 = program.comparisons.length;
         caller_machine_idx != 0u32 && left_local != 0u32 && right_local != 0u32 && scan_cmp_le(program, owner, left_local, right_local, 0u64, limit)
     }
 
@@ -4429,10 +4399,7 @@ machine cp_right_window_or_fixed_holds(
     ) -> bool8 {
         let left_index: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, |branch_bounds|::unique_immutable_init(program, eff_left));
         let facts_local: u32 = |branch_bounds|::stable_collection_local(program, facts, col_val);
-        let limit: u64 = match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        };
+        let limit: u64 = program.guards.length;
         let outcome: bool8 = match left_index.op != |lowered_program|::OP_FIELD_READ || left_index.imm_u64 != 0u64 || facts_local == 0u32 {
             true -> false,
             false -> {
@@ -5236,27 +5203,8 @@ machine cp_add_window_or_sub_bound_le_target(
                                 ),
                             false -> {
                                 let callee_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
-                                let primary_param: u32 = |lowered_program|::result_upper_param_at(program, owner);
-                                let primary_is_len: bool8 = |lowered_program|::result_upper_param_is_length_at(program, owner);
-                                let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-                                    true -> program.result_upper_bound_count,
-                                    false -> program.result_upper_bounds.length
-                                };
-                                match check_param_bound(
-                                        program,
-                                        facts,
-                                        workspace,
-                                        verdict,
-                                        caller_machine_idx,
-                                        block,
-                                        call,
-                                        callee_row,
-                                        primary_param,
-                                        primary_is_len,
-                                        base,
-                                        eff_right,
-                                        eff_right_length
-                                    ) || scan_rows(
+                                let limit: u64 = program.result_upper_bounds.length;
+                                match scan_rows(
                                         program,
                                         facts,
                                         workspace,
@@ -5273,11 +5221,7 @@ machine cp_add_window_or_sub_bound_le_target(
                                     ) {
                                     true -> true,
                                     false -> {
-                                        let after_primary: u64 = match !primary_is_len {
-                                            true -> push_call_if_room(program, extract_actual(program, call, callee_row, primary_param), pending, next_count),
-                                            false -> next_count
-                                        };
-                                        let after_rows: u64 = enqueue_rows(program, owner, call, callee_row, pending, after_primary, limit);
+                                        let after_rows: u64 = enqueue_rows(program, owner, call, callee_row, pending, next_count, limit);
                                         walk_bounds(
                                             program,
                                             facts,
@@ -6176,10 +6120,7 @@ machine cp_prefix_caller_cmp(
     let first_stable_local_id: u32 = |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, eff_left));
     let second_stable_local_id: u32 = |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, end_val));
     let owner: u64 = (caller_machine_idx as u64) -| 1u64;
-    let limit: u64 = match program.comparison_count <= program.comparisons.length {
-        true -> program.comparison_count,
-        false -> program.comparisons.length
-    };
+    let limit: u64 = program.comparisons.length;
     caller_machine_idx != 0u32 && first_stable_local_id != 0u32 && second_stable_local_id != 0u32 && scan_prefix_cmp(
         program,
         owner,
@@ -6227,7 +6168,7 @@ machine cp_prefix_caller_cmp(
 // Fail-closed: `eff_left` is an `OP_BLOCK_PARAM` where EVERY incoming `TERM_JUMP`
 // predecessor arm proves `arm <=/< end_val` directly (same scalar / caller cmp /
 // dominating branch at pred_blk) OR via `OP_CALL` whose `ResultUpperBound` /
-// `result_upper_param` proves `result <= input_win.length` where `input_win` is a
+// A retained upper bound proves `result <= input_win.length` where `input_win` is a
 // prefix window `@col[0..end_val]` (or `@col[..end_val]`).
 machine cp_prefix_bp_all_arms_le(
     program: @|lowered_program|::LoweredProgram,
@@ -6332,37 +6273,8 @@ machine cp_prefix_bp_all_arms_le(
             true -> false,
             false -> {
                 let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_machine_id - 1u64);
-                let up_ok: bool8 = !need_strict && callee_machine_id <= program.machine_meta.length && callee_machine_id <= program.machine_meta.length
-                    && |lowered_program|::result_upper_param_at(program, callee_machine_id - 1u64) != 0u32 && |lowered_program|::result_upper_param_is_length_at(
-                    program,
-                    callee_machine_id - 1u64
-                ) && arg_for_param_matches_prefix(
-                    program,
-                    facts,
-                    workspace,
-                    verdict,
-                    fourth_instruction,
-                    callee,
-                    |lowered_program|::result_upper_param_at(program, callee_machine_id - 1u64),
-                    end_val
-                );
-                let rub_limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-                    true -> program.result_upper_bound_count,
-                    false -> program.result_upper_bounds.length
-                };
-                up_ok || scan_rub_prefix(
-                    program,
-                    facts,
-                    workspace,
-                    verdict,
-                    fourth_instruction,
-                    callee,
-                    callee_machine_id - 1u64,
-                    end_val,
-                    need_strict,
-                    0u64,
-                    rub_limit
-                )
+                let rub_limit: u64 = program.result_upper_bounds.length;
+                scan_rub_prefix(program, facts, workspace, verdict, fourth_instruction, callee, callee_machine_id - 1u64, end_val, need_strict, 0u64, rub_limit)
             }
         };
         outcome
@@ -6893,14 +6805,8 @@ machine cp_unsigned_monotone_cmp_holds(
                     false -> |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, eff_right))
                 };
                 let caller_owner: u64 = (caller_machine_idx as u64) -| 1u64;
-                let comparison_limit: u64 = match program.comparison_count <= program.comparisons.length {
-                    true -> program.comparison_count,
-                    false -> program.comparisons.length
-                };
-                let guard_limit: u64 = match program.guard_count <= program.guards.length {
-                    true -> program.guard_count,
-                    false -> program.guards.length
-                };
+                let comparison_limit: u64 = program.comparisons.length;
+                let guard_limit: u64 = program.guards.length;
                 caller_cmp_proves_operand(program, caller_owner, stable_local_id, right_local, eff_right_length, strict, 0u64, comparison_limit)
                     || caller_guard_proves_operand(program, caller_machine_idx, stable_local_id, right_local, eff_right_length, strict, 0u64, guard_limit)
             }
@@ -7003,10 +6909,7 @@ machine cp_right_add_monotone_holds(
             true -> {
                 let first_stable_local_id: u32 = |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, lhs));
                 let second_stable_local_id: u32 = |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, addend));
-                let comparison_limit: u64 = match program.comparison_count <= program.comparisons.length {
-                    true -> program.comparison_count,
-                    false -> program.comparisons.length
-                };
+                let comparison_limit: u64 = program.comparisons.length;
                 scan_addend_cmp(program, (caller_machine_idx as u64) -| 1u64, first_stable_local_id, second_stable_local_id, strict, 0u64, comparison_limit)
             }
         };
@@ -7345,10 +7248,7 @@ machine cp_caller_eq_bridge_holds(
         true -> |branch_bounds|::stable_collection_local(program, facts, eff_right),
         false -> |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, eff_right))
     };
-    let comparison_limit: u64 = match program.comparison_count <= program.comparisons.length {
-        true -> program.comparison_count,
-        false -> program.comparisons.length
-    };
+    let comparison_limit: u64 = program.comparisons.length;
     let caller_owner: u64 = (caller_machine_idx as u64) -| 1u64;
     transition l_loc == 0u32 || r_loc == 0u32 || comparison_limit == 0u64 {
         true -> false,
@@ -7368,10 +7268,7 @@ machine cp_caller_eq_bridge_holds(
     ) -> bool8
         requires clim <= program.comparisons.length
     {
-        let guard_limit: u64 = match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        };
+        let guard_limit: u64 = program.guards.length;
         scan_ord_cmp(program, caller_owner, lo_loc, lo_len, hi_loc, hi_len, strict, 0u64, clim) || scan_ord_guard(
             program,
             caller_machine_idx,
@@ -7552,10 +7449,7 @@ machine caller_offset_guard_proves_add_len(
 {
     let peeled: |cp_shared|::CpConstOffset = |cp_shared|::cp_peel_add_const(program, verdict, eff_left, 0u64, 4u8);
     let receiver: u32 = |branch_bounds|::stable_collection_local(program, facts, eff_right);
-    let limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let limit: u64 = program.guards.length;
     caller_machine_idx != 0u32 && peeled.base != 0u32 && receiver != 0u32 && scan(
         program,
         facts,

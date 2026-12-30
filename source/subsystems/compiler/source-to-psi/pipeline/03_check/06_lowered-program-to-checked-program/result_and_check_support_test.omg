@@ -2,6 +2,7 @@
 // assertions for `result_proofs_test.omg` and `check_lowered_test.omg`.
 
 use check_lowered.omg as checker;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use engine/check_workspace.omg;
 use fixture_types.omg;
 use machine_fixture.omg as fixture;
@@ -734,21 +735,19 @@ public machine guard_field_length(
     |lowered_program|::GuardSubject { local: local_id, field: field_index, is_length: true }
 }
 
-public machine set_guard(
+public machine add_guard(
     program: @mutable |lowered_program|::LoweredProgram,
-    slot_index: u64,
     machine_id: u32,
     carrier: u32,
     predicate: |lowered_program|::ScalarGuard
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    _ = |lowered_program|::set_guards_at(program, slot_index, |lowered_program|::EntryGuard { machine_id: machine_id, carrier: carrier, predicate: predicate });
+    _ = |lowered_program|::append_guard(program, |lowered_program|::EntryGuard { machine_id: machine_id, carrier: carrier, predicate: predicate }, 0);
 }
 
-public machine set_comparison(
+public machine add_comparison(
     program: @mutable |lowered_program|::LoweredProgram,
-    slot_index: u64,
     owner: u64,
     carrier: u32,
     left_local: u32,
@@ -759,9 +758,8 @@ public machine set_comparison(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         program,
-        slot_index,
         |lowered_program|::ParameterComparison {
             owner: owner,
             carrier: carrier,
@@ -770,8 +768,45 @@ public machine set_comparison(
             right: right_local,
             right_length: right_is_length,
             relation: relation
-        }
+        },
+        0
     );
+}
+
+public machine change_relation(
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot: u64,
+    relation: |lowered_program|::ParameterRelation
+)
+    crashes? Trap
+{
+    let rows: @mutable [|lowered_program|::ParameterComparison] = |dynamic_buffer|::as_mut_slice(@mutable program.comparisons);
+    match slot < rows.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            rows[slot].relation = relation;
+        }
+    };
+}
+
+public machine change_predicate(
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot: u64,
+    predicate: |lowered_program|::ScalarGuard
+)
+    crashes? Trap
+{
+    let rows: @mutable [|lowered_program|::EntryGuard] = |dynamic_buffer|::as_mut_slice(@mutable program.guards);
+    match slot < rows.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            rows[slot].predicate = predicate;
+        }
+    };
 }
 
 public machine set_inst_imm(

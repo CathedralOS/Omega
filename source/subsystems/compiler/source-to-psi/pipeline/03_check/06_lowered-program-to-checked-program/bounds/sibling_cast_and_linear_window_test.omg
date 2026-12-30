@@ -189,9 +189,8 @@ machine build_sibling_cast_difference_program(
     );
 
     // Callee requires `next_offset <= total`, caller requires `offset <= total`, and `other_count >= 0` for cast safety.
-    _ = |lpir|::set_comparisons_at(
+    _ = |lpir|::append_comparison(
         program,
-        0u64,
         |lpir|::ParameterComparison {
             relation: |lpir|::ParameterRelation::LessOrEqual,
             owner: 0u64,
@@ -200,11 +199,11 @@ machine build_sibling_cast_difference_program(
             left_length: false,
             right_length: false,
             carrier: |lowered_types|::TYPE_U64
-        }
+        },
+        0
     );
-    _ = |lpir|::set_comparisons_at(
+    _ = |lpir|::append_comparison(
         program,
-        1u64,
         |lpir|::ParameterComparison {
             relation: |lpir|::ParameterRelation::LessOrEqual,
             owner: 1u64,
@@ -213,9 +212,9 @@ machine build_sibling_cast_difference_program(
             left_length: false,
             right_length: false,
             carrier: |lowered_types|::TYPE_U64
-        }
+        },
+        0
     );
-    program.comparison_count = 2u64;
     |lpir|::set_local_entry_range(program, (other_count_local as u64) -| 1u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 1000000i128 });
 }
 
@@ -343,9 +342,8 @@ machine build_linear_relation_slice_loop_program(
         true -> other_slice_local,
         false -> mask_local
     };
-    _ = |lpir|::set_comparisons_at(
+    _ = |lpir|::append_comparison(
         program,
-        0u64,
         |lpir|::ParameterComparison {
             relation: |lpir|::ParameterRelation::LessOrEqual,
             owner: 0u64,
@@ -354,9 +352,9 @@ machine build_linear_relation_slice_loop_program(
             left_length: false,
             right_length: true,
             carrier: |lowered_types|::TYPE_U64
-        }
+        },
+        0
     );
-    program.comparison_count = 1u64;
 
     let first_subj: |lpir|::GuardSubject = match swap_linear_operands {
         true -> |lpir|::GuardSubject { local: remaining_local, field: 0u32, is_length: false },
@@ -366,9 +364,8 @@ machine build_linear_relation_slice_loop_program(
         true -> |lpir|::GuardSubject { local: index_local, field: 0u32, is_length: false },
         false -> |lpir|::GuardSubject { local: remaining_local, field: 0u32, is_length: false }
     };
-    _ = |lpir|::set_guards_at(
+    _ = |lpir|::append_guard(
         program,
-        0u64,
         |lpir|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -379,9 +376,9 @@ machine build_linear_relation_slice_loop_program(
                 right_const: 0u64,
                 equal: true
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
 
     _ = |lpir|::set_rank_components_at(program, 0u64, |lpir|::RankingComponent { rank_local: remaining_local,.. });
     program.rank_component_count = 1u32;
@@ -450,9 +447,8 @@ machine build_linear_relation_fixed_array_program(
         program,
         |fixture|::row(984u32, |lowered_types|::TYPE_U64, |fixture|::frame(0u32, 3u32, 3u32), |fixture|::block_range(0u32, entry_block, 3u32))
     );
-    _ = |lpir|::set_guards_at(
+    _ = |lpir|::append_guard(
         program,
-        0u64,
         |lpir|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -463,9 +459,9 @@ machine build_linear_relation_fixed_array_program(
                 right_const: 8u64,
                 equal: true
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
 }
 
 public machine test_linear_relation_slice_loop_twins()

@@ -1026,14 +1026,14 @@ public machine retain_result_upper_param(
         !is_result -> false,
         is_signed ->
             !is_eq && resolved_target.param_local != |lowered_program|::LOCAL_NONE && !resolved_target.is_length && resolved_target.offset == 0u64
-                && resolved_target.field_offset == 0u32 && resolved_target.field_offset_inner == 0u32 && |lowered_program|::append_result_upper_bound_exact(
+                && resolved_target.field_offset == 0u32 && resolved_target.field_offset_inner == 0u32 && |lowered_program|::append_result_upper_bound(
                 program,
-                owner,
-                resolved_target.param_local,
-                false,
-                0u64,
-                strict,
-                false
+                |lowered_program|::ResultUpperBound {
+                    owner: owner,
+                    param_local: resolved_target.param_local,
+                    strict: strict,
+                    ..
+                }
             ),
         resolved_target.param_local == |lowered_program|::LOCAL_NONE ->
             match is_eq && !strict {
@@ -1044,32 +1044,40 @@ public machine retain_result_upper_param(
             },
         strict && resolved_target.offset != 0u64 -> false,
         resolved_target.field_offset != 0u32 && resolved_target.field_offset_inner != 0u32 ->
-            !strict && resolved_target.offset == 0u64 && !resolved_target.is_length && |lowered_program|::append_result_upper_bound_field2(
+            !strict && resolved_target.offset == 0u64 && !resolved_target.is_length && |lowered_program|::append_result_upper_bound(
                 program,
-                owner,
-                resolved_target.param_local,
-                resolved_target.field_offset,
-                resolved_target.field_offset_inner,
-                is_eq
+                |lowered_program|::ResultUpperBound {
+                    owner: owner,
+                    param_local: resolved_target.param_local,
+                    field_offset: resolved_target.field_offset,
+                    field_offset_inner: resolved_target.field_offset_inner,
+                    equal: is_eq,
+                    ..
+                }
             ),
         resolved_target.field_offset != 0u32 ->
-            !strict && resolved_target.offset == 0u64 && !resolved_target.is_length && |lowered_program|::append_result_upper_bound_field(
+            !strict && resolved_target.offset == 0u64 && !resolved_target.is_length && |lowered_program|::append_result_upper_bound(
                 program,
-                owner,
-                resolved_target.param_local,
-                resolved_target.field_offset,
-                false,
-                is_eq
+                |lowered_program|::ResultUpperBound {
+                    owner: owner,
+                    param_local: resolved_target.param_local,
+                    field_offset: resolved_target.field_offset,
+                    equal: is_eq,
+                    ..
+                }
             ),
         _ ->
-            |lowered_program|::append_result_upper_bound_exact(
+            |lowered_program|::append_result_upper_bound(
                 program,
-                owner,
-                resolved_target.param_local,
-                resolved_target.is_length,
-                resolved_target.offset,
-                strict,
-                is_eq
+                |lowered_program|::ResultUpperBound {
+                    owner: owner,
+                    param_local: resolved_target.param_local,
+                    is_length: resolved_target.is_length,
+                    offset: resolved_target.offset,
+                    strict: strict,
+                    equal: is_eq,
+                    ..
+                }
             )
     };
     outcome
@@ -1105,7 +1113,17 @@ public machine retain_result_upper_param(
                         let upper_is_length: bool8 = upper_direct == |lowered_program|::LOCAL_NONE && upper_length != |lowered_program|::LOCAL_NONE;
                         let sub_local: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, expression.right, program);
                         match upper_local != |lowered_program|::LOCAL_NONE && sub_local != |lowered_program|::LOCAL_NONE && sub_local != upper_local {
-                            true -> |lowered_program|::append_result_upper_bound_sub(program, owner, upper_local, upper_is_length, sub_local),
+                            true ->
+                                |lowered_program|::append_result_upper_bound(
+                                    program,
+                                    |lowered_program|::ResultUpperBound {
+                                        owner: owner,
+                                        param_local: upper_local,
+                                        is_length: upper_is_length,
+                                        sub_param_local: sub_local,
+                                        ..
+                                    }
+                                ),
                             false -> false
                         }
                     },
@@ -1147,11 +1165,38 @@ public machine retain_result_upper_param(
                         };
                         match {
                             left_base != |lowered_program|::LOCAL_NONE && right_base != |lowered_program|::LOCAL_NONE ->
-                                |lowered_program|::append_result_sum_bound_ext(program, owner, left_base, right_base, false, is_upper),
+                                |lowered_program|::append_result_sum_bound(
+                                    program,
+                                    |lowered_program|::ResultSumBound {
+                                        owner: owner,
+                                        base_local: left_base,
+                                        add_local: right_base,
+                                        length_operand: |lowered_program|::SumLength::Neither,
+                                        is_upper: is_upper
+                                    }
+                                ),
                             left_base != |lowered_program|::LOCAL_NONE && right_length != |lowered_program|::LOCAL_NONE ->
-                                |lowered_program|::append_result_sum_bound_ext(program, owner, left_base, right_length, true, is_upper),
+                                |lowered_program|::append_result_sum_bound(
+                                    program,
+                                    |lowered_program|::ResultSumBound {
+                                        owner: owner,
+                                        base_local: left_base,
+                                        add_local: right_length,
+                                        length_operand: |lowered_program|::SumLength::Second,
+                                        is_upper: is_upper
+                                    }
+                                ),
                             right_base != |lowered_program|::LOCAL_NONE && left_length != |lowered_program|::LOCAL_NONE ->
-                                |lowered_program|::append_result_sum_bound_ext(program, owner, right_base, left_length, true, is_upper),
+                                |lowered_program|::append_result_sum_bound(
+                                    program,
+                                    |lowered_program|::ResultSumBound {
+                                        owner: owner,
+                                        base_local: right_base,
+                                        add_local: left_length,
+                                        length_operand: |lowered_program|::SumLength::First,
+                                        is_upper: is_upper
+                                    }
+                                ),
                             _ -> false
                         }
                     },
@@ -1806,26 +1851,33 @@ public machine retain_result_sentinel_or_upper(
                                 };
                                 match {
                                     scalar_local != |lowered_program|::LOCAL_NONE ->
-                                        |lowered_program|::append_result_upper_bound_sentinel_ext(
+                                        |lowered_program|::append_result_upper_bound(
                                             program,
-                                            owner,
-                                            scalar_local,
-                                            false,
-                                            strict,
-                                            sent.value,
-                                            sent.param_local,
-                                            sent.is_length
+                                            |lowered_program|::ResultUpperBound {
+                                                owner: owner,
+                                                param_local: scalar_local,
+                                                strict: strict,
+                                                sentinel: sent.value,
+                                                sentinel_param: sent.param_local,
+                                                sentinel_is_length: sent.is_length,
+                                                has_sentinel: true,
+                                                ..
+                                            }
                                         ),
                                     slice_local != |lowered_program|::LOCAL_NONE ->
-                                        |lowered_program|::append_result_upper_bound_sentinel_ext(
+                                        |lowered_program|::append_result_upper_bound(
                                             program,
-                                            owner,
-                                            slice_local,
-                                            true,
-                                            strict,
-                                            sent.value,
-                                            sent.param_local,
-                                            sent.is_length
+                                            |lowered_program|::ResultUpperBound {
+                                                owner: owner,
+                                                param_local: slice_local,
+                                                is_length: true,
+                                                strict: strict,
+                                                sentinel: sent.value,
+                                                sentinel_param: sent.param_local,
+                                                sentinel_is_length: sent.is_length,
+                                                has_sentinel: true,
+                                                ..
+                                            }
                                         ),
                                     _ -> false
                                 }
@@ -1928,7 +1980,7 @@ public machine retain_parameters(
     let outcome: bool8 = match {
         effective_carrier == |typed_syntax_side_table|::TYPE_NONE || |typed_syntax_side_table|::type_kind(@typed.pool, effective_carrier) != |typed_syntax_side_table|::TY_KIND_INT || (!unsigned_int && !signed_int) || width == 0u32 || width > 64u32 ->
             false,
-        signed_int && (left_is_length || right_is_length) -> false,
+        (left_is_length || right_is_length) && effective_carrier != |typed_syntax_side_table|::TYPE_U64 -> false,
         left == |lowered_program|::LOCAL_NONE || right == |lowered_program|::LOCAL_NONE -> false,
         !equal && !strict && !reverse && !(operator in |exprs|::BinaryOperator::LessOrEqual) -> false,
         _ ->

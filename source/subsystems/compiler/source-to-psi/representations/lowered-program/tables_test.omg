@@ -315,7 +315,6 @@ public machine test_lowered_program_comparison_and_crash_route_indices(
     let first_machine_id: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
     let second_machine_id: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
     require_true(first_machine_id == 1u32 && second_machine_id == 2u32);
-    require_true(|lowered_program|::comparison_index_ready(@bufs.program));
     require_true(|lowered_program|::crash_route_index_ready(@bufs.program, true));
 
     // Append interleaved comparisons for owners 0 and 1 and verify FIFO order per machine.
@@ -334,7 +333,6 @@ public machine test_lowered_program_comparison_and_crash_route_indices(
         |lowered_program|::ParameterComparison { owner: 0u64, left: 5u32, right: 6u32, .. },
         1u32
     ));
-    require_true(|lowered_program|::comparison_index_ready(@bufs.program));
     let c0: u64 = |lowered_program|::first_comparison_for_owner(@bufs.program, 0u64);
     let c0_next: u64 = |lowered_program|::next_comparison_for_owner(@bufs.program, c0);
     let c0_end: u64 = |lowered_program|::next_comparison_for_owner(@bufs.program, c0_next);
@@ -342,23 +340,12 @@ public machine test_lowered_program_comparison_and_crash_route_indices(
     let c1: u64 = |lowered_program|::first_comparison_for_owner(@bufs.program, 1u64);
     require_true(c1 == 2u64 && |lowered_program|::next_comparison_for_owner(@bufs.program, c1) == 0u64);
 
-    // Direct mutation invalidates readiness; rebuild restores it.
-    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::ParameterComparison>(@mutable bufs.program.comparisons, 4u64));
-    let c_slice: @mutable [|lowered_program|::ParameterComparison] = |lowered_program|::comparisons_mut_slice(@mutable bufs.program);
-    c_slice[3u64] = |lowered_program|::ParameterComparison { owner: 1u64, left: 7u32, right: 8u32, .. };
-    bufs.program.comparison_count = 4u64;
-    require_true(!|lowered_program|::comparison_index_ready(@bufs.program));
-    |lowered_program|::rebuild_comparison_index(@mutable bufs.program);
-    require_true(|lowered_program|::comparison_index_ready(@bufs.program));
-    require_true(|lowered_program|::next_comparison_for_owner(@bufs.program, |lowered_program|::first_comparison_for_owner(@bufs.program, 1u64)) == 4u64);
-
-    // Out-of-range owner keeps comparison_index_ready false so Stage 06 runs its refusal scan.
-    require_true(|lowered_program|::append_comparison(
-        @mutable bufs.program,
-        |lowered_program|::ParameterComparison { owner: 5u64, left: 1u32, right: 2u32, .. },
-        1u32
-    ));
-    require_true(!|lowered_program|::comparison_index_ready(@bufs.program));
+    require_true(|lowered_program|::valid_entry_owners(@bufs.program));
+    require_true(|lowered_program|::append_comparison(@mutable bufs.program, |lowered_program|::ParameterComparison { owner: 5,.. }, 1));
+    require_true(!|lowered_program|::valid_entry_owners(@bufs.program));
+    |lowered_program|::clear_comparisons(@mutable bufs.program);
+    require_true(|lowered_program|::first_comparison_for_owner(@bufs.program, 0) == 0);
+    require_true(|lowered_program|::valid_entry_owners(@bufs.program));
 
     // Append interleaved crash routes and verify FIFO order + unconditional guard.
     require_true(|lowered_program|::append_crash_route(
@@ -527,17 +514,14 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
     ));
     require_true(!|lowered_program|::param_field_bound_index_ready(@bufs.program));
 
-    // Guard index: FIFO per-machine chaining, record-level machine_id=0 exclusion,
-    // direct mutation invalidation/rebuild, and out-of-range machine_id fail-closed fallback.
+    // Record constraints have no machine and stay outside the chains.
     |lowered_program|::init_lowered_program(@mutable bufs.program);
     bufs.program.machine_count = 3u32;
-    require_true(|lowered_program|::guard_index_ready(@bufs.program));
     require_true(|lowered_program|::first_guard_for_machine(@bufs.program, 1u32) == 0u64);
     require_true(|lowered_program|::append_guard(@mutable bufs.program, |lowered_program|::EntryGuard { machine_id: 2u32, carrier: 10u32,.. }, 2u32));
     require_true(|lowered_program|::append_guard(@mutable bufs.program, |lowered_program|::EntryGuard { machine_id: 0u32, carrier: 11u32,.. }, 0u32));
     require_true(|lowered_program|::append_guard(@mutable bufs.program, |lowered_program|::EntryGuard { machine_id: 1u32, carrier: 12u32,.. }, 1u32));
     require_true(|lowered_program|::append_guard(@mutable bufs.program, |lowered_program|::EntryGuard { machine_id: 2u32, carrier: 13u32,.. }, 2u32));
-    require_true(|lowered_program|::guard_index_ready(@bufs.program));
     let g2_first: u64 = |lowered_program|::first_guard_for_machine(@bufs.program, 2u32);
     let g2_second: u64 = |lowered_program|::next_guard_for_machine(@bufs.program, g2_first);
     require_true(g2_first == 1u64 && g2_second == 4u64 && |lowered_program|::next_guard_for_machine(@bufs.program, g2_second) == 0u64);
@@ -546,19 +530,9 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
     require_true(|lowered_program|::first_guard_for_machine(@bufs.program, 0u32) == 0u64);
     require_true(|lowered_program|::first_guard_for_machine(@bufs.program, 3u32) == 0u64);
 
-    // Direct mutation invalidates readiness; rebuild restores it.
-    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::EntryGuard>(@mutable bufs.program.guards, 5u64));
-    let g_slice: @mutable [|lowered_program|::EntryGuard] = |lowered_program|::guards_mut_slice(@mutable bufs.program);
-    g_slice[4u64] = |lowered_program|::EntryGuard { machine_id: 1u32, carrier: 14u32, .. };
-    bufs.program.guard_count = 5u64;
-    require_true(!|lowered_program|::guard_index_ready(@bufs.program));
-    |lowered_program|::rebuild_guard_index(@mutable bufs.program);
-    require_true(|lowered_program|::guard_index_ready(@bufs.program));
-    require_true(|lowered_program|::next_guard_for_machine(@bufs.program, |lowered_program|::first_guard_for_machine(@bufs.program, 1u32)) == 5u64);
-
-    // Out-of-range machine_id keeps guard_index_ready false so Stage 06 runs its linear scan.
-    require_true(|lowered_program|::append_guard(@mutable bufs.program, |lowered_program|::EntryGuard { machine_id: 99u32, carrier: 15u32,.. }, 0u32));
-    require_true(!|lowered_program|::guard_index_ready(@bufs.program));
+    require_true(|lowered_program|::valid_entry_owners(@bufs.program));
+    require_true(|lowered_program|::append_guard(@mutable bufs.program, |lowered_program|::EntryGuard { machine_id: 99,.. }, 0));
+    require_true(!|lowered_program|::valid_entry_owners(@bufs.program));
 
     // Boundary tables (`boundary_requires`, `boundary_crashes`, `boundary_result_ranges`):
     |lowered_program|::init_lowered_program(@mutable bufs.program);
@@ -670,7 +644,6 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
     |lowered_program|::init_lowered_program(@mutable bufs.program);
     require_true(|lowered_program|::field_bound_index_ready(@bufs.program));
     require_true(|lowered_program|::param_field_bound_index_ready(@bufs.program));
-    require_true(|lowered_program|::guard_index_ready(@bufs.program));
     require_true(|lowered_program|::boundary_requires_index_ready(@bufs.program));
     require_true(|lowered_program|::boundary_crash_index_ready(@bufs.program));
     require_true(|lowered_program|::boundary_result_range_index_ready(@bufs.program));
@@ -1086,7 +1059,26 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
     require_true(|lowered_program|::set_result_embedding(@mutable bufs.program, 1u64, 5u32));
     require_true(|lowered_program|::set_guarantee(@mutable bufs.program, 1u64, |lowered_program|::ScalarGuarantee::Precondition));
     require_true(|lowered_program|::set_result_range(@mutable bufs.program, 1u64, |lowered_program|::EntryRange::Bounded { minimum: 1i128, maximum: 9i128 }));
-    require_true(|lowered_program|::set_result_upper_param(@mutable bufs.program, 1u64, 6u32));
+    let upper: |lowered_program|::ResultUpperBound = |lowered_program|::ResultUpperBound { owner: 1, param_local: 6, .. };
+    require_true(|lowered_program|::append_result_upper_bound(@mutable bufs.program, upper));
+    require_true(|lowered_program|::append_result_upper_bound(@mutable bufs.program, upper));
+    require_true(bufs.program.result_upper_bounds.length == 1);
+    require_true(|lowered_program|::append_result_upper_bound(
+        @mutable bufs.program,
+        |lowered_program|::ResultUpperBound { owner: 1, param_local: 6, strict: true, .. }
+    ));
+    require_true(bufs.program.result_upper_bounds.length == 2);
+    require_true(|lowered_program|::append_result_sum_bound(
+        @mutable bufs.program,
+        |lowered_program|::ResultSumBound {
+            owner: 1,
+            base_local: 6,
+            add_local: 2,
+            length_operand: |lowered_program|::SumLength::First,
+            ..
+        }
+    ));
+    require_true(bufs.program.result_sum_bounds.length == 1);
     |lowered_program|::set_deref_ensure(
         @mutable bufs.program,
         1u64,
@@ -1151,7 +1143,10 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
     require_true(|lowered_program|::result_binary_at(@bufs.program, 1u64).left == 0u32 && |lowered_program|::result_embedding_at(@bufs.program, 1u64) == 0u32);
     require_true(|lowered_program|::guarantee_at(@bufs.program, 1u64) in |lowered_program|::ScalarGuarantee::Absent);
     require_true(|lowered_program|::result_range_at(@bufs.program, 1u64) in |lowered_program|::EntryRange::Unrestricted);
-    require_true(|lowered_program|::result_upper_param_at(@bufs.program, 1u64) == 0u32 && |lowered_program|::deref_ensure_at(@bufs.program, 1u64).param_local == 0u32);
+    require_true(bufs.program.result_upper_bounds.length == 0 && bufs.program.result_sum_bounds.length == 0 && |lowered_program|::deref_ensure_at(
+        @bufs.program,
+        1u64
+    ).param_local == 0u32);
     require_true(|lowered_program|::callback_symbol_at(@bufs.program, 1u64) == 0u32 && !|lowered_program|::impossible_return_at(@bufs.program, 1u64));
     require_true(!|lowered_program|::residual_ensures_at(@bufs.program, 1u64) && !|lowered_program|::residual_requires_at(@bufs.program, 1u64));
     require_true(!|lowered_program|::progress_at(@bufs.program, 1u64).may_diverge && |lowered_program|::machine_requirement_at(@bufs.program, 1u64) == 0u32);

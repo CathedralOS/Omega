@@ -3,6 +3,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
 use proofs/bounds/arithmetic/branch_bounds.omg;
+use proofs/bounds/structural/record_limits.omg;
 use engine/check_workspace.omg;
 use bounds/scalar_facts.omg;
 
@@ -24,67 +25,84 @@ machine common_bits(
     |s6_kb|::KnownBits { width: left.width, mask: mask, value: left.value & mask }
 }
 
-// Narrow an incoming jump value against every dominating branch guard active
-// in the jumping predecessor block `source`, using sparse bitset traversal.
-machine narrow_jump_range(
+// A division or a length argument can have been computed before
+// the guard. Only obligations on this transfer see its stronger range.
+machine unsigned_at_edge(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
-    workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
-    source: u64,
+    state: @|check_workspace|::MachineCheckWorkspace,
+    current: @|check_workspace|::Dominators,
+    value_id: u32
+) -> |cverdict|::Interval {
+    let pos: u64 = value_id as u64;
+    let outcome: |cverdict|::Interval = match value_id == 0u32 || pos > program.insts.length || pos > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+        true -> |cverdict|::Interval { .. },
+        false ->
+            match |record_limits|::unsigned_cursor(|lowered_program|::insts_at(program, pos - 1u64).type_id as u32) {
+                false -> |cverdict|::Interval { .. },
+                true -> {
+                    let base_iv: |cverdict|::Interval = match |cverdict|::range_known_at(verdict, pos - 1u64) {
+                        true -> |cverdict|::value_range_at(verdict, pos - 1u64),
+                        false -> |cverdict|::unsigned_interval(0u64, 18446744073709551615u64)
+                    };
+                    at_edge(program, facts, verdict, state, current, value_id, base_iv)
+                }
+            }
+    };
+    outcome
+}
+
+machine at_edge(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    state: @|check_workspace|::MachineCheckWorkspace,
+    current: @|check_workspace|::Dominators,
     value_id: u32,
     prior: |cverdict|::Interval
 ) -> |cverdict|::Interval {
-    let outcome: |cverdict|::Interval = match prior.known && source < workspace.dominators.length && |check_workspace|::block_checked_at(workspace, source) {
-        false -> prior,
-        true -> {
-            let positive_set: |branch_bounds|::BlockSet = |check_workspace|::dominator_positive_at(workspace, source);
-            let negative_set: |branch_bounds|::BlockSet = |check_workspace|::dominator_negative_at(workspace, source);
-            let max_limit: u64 = match positive_set.limit > negative_set.limit {
-                true -> positive_set.limit,
-                false -> negative_set.limit
-            };
-            let branch_limit: u64 = match max_limit <= workspace.branches.length {
-                true -> max_limit,
-                false -> workspace.branches.length
-            };
-            narrow_step(program, facts, workspace, verdict, @positive_set, @negative_set, value_id, 0u64, branch_limit, prior)
-        }
+    let max_limit: u64 = match current.positive.limit > current.negative.limit {
+        true -> current.positive.limit,
+        false -> current.negative.limit
     };
-    outcome
+    let branch_limit: u64 = match max_limit <= state.branches.length {
+        true -> max_limit,
+        false -> state.branches.length
+    };
+    narrow_by_dominators(program, facts, verdict, state, current, value_id, 0u64, branch_limit, prior)
 
-    machine narrow_step(
+    machine narrow_by_dominators(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
-        workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
-        positive_set: @|branch_bounds|::BlockSet,
-        negative_set: @|branch_bounds|::BlockSet,
+        state: @|check_workspace|::MachineCheckWorkspace,
+        current: @|check_workspace|::Dominators,
         value_id: u32,
         cursor: u64,
         branch_limit: u64,
-        current_range: |cverdict|::Interval
+        accumulated: |cverdict|::Interval
     ) -> |cverdict|::Interval
         requires cursor <= branch_limit
         terminates by branch_limit - cursor
     {
-        let next_slot: u64 = |branch_bounds|::next_dominating_branch(positive_set, negative_set, cursor, branch_limit);
-        let outcome: |cverdict|::Interval = match next_slot >= branch_limit {
-            true -> current_range,
+        let next_slot: u64 = |branch_bounds|::next_dominating_branch(@current.positive, @current.negative, cursor, branch_limit);
+        let narrowed_out: |cverdict|::Interval = match next_slot >= branch_limit {
+            true -> accumulated,
             false -> {
-                let dom_branch: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, next_slot);
-                let destination: u64 = match |branch_bounds|::has_block(positive_set, next_slot) {
+                let dom_branch: |branch_bounds|::Branch = |check_workspace|::branches_at(state, next_slot);
+                let destination: u64 = match |branch_bounds|::has_block(@current.positive, next_slot) {
                     true -> dom_branch.positive,
                     false -> dom_branch.negative
                 };
-                let narrowed: |cverdict|::Interval = match destination != 0u64 {
-                    true -> |branch_bounds|::narrow_value_with_program(program, facts, verdict, dom_branch, destination, value_id, current_range),
-                    false -> current_range
+                let step_iv: |cverdict|::Interval = match destination != 0u64 {
+                    true -> |branch_bounds|::narrow_value_with_program(program, facts, verdict, dom_branch, destination, value_id, accumulated),
+                    false -> accumulated
                 };
-                narrow_step(program, facts, workspace, verdict, positive_set, negative_set, value_id, next_slot + 1u64, branch_limit, narrowed)
+                narrow_by_dominators(program, facts, verdict, state, current, value_id, next_slot + 1u64, branch_limit, step_iv)
             }
         };
-        outcome
+        narrowed_out
     }
 }
 
@@ -148,7 +166,16 @@ machine jump_facts(
                         true -> |cverdict|::value_range_at(verdict, value - 1),
                         false -> full_carrier
                     };
-                    let narrowed_range: |cverdict|::Interval = narrow_jump_range(program, facts, workspace, verdict, source, jump.term_val_a, base_range);
+                    let narrowed_range: |cverdict|::Interval = match base_range.known && source < workspace.dominators.length && |check_workspace|::block_checked_at(
+                            workspace,
+                            source
+                        ) {
+                        true -> {
+                            let incoming: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, source);
+                            at_edge(program, facts, verdict, workspace, @incoming, jump.term_val_a, base_range)
+                        },
+                        false -> base_range
+                    };
                     let narrowed_from_carrier: bool8 = narrowed_range.known && full_carrier.known && (narrowed_range.minimum > full_carrier.minimum
                         || narrowed_range.maximum < full_carrier.maximum);
                     match was_known || narrowed_from_carrier {

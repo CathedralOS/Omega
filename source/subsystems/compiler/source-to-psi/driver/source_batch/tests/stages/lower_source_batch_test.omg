@@ -612,7 +612,7 @@ public machine test_checked_application_uses_the_selected_entry_alias(
                     check(|envelope|::load_application_entry(@first, @first_types, @first_facts, @mutable work));
                     |prepare|::release_batch(move facts);
                     |type_batch|::release_batch(move types);
-                    check(|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
+                    check(|envelope|::check_workspace_lowered(@mutable work));
                     mutable output: [u8; 65536];
                     let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
                         "main",
@@ -719,7 +719,7 @@ public machine test_fixed_array_defaults_keep_the_declared_extent()
             mutable updated_row_546: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@work.lowered, 0);
             updated_row_546.type_id = |types|::TYPE_U64;
             _ = |lowered_program|::set_insts_at(@mutable work.lowered, 0, updated_row_546);
-            check(!|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
+            check(!|envelope|::check_workspace_lowered(@mutable work));
             check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 
             let signed: @[u8] = "machine first() -> i8 { let values: [i8; 2]; values[0] }";
@@ -880,7 +880,7 @@ public machine test_named_local_call_checks_the_binding_and_scalar_operands()
     )
         crashes? Trap
     {
-        check(!|envelope|::check_lowered(@state.lowered, @state.typed, @mutable state.verdict));
+        check(!|envelope|::check_workspace_lowered(state));
         check(state.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
     }
 }
@@ -1011,7 +1011,7 @@ public machine test_stored_machine_has_a_value_and_a_checked_declaration()
     )
         crashes? Trap
     {
-        check(!|envelope|::check_lowered(@state.lowered, @state.typed, @mutable state.verdict));
+        check(!|envelope|::check_workspace_lowered(state));
         check(state.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
     }
 }
@@ -1841,7 +1841,7 @@ public machine test_application_publishes_imported_record_fields(
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
             load_table(@mutable work);
-            check(|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
+            check(|envelope|::check_workspace_lowered(@mutable work));
             mutable output: [u8; 65536];
             let published: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, publishing, @mutable output[..]);
             check(published.ok);
@@ -2734,14 +2734,14 @@ public machine test_owned_byte_domain_checks_the_literal_in_the_declaring_file(
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
             lower_byte_domain(@mutable work);
-            check(|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
+            check(|envelope|::check_workspace_lowered(@mutable work));
             mutable output: [u8; 65536];
             let published: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, publishing, @mutable output[..]);
             check(published.ok);
             check(published.written > 0);
             check(published.entry_machine_id != 0);
             _ = |lowered_program|::set_literal_bytes_at(@mutable work.lowered, 2, 255);
-            check(!|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
+            check(!|envelope|::check_workspace_lowered(@mutable work));
             check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
             check(!|envelope|::publish_checked_application("main", 2, @work, publishing, @mutable output[..]).ok);
             |envelope|::stage06_workspace_release(move work);
@@ -2802,7 +2802,7 @@ public machine test_installed_byte_observations_read_shared_slices(
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
             lower_observations(@mutable work);
-            check(|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
+            check(|envelope|::check_workspace_lowered(@mutable work));
             mutable output: [u8; 65536];
             let published: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, publishing, @mutable output[..]);
             check(published.ok);

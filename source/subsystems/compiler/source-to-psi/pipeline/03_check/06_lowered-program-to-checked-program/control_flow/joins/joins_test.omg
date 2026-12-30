@@ -3,7 +3,6 @@
 
 use scope.omg;
 use inference.omg;
-use joins.omg;
 
 public trait JoinsScopeTests {
     machine run()
@@ -201,7 +200,7 @@ machine collect_fixture_dominating(
 ) -> |inference|::DominanceCollectResult
     ensures result.count <= output_rows.length
 {
-    |joins|::joins_collect_dominating_rows_intrusive_csr(
+    |inference|::collect_dominating_rows_intrusive_csr(
         2u32,
         2u32,
         3u64,
@@ -856,19 +855,19 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
     assert_true(!invalid_push.ok && invalid_push.count == fourth_push.count);
 }
 
-public machine test_wired_joins_entrypoints()
+public machine test_propagate_view_roots_and_check_dominance()
     satisfies JoinsScopeTests::run
     crashes? Trap
 {
     let root: |inference|::ViewRootState = formal_view_root(7u64, true);
-    let exact_propagated: |inference|::ViewRootState = |joins|::joins_propagate_edge_view_root(root, true);
-    let approximate_propagated: |inference|::ViewRootState = |joins|::joins_propagate_edge_view_root(root, false);
+    let exact_propagated: |inference|::ViewRootState = |inference|::propagate_edge_view_root(root, true);
+    let approximate_propagated: |inference|::ViewRootState = |inference|::propagate_edge_view_root(root, false);
     assert_true(exact_propagated.exact && !approximate_propagated.exact);
 
     let outer: |scope|::DomInterval = |scope|::DomInterval { enter: 1u64, exit: 10u64 };
     let inner: |scope|::DomInterval = |scope|::DomInterval { enter: 2u64, exit: 5u64 };
-    assert_true(|joins|::joins_dom_dominates(outer, inner));
-    assert_true(!|joins|::joins_dom_dominates(inner, outer));
+    assert_true(|scope|::dom_dominates(outer, inner));
+    assert_true(!|scope|::dom_dominates(inner, outer));
 }
 
 public machine test_precomputed_edge_bound_slots_and_fail_closed()
@@ -1041,7 +1040,7 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
 
     mutable stack_128: [u64; 128];
     mutable empty_stack: [u64; 0];
-    assert_true(|joins|::joins_in_scope_into(
+    assert_true(|scope|::in_scope_into(
         @places[..],
         @values[..],
         @dominance_intervals[..],
@@ -1053,7 +1052,7 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
         72u64,
         @mutable stack_128[..]
     ));
-    assert_true(!|joins|::joins_in_scope_into(
+    assert_true(!|scope|::in_scope_into(
         @places[..],
         @values[..],
         @dominance_intervals[..],
@@ -1067,7 +1066,7 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
     ));
 
     mutable flat_128: [u64; 128];
-    let normalized_ok: |scope|::ConnectiveResult = |joins|::joins_normalize_connective_into(
+    let normalized_ok: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @children[..],
         @parts[..],
@@ -1078,7 +1077,7 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
     assert_true(normalized_ok.kind == |scope|::PROP_CONJUNCTION && normalized_ok.child_count == 72u64 && flat_128[0u64] == 0u64 && flat_128[71u64] == 71u64);
 
     mutable small_stack: [u64; 32];
-    let normalized_fail: |scope|::ConnectiveResult = |joins|::joins_normalize_connective_into(
+    let normalized_fail: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @children[..],
         @parts[..],
@@ -1092,7 +1091,7 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
     mutable arms_out: [u64; 4];
     mutable common_out: [u64; 128];
     mutable leaves_128: [u64; 128];
-    let factored: |scope|::JoinedPredicateResult = |joins|::joins_factor_joined_predicate_into(
+    let factored: |scope|::JoinedPredicateResult = |scope|::factor_joined_predicate_into(
         @nodes[..],
         @children[..],
         @arrivals[..],
@@ -1105,7 +1104,7 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
     assert_true(common_out[0u64] == 0u64 && common_out[71u64] == 71u64);
 
     // Negative twins: empty stack fails closed to PROP_TRUTH; zero-capacity common_out returns unfactored PROP_DISJUNCTION.
-    let factored_empty_stack: |scope|::JoinedPredicateResult = |joins|::joins_factor_joined_predicate_into(
+    let factored_empty_stack: |scope|::JoinedPredicateResult = |scope|::factor_joined_predicate_into(
         @nodes[..],
         @children[..],
         @arrivals[..],
@@ -1115,7 +1114,7 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
         @mutable leaves_128[..]
     );
     assert_true(factored_empty_stack.kind == |scope|::PROP_TRUTH && factored_empty_stack.arm_count == 0u64 && factored_empty_stack.common_count == 0u64);
-    let factored_no_common: |scope|::JoinedPredicateResult = |joins|::joins_factor_joined_predicate_into(
+    let factored_no_common: |scope|::JoinedPredicateResult = |scope|::factor_joined_predicate_into(
         @nodes[..],
         @children[..],
         @arrivals[..],
@@ -1178,7 +1177,7 @@ public machine test_normalize_connective_reverse_leaves_heapsort()
     mutable stack: [u64; 64];
 
     // 48 reverse-ordered leaves -> heapsort produces 0..47 ascending.
-    let outcome: |scope|::ConnectiveResult = |joins|::joins_normalize_connective_into(
+    let outcome: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @no_children[..],
         @parts[..],
@@ -1191,7 +1190,7 @@ public machine test_normalize_connective_reverse_leaves_heapsort()
 
     // Re-running on already-sorted leaves takes the O(N) sorted fast path.
     mutable sorted_flat: [u64; 64];
-    let sorted_result: |scope|::ConnectiveResult = |joins|::joins_normalize_connective_into(
+    let sorted_result: |scope|::ConnectiveResult = |scope|::normalize_connective_into(
         @nodes[..],
         @no_children[..],
         @flat[..48],
@@ -1242,7 +1241,7 @@ machine fill_4200_chain(
 machine run_large_view_roots_worklist(
     scratch: @mutable LargeJoinsWorklistScratch
 ) -> u64 {
-    |joins|::joins_solve_forwarded_view_roots_worklist(
+    |inference|::solve_forwarded_view_roots_worklist(
         4200u64,
         @scratch.offsets[..],
         @scratch.targets[..],
@@ -1256,7 +1255,7 @@ machine run_large_view_roots_worklist(
 machine run_large_monotone_bounds_worklist(
     scratch: @mutable LargeJoinsWorklistScratch
 ) -> u64 {
-    |joins|::joins_solve_monotone_bound_drops_worklist(
+    |inference|::solve_monotone_bound_drops_worklist(
         4200u64,
         @scratch.offsets[..],
         @scratch.targets[..],

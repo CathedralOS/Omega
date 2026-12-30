@@ -1,7 +1,6 @@
 // Verification suite for Stage 06 reports (`branch_warnings` and `slow_check`).
 
 use branch_warnings.omg;
-use reports.omg;
 use slow_check.omg;
 
 public trait Stage06ReportsTests {
@@ -403,22 +402,22 @@ public machine test_slow_check_polling_and_top_five_ranking()
     assert_true(top[4u64].machine_id == 1u64 && top[4u64].elapsed_ms == 500u64);
 }
 
-public machine test_wired_reports_entrypoints()
+public machine test_poll_threshold_and_block_tail_locations()
     satisfies Stage06ReportsTests::run
     crashes? Trap
 {
-    let clamped_poll: u64 = |reports|::reports_watch_poll_interval_ms(1u64);
-    let normal_poll: u64 = |reports|::reports_watch_poll_interval_ms(10000u64);
+    let clamped_poll: u64 = |slow_check|::watch_poll_interval_ms(1u64);
+    let normal_poll: u64 = |slow_check|::watch_poll_interval_ms(10000u64);
     assert_true(clamped_poll >= 1u64 && normal_poll >= clamped_poll);
-    let cfg_enabled: |slow_check|::ThresholdConfig = |reports|::reports_effective_threshold_ms(true, 500u64, 0u64);
-    let cfg_disabled: |slow_check|::ThresholdConfig = |reports|::reports_effective_threshold_ms(true, 0u64, 0u64);
+    let cfg_enabled: |slow_check|::ThresholdConfig = |slow_check|::effective_threshold_ms(true, 500u64, 0u64);
+    let cfg_disabled: |slow_check|::ThresholdConfig = |slow_check|::effective_threshold_ms(true, 0u64, 0u64);
     assert_true(cfg_enabled.enabled && cfg_enabled.threshold_ms == 500u64);
     assert_true(!cfg_disabled.enabled);
-    let empty_reference: |branch_warnings|::PointRefutation = |reports|::reports_empty_point_refutation();
+    let empty_reference: |branch_warnings|::PointRefutation = |branch_warnings|::empty_point_refutation();
     assert_true(empty_reference.state == |branch_warnings|::REFUTATION_UNQUERIED);
     let blocks: [|branch_warnings|::BlockTail; 1] = [|branch_warnings|::BlockTail { block_id: 1u64, has_last_op: true, last_op_id: 99u64 }];
-    let first_resolved_point: |branch_warnings|::ResolvedPoint = |reports|::reports_resolve_point(@blocks[..], 1u64, true);
-    let second_resolved_point: |branch_warnings|::ResolvedPoint = |reports|::reports_resolve_point(@blocks[..], 2u64, true);
+    let first_resolved_point: |branch_warnings|::ResolvedPoint = |branch_warnings|::resolve_point(@blocks[..], 1u64, true);
+    let second_resolved_point: |branch_warnings|::ResolvedPoint = |branch_warnings|::resolve_point(@blocks[..], 2u64, true);
     assert_true(first_resolved_point.found && first_resolved_point.point.id == 99u64);
     assert_true(!second_resolved_point.found);
 }

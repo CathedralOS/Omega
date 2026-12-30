@@ -1040,6 +1040,7 @@ machine eval_layout_dynamic_loop(
     ) -> bool8
         requires inner_remaining_grows > 0u64
         reaches |virtual_memory|::OsPageMemory
+        terminates by inner_remaining_grows
     {
         let current_len: u64 = |dynamic_buffer|::len::<LayoutFrame>(inner_buffer);
         let min_needed: u64 = inner_state.sp +| 2u64;

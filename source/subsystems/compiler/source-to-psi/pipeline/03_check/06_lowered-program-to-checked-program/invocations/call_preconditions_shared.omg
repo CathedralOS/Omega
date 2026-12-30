@@ -165,10 +165,7 @@ machine scalar_range_via_call_or_mask(
         maximum: i128
     ) -> bool8 {
         let callee_machine_id: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
-        let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-            true -> program.result_upper_bound_count,
-            false -> program.result_upper_bounds.length
-        };
+        let limit: u64 = program.result_upper_bounds.length;
         let outcome: bool8 = match callee_machine_id == 0u64 || callee_machine_id >(program.machine_count as u64) || callee_machine_id > program.machines.length
                 || callee_machine_id > program.machine_meta.length || |lowered_program|::residual_ensures_at(program, callee_machine_id - 1u64)
                 || limit == 0u64 {
@@ -366,72 +363,18 @@ machine cp_natural_carrier_bounds(
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier_ty);
     let signed: bool8 = |lowered_types|::type_data_a(@facts.pool, carrier_ty) == 1u32;
     let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier_ty);
-    let i128_maximum: i128 = 170141183460469231731687303715884105727i128;
-    let i128_minimum: i128 = -170141183460469231731687303715884105727i128 -% 1i128;
+    let limits: |cverdict|::Interval = |branch_bounds|::carrier(width, signed);
     transition {
-        kind == |lowered_types|::TY_KIND_BOOL -> CpInterval { has_min: true, has_max: true, min_val: 0i128, max_val: 1i128 },
-        kind != |lowered_types|::TY_KIND_INT || width == 0u32 -> CpInterval { .. },
-        !signed && width == 8u32 -> CpInterval {
+        kind == |lowered_types|::TY_KIND_BOOL -> CpInterval { has_min: true, has_max: true, max_val: 1, .. },
+        kind != |lowered_types|::TY_KIND_INT -> CpInterval { .. },
+        width == 128 && !signed -> CpInterval { has_min: true, .. },
+        !limits.known -> CpInterval { .. },
+        _ -> CpInterval {
                 has_min: true,
                 has_max: true,
-                min_val: 0i128,
-                max_val: 255i128
-            },
-        !signed && width == 16u32 -> CpInterval {
-                has_min: true,
-                has_max: true,
-                min_val: 0i128,
-                max_val: 65535i128
-            },
-        !signed && width == 32u32 -> CpInterval {
-                has_min: true,
-                has_max: true,
-                min_val: 0i128,
-                max_val: 4294967295i128
-            },
-        !signed && width == 64u32 -> CpInterval {
-                has_min: true,
-                has_max: true,
-                min_val: 0i128,
-                max_val: 18446744073709551615i128
-            },
-        !signed && width == 128u32 -> CpInterval {
-                has_min: true,
-                has_max: false,
-                min_val: 0i128,
-                max_val: 0i128
-            },
-        signed && width == 8u32 -> CpInterval {
-                has_min: true,
-                has_max: true,
-                min_val: -128i128,
-                max_val: 127i128
-            },
-        signed && width == 16u32 -> CpInterval {
-                has_min: true,
-                has_max: true,
-                min_val: -32768i128,
-                max_val: 32767i128
-            },
-        signed && width == 32u32 -> CpInterval {
-                has_min: true,
-                has_max: true,
-                min_val: -2147483648i128,
-                max_val: 2147483647i128
-            },
-        signed && width == 64u32 -> CpInterval {
-                has_min: true,
-                has_max: true,
-                min_val: -9223372036854775808i128,
-                max_val: 9223372036854775807i128
-            },
-        signed && width == 128u32 -> CpInterval {
-                has_min: true,
-                has_max: true,
-                min_val: i128_minimum,
-                max_val: i128_maximum
-            },
-        _ -> CpInterval { .. }
+                min_val: limits.minimum,
+                max_val: limits.maximum
+            }
     }
 }
 

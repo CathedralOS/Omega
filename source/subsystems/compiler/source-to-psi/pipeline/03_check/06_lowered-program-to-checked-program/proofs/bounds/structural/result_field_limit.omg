@@ -96,12 +96,24 @@ machine proves_record(
                             pending[0] = root_item;
                             visit(program, facts, workspace, verdict, goal, @mutable pending[..], 1, 4u64)
                         },
-                        false -> visit_dynamic(program, facts, workspace, verdict, goal, root_item, (owner.block_count as u64) *| 2u64)
+                        false -> visit_dynamic(program, facts, workspace, verdict, goal, root_item, field_work_capacity(owner.block_count))
                     }
             }
         }
     };
     outcome
+}
+
+machine field_work_capacity(
+    block_count: u32
+) -> u64
+    ensures result >= 64u64
+{
+    let edges: u64 = (block_count as u64) * 2u64;
+    transition edges < 64u64 {
+        true -> 64u64,
+        false -> edges
+    }
 }
 
 machine visit_dynamic(
@@ -111,12 +123,10 @@ machine visit_dynamic(
     verdict: @|checks|::CheckedProgramVerdict,
     goal: |lowered_program|::EnsuresFieldBound,
     root_item: Value,
-    edge_hint: u64
-) -> bool8 {
-    let capacity: u64 = match edge_hint < 64u64 {
-        true -> 64u64,
-        false -> edge_hint
-    };
+    capacity: u64
+) -> bool8
+    requires capacity > 0u64
+{
     let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<Value>(capacity) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
@@ -1707,10 +1717,7 @@ machine param_proves_result_peer(
     let rec_local: u32 = |bounds|::stable_local(program, val_id);
     let lo_field: u32 = goal.prefix_offsets[0] +| 1u32;
     let hi_field: u32 = goal.result_peer;
-    let guard_limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let guard_limit: u64 = program.guards.length;
     !goal.strict && rec_local != 0u32 && goal.owner < 4294967295u64 && scan_guard_peer(
         program,
         (goal.owner + 1u64) as u32,
@@ -2771,7 +2778,7 @@ machine scalar(
             match {
                 local == 0 || read.op != |lowered_program|::OP_FIELD_READ || read.imm_u64 != 0 || read.type_id != |types|::TYPE_U64 || read.arg_b == 4294967295u32 ->
                     false,
-                !step -> inherited(program, goal, local, read.arg_b + 1, program.guard_count),
+                !step -> inherited(program, goal, local, read.arg_b + 1, program.guards.length),
                 def_block >= workspace.dominators.length -> false,
                 _ -> strict_edge(program, workspace, @definition_block_dominators, local, read.arg_b + 1, goal.value_param, goal.value_param_is_length, 0)
             }
@@ -2886,11 +2893,7 @@ public machine proves_lower(
                             visit_lower(program, facts, workspace, verdict, owner, goal, @mutable pending[..], 1u64, 4u64)
                         },
                         false -> {
-                            let edge_hint: u64 = (owner.block_count as u64) *| 2u64;
-                            let capacity: u64 = match edge_hint > 8589934588u64 {
-                                true -> edge_hint,
-                                false -> 8589934588u64
-                            };
+                            let capacity: u64 = field_work_capacity(owner.block_count);
                             match |dynamic_buffer|::allocate_zeroed::<LowerWork>(capacity) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
@@ -4000,10 +4003,7 @@ machine call_preserves_ordered_fields(
                 true -> {
                     let argument_value: u32 = |lowered_program|::args_at(program, argument_position);
                     let rec_local: u32 = |bounds|::stable_local(program, argument_value);
-                    let guard_limit: u64 = match program.guard_count <= program.guards.length {
-                        true -> program.guard_count,
-                        false -> program.guards.length
-                    };
+                    let guard_limit: u64 = program.guards.length;
                     rec_local != 0u32 && goal.owner < 4294967295u64 && lo_row.source_position < 4294967295u32 && hi_row.source_position < 4294967295u32
                         && scan_ordered_pair(
                         program,

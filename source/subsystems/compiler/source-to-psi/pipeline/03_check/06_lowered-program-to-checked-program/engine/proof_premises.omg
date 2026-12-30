@@ -10,6 +10,9 @@ use {stage06_proof_search}/fact_tables.omg as tables;
 use {stage06_discharge_knowledge_index}/goals.omg;
 use {stage06_discharge_knowledge_index}/knowledge_index.omg as knowledge;
 use engine/proof_terms.omg as terms;
+use invocations/entry_guards.omg as guards;
+use invocations/call_preconditions_shared.omg as intervals;
+use {stage06_discharge_knowledge_index}/substitution.omg as bindings;
 
 public machine relation_kind(
     relation: |lowered_program|::ParameterRelation
@@ -45,10 +48,58 @@ machine comparison(
     }
 }
 
-// Reuse the owning stage's per-machine chains. A program under
-// construction may not have built them yet, so retain the checked scan.
+// A local range belongs to the parameter itself. A record or slice
+// interned as a projection root cannot supply a bound for its field.
+machine entry_bounds(
+    program: @|lowered_program|::LoweredProgram,
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    rows: @mutable [|knowledge|::IndexedRow],
+    carrier: |intervals|::CpInterval,
+    remaining: u32
+)
+    terminates by remaining
+{
+    match remaining > 0 && (remaining as u64) <= cells.length {
+        false -> {},
+        true -> {
+            let node: |graph|::Node = cells[(remaining - 1) as u64].node;
+            let local: u64 = node.key.root as u64;
+            match node.kind == |graph|::TERM && node.key.origin == |bindings|::PARAMETER && local > 0 && local <= program.locals.length && |lowered_program|::locals_at(
+                    program,
+                    local - 1
+                ).type_id == problem.carrier {
+                false -> {},
+                true -> {
+                    let range: |intervals|::CpInterval = match |lowered_program|::local_entry_range_at(program, local - 1) {
+                        |lowered_program|::EntryRange::Bounded { minimum, maximum } -> |intervals|::cp_merge_interval(carrier, true, minimum, true, maximum),
+                        |lowered_program|::EntryRange::Unrestricted -> carrier
+                    };
+                    let subject: |graph|::Endpoint = |graph|::point(remaining - 1);
+                    match range.has_min {
+                        true -> {
+                            let lower: |graph|::Endpoint = |terms|::literal(problem, cells, range.min_val);
+                            let prop: u32 = comparison(problem, cells, |tables|::PROP_LESS_OR_EQUAL, lower, subject);
+                            record(problem, rows, prop);
+                        },
+                        false -> {}
+                    };
+                    match range.has_max {
+                        true -> {
+                            let upper: |graph|::Endpoint = |terms|::literal(problem, cells, range.max_val);
+                            let prop: u32 = comparison(problem, cells, |tables|::PROP_LESS_OR_EQUAL, subject, upper);
+                            record(problem, rows, prop);
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            entry_bounds(program, problem, cells, rows, carrier, remaining - 1)
+        }
+    };
+}
+
 public data SourceRows [copy] {
-    indexed: bool8;
     guards: bool8;
     first: u64;
     limit: u64;
@@ -59,20 +110,15 @@ public machine sources(
     machine_id: u32,
     guards: bool8
 ) -> SourceRows {
-    let indexed: bool8 = match guards {
-        true -> |lowered_program|::guard_index_ready(program),
-        false -> |lowered_program|::comparison_index_ready(program)
-    };
     let limit: u64 = match guards {
-        true -> program.guard_count,
-        false -> program.comparison_count
+        true -> program.guards.length,
+        false -> program.comparisons.length
     };
     let first: u64 = match {
-        !indexed -> limit,
         guards -> |lowered_program|::first_guard_for_machine(program, machine_id),
         _ -> |lowered_program|::first_comparison_for_owner(program, (machine_id as u64) -| 1u64)
     };
-    SourceRows { indexed: indexed, guards: guards, first: first, limit: limit }
+    SourceRows { guards: guards, first: first, limit: limit }
 }
 
 machine next_row(
@@ -81,7 +127,6 @@ machine next_row(
     slot: u64
 ) -> u64 {
     transition {
-        !source.indexed -> slot -| 1u64,
         source.guards -> |lowered_program|::next_guard_for_machine(program, slot),
         _ -> |lowered_program|::next_comparison_for_owner(program, slot)
     }
@@ -91,21 +136,31 @@ public machine source_count(
     program: @|lowered_program|::LoweredProgram,
     source: SourceRows
 ) -> u64 {
-    count_rows(program, source, source.first, source.limit)
+    count_rows(program, source, source.first, source.limit, 0)
 
     machine count_rows(
         program: @|lowered_program|::LoweredProgram,
         source: SourceRows,
         slot: u64,
-        remaining: u64
+        remaining: u64,
+        arms: u64
     ) -> u64
         terminates by remaining
     {
         let outcome: u64 = match {
-            !source.indexed -> source.limit,
-            slot == 0u64 -> source.limit -| remaining,
+            slot == 0u64 -> (source.limit -| remaining) +| arms,
             slot > source.limit || remaining == 0u64 -> 18446744073709551615u64,
-            _ -> count_rows(program, source, next_row(program, source, slot), remaining - 1u64)
+            _ -> {
+                let extra: u64 = match source.guards {
+                    false -> 0,
+                    true ->
+                        match |lowered_program|::guards_at(program, slot - 1).predicate {
+                            |lowered_program|::ScalarGuard::Alternative { count,.. } -> count -| 1,
+                            _ -> 0
+                        }
+                };
+                count_rows(program, source, next_row(program, source, slot), remaining - 1u64, arms +| extra)
+            }
         };
         outcome
     }
@@ -165,8 +220,92 @@ machine join(
     }
 }
 
+// Invoke the same proposition at a call and at machine entry. A
+// callee's parameter IDs always name the caller's actual arguments here.
+machine choice(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    call: |lowered_program|::LoweredInst,
+    arms: @[|lowered_program|::OrderArm],
+    prior: u32
+) -> u32
+    terminates by arms.length
+{
+    let outcome: u32 = match arms.length == 0 {
+        true -> |graph|::INVALID,
+        false -> {
+            let arm: |lowered_program|::OrderArm = arms[0];
+            let left: |graph|::Endpoint = resolve(program, facts, verdict, workspace, problem, cells, call, arm.left);
+            let right: |graph|::Endpoint = match arm.right {
+                |lowered_program|::OrderOperand::Subject { value } -> resolve(program, facts, verdict, workspace, problem, cells, call, value),
+                |lowered_program|::OrderOperand::Literal { value } -> |terms|::literal(problem, cells, value)
+            };
+            let first: u32 = relate(problem, cells, arm.comparison, left, right, true);
+            let next: u32 = match prior == |graph|::INVALID {
+                true -> first,
+                false -> join(problem, cells, |tables|::PROP_DISJUNCTION, prior, first)
+            };
+            match arms.length == 1 || next == |graph|::INVALID {
+                true -> next,
+                false -> choice(program, facts, verdict, workspace, problem, cells, call, @arms[1..], next)
+            }
+        }
+    };
+    outcome
+
+    machine resolve(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        problem: @mutable |terms|::Problem,
+        cells: @mutable [|graph|::Cell],
+        call: |lowered_program|::LoweredInst,
+        input: |lowered_program|::GuardSubject
+    ) -> |graph|::Endpoint {
+        let outcome: |graph|::Endpoint = match call.arg_a == 0 {
+            true -> subject(program, problem, cells, input),
+            false -> |terms|::operand(program, facts, verdict, workspace, problem, cells, |guards|::actual(program, call, input), input.is_length, false, 0i64)
+        };
+        outcome
+    }
+}
+
+machine shifted_bound(
+    program: @|lowered_program|::LoweredProgram,
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    value: |lowered_program|::GuardSubject,
+    upper: |lowered_program|::GuardSubject,
+    offset: u64,
+    on_left: bool8,
+    equal: bool8
+) -> u32 {
+    let outcome: u32 = match offset > 9223372036854775807u64 {
+        true -> |graph|::INVALID,
+        false -> {
+            let first: |graph|::Endpoint = subject(program, problem, cells, value);
+            let second: |graph|::Endpoint = subject(program, problem, cells, upper);
+            let limit: |graph|::Endpoint = |graph|::shift(second, offset as i64, on_left);
+            let kind: u64 = match equal {
+                true -> |tables|::PROP_EQUAL,
+                false -> |tables|::PROP_LESS_OR_EQUAL
+            };
+            comparison(problem, cells, kind, first, limit)
+        }
+    };
+    outcome
+}
+
 machine guard_fact(
     program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
     problem: @mutable |terms|::Problem,
     cells: @mutable [|graph|::Cell],
     predicate: |lowered_program|::ScalarGuard
@@ -195,23 +334,40 @@ machine guard_fact(
                 second
             )
         },
-        |lowered_program|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
-            let left: |graph|::Endpoint = subject(program, problem, cells, first);
-            let right: |graph|::Endpoint = subject(program, problem, cells, second);
-            let low: |graph|::Endpoint = |terms|::literal(problem, cells, first_max);
-            let high: |graph|::Endpoint = |terms|::literal(problem, cells, second_max);
-            let first_arm: u32 = comparison(problem, cells, |tables|::PROP_LESS_OR_EQUAL, left, low);
-            let second_arm: u32 = comparison(problem, cells, |tables|::PROP_LESS_OR_EQUAL, right, high);
-            join(problem, cells, |tables|::PROP_DISJUNCTION, first_arm, second_arm)
-        },
+        |lowered_program|::ScalarGuard::Alternative { start, count } ->
+            choice(
+                program,
+                facts,
+                verdict,
+                workspace,
+                problem,
+                cells,
+                |lowered_program|::LoweredInst { .. },
+                |lowered_program|::alternative_arms(program, start, count),
+                |graph|::INVALID
+            ),
         |lowered_program|::ScalarGuard::Affine { .. } -> |graph|::INVALID,
         |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> |graph|::INVALID,
-        |lowered_program|::ScalarGuard::Window { .. } -> |graph|::INVALID,
+        |lowered_program|::ScalarGuard::Window { start, buffer, count } ->
+            shifted_bound(
+                program,
+                problem,
+                cells,
+                |lowered_program|::GuardSubject { local: start, .. },
+                |lowered_program|::GuardSubject { local: buffer, is_length: true, .. },
+                count,
+                true,
+                false
+            ),
         |lowered_program|::ScalarGuard::DifferenceBound { .. } -> |graph|::INVALID,
         |lowered_program|::ScalarGuard::NotEqual { .. } -> |graph|::INVALID,
         |lowered_program|::ScalarGuard::NoWrap { .. } -> |graph|::INVALID,
-        |lowered_program|::ScalarGuard::LinearRelation { .. } -> |graph|::INVALID,
-        |lowered_program|::ScalarGuard::SubConstUpper { .. } -> |graph|::INVALID,
+        |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } ->
+            match left_b.local == 0 && left_b.field == 0 && !left_b.is_length && right.local != 0 {
+                true -> shifted_bound(program, problem, cells, left_a, right, right_const, false, equal),
+                false -> |graph|::INVALID
+            },
+        |lowered_program|::ScalarGuard::SubConstUpper { value, upper, delta } -> shifted_bound(program, problem, cells, value, upper, delta, true, false),
         |lowered_program|::ScalarGuard::QuotientUpper { .. } -> |graph|::INVALID
     };
     outcome
@@ -219,6 +375,9 @@ machine guard_fact(
 
 public machine entry_guards(
     program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
     problem: @mutable |terms|::Problem,
     cells: @mutable [|graph|::Cell],
     rows: @mutable [|knowledge|::IndexedRow],
@@ -238,11 +397,64 @@ public machine entry_guards(
             match guard.machine_id == problem.machine_id && guard.carrier == problem.carrier {
                 false -> {},
                 true -> {
-                    let fact: u32 = guard_fact(program, problem, cells, guard.predicate);
+                    let fact: u32 = guard_fact(program, facts, verdict, workspace, problem, cells, guard.predicate);
                     record(problem, rows, fact);
                 }
             };
-            entry_guards(program, problem, cells, rows, source, next_row(program, source, slot), remaining - 1u64)
+            entry_guards(program, facts, verdict, workspace, problem, cells, rows, source, next_row(program, source, slot), remaining - 1u64)
+        }
+    };
+}
+
+// A positive variable step puts the result strictly on one side of
+// the base. Keep this as an order premise so transitivity still applies.
+// Commuting a variable sum would require additional algebra.
+public machine step_order(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    rows: @mutable [|knowledge|::IndexedRow],
+    value: u32,
+    length: bool8,
+    result_value: |graph|::Endpoint,
+    subtract: bool8
+) {
+    let source: u32 = |branches|::unique_immutable_init(program, value);
+    let slot: u64 = (source as u64) -| 1u64;
+    let row: |lowered_program|::LoweredInst = |terms|::instruction(program, source);
+    let span: |terms|::Window = match subtract && (length || row.op == |lowered_program|::OP_COLLECTION_LENGTH) {
+        true -> |terms|::window(program, source, length),
+        false -> |terms|::Window { .. }
+    };
+    let operation: bool8 = !length && row.imm_u64 == 0 && ((subtract && row.op == |lowered_program|::OP_SUB) || (!subtract && row.op == |lowered_program|::OP_ADD))
+        && source != 0 && slot < |checks|::exact_arithmetic_proved_len(verdict) && |checks|::exact_arithmetic_proved_at(verdict, slot);
+    let step: u32 = match {
+        span.end != 0 -> span.start,
+        operation -> row.arg_b,
+        _ -> 0u32
+    };
+    match step != 0 {
+        false -> {},
+        true -> {
+            let amount: |checks|::Interval = |checks|::value_range_at(verdict, (step as u64) - 1);
+            match amount.known && amount.minimum > 0i128 && amount.minimum < amount.maximum {
+                false -> {},
+                true -> {
+                    let origin: u32 = match span.end != 0 {
+                        true -> span.end,
+                        false -> row.arg_a
+                    };
+                    let base: |graph|::Endpoint = |terms|::operand(program, facts, verdict, workspace, problem, cells, origin, false, false, 0i64);
+                    let prop: u32 = match subtract {
+                        true -> comparison(problem, cells, |tables|::PROP_LESS_THAN, result_value, base),
+                        false -> comparison(problem, cells, |tables|::PROP_LESS_THAN, base, result_value)
+                    };
+                    record(problem, rows, prop);
+                }
+            };
         }
     };
 }
@@ -259,14 +471,25 @@ machine edge_atom(
     second: u32,
     positive: bool8
 ) -> u32 {
+    let left: |graph|::Endpoint = |terms|::operand(program, facts, verdict, workspace, problem, cells, first, false, false, 0i64);
+    let right: |graph|::Endpoint = |terms|::operand(program, facts, verdict, workspace, problem, cells, second, false, false, 0i64);
+    relate(problem, cells, operation, left, right, positive)
+}
+
+machine relate(
+    problem: @mutable |terms|::Problem,
+    cells: @mutable [|graph|::Cell],
+    operation: u8,
+    left: |graph|::Endpoint,
+    right: |graph|::Endpoint,
+    positive: bool8
+) -> u32 {
     let equality: bool8 = (operation == |lowered_program|::OP_EQ && positive) || (operation == |lowered_program|::OP_NE && !positive);
     let less: bool8 = operation == |lowered_program|::OP_LT || operation == |lowered_program|::OP_LE;
     let greater: bool8 = operation == |lowered_program|::OP_GT || operation == |lowered_program|::OP_GE;
     let outcome: u32 = match !equality && !less && !greater {
         true -> |graph|::INVALID,
         false -> {
-            let left: |graph|::Endpoint = |terms|::operand(program, facts, verdict, workspace, problem, cells, first, false, false, 0i64);
-            let right: |graph|::Endpoint = |terms|::operand(program, facts, verdict, workspace, problem, cells, second, false, false, 0i64);
             let strict: bool8 = (operation == |lowered_program|::OP_LT || operation == |lowered_program|::OP_GT) == positive;
             let kind: u64 = match strict {
                 true -> |tables|::PROP_LESS_THAN,

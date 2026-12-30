@@ -192,7 +192,17 @@ machine build_shared_ref_getter_program(
         |fixture|::row(3u32, |lowered_types|::TYPE_BOOL, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(2u32, g_b0, 3u32))
     ) != |lpir|::MACHINE_NONE);
 
-    require_ok(|lpir|::append_result_upper_bound_field2(program, 0u64, cap_buf, 1u32, 2u32, true));
+    require_ok(|lpir|::append_result_upper_bound(
+        program,
+        |lpir|::ResultUpperBound {
+            owner: 0u64,
+            param_local: cap_buf,
+            field_offset: 1u32,
+            field_offset_inner: 2u32,
+            equal: true,
+            ..
+        }
+    ));
     mutable efb: |lpir|::EnsuresFieldBound = |lpir|::EnsuresFieldBound {
         owner: 2u64,
         param_local: g_slot,

@@ -1,3 +1,4 @@
+use result_and_check_support_test.omg as test_support;
 use engine/dominance.omg;
 use fixture_types.omg;
 use machine_fixture.omg as fixture;
@@ -322,9 +323,8 @@ public machine test_successor_of_bounded_position()
         |fixture|::row(2, |types|::TYPE_UNIT, |fixture|::parameters(2, 2), |fixture|::block_range(1, caller, 1))
     );
     program.machine_count = 2;
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         @mutable program,
-        0,
         |lowered_program|::ParameterComparison {
             owner: 0,
             carrier: word,
@@ -333,11 +333,11 @@ public machine test_successor_of_bounded_position()
             left_length: false,
             right_length: true,
             relation: |lowered_program|::ParameterRelation::LessOrEqual
-        }
+        },
+        0
     );
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         @mutable program,
-        1,
         |lowered_program|::ParameterComparison {
             owner: 1,
             carrier: word,
@@ -346,16 +346,14 @@ public machine test_successor_of_bounded_position()
             left_length: false,
             right_length: true,
             relation: |lowered_program|::ParameterRelation::Less
-        }
+        },
+        0
     );
-    program.comparison_count = 2;
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
     expect(|checker|::is_admitted(@verdict));
     // The last valid position advances to the length itself.
-    mutable mutable_row_450: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(@program, (0) as u64);
-    mutable_row_450.relation = |lowered_program|::ParameterRelation::Less;
-    _ = |lowered_program|::set_comparisons_at(@mutable program, (0) as u64, mutable_row_450);
+    |test_support|::change_relation(@mutable program, 0, |lowered_program|::ParameterRelation::Less);
     |checker|::check_lowered_program(@program, @mutable verdict);
     expect(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION && verdict.refusal.inst_index == call);
     |checks|::verdict_release(move verdict);
@@ -867,9 +865,8 @@ machine exercise_window_linear_relation(
         |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, callee_block, 1u32))
     );
 
-    _ = |lowered_program|::set_guards_at(
+    _ = |lowered_program|::append_guard(
         @mutable program,
-        0u64,
         |lowered_program|::EntryGuard {
             machine_id: 1u32,
             carrier: |types|::TYPE_U64,
@@ -880,9 +877,9 @@ machine exercise_window_linear_relation(
                 right_const: 0u64,
                 equal: false
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
 
     // Caller (machine 2): chunk_loop(chunk: @[u8], step_length: u64, dyn_start: u64)
     let caller_chunk: u32 = |lowered_program|::append_local(@mutable program, 20u32, shared_slice, true, false);
@@ -1004,9 +1001,8 @@ machine exercise_window_linear_relation(
     program.machine_count = 2u32;
 
     // Caller entry comparisons: step_length <= chunk.length, dyn_start <= step_length, dyn_start <= chunk.length.
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         @mutable program,
-        0u64,
         |lowered_program|::ParameterComparison {
             relation: |lowered_program|::ParameterRelation::LessOrEqual,
             owner: 1u64,
@@ -1015,11 +1011,11 @@ machine exercise_window_linear_relation(
             left_length: false,
             right_length: true,
             carrier: |types|::TYPE_U64
-        }
+        },
+        0
     );
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         @mutable program,
-        1u64,
         |lowered_program|::ParameterComparison {
             relation: |lowered_program|::ParameterRelation::LessOrEqual,
             owner: 1u64,
@@ -1028,11 +1024,11 @@ machine exercise_window_linear_relation(
             left_length: false,
             right_length: false,
             carrier: |types|::TYPE_U64
-        }
+        },
+        0
     );
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         @mutable program,
-        2u64,
         |lowered_program|::ParameterComparison {
             relation: |lowered_program|::ParameterRelation::LessOrEqual,
             owner: 1u64,
@@ -1041,11 +1037,10 @@ machine exercise_window_linear_relation(
             left_length: false,
             right_length: true,
             carrier: |types|::TYPE_U64
-        }
+        },
+        0
     );
-    program.comparison_count = 3u64;
     |lowered_program|::index_local_stores(@mutable program);
-    |lowered_program|::rebuild_comparison_index(@mutable program);
 
     |checker|::check_lowered_program(@program, @mutable verdict);
     match expect_admitted {
@@ -1124,9 +1119,8 @@ machine exercise_zero_start_fixed_array_window(
         |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, callee_block, 1u32))
     );
 
-    _ = |lowered_program|::set_guards_at(
+    _ = |lowered_program|::append_guard(
         @mutable program,
-        0u64,
         |lowered_program|::EntryGuard {
             machine_id: 1u32,
             carrier: |types|::TYPE_U64,
@@ -1135,9 +1129,9 @@ machine exercise_zero_start_fixed_array_window(
                 collection: |lowered_program|::GuardSubject { local: callee_buf, field: 0u32, is_length: false },
                 strict: true
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
 
     // Caller (machine 2): takes fixed array @[u8; 8], slices @arr[start_offset..], passes index_value
     let caller_arr: u32 = |lowered_program|::append_local(@mutable program, 32u32, shared_fixed, true, false);

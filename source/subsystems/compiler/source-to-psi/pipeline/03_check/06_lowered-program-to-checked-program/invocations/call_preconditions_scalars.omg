@@ -282,10 +282,7 @@ machine scalar_range_extra_holds(
         base: |cp_shared|::CpInterval
     ) -> |cp_shared|::CpInterval {
         let third_stable_local_id: u32 = |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, actual));
-        let limit: u64 = match program.comparison_count <= program.comparisons.length {
-            true -> program.comparison_count,
-            false -> program.comparisons.length
-        };
+        let limit: u64 = program.comparisons.length;
         transition caller_machine_idx > 0u32 && third_stable_local_id != 0u32 {
             false -> base,
             true -> scan_cmps(program, facts, workspace, (caller_machine_idx as u64) - 1u64, block, third_stable_local_id, 0u64, limit, base)
@@ -788,10 +785,7 @@ machine scalar_range_pass2_holds(
         loc: u32,
         accumulator: |cp_shared|::CpInterval
     ) -> |cp_shared|::CpInterval {
-        let limit: u64 = match program.comparison_count <= program.comparisons.length {
-            true -> program.comparison_count,
-            false -> program.comparisons.length
-        };
+        let limit: u64 = program.comparisons.length;
         loop_cc(program, verdict, owner, loc, 0u64, limit, accumulator)
     }
 
@@ -1762,10 +1756,7 @@ machine scalar_range_pass4_holds(
     {
         let base_local: u32 = |branch_bounds|::stable_local(program, base_val);
         let offset_local: u32 = |branch_bounds|::stable_local(program, off_val);
-        let guard_limit: u64 = match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        };
+        let guard_limit: u64 = program.guards.length;
         base_local != 0u32 && offset_local != 0u32 && scan_lr_add(
             program,
             facts,
@@ -1890,10 +1881,7 @@ machine scalar_range_pass4_holds(
     {
         let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
         let owner: u64 = (caller_machine_idx as u64) -| 1u64;
-        let comparison_limit: u64 = match program.comparison_count <= program.comparisons.length {
-            true -> program.comparison_count,
-            false -> program.comparisons.length
-        };
+        let comparison_limit: u64 = program.comparisons.length;
         let has_le: bool8 = scan_cmp_local(program, owner, off_loc, count_loc, false, 0u64, comparison_limit);
         let has_lt: bool8 = scan_cmp_local(program, owner, off_loc, count_loc, true, 0u64, comparison_limit);
         let has_ne: bool8 = !has_lt && has_le && (scan_ne_local(program, workspace, @incoming_dominators.positive, true, off_loc, count_loc) || scan_ne_local(
@@ -2041,10 +2029,7 @@ machine cp_ordered_field_bound_fits(
 ) -> bool8 {
     let machine_index: u64 = (caller_machine_idx as u64) -| 1u64;
     let peeled_id_local: u32 = |branch_bounds|::stable_local(program, peeled_id);
-    let guard_limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let guard_limit: u64 = program.guards.length;
     transition caller_machine_idx == 0u32 || machine_index >= program.machines.length || peeled_id_local == 0u32 {
         true -> false,
         false -> scan_ord_guards(program, facts, machine_index, caller_machine_idx, peeled_id_local, maximum, 0u64, guard_limit)
@@ -3951,10 +3936,7 @@ machine tighten_from_caller_entry_guards(
     peeled: u32,
     base: |cp_shared|::CpInterval
 ) -> |cp_shared|::CpInterval {
-    let guard_limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let guard_limit: u64 = program.guards.length;
     transition caller_machine_idx == 0u32 || peeled == 0u32 {
         true -> base,
         false -> scan_guards(program, facts, caller_machine_idx, peeled, 0u64, guard_limit, base)
@@ -4253,10 +4235,7 @@ machine tighten_from_call_ensures_sub(
             false -> {
                 let first_guard_subject: |lowered_program|::GuardSubject = atom_to_caller_subject(program, src_call, src_mid, tx.second);
                 let second_guard_subject: |lowered_program|::GuardSubject = atom_to_caller_subject(program, src_call, src_mid, ty.second);
-                let guard_limit: u64 = match program.guard_count <= program.guards.length {
-                    true -> program.guard_count,
-                    false -> program.guards.length
-                };
+                let guard_limit: u64 = program.guards.length;
                 match first_guard_subject.local != 0u32 && second_guard_subject.local != 0u32 {
                     true -> find_caller_scu_delta(program, caller_mid, first_guard_subject, second_guard_subject, 0u64, guard_limit),
                     false -> 0u64

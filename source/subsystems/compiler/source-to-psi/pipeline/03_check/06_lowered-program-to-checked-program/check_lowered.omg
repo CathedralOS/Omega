@@ -123,21 +123,6 @@ public machine check_lowered_program(
     };
 }
 
-// Checks a lowered program routing Stage 06 waiting verification through
-// demand-zeroed `DynamicBuffer`-backed `ProofDagWaves` for every program size.
-public machine check_lowered_program_dynamic_waves(
-    program: @|lowered_program|::LoweredProgram,
-    verdict: @mutable |cverdict|::CheckedProgramVerdict
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    let machine_count: u64 = program.machine_count as u64;
-    match admit_tables(program, verdict) && program.crash_route_count <= program.crash_routes.length {
-        true -> |machine_checks|::check_machines_dynamic(program, @program.types, machine_count, verdict),
-        false -> {}
-    };
-}
-
 public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = |check_workspace|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
 
 // A wave exposes body facts for staging only. No prefix is admitted.
@@ -172,7 +157,7 @@ public machine check_wave(
         _ -> {
             |cverdict|::advance_value_wave(verdict, scratch.next_instruction, program.inst_count as u64);
             match start == 0u64 && |cverdict|::is_ok(verdict) {
-                true -> |machine_checks|::begin_checks(program, @program.types, count, false, @mutable scratch.workspace, @mutable scratch.waits, verdict),
+                true -> |machine_checks|::begin_checks(program, @program.types, count, @mutable scratch.workspace, @mutable scratch.waits, verdict),
                 false -> {}
             };
             match |cverdict|::is_ok(verdict) && start <= limit && limit <= (program.machine_count as u64) {
@@ -235,10 +220,8 @@ public machine valid_tables(
         && program.boundary_result_range_count <= program.boundary_result_ranges.length && (program.field_prefix_count as u64) <= program.field_prefixes.length
         && program.predicate_summary_count <= program.predicate_summaries.length && program.predicate_conjunct_count <= program.predicate_conjuncts.length
         && program.result_case_disjunction_count <= program.result_case_disjunctions.length && program.embed_equation_count <= program.embed_equations.length
-        && program.result_upper_bound_count <= program.result_upper_bounds.length && program.result_lower_bound_count <= program.result_lower_bounds.length
-        && program.result_sum_bound_count <= program.result_sum_bounds.length && program.result_bool_guard_count <= program.result_bool_guards.length
-        && program.ensures_comparison_count <= program.ensures_comparisons.length && program.ensures_guard_count <= program.ensures_guards.length
-        && program.comparison_count <= program.comparisons.length && program.guard_count <= program.guards.length && program.domain_element_bound_count <= program.domain_element_bounds.length
+        && program.result_lower_bound_count <= program.result_lower_bounds.length && program.result_bool_guard_count <= program.result_bool_guards.length
+        && program.ensures_guard_count <= program.ensures_guards.length && |lowered_program|::valid_entry_owners(program) && program.domain_element_bound_count <= program.domain_element_bounds.length
         && program.ensures_field_bound_count <= program.ensures_field_bounds.length && program.param_field_bound_count <= program.param_field_bounds.length
         && program.field_bound_count <= program.field_bounds.length
 }
@@ -338,28 +321,6 @@ public machine finalize_proof_read_deps(
     outcome
 }
 
-public machine check_lowered_program_in_with_deps(
-    program: @|lowered_program|::LoweredProgram,
-    scratch: @mutable MachineCheckScratch,
-    verdict: @mutable |cverdict|::CheckedProgramVerdict,
-    rev_offsets: @mutable [u32],
-    rev_cursors: @mutable [u32],
-    rev_items: @mutable [u32]
-) -> |proof_read_deps|::ProofReadFinalizeResult
-    reaches |virtual_memory|::OsPageMemory
-{
-    let empty_hdr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 0u32, item_count: 0u32 };
-    check_lowered_program_in(program, scratch, verdict);
-    let outcome: |proof_read_deps|::ProofReadFinalizeResult = match |cverdict|::is_ok(verdict) && (program.machine_count as u64) <= program.machines.length {
-        false -> |proof_read_deps|::ProofReadFinalizeResult {
-                status: |proof_read_deps|::READ_DEP_ERR_COUNT_MISMATCH,
-                rev_csr: empty_hdr
-            },
-        true -> finalize_proof_read_deps(@scratch.workspace, rev_offsets, rev_cursors, rev_items)
-    };
-    outcome
-}
-
 public machine check_lowered_program_in_with_prior_deps_and_policy(
     program: @|lowered_program|::LoweredProgram,
     scratch: @mutable MachineCheckScratch,
@@ -432,35 +393,6 @@ public machine check_lowered_program_in_with_prior_deps_and_policy(
         }
     };
     outcome
-}
-
-public machine check_lowered_program_in_with_prior_and_deps(
-    program: @|lowered_program|::LoweredProgram,
-    scratch: @mutable MachineCheckScratch,
-    prior_reused_mask: @[u8],
-    prior_abi_rev_hdr: @|csr_table|::CsrHeader,
-    prior_abi_rev_offsets: @[u32],
-    prior_abi_rev_items: @[u32],
-    verdict: @mutable |cverdict|::CheckedProgramVerdict,
-    rev_offsets: @mutable [u32],
-    rev_cursors: @mutable [u32],
-    rev_items: @mutable [u32]
-) -> |proof_read_deps|::ProofReadFinalizeResult
-    reaches |virtual_memory|::OsPageMemory
-{
-    check_lowered_program_in_with_prior_deps_and_policy(
-        program,
-        scratch,
-        DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
-        prior_reused_mask,
-        prior_abi_rev_hdr,
-        prior_abi_rev_offsets,
-        prior_abi_rev_items,
-        verdict,
-        rev_offsets,
-        rev_cursors,
-        rev_items
-    )
 }
 
 public data PriorDepCheckResult [copy] {

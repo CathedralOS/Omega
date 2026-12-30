@@ -46,24 +46,19 @@ machine tighten_collection_length(
                 }
             }
     };
-    let final_interval: |cverdict|::Interval = match machine_idx == 0u32 || col_local == |lowered_program|::LOCAL_NONE || program.comparison_count == 0u64
-            || program.comparison_count > program.comparisons.length {
+    let final_interval: |cverdict|::Interval = match machine_idx == 0u32 || col_local == |lowered_program|::LOCAL_NONE || program.comparisons.length == 0u64 {
         true -> seed,
         false -> {
             let owner: u64 = (machine_idx - 1u32) as u64;
-            match |lowered_program|::comparison_index_ready(program) {
-                true ->
-                    tighten_from_comparison_chain(
-                        program,
-                        owner,
-                        col_local,
-                        states,
-                        seed,
-                        |lowered_program|::first_comparison_for_owner(program, owner),
-                        program.comparison_count
-                    ),
-                false -> tighten_from_comparisons(program, owner, col_local, states, seed, program.comparison_count)
-            }
+            tighten_from_comparison_chain(
+                program,
+                owner,
+                col_local,
+                states,
+                seed,
+                |lowered_program|::first_comparison_for_owner(program, owner),
+                program.comparisons.length
+            )
         }
     };
     final_interval
@@ -128,7 +123,7 @@ machine tighten_collection_length(
     ) -> |cverdict|::Interval
         terminates by remaining
     {
-        let outcome: |cverdict|::Interval = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.comparison_count || slot_one_based > program.comparisons.length {
+        let outcome: |cverdict|::Interval = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.comparisons.length {
             true -> accumulator,
             false -> {
                 let next_acc: |cverdict|::Interval = apply_comparison_step(
@@ -147,33 +142,6 @@ machine tighten_collection_length(
                     |lowered_program|::next_comparison_for_owner(program, slot_one_based),
                     remaining - 1u64
                 )
-            }
-        };
-        outcome
-    }
-
-    machine tighten_from_comparisons(
-        program: @|lowered_program|::LoweredProgram,
-        owner: u64,
-        col_local: u32,
-        states: @|check_workspace|::LocalStateTable,
-        accumulator: |cverdict|::Interval,
-        remaining: u64
-    ) -> |cverdict|::Interval
-        requires remaining <= program.comparisons.length
-        terminates by remaining
-    {
-        let outcome: |cverdict|::Interval = match remaining == 0u64 {
-            true -> accumulator,
-            false -> {
-                let next_acc: |cverdict|::Interval = apply_comparison_step(
-                    |lowered_program|::comparisons_at(program, remaining - 1u64),
-                    owner,
-                    col_local,
-                    states,
-                    accumulator
-                );
-                tighten_from_comparisons(program, owner, col_local, states, next_acc, remaining - 1u64)
             }
         };
         outcome
@@ -317,21 +285,17 @@ machine param_index_below_length(
             @facts.pool,
             carrier
         ) != 0 || width == 0 || width > 64 || machine_idx == 0u32 || index_local == |lowered_program|::LOCAL_NONE || coll_local == |lowered_program|::LOCAL_NONE
-            || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+            || program.comparisons.length == 0u64 {
         true -> false,
         false -> {
-            match |lowered_program|::comparison_index_ready(program) {
-                true ->
-                    scan_lt_chain(
-                        program,
-                        carrier,
-                        index_local,
-                        coll_local,
-                        |lowered_program|::first_comparison_for_owner(program, (machine_idx - 1u32) as u64),
-                        program.comparison_count
-                    ),
-                false -> scan_lt(program, (machine_idx - 1u32) as u64, carrier, index_local, coll_local, program.comparison_count)
-            }
+            scan_lt_chain(
+                program,
+                carrier,
+                index_local,
+                coll_local,
+                |lowered_program|::first_comparison_for_owner(program, (machine_idx - 1u32) as u64),
+                program.comparisons.length
+            )
         }
     };
     outcome
@@ -377,30 +341,6 @@ machine param_index_below_length(
         };
         outcome
     }
-
-    machine scan_lt(
-        program: @|lowered_program|::LoweredProgram,
-        owner: u64,
-        carrier: u32,
-        idx_local: u32,
-        coll_local: u32,
-        remaining: u64
-    ) -> bool8
-        requires remaining <= program.comparisons.length
-        terminates by remaining
-    {
-        let outcome: bool8 = match remaining == 0u64 {
-            true -> false,
-            false -> {
-                let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, remaining - 1u64);
-                match pair.owner == owner && strict_index(program, pair, carrier, idx_local, coll_local) {
-                    true -> true,
-                    false -> scan_lt(program, owner, carrier, idx_local, coll_local, remaining - 1u64)
-                }
-            }
-        };
-        outcome
-    }
 }
 
 // Exact unsigned arithmetic and base < end put the divided offset strictly
@@ -441,8 +381,7 @@ machine midpoint_below(
         false -> count_local(program, facts, limit_value)
     };
     let outcome: bool8 = match machine_idx == 0u32 || resolved_index == 0u32 || ((resolved_index - 1u32) as u64) >= (program.inst_count as u64)
-            || ((resolved_index - 1u32) as u64) >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT || limit_local == |lowered_program|::LOCAL_NONE || program.comparison_count == 0u64
-            || program.comparison_count > program.comparisons.length {
+            || ((resolved_index - 1u32) as u64) >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT || limit_local == |lowered_program|::LOCAL_NONE || program.comparisons.length == 0u64 {
         true -> false,
         false -> {
             let add_slot: u64 = (resolved_index - 1u32) as u64;
@@ -457,7 +396,7 @@ machine midpoint_below(
                 true -> false,
                 false -> {
                     let owner: u64 = (machine_idx - 1u32) as u64;
-                    let comparison_count: u64 = program.comparison_count;
+                    let comparison_count: u64 = program.comparisons.length;
                     match_midpoint_operands(
                         program,
                         facts,
@@ -722,11 +661,7 @@ machine has_comparison_to_length(
     limit_local: u32,
     strict: bool8
 ) -> bool8 {
-    let indexed: bool8 = |lowered_program|::comparison_index_ready(program);
-    let first: u64 = match indexed {
-        true -> |lowered_program|::first_comparison_for_owner(program, owner),
-        false -> program.comparison_count
-    };
+    let first: u64 = |lowered_program|::first_comparison_for_owner(program, owner);
     value_local != |lowered_program|::LOCAL_NONE && scan(
         program,
         owner,
@@ -735,9 +670,8 @@ machine has_comparison_to_length(
         value_is_length,
         limit_local,
         strict,
-        indexed,
         first,
-        program.comparison_count
+        program.comparisons.length
     )
 
     machine scan(
@@ -748,13 +682,12 @@ machine has_comparison_to_length(
         value_is_length: bool8,
         limit_local: u32,
         strict: bool8,
-        indexed: bool8,
         slot: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining
     {
-        let outcome: bool8 = match slot == 0 || slot > program.comparison_count || slot > program.comparisons.length || remaining == 0 {
+        let outcome: bool8 = match slot == 0 || slot > program.comparisons.length || remaining == 0 {
             true -> false,
             false -> {
                 let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, slot - 1);
@@ -765,13 +698,10 @@ machine has_comparison_to_length(
                     |lowered_program|::ParameterRelation::Less -> forward,
                     |lowered_program|::ParameterRelation::LessOrEqual -> !strict && forward
                 };
-                let next: u64 = match indexed {
-                    true -> |lowered_program|::next_comparison_for_owner(program, slot),
-                    false -> slot - 1
-                };
+                let next: u64 = |lowered_program|::next_comparison_for_owner(program, slot);
                 match matched {
                     true -> true,
-                    false -> scan(program, owner, carrier, value_local, value_is_length, limit_local, strict, indexed, next, remaining - 1)
+                    false -> scan(program, owner, carrier, value_local, value_is_length, limit_local, strict, next, remaining - 1)
                 }
             }
         };
@@ -1079,14 +1009,7 @@ machine index_proved_below_length(
                 let value_local: u32 = |branch_bounds|::stable_local(program, value);
                 let col_local: u32 = |branch_bounds|::stable_collection_local(program, facts, collection);
                 let bounded_param: bool8 = strict && machine_idx > 0u32 && value_local != |lowered_program|::LOCAL_NONE && col_local != |lowered_program|::LOCAL_NONE
-                    && program.comparison_count <= program.comparisons.length && has_comparison_le_length(
-                    program,
-                    (machine_idx - 1u32) as u64,
-                    |lowered_types|::TYPE_U64,
-                    value_local,
-                    false,
-                    col_local
-                );
+                    && has_comparison_le_length(program, (machine_idx - 1u32) as u64, |lowered_types|::TYPE_U64, value_local, false, col_local);
                 match {
                     row.type_id != |lowered_types|::TYPE_U64 -> false,
                     row.op == |lowered_program|::OP_COLLECTION_LENGTH -> strict && same_extent(program, facts, workspace, row.arg_a, collection),
@@ -1153,10 +1076,7 @@ machine call_result_below_length(
     idx_range: |cverdict|::Interval
 ) -> bool8 {
     let callee_machine_id: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
-    let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-        true -> program.result_upper_bound_count,
-        false -> program.result_upper_bounds.length
-    };
+    let limit: u64 = program.result_upper_bounds.length;
     let outcome: bool8 = match call_inst.type_id != |lowered_types|::TYPE_U64 || !idx_range.known || idx_range.minimum < 0i128 || callee_machine_id == 0u64
             || callee_machine_id >(program.machine_count as u64) || callee_machine_id > program.machines.length || callee_machine_id > program.machine_meta.length
             || |lowered_program|::residual_ensures_at(program, callee_machine_id - 1u64) || limit == 0u64 {
@@ -2248,14 +2168,10 @@ machine guarded_index_below_length(
                 width == 1u64 && branch_ne_param_le_length_implies_pos(program, facts, workspace, verdict, machine_idx, block, index, receiver) -> true,
                 width == 1u64 && (shard2_guarded_index_rules(program, facts, workspace, verdict, machine_idx, block, index, receiver) || shard2_ssa_transitive_below_len(program, facts, workspace, verdict, machine_idx, block, collection, index, receiver) || shard2_nested_sub_below_slice(program, facts, workspace, verdict, machine_idx, block, index, receiver) || linear_relation_index_below_slice(program, facts, workspace, verdict, machine_idx, block, index, receiver)) ->
                     true,
-                machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length -> false,
+                machine_idx == 0u32 || program.comparisons.length == 0u64 -> false,
                 _ -> {
                     let owner: u64 = (machine_idx - 1u32) as u64;
-                    let indexed: bool8 = |lowered_program|::comparison_index_ready(program);
-                    let first: u64 = match indexed {
-                        true -> |lowered_program|::first_comparison_for_owner(program, owner),
-                        false -> program.comparison_count
-                    };
+                    let first: u64 = |lowered_program|::first_comparison_for_owner(program, owner);
                     guarded_via_limit(
                         program,
                         facts,
@@ -2267,9 +2183,8 @@ machine guarded_index_below_length(
                         index_operand,
                         field_index,
                         receiver,
-                        indexed,
                         first,
-                        program.comparison_count
+                        program.comparisons.length
                     )
                 }
             }
@@ -2718,21 +2633,17 @@ machine guarded_index_below_length(
         index_op: |branch_bounds|::Operand,
         field_index: u32,
         receiver: u32,
-        indexed: bool8,
         slot: u64,
         remaining: u64
     ) -> bool8
         requires block < 4294967294u64 && remaining <= program.comparisons.length
         terminates by remaining
     {
-        let outcome: bool8 = match remaining == 0 || slot == 0 || slot > program.comparison_count || slot > program.comparisons.length {
+        let outcome: bool8 = match remaining == 0 || slot == 0 || slot > program.comparisons.length {
             true -> false,
             false -> {
                 let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, slot - 1);
-                let next: u64 = match indexed {
-                    true -> |lowered_program|::next_comparison_for_owner(program, slot),
-                    false -> slot - 1
-                };
+                let next: u64 = |lowered_program|::next_comparison_for_owner(program, slot);
                 let reversed: bool8 = pair.left_length && pair.left == receiver && pair.relation in |lowered_program|::ParameterRelation::Equal;
                 let peer: u32 = match {
                     machine_idx == 0 || pair.owner != ((machine_idx -| 1) as u64) || pair.carrier != |lowered_types|::TYPE_U64 -> 0,
@@ -2759,21 +2670,7 @@ machine guarded_index_below_length(
                     ) {
                     true -> true,
                     false ->
-                        guarded_via_limit(
-                            program,
-                            facts,
-                            workspace,
-                            verdict,
-                            machine_idx,
-                            block,
-                            sum,
-                            index_op,
-                            field_index,
-                            receiver,
-                            indexed,
-                            next,
-                            remaining - 1
-                        )
+                        guarded_via_limit(program, facts, workspace, verdict, machine_idx, block, sum, index_op, field_index, receiver, next, remaining - 1)
                 }
             }
         };
@@ -2836,8 +2733,19 @@ machine check_index_bounds(
                     );
                     // Retain the exact operands when the contract or arithmetic proves a
                     // relation to the live length beyond its static minimum.
-                    let relative: bool8 = width == 1 && !bounded && (param_index_below_length(program, facts, machine_idx, collection_val, canonical_index)
-                        || midpoint_below(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, true, canonical_index) || index_proved_below_length(
+                    let parameter: bool8 = width == 1 && !bounded && (param_index_below_length(program, facts, machine_idx, collection_val, canonical_index)
+                        || param_collection_length_guard(program, facts, machine_idx, collection_val, canonical_index, width));
+                    let relative: bool8 = parameter || (width == 1 && !bounded && (midpoint_below(
+                        program,
+                        facts,
+                        machine_idx,
+                        block_idx,
+                        workspace,
+                        verdict,
+                        collection_val,
+                        true,
+                        canonical_index
+                    ) || index_proved_below_length(
                         program,
                         facts,
                         machine_idx,
@@ -2847,7 +2755,7 @@ machine check_index_bounds(
                         collection_val,
                         canonical_index,
                         length.minimum >= 1i128
-                    ));
+                    )));
                     let window_fit: bool8 = width > 0 && |collection_bounds|::fits_window(
                         program,
                         machine_idx,
@@ -2898,16 +2806,13 @@ machine check_index_bounds(
                         workspace,
                         verdict
                     );
-                    let in_bounds: bool8 = direct_in_bounds;
-                    let field_col_guard: bool8 = !direct_in_bounds && !direct_guarded && !minuend_fit && (param_collection_length_guard(
+                    let field_col_guard: bool8 = !direct_in_bounds && !direct_guarded && !minuend_fit && ((width == 1u64 && minimum > 0u64 && guard_field_bound_below_extent(
                         program,
                         facts,
                         machine_idx,
-                        collection_val,
                         canonical_index,
-                        width
-                    ) || (width == 1u64 && minimum > 0u64 && guard_field_bound_below_extent(program, facts, machine_idx, canonical_index, minimum))
-                        || (width == 1u64 && branch_peer_or_sub_below_length(
+                        minimum
+                    )) || (width == 1u64 && branch_peer_or_sub_below_length(
                         program,
                         facts,
                         workspace,
@@ -2918,14 +2823,12 @@ machine check_index_bounds(
                         canonical_index,
                         length
                     )));
-                    let guarded: bool8 = direct_guarded || minuend_fit || field_col_guard || (!direct_in_bounds && width == 1u64 && (strict_length_chain(
-                        program,
-                        workspace,
-                        machine_idx,
-                        block_local_slot,
-                        canonical_index,
-                        collection_val
-                    ) || |compound_proof|::prove(
+                    let extended: bool8 = direct_guarded || minuend_fit || field_col_guard;
+                    mutable evidence: |cverdict|::RefusalEvidence = |cverdict|::RefusalEvidence::Unknown;
+                    // A proven interval or an order chain suffices at any proof-work budget.
+                    // Keep the stronger window and linear rules out of floor admission.
+                    let ordered: bool8 = !bounded && !parameter && width > 0 && (workspace.floor_only || (!direct_in_bounds && !extended)) && ((width == 1
+                        && strict_length_chain(program, workspace, machine_idx, block_local_slot, canonical_index, collection_val)) || |compound_proof|::index_order(
                         program,
                         facts,
                         verdict,
@@ -2939,18 +2842,29 @@ machine check_index_bounds(
                             right: collection_val,
                             right_length: true,
                             ..
-                        }
-                    )));
+                        },
+                        index,
+                        length,
+                        width,
+                        @mutable evidence
+                    ));
                     match {
-                        !in_bounds && !guarded -> {
+                        !direct_in_bounds && !extended && !ordered -> {
                             let first: bool8 = |cverdict|::is_ok(verdict);
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, machine_idx, block_idx, inst_id, index_val);
-                            record_index_evidence(verdict, first, length, index);
+                            match first && evidence in |cverdict|::RefusalEvidence::IndexCounterexample {
+                                true -> {
+                                    verdict.refusal.evidence = evidence;
+                                },
+                                false -> record_index_evidence(verdict, first, length, index)
+                            };
                         },
+                        workspace.floor_only && !bounded && !parameter && !ordered ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_BEYOND_FLOOR, machine_idx, block_idx, inst_id, index_val),
                         site == 0 || site > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, index_val),
                         _ -> {
-                            match guarded || relative || window_fit {
+                            match extended || relative || ordered || window_fit {
                                 true -> {
                                     |cverdict|::set_guarded_index(
                                         verdict,
@@ -3343,10 +3257,7 @@ machine upper_field_le_receiver_len(
             || |lowered_program|::insts_at(program, f2_id - 1u64).type_id != |lowered_types|::TYPE_U64 {
         true -> false,
         false -> {
-            let guard_limit: u64 = match program.guard_count <= program.guards.length {
-                true -> program.guard_count,
-                false -> program.guards.length
-            };
+            let guard_limit: u64 = program.guards.length;
             |projection_bounds|::guarded_field_length(
                 program,
                 facts,
@@ -3377,7 +3288,7 @@ machine param_collection_length_guard(
     let col_id: u32 = |branch_bounds|::unique_immutable_init(program, collection_val);
     let col_slot: u64 = (col_id as u64) -| 1u64;
     let index_local: u32 = guard_index_local(program, facts, index_val);
-    let guard_limit: u64 = program.guard_count;
+    let guard_limit: u64 = program.guards.length;
     let outcome: bool8 = match width != 1u64 || machine_idx == 0u32 || index_local == 0u32 || col_id == 0u32 || col_slot >= program.insts.length
             || guard_limit == 0u64 || guard_limit > program.guards.length {
         true -> false,
@@ -3399,19 +3310,15 @@ machine param_collection_length_guard(
             match !immutable_owner || (field && (collection_instruction.imm_u64 != 0u64 || collection_instruction.arg_b == 4294967295u32)) {
                 true -> false,
                 false ->
-                    match |lowered_program|::guard_index_ready(program) {
-                        true ->
-                            scan_chain(
-                                program,
-                                machine_idx,
-                                index_local,
-                                base_local,
-                                field_number,
-                                |lowered_program|::first_guard_for_machine(program, machine_idx),
-                                guard_limit
-                            ),
-                        false -> scan(program, machine_idx, index_local, base_local, field_number, 0u64, guard_limit)
-                    }
+                    scan_chain(
+                        program,
+                        machine_idx,
+                        index_local,
+                        base_local,
+                        field_number,
+                        |lowered_program|::first_guard_for_machine(program, machine_idx),
+                        guard_limit
+                    )
             }
         }
     };
@@ -3485,7 +3392,7 @@ machine param_collection_length_guard(
     ) -> bool8
         terminates by remaining
     {
-        let outcome: bool8 = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guard_count || slot_one_based > program.guards.length {
+        let outcome: bool8 = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guards.length {
             true -> false,
             false ->
                 match matches_field_length_guard(|lowered_program|::guards_at(program, slot_one_based - 1u64), machine_idx, idx_local, col_local, col_field_one) {
@@ -3504,29 +3411,6 @@ machine param_collection_length_guard(
         };
         outcome
     }
-
-    machine scan(
-        program: @|lowered_program|::LoweredProgram,
-        machine_idx: u32,
-        idx_local: u32,
-        col_local: u32,
-        col_field_one: u32,
-        slot: u64,
-        limit: u64
-    ) -> bool8
-        requires slot <= limit && limit <= program.guards.length
-        terminates by limit - slot
-    {
-        let outcome: bool8 = match slot == limit {
-            true -> false,
-            false ->
-                match matches_field_length_guard(|lowered_program|::guards_at(program, slot), machine_idx, idx_local, col_local, col_field_one) {
-                    true -> true,
-                    false -> scan(program, machine_idx, idx_local, col_local, col_field_one, slot + 1u64, limit)
-                }
-        };
-        outcome
-    }
 }
 
 machine field_length_guard_bounds_index(
@@ -3540,8 +3424,7 @@ machine field_length_guard_bounds_index(
 ) -> bool8 {
     let index_initializer: u32 = |branch_bounds|::unique_immutable_init(program, index);
     let index_id: u64 = index_initializer as u64;
-    let outcome: bool8 = match machine_idx == 0u32 || receiver == 0u32 || index_id == 0u64 || index_id > program.insts.length || program.guard_count == 0u64
-            || program.guard_count > program.guards.length {
+    let outcome: bool8 = match machine_idx == 0u32 || receiver == 0u32 || index_id == 0u64 || index_id > program.insts.length || program.guards.length == 0u64 {
         true -> false,
         false -> {
             let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index_id - 1u64);
@@ -3596,12 +3479,8 @@ machine field_length_guard_bounds_index(
                     match !ok_read {
                         true -> false,
                         false -> {
-                            let indexed: bool8 = |lowered_program|::guard_index_ready(program);
-                            let first: u64 = match indexed {
-                                true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
-                                false -> program.guard_count
-                            };
-                            scan_guard(program, machine_idx, base_local, frow.arg_b +| 1u32, receiver, need_strict, indexed, first, program.guard_count)
+                            let first: u64 = |lowered_program|::first_guard_for_machine(program, machine_idx);
+                            scan_guard(program, machine_idx, base_local, frow.arg_b +| 1u32, receiver, need_strict, first, program.guards.length)
                         }
                     }
                 }
@@ -3617,13 +3496,12 @@ machine field_length_guard_bounds_index(
         field_one: u32,
         receiver: u32,
         need_strict: bool8,
-        indexed: bool8,
         slot: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining
     {
-        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
+        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guards.length {
             true -> false,
             false -> {
                 let group: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
@@ -3636,11 +3514,8 @@ machine field_length_guard_bounds_index(
                 match group_matches {
                     true -> true,
                     false -> {
-                        let next_slot: u64 = match indexed {
-                            true -> |lowered_program|::next_guard_for_machine(program, slot),
-                            false -> slot - 1u64
-                        };
-                        scan_guard(program, machine_idx, base_local, field_one, receiver, need_strict, indexed, next_slot, remaining - 1u64)
+                        let next_slot: u64 = |lowered_program|::next_guard_for_machine(program, slot);
+                        scan_guard(program, machine_idx, base_local, field_one, receiver, need_strict, next_slot, remaining - 1u64)
                     }
                 }
             }
@@ -4405,10 +4280,7 @@ machine branch_conjunct_index_below_fixed(
         index_local,
         capacity,
         0u64,
-        match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        }
+        program.guards.length
     );
     sum_via_diff || by_guard
 }
@@ -4545,10 +4417,7 @@ machine cmp_index_lt_bounded_limit(
                 limit_side_local,
                 receiver,
                 0u64,
-                match program.comparison_count <= program.comparisons.length {
-                    true -> program.comparison_count,
-                    false -> program.comparisons.length
-                }
+                program.comparisons.length
             );
             index_side_local && (limit_is_receiver_length || limit_within_receiver_length)
         }
@@ -4822,10 +4691,7 @@ machine transitive_diff_guard_index_below_slice(
         false -> {
             let a_subj: |lowered_program|::GuardSubject = val_to_guard_subject(program, facts, @workspace.history, sum.arg_a);
             let b_subj: |lowered_program|::GuardSubject = val_to_guard_subject(program, facts, @workspace.history, sum.arg_b);
-            let guard_limit: u64 = match program.guard_count <= program.guards.length {
-                true -> program.guard_count,
-                false -> program.guards.length
-            };
+            let guard_limit: u64 = program.guards.length;
             scan_diff_guards(program, facts, workspace, machine_idx, block, a_subj, b_subj, receiver, 0u64, guard_limit)
         }
     };
@@ -5224,11 +5090,11 @@ machine guarded_param_equal_length_slice_access(
 ) -> bool8
     requires block < 4294967294u64
 {
-    let outcome: bool8 = match machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+    let outcome: bool8 = match machine_idx == 0u32 || program.comparisons.length == 0u64 {
         true -> false,
         false -> {
             let owner: u64 = (machine_idx - 1u32) as u64;
-            let comparison_limit: u64 = program.comparison_count;
+            let comparison_limit: u64 = program.comparisons.length;
             access_fits_via_bounded_end_param(program, facts, workspace, verdict, owner, block, index, width, receiver, 0u64, comparison_limit)
                 || scan_equal_col_peers(program, facts, workspace, verdict, owner, block, index, width, receiver, 0u64, comparison_limit)
         }
@@ -5637,27 +5503,8 @@ machine call_upper_below_slice_length(
                             false -> {
                                 let callee_slot: u64 = machine_id - 1u64;
                                 let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
-                                let via_primary: bool8 = callee_slot < program.machine_meta.length && callee_slot < program.machine_meta.length
-                                    && !|lowered_program|::result_upper_param_is_length_at(program, callee_slot) && |lowered_program|::result_upper_param_at(
-                                    program,
-                                    callee_slot
-                                ) != 0u32 && upper_param_below_slice(
-                                    program,
-                                    facts,
-                                    workspace,
-                                    verdict,
-                                    machine_idx,
-                                    block,
-                                    callee,
-                                    call,
-                                    |lowered_program|::result_upper_param_at(program, callee_slot),
-                                    receiver
-                                );
-                                let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-                                    true -> program.result_upper_bound_count,
-                                    false -> program.result_upper_bounds.length
-                                };
-                                match via_primary || scan_upper_bounds(
+                                let limit: u64 = program.result_upper_bounds.length;
+                                match scan_upper_bounds(
                                         program,
                                         facts,
                                         workspace,
@@ -5673,16 +5520,7 @@ machine call_upper_below_slice_length(
                                     ) {
                                     true -> true,
                                     false -> {
-                                        let after_primary: u64 = try_enqueue_upper_arg(
-                                            program,
-                                            callee,
-                                            call,
-                                            |lowered_program|::result_upper_param_at(program, callee_slot),
-                                            |lowered_program|::result_upper_param_is_length_at(program, callee_slot),
-                                            pending,
-                                            next_count
-                                        );
-                                        let after_rows: u64 = enqueue_upper_rows(program, callee_slot, callee, call, pending, after_primary, 0u64, limit);
+                                        let after_rows: u64 = enqueue_upper_rows(program, callee_slot, callee, call, pending, next_count, 0u64, limit);
                                         walk_upper_chain(program, facts, workspace, verdict, machine_idx, block, receiver, pending, after_rows, fuel - 1u64)
                                     }
                                 }
@@ -5918,10 +5756,7 @@ machine fixed_sum_via_guarded_upper(
         let index_local: u32 = |branch_bounds|::stable_local(program, idx_val);
         let count_initializer: u32 = |branch_bounds|::unique_immutable_init(program, count_val);
         let count_subject: |lowered_program|::GuardSubject = val_to_guard_subject(program, facts, @workspace.history, count_initializer);
-        let guard_limit: u64 = match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        };
+        let guard_limit: u64 = program.guards.length;
         let has_le_guard: bool8 = index_local != 0u32 && count_subject.local != 0u32 && has_le_entry_guard(
             program,
             machine_idx,
@@ -6247,10 +6082,7 @@ public machine strict_midpoint_below_carrier(
                                     base_operand,
                                     end_operand
                                 );
-                                let comparison_limit: u64 = match program.comparison_count <= program.comparisons.length {
-                                    true -> program.comparison_count,
-                                    false -> program.comparisons.length
-                                };
+                                let comparison_limit: u64 = program.comparisons.length;
                                 (ordering.less && !ordering.equal && !ordering.greater) || (!ordering.equal && scan_le_cmp(
                                     program,
                                     owner,
@@ -7297,16 +7129,9 @@ machine div_of_length_below_length(
                                 facts,
                                 |lowered_program|::insts_at(program, number_initializer_id - 1u64).arg_a
                             );
-                            let col_ok: bool8 = facts_local != 0u32 && (facts_local == receiver || (machine_idx > 0u32 && program.comparison_count > 0u64
-                                && program.comparison_count <= program.comparisons.length && has_comparison_to_length(
-                                program,
-                                (machine_idx - 1u32) as u64,
-                                |lowered_types|::TYPE_U64,
-                                facts_local,
-                                true,
-                                receiver,
-                                false
-                            ) && has_comparison_to_length(program, (machine_idx - 1u32) as u64, |lowered_types|::TYPE_U64, receiver, true, facts_local, false)));
+                            let col_ok: bool8 = facts_local != 0u32 && (facts_local == receiver || (machine_idx > 0u32 && program.comparisons.length > 0u64
+                                && has_comparison_to_length(program, (machine_idx - 1u32) as u64, |lowered_types|::TYPE_U64, facts_local, true, receiver, false)
+                                && has_comparison_to_length(program, (machine_idx - 1u32) as u64, |lowered_types|::TYPE_U64, receiver, true, facts_local, false)));
                             col_ok && len_positive_in_branches(program, facts, workspace, verdict, block, facts_local, 0u64)
                         }
                     }
@@ -7672,16 +7497,8 @@ machine bitwise_and_below_length(
             }
         };
         let mask_local: u32 = |branch_bounds|::stable_local(program, mask_val);
-        let by_comparison: bool8 = !is_exact_length_subtraction && mask_local != 0u32 && machine_idx > 0u32 && program.comparison_count > 0u64
-            && program.comparison_count <= program.comparisons.length && has_comparison_to_length(
-            program,
-            (machine_idx - 1u32) as u64,
-            |lowered_types|::TYPE_U64,
-            mask_local,
-            false,
-            receiver,
-            true
-        );
+        let by_comparison: bool8 = !is_exact_length_subtraction && mask_local != 0u32 && machine_idx > 0u32 && program.comparisons.length > 0u64
+            && has_comparison_to_length(program, (machine_idx - 1u32) as u64, |lowered_types|::TYPE_U64, mask_local, false, receiver, true);
         let by_guard: bool8 = !is_exact_length_subtraction && !by_comparison && mask_local != 0u32 && machine_idx > 0u32 && guard_mask_eq_len_sub_pos(
             program,
             machine_idx,
@@ -7714,10 +7531,7 @@ machine bitwise_and_below_length(
         mask_local: u32,
         receiver: u32
     ) -> bool8 {
-        let limit: u64 = match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        };
+        let limit: u64 = program.guards.length;
         scan(program, machine_idx, mask_local, receiver, 0u64, limit)
 
         machine scan(
@@ -7769,7 +7583,7 @@ machine branch_ne_param_le_length_implies_pos(
     requires block < 4294967294u64
 {
     let idx_c: ConstU64 = read_const_u64(program, verdict, index);
-    transition receiver == 0u32 || machine_idx == 0u32 || !idx_c.known || idx_c.value != 0u64 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+    transition receiver == 0u32 || machine_idx == 0u32 || !idx_c.known || idx_c.value != 0u64 || program.comparisons.length == 0u64 {
         true -> false,
         false -> scan_ne_branches(program, facts, workspace, verdict, (machine_idx - 1u32) as u64, block, receiver, 0u64)
     }
@@ -8175,15 +7989,7 @@ machine shard2_param_cmp_holds(
             let base_local: u32 = |branch_bounds|::stable_local(program, base_val);
             let owner: u64 = (machine_idx as u64) -| 1u64;
             let need_strict: bool8 = mode == 3u8;
-            base_local != 0u32 && machine_idx != 0u32 && program.comparison_count <= program.comparisons.length && scan_entry_cmp(
-                program,
-                owner,
-                base_local,
-                param_local,
-                need_strict,
-                0u64,
-                program.comparison_count
-            )
+            base_local != 0u32 && machine_idx != 0u32 && scan_entry_cmp(program, owner, base_local, param_local, need_strict, 0u64, program.comparisons.length)
         }
     };
     outcome
@@ -8372,7 +8178,7 @@ machine shard2_guarded_index_rules(
             match exact_ok || sum_ok || bsearch_ok || sub_const_ok || corr_add_ok || lt_add1_ok {
                 true -> true,
                 false -> {
-                    match machine_idx == 0u32 || program.guard_count == 0u64 || program.guard_count > program.guards.length {
+                    match machine_idx == 0u32 || program.guards.length == 0u64 {
                         true -> false,
                         false -> {
                             let base_delta: FieldPlusConst = match add_ok {
@@ -8428,7 +8234,7 @@ machine shard2_guarded_index_rules(
         requires block < 4294967294u64 && slot <= program.guards.length
         terminates by program.guards.length - slot
     {
-        let outcome: bool8 = match slot >= program.guard_count || slot >= program.guards.length {
+        let outcome: bool8 = match slot >= program.guards.length {
             true -> false,
             false -> {
                 let group: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot);
@@ -8602,10 +8408,20 @@ machine shard2_sub_const_below_len(
             match direct {
                 true -> true,
                 false -> {
-                    match machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+                    match machine_idx == 0u32 || program.comparisons.length == 0u64 {
                         true -> false,
                         false ->
-                            scan_param_upper(program, facts, workspace, block, (machine_idx - 1u32) as u64, row.arg_a, receiver, 0u64, program.comparison_count)
+                            scan_param_upper(
+                                program,
+                                facts,
+                                workspace,
+                                block,
+                                (machine_idx - 1u32) as u64,
+                                row.arg_a,
+                                receiver,
+                                0u64,
+                                program.comparisons.length
+                            )
                     }
                 }
             }
@@ -9049,7 +8865,7 @@ machine shard2_entry_lt_add_one_below_len(
 ) -> bool8
     requires block < 4294967294u64 && pid > 0u64 && pid <= program.insts.length
 {
-    let outcome: bool8 = match machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+    let outcome: bool8 = match machine_idx == 0u32 || program.comparisons.length == 0u64 {
         true -> false,
         false -> {
             let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, pid - 1u64);
@@ -9062,7 +8878,7 @@ machine shard2_entry_lt_add_one_below_len(
             };
             match base_local == 0u32 {
                 true -> false,
-                false -> scan_lt_peer(program, facts, workspace, block, (machine_idx - 1u32) as u64, base_local, receiver, 0u64, program.comparison_count)
+                false -> scan_lt_peer(program, facts, workspace, block, (machine_idx - 1u32) as u64, base_local, receiver, 0u64, program.comparisons.length)
             }
         }
     };
@@ -9248,13 +9064,10 @@ machine linear_relation_index_below_slice(
 ) -> bool8
     requires block < 4294967294u64
 {
-    let outcome: bool8 = match machine_idx == 0u32 || receiver == 0u32 || index == 0u32 || program.guard_count == 0u64 {
+    let outcome: bool8 = match machine_idx == 0u32 || receiver == 0u32 || index == 0u32 || program.guards.length == 0u64 {
         true -> false,
         false -> {
-            let glim: u64 = match program.guard_count <= program.guards.length {
-                true -> program.guard_count,
-                false -> program.guards.length
-            };
+            let glim: u64 = program.guards.length;
             scan_slice_linear(program, facts, workspace, verdict, machine_idx, block, index, receiver, 0u64, glim)
         }
     };
@@ -9428,13 +9241,10 @@ public machine linear_relation_u64_add_fits(
     add_a: u32,
     add_b: u32
 ) -> bool8 {
-    let outcome: bool8 = match machine_idx == 0u32 || add_a == 0u32 || add_b == 0u32 || block >= 4294967294u64 || program.guard_count == 0u64 {
+    let outcome: bool8 = match machine_idx == 0u32 || add_a == 0u32 || add_b == 0u32 || block >= 4294967294u64 || program.guards.length == 0u64 {
         true -> false,
         false -> {
-            let glim: u64 = match program.guard_count <= program.guards.length {
-                true -> program.guard_count,
-                false -> program.guards.length
-            };
+            let glim: u64 = program.guards.length;
             scan_add_linear(program, facts, workspace, verdict, machine_idx, block, add_a, add_b, 0u64, glim)
         }
     };
@@ -9664,13 +9474,10 @@ machine shard2_fixed_sum_chain_below_cap(
     requires block < 4294967294u64
 {
     let outcome: bool8 = match machine_idx == 0u32 || sum.op != |lowered_program|::OP_ADD || sum.imm_u64 != 0u64 || sum.type_id != |lowered_types|::TYPE_U64
-            || program.guard_count == 0u64 {
+            || program.guards.length == 0u64 {
         true -> false,
         false -> {
-            let guard_limit: u64 = match program.guard_count <= program.guards.length {
-                true -> program.guard_count,
-                false -> program.guards.length
-            };
+            let guard_limit: u64 = program.guards.length;
             scan_linear_guards(program, facts, workspace, verdict, machine_idx, block, sum.arg_a, sum.arg_b, capacity, 0u64, guard_limit) || scan_linear_guards(
                 program,
                 facts,
@@ -9873,10 +9680,7 @@ machine shard2_fixed_sum_chain_below_cap(
                 let positive_dominates: bool8 = |check_workspace|::dominator_positive_has(workspace, block, slot);
                 let negative_dominates: bool8 = |check_workspace|::dominator_negative_has(workspace, block, slot);
                 let right: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, slot);
-                let comparison_limit: u64 = match program.comparison_count <= program.comparisons.length {
-                    true -> program.comparison_count,
-                    false -> program.comparisons.length
-                };
+                let comparison_limit: u64 = program.comparisons.length;
                 let branch_matches: bool8 = match positive_dominates != negative_dominates {
                     false -> false,
                     true -> {
@@ -9973,7 +9777,7 @@ machine shard2_fixed_sum_chain_below_cap(
         bound_loc: u32
     ) -> bool8 {
         let oid: u64 = |branch_bounds|::unique_immutable_init(program, off_val) as u64;
-        let outcome: bool8 = match oid == 0u64 || oid > program.insts.length || program.result_upper_bound_count == 0u64 {
+        let outcome: bool8 = match oid == 0u64 || oid > program.insts.length || program.result_upper_bounds.length == 0u64 {
             true -> false,
             false -> {
                 let call: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, oid - 1u64);
@@ -9987,10 +9791,7 @@ machine shard2_fixed_sum_chain_below_cap(
                             ) {
                             true -> false,
                             false -> {
-                                let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-                                    true -> program.result_upper_bound_count,
-                                    false -> program.result_upper_bounds.length
-                                };
+                                let limit: u64 = program.result_upper_bounds.length;
                                 scan_rub(program, call, |lowered_program|::machines_at(program, callee_id - 1u64), callee_id - 1u64, bound_loc, 0u64, limit)
                             }
                         }
@@ -10056,21 +9857,8 @@ machine shard2_ssa_transitive_below_len(
 ) -> bool8
     requires block < 4294967294u64
 {
-    scan_len_bound_branches(program, facts, workspace, verdict, block, collection, index, receiver, 0u64) || (
-        receiver != 0u32 && program.guard_count > 0u64 && scan_length_bound_guards(
-            program,
-            workspace,
-            machine_idx,
-            block,
-            index,
-            receiver,
-            0u64,
-            match program.guard_count <= program.guards.length {
-                true -> program.guard_count,
-                false -> program.guards.length
-            }
-        )
-    )
+    scan_len_bound_branches(program, facts, workspace, verdict, block, collection, index, receiver, 0u64) || (receiver != 0u32 && program.guards.length > 0u64
+        && scan_length_bound_guards(program, workspace, machine_idx, block, index, receiver, 0u64, program.guards.length))
 
     machine is_col_len(
         program: @|lowered_program|::LoweredProgram,
@@ -10608,15 +10396,11 @@ machine guard_field_bound_below_extent(
         true -> |lowered_program|::insts_at(program, index_slot).arg_b +| 1u32,
         false -> 0u32
     };
-    let indexed: bool8 = |lowered_program|::guard_index_ready(program);
-    let first: u64 = match indexed {
-        true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
-        false -> program.guard_count
-    };
-    let budget: u64 = program.guard_count;
-    transition machine_idx == 0u32 || subj_local == 0u32 || extent_min == 0u64 || program.guard_count == 0u64 {
+    let first: u64 = |lowered_program|::first_guard_for_machine(program, machine_idx);
+    let budget: u64 = program.guards.length;
+    transition machine_idx == 0u32 || subj_local == 0u32 || extent_min == 0u64 || program.guards.length == 0u64 {
         true -> false,
-        false -> scan_guards(program, facts, machine_idx, subj_local, subj_field_one, extent_min, indexed, first, budget)
+        false -> scan_guards(program, facts, machine_idx, subj_local, subj_field_one, extent_min, first, budget)
     }
 
     machine record_field_upper_le(
@@ -10741,13 +10525,12 @@ machine guard_field_bound_below_extent(
         subj_local: u32,
         subj_field_one: u32,
         extent_min: u64,
-        indexed: bool8,
         slot: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining
     {
-        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
+        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guards.length {
             true -> false,
             false -> {
                 let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
@@ -10758,13 +10541,10 @@ machine guard_field_bound_below_extent(
                             || param_field_upper_le(program, (machine_idx as u64) -| 1u64, collection.local, collection.field - 1u32, extent_min)),
                     _ -> false
                 };
-                let next_slot: u64 = match indexed {
-                    true -> |lowered_program|::next_guard_for_machine(program, slot),
-                    false -> slot - 1u64
-                };
+                let next_slot: u64 = |lowered_program|::next_guard_for_machine(program, slot);
                 match guard_matches {
                     true -> true,
-                    false -> scan_guards(program, facts, machine_idx, subj_local, subj_field_one, extent_min, indexed, next_slot, remaining - 1u64)
+                    false -> scan_guards(program, facts, machine_idx, subj_local, subj_field_one, extent_min, next_slot, remaining - 1u64)
                 }
             }
         };

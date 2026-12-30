@@ -118,9 +118,6 @@ use {backend_target}/target_profile.omg as targets;
 use {backend_target}/image/image_request.omg;
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use project_build/inputs/build_directory.omg as output;
-use project_build/inputs/stdlib_bundle.omg;
-use project_build/proof_ledgers.omg;
-use {compiler_facade}/publication/proof_reuse.omg as facade_reuse;
 use {omega_source}/source.omg as source_tools;
 use {cli_options}/compile.omg;
 use {system}/time/time_host.omg;
@@ -146,9 +143,7 @@ public data StageTimings [copy] {
 public data Project {
     bound: |bound|::Workspace;
     loaded: bool8;
-    stdlib_disabled: bool8;
-    compiler_identity_ready: bool8;
-    compiler_identity: [u8; 32];
+    floor_only: bool8;
     product: |subject|::Subject;
     children: |bundled|::Workspace;
     child: ChildWorkspace;
@@ -1224,50 +1219,6 @@ public machine load(
     project: @mutable Project,
     subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     workspace: @mutable |frontend|::Stage06Workspace,
-    slabs: @mutable |page_slabs|::PageStorage,
-    buffers: @mutable BuildBuffers
-) -> bool8
-    reaches |process|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    |bundled|::reset(@mutable project.children, @mutable buffers.bundled_buffers);
-    let empty_directory: @[u8] = "";
-    let empty_target: @[u8] = "";
-    blocks? load_with_prior(
-        inventory,
-        prefix,
-        manifest_path,
-        display_path,
-        verbose,
-        checking,
-        false,
-        false,
-        empty_directory,
-        empty_target,
-        project,
-        subject_bytes,
-        workspace,
-        slabs
-    )
-}
-
-public machine load_with_prior(
-    inventory: @|capture|::Inventory,
-    prefix: @[u8],
-    manifest_path: @[u8],
-    display_path: @[u8],
-    verbose: bool8,
-    checking: bool8,
-    prior_enabled: bool8,
-    prior_timings: bool8,
-    prior_build_dir: @[u8],
-    prior_target_label: @[u8],
-    project: @mutable Project,
-    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-    workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::PageStorage
 ) -> bool8
     reaches |process|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -1308,16 +1259,12 @@ public machine load_with_prior(
                             project.source_check = match prefix.length <= manifest_path.length {
                                 false -> |plan_core|::SourceCheck::InvalidImports,
                                 true ->
-                                    blocks? check_product_with_prior(
+                                    blocks? check_product(
                                         |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
                                         source,
                                         @manifest_path[prefix.length..],
                                         prefix,
                                         inventory,
-                                        prior_enabled,
-                                        prior_timings,
-                                        prior_build_dir,
-                                        prior_target_label,
                                         @mutable project.build_inputs,
                                         slabs,
                                         workspace
@@ -1513,52 +1460,12 @@ public machine check_direct_product(
     outcome
 }
 
-machine check_product_with_prior<'stage, 'library>(
+machine check_product_with_packages<'stage, 'library>(
     origin: |hosted_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
-    prior_enabled: bool8,
-    prior_timings: bool8,
-    prior_build_directory: @[u8],
-    prior_target_label: @[u8],
-    inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageStorage,
-    workspace: @mutable |frontend|::Stage06Workspace
-) -> |plan_core|::SourceCheck
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let loaded: |plan_core|::SourceCheck = blocks? lower_product_unbound(origin, source, logical_path, prefix, inventory, inputs, slabs, workspace);
-    blocks? check_lowered_product_with_prior(
-        loaded,
-        source,
-        logical_path,
-        prefix,
-        prior_enabled,
-        prior_timings,
-        prior_build_directory,
-        prior_target_label,
-        inputs,
-        slabs,
-        workspace
-    )
-}
-
-machine check_product_with_prior_and_packages<'stage, 'library>(
-    origin: |hosted_sources|::Origin<'stage, 'library>,
-    source: @[u8],
-    logical_path: @[u8],
-    prefix: @[u8],
-    inventory: @|capture|::Inventory,
-    prior_enabled: bool8,
-    prior_timings: bool8,
-    prior_build_directory: @[u8],
-    prior_target_label: @[u8],
     inputs: @mutable |build_sources|::Workspace,
     package_buffers: @mutable |packages|::ClosureBuffers,
     slabs: @mutable |page_slabs|::PageStorage,
@@ -1583,19 +1490,7 @@ machine check_product_with_prior_and_packages<'stage, 'library>(
         slabs,
         workspace
     );
-    blocks? check_lowered_product_with_prior(
-        loaded,
-        source,
-        logical_path,
-        prefix,
-        prior_enabled,
-        prior_timings,
-        prior_build_directory,
-        prior_target_label,
-        inputs,
-        slabs,
-        workspace
-    )
+    check_lowered_product(loaded, source, logical_path, inputs, slabs, workspace)
 }
 
 data RootProviders<'build> [copy] {
@@ -2187,290 +2082,6 @@ machine finish_lower_product_resolution_with_children<'children, 'pkgs>(
     outcome
 }
 
-machine check_lowered_product_with_prior(
-    loaded: |plan_core|::SourceCheck,
-    source: @[u8],
-    logical_path: @[u8],
-    prefix: @[u8],
-    prior_enabled: bool8,
-    prior_timings: bool8,
-    prior_build_directory: @[u8],
-    prior_target_label: @[u8],
-    inputs: @|build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageStorage,
-    workspace: @mutable |frontend|::Stage06Workspace
-) -> |plan_core|::SourceCheck
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    // The invocation owns all proof state, regardless of prior-output flags.
-    check_lowered_product(loaded, source, logical_path, inputs, slabs, workspace)
-}
-
-// Resolves and caches the running compiler binary BLAKE3 identity once per
-// Project invocation so Path A (Build `.psi`) and Path B (Product `.psi`)
-// verification never re-hash the compiler executable across targets or packages.
-public machine ensure_project_compiler_identity(
-    project: @mutable Project
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let outcome: bool8 = match project.compiler_identity_ready {
-        true -> true,
-        false ->
-            match blocks? |stdlib_bundle|::compute_compiler_identity() {
-                |stdlib_bundle|::RawCompilerIdentity::Known { digest } -> {
-                    project.compiler_identity = digest;
-                    project.compiler_identity_ready = true;
-                    true
-                },
-                |stdlib_bundle|::RawCompilerIdentity::Unavailable -> false
-            }
-    };
-    outcome
-}
-
-// Path A: Opens and cryptographically verifies a shipped Format 330 bundled
-// Build `.psi` artifact via zero-copy OS `mmap` when enabled (not `--verify`
-// and not `--floor-only`), failing closed cleanly to `Miss` on any mismatch.
-public machine open_project_stdlib_build(
-    project: @mutable Project,
-    package_name: @[u8],
-    package_tree_digest: @[u8; 32],
-    core_tree_digest: @[u8; 32],
-    has_build_library: bool8,
-    build_library_digest: @[u8; 32],
-    prelude_bytes: @[u8]
-) -> |stdlib_bundle|::MappedStdlibBuildResult
-    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let ready: bool8 = !project.stdlib_disabled && (blocks? ensure_project_compiler_identity(project));
-    let outcome: |stdlib_bundle|::MappedStdlibBuildResult = match ready {
-        false -> |stdlib_bundle|::MappedStdlibBuildResult::Miss,
-        true -> {
-            let expected_source_digest: [u8; 32] = |stdlib_bundle|::bundled_build_source_digest(
-                package_name,
-                package_tree_digest,
-                core_tree_digest,
-                has_build_library,
-                build_library_digest,
-                prelude_bytes
-            );
-            blocks? |stdlib_bundle|::open_verified_stdlib_build(false, @project.compiler_identity, package_name, @expected_source_digest)
-        }
-    };
-    move outcome
-}
-
-// Path B: Opens and cryptographically verifies a shipped target-partitioned
-// bundled Product `.psi` proof ledger via zero-copy OS `mmap` without unpacking
-// semantic tables or eagerly decoding unused machine proof seals.
-public machine open_project_stdlib_product(
-    project: @mutable Project,
-    target_name: @[u8],
-    package_name: @[u8],
-    package_tree_digest: @[u8; 32],
-    core_tree_digest: @[u8; 32]
-) -> |stdlib_bundle|::MappedStdlibProductResult
-    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let ready: bool8 = !project.stdlib_disabled && (blocks? ensure_project_compiler_identity(project));
-    let outcome: |stdlib_bundle|::MappedStdlibProductResult = match ready {
-        false -> |stdlib_bundle|::MappedStdlibProductResult::Miss,
-        true -> {
-            let expected_source_digest: [u8; 32] = |stdlib_bundle|::bundled_product_source_digest(
-                package_name,
-                target_name,
-                package_tree_digest,
-                core_tree_digest
-            );
-            blocks? |stdlib_bundle|::open_verified_stdlib_product(false, @project.compiler_identity, target_name, package_name, @expected_source_digest)
-        }
-    };
-    move outcome
-}
-
-// Path B (multi-product set): Opens and cryptographically verifies the full
-// target-partitioned shipped Product `.psi` ledger set (`core`, every selected
-// bundled package, and `system.buffers` whenever `system` is selected) via
-// zero-copy OS `mmap`. Fails closed cleanly to `Miss` if any required ledger
-// fails admission, tamper verification, or live source/compiler checks.
-public machine open_project_stdlib_product_set(
-    project: @mutable Project,
-    target_name: @[u8],
-    selected_packages: @[|stdlib_bundle|::SelectedBundledPackage],
-    core_tree_digest: @[u8; 32]
-) -> |stdlib_bundle|::MappedStdlibProductSetResult
-    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let ready: bool8 = !project.stdlib_disabled && (blocks? ensure_project_compiler_identity(project));
-    let outcome: |stdlib_bundle|::MappedStdlibProductSetResult = match ready {
-        false -> |stdlib_bundle|::MappedStdlibProductSetResult::Miss,
-        true -> blocks? |stdlib_bundle|::open_verified_stdlib_product_set(false, @project.compiler_identity, target_name, selected_packages, core_tree_digest)
-    };
-    move outcome
-}
-
-// Mode A / workspace-wide proof-certificate reuse (`#29866`): opens every
-// explicitly supplied upstream dependency `.psi` file path via zero-copy OS
-// `mmap`, cryptographically verifies its Section 6 `PSIALN\0\0` rev 4 proof
-// ledger (Mode A user-package or Mode B stdlib) against the active compiler
-// binary identity, and collects all verified spans into an unbounded
-// `VerifiedProofLedgerSet`. Missing, damaged, tampered, or foreign-compiler
-// files fail closed and are omitted.
-public machine open_project_dependency_proof_ledgers_from_paths(
-    project: @mutable Project,
-    path_bytes: @[u8],
-    path_slices: @[|proof_ledgers|::ProofLedgerSlice]
-) -> |proof_ledgers|::VerifiedProofLedgerSetOutcome
-    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let ready: bool8 = blocks? ensure_project_compiler_identity(project);
-    let outcome: |proof_ledgers|::VerifiedProofLedgerSetOutcome = match ready {
-        false -> |proof_ledgers|::verified_ledger_set_new(),
-        true -> blocks? |proof_ledgers|::open_verified_proof_ledgers_from_paths(path_bytes, path_slices, @project.compiler_identity)
-    };
-    move outcome
-}
-
-// Mode A / workspace-wide proof-certificate reuse (`#29866`): verifies
-// explicitly supplied in-memory upstream dependency `.psi` artifacts against
-// the active compiler binary identity into an unbounded `VerifiedProofLedgerSet`,
-// failing closed on any damaged, tampered, unsupported, or foreign artifact.
-public machine open_project_dependency_proof_ledgers_from_artifacts(
-    project: @mutable Project,
-    artifact_bytes: @[u8],
-    artifact_slices: @[|proof_ledgers|::ProofLedgerSlice]
-) -> |proof_ledgers|::VerifiedProofLedgerSetOutcome
-    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let ready: bool8 = blocks? ensure_project_compiler_identity(project);
-    let outcome: |proof_ledgers|::VerifiedProofLedgerSetOutcome = match ready {
-        false -> |proof_ledgers|::verified_ledger_set_new(),
-        true -> |proof_ledgers|::verified_proof_ledgers_from_artifacts(artifact_bytes, artifact_slices, @project.compiler_identity)
-    };
-    move outcome
-}
-
-// End-to-end workspace Mode A/B proof-reuse build (`#29866` mirror): compiles
-// an explicit multi-package workspace with verified dependency `.psi` ledgers
-// threaded linearly through `compiler_facade` -> `source-to-psi/driver` ->
-// Stage 06 `ProofSession` -> Stage 07 Section 6 `PSIALN\0\0` rev 4.
-public machine project_execute_build_with_proof_ledgers(
-    project: @mutable Project,
-    source_bytes: @[u8],
-    files: @[|facade_reuse|::WorkspaceSourceEntry],
-    package_keys: @[[u8; 32]],
-    edges: @[|facade_reuse|::WorkspaceProductEdge],
-    entry_index: u64,
-    dependency_ledgers: @|proof_ledgers|::VerifiedProofLedgerSet,
-    out_psi: @mutable [u8]
-) -> |proof_ledgers|::ProjectProofBuildResult
-    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let ready: bool8 = blocks? ensure_project_compiler_identity(project);
-    let outcome: |proof_ledgers|::ProjectProofBuildResult = match ready {
-        false ->
-            |proof_ledgers|::ProjectProofBuildResult {
-                ok: false,
-                status: |facade_reuse|::WORKSPACE_COMPILE_ERR_CAPACITY,
-                written: 0u64,
-                entry_machine_id: 0u64,
-                loaded_file_count: 0u64,
-                import_count: 0u64,
-                summary: |proof_ledgers|::ProofReuseSummary { .. }
-            },
-        true ->
-            |proof_ledgers|::execute_project_build_with_proof_ledgers(
-                source_bytes,
-                files,
-                package_keys,
-                edges,
-                entry_index,
-                @project.compiler_identity,
-                dependency_ledgers,
-                out_psi
-            )
-    };
-    outcome
-}
-
-public machine project_build_with_proof_ledgers(
-    project: @mutable Project,
-    source_bytes: @[u8],
-    files: @[|facade_reuse|::WorkspaceSourceEntry],
-    package_keys: @[[u8; 32]],
-    edges: @[|facade_reuse|::WorkspaceProductEdge],
-    entry_index: u64,
-    dependency_artifact_bytes: @[u8],
-    dependency_artifact_slices: @[|proof_ledgers|::ProofLedgerSlice],
-    out_psi: @mutable [u8]
-) -> |proof_ledgers|::ProjectProofBuildResult
-    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let ready: bool8 = blocks? ensure_project_compiler_identity(project);
-    let outcome: |proof_ledgers|::ProjectProofBuildResult = match ready {
-        false ->
-            |proof_ledgers|::ProjectProofBuildResult {
-                ok: false,
-                status: |facade_reuse|::WORKSPACE_COMPILE_ERR_CAPACITY,
-                written: 0u64,
-                entry_machine_id: 0u64,
-                loaded_file_count: 0u64,
-                import_count: 0u64,
-                summary: |proof_ledgers|::ProofReuseSummary { .. }
-            },
-        true ->
-            |proof_ledgers|::build_project_with_proof_ledgers(
-                source_bytes,
-                files,
-                package_keys,
-                edges,
-                entry_index,
-                @project.compiler_identity,
-                dependency_artifact_bytes,
-                dependency_artifact_slices,
-                out_psi
-            )
-    };
-    outcome
-}
-
 machine check_lowered_product(
     loaded: |plan_core|::SourceCheck,
     source: @[u8],
@@ -2793,6 +2404,8 @@ machine source_check_error(
                 |verdict|::CHECK_REFUSAL_INVALID_POLICY -> "omega: CHECK_REFUSAL_INVALID_POLICY",
                 |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH -> "omega: CHECK_REFUSAL_UNCOVERED_CRASH",
                 |verdict|::CHECK_REFUSAL_NORMAL_RETURN -> "omega: CHECK_REFUSAL_NORMAL_RETURN",
+                |verdict|::CHECK_REFUSAL_BEYOND_FLOOR ->
+                    "omega: requires automation beyond the required automatic discharge floor; cite a lemma, branch, or strengthen premises",
                 |verdict|::CHECK_REFUSAL_UNUSED_RESULT -> "omega: use the returned value or explicitly discard it with `_ =`",
                 |verdict|::CHECK_REFUSAL_PRECONDITION -> "omega: CHECK_REFUSAL_PRECONDITION cannot prove requires contract",
                 |verdict|::CHECK_REFUSAL_POSTCONDITION -> "omega: CHECK_REFUSAL_POSTCONDITION cannot prove ensures contract",
@@ -2966,18 +2579,7 @@ machine report_check_failure(
                             failure(@detail[..p11])
                         },
                         refusal.kind == |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> report_call(workspace, refusal, fallback),
-                        |diagnostics|::report_requires(workspace, refusal, path, package_name, position) -> false,
-                        |diagnostics|::report_exit(workspace, refusal, path, package_name, position) -> false,
-                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0 && position.length <= position.bytes.length -> {
-                            |diagnostics|::report_at(
-                                "use the returned value or explicitly discard it with `_ =`",
-                                path,
-                                package_name,
-                                @position.bytes[..position.length]
-                            );
-                            false
-                        },
-                        |diagnostics|::report_operation(workspace, refusal, path, package_name, position) -> false,
+                        |diagnostics|::report_check(workspace, refusal, path, package_name, position) -> false,
                         _ -> {
                             let name: @[u8] = |diagnostics|::machine_name(workspace, refusal.machine_index);
                             match name.length > 0 {
@@ -6276,10 +5878,6 @@ machine check_named_product_pending(
     prefix: u64,
     span: |custody|::TextSpan,
     name: |planner|::ManifestTextSpan,
-    prior_enabled: bool8,
-    prior_timings: bool8,
-    prior_build_directory: @[u8],
-    prior_target_label: @[u8],
     buffers: @BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -6301,16 +5899,12 @@ machine check_named_product_pending(
             match !parse_source(command, path, source, @mutable workspace.parsed, @mutable roots) {
                 true -> false,
                 false -> {
-                    project.source_check = blocks? check_product_with_prior(
+                    project.source_check = blocks? check_product(
                         |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
                         source,
                         @path[prefix..],
                         @path[..prefix],
                         inventory,
-                        prior_enabled,
-                        prior_timings,
-                        prior_build_directory,
-                        prior_target_label,
                         @mutable project.child.inputs,
                         child_slabs,
                         workspace
@@ -6373,10 +5967,6 @@ machine check_named_product(
     check_only: bool8,
     verbose: bool8,
     inventory: @|capture|::Inventory,
-    prior_enabled: bool8,
-    prior_timings: bool8,
-    prior_build_directory: @[u8],
-    prior_target_label: @[u8],
     buffers: @BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -6400,6 +5990,7 @@ machine check_named_product(
                 |frontend|::Stage06WorkspaceCreateOutcome::Failed -> failure("omega: virtual memory allocation failed"),
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
                     mutable storage: |frontend|::Stage06Workspace = move owned;
+                    storage.floor_only = project.floor_only;
                     let ok: bool8 = blocks? check_named_product_pending(
                         project,
                         subject_bytes,
@@ -6412,10 +6003,6 @@ machine check_named_product(
                         prefix,
                         span,
                         name,
-                        prior_enabled,
-                        prior_timings,
-                        prior_build_directory,
-                        prior_target_label,
                         buffers
                     );
                     |frontend|::stage06_workspace_release(move storage);
@@ -9715,6 +9302,7 @@ public machine plan_target(
         },
         plan.selected_target_profile != directory.target -> failure("omega: target entry mismatch"),
         plan.stage_selection.has_build_root && slabs.pages in BatchPages::Build -> {
+            slabs.pages.full.bound_checked.floor_only = project.floor_only;
             let run_t0: u64 = match project.timings.enabled {
                 true -> |time_host|::TimeHost::monotonic_ticks(),
                 false -> 0u64
@@ -9760,10 +9348,6 @@ public machine plan_target(
                         plan_request.check_only,
                         request.verbose,
                         inventory,
-                        true,
-                        request.timings,
-                        "",
-                        |targets|::profile_target_name(directory.target),
                         @slabs.pages.buffers
                     ),
                 outcome in |plan_core|::BuildInputResult::SuccessorRefused -> {
@@ -10413,16 +9997,12 @@ machine check_package_with_dependencies(
         let selected_outcome: bool8 = match !parse_source(command, path, source, @mutable slabs.bound_checked.parsed, @mutable roots) {
             true -> false,
             false -> {
-                let check: |plan_core|::SourceCheck = blocks? check_product_with_prior_and_packages(
+                let check: |plan_core|::SourceCheck = blocks? check_product_with_packages(
                     origin,
                     source,
                     @path[prefix_length..],
                     @path[..prefix_length],
                     inventory,
-                    true,
-                    false,
-                    "",
-                    |targets|::profile_target_name(target),
                     @mutable project.child.query.inputs,
                     child_packages,
                     @mutable slabs.query,
@@ -11055,16 +10635,7 @@ public machine report_check_refusal(
                 },
                 |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
                     match {
-                        |diagnostics|::report_requires(workspace, refusal, display_path, "", position) -> {},
-                        |diagnostics|::report_exit(workspace, refusal, display_path, "", position) -> {},
-                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0u64 && position.length <= position.bytes.length ->
-                            |diagnostics|::report_at(
-                                "use the returned value or explicitly discard it with `_ =`",
-                                display_path,
-                                "",
-                                @position.bytes[..position.length]
-                            ),
-                        |diagnostics|::report_operation(workspace, refusal, display_path, "", position) -> {},
+                        |diagnostics|::report_check(workspace, refusal, display_path, "", position) -> {},
                         _ -> |diagnostics|::report_error(fallback, verbose)
                     };
                 },

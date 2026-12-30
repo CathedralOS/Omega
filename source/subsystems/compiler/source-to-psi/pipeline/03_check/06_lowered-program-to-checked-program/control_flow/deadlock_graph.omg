@@ -106,8 +106,7 @@ public machine record_lock_acquire(
     graph.has_sync_ops = true;
     match lock_id < INLINE_LOCK_BITS {
         false -> {
-            // Fail closed if an inline-only caller passes a lock_id >= 64
-            // without using the CSR spill path.
+            // Never admit an acquisition whose order cannot be recorded.
             graph.self_loop_seen = true;
         },
         true -> {
@@ -276,127 +275,41 @@ public machine set_irq_masked(
     graph.irq_masked = masked;
 }
 
-// Checks whether the inline `u64` adjacency graph `edge_adj[0..lock_count]`
-// contains any directed cycle using iterative 3-color DFS (0=unvisited,
-// 1=on-stack, 2=done).
+// Repeatedly remove locks with no incoming edge from the remaining set.
+// A nonempty fixed point contains a cycle. A strict subset decreases the
+// unsigned mask, so the walk needs neither a DFS stack nor a work limit.
 machine inline_lock_graph_has_cycle(
     graph: @DeadlockGraph,
-    limit: u64
+    limit: u64,
+    remaining: u64
 ) -> bool8
     requires limit <= INLINE_LOCK_BITS
+    terminates by remaining
 {
-    mutable color: [u8; INLINE_LOCK_BITS];
-    mutable stack_node: [u64; INLINE_LOCK_BITS];
-    mutable stack_rem: [u64; INLINE_LOCK_BITS];
-    scan_roots(graph, limit, 0u64, @mutable color[..], @mutable stack_node[..], @mutable stack_rem[..])
-
-    machine scan_roots(
-        graph: @DeadlockGraph,
-        limit: u64,
-        root: u64,
-        color: @mutable [u8],
-        stack_node: @mutable [u64],
-        stack_rem: @mutable [u64]
-    ) -> bool8
-        requires root <= limit && limit <= INLINE_LOCK_BITS
-        requires limit <= color.length && INLINE_LOCK_BITS <= stack_node.length && INLINE_LOCK_BITS <= stack_rem.length
-        terminates by limit - root
-    {
-        let outcome: bool8 = match root >= limit {
-            true -> false,
-            false -> {
-                match color[root] != 0u8 || graph.edge_adj[root] == 0u64 {
-                    true -> scan_roots(graph, limit, root + 1u64, color, stack_node, stack_rem),
-                    false -> {
-                        color[root] = 1u8;
-                        stack_node[0u64] = root;
-                        stack_rem[0u64] = graph.edge_adj[root];
-                        let budget: u64 = (limit * 65u64) + 1u64;
-                        match dfs_step(graph, limit, 1u64, budget, color, stack_node, stack_rem) {
-                            true -> true,
-                            false -> scan_roots(graph, limit, root + 1u64, color, stack_node, stack_rem)
-                        }
-                    }
-                }
-            }
-        };
-        outcome
+    let kept: u64 = incoming(graph, limit, remaining, 0, 0);
+    transition {
+        kept > 0 && kept < remaining -> inline_lock_graph_has_cycle(graph, limit, kept),
+        _ -> kept != 0
     }
 
-    machine find_next_bit(
-        mask: u64,
-        candidate: u64,
-        limit: u64
+    machine incoming(
+        graph: @DeadlockGraph,
+        limit: u64,
+        remaining: u64,
+        slot: u64,
+        successors: u64
     ) -> u64
-        requires candidate <= limit && limit <= INLINE_LOCK_BITS
-        terminates by limit - candidate
+        requires slot <= limit && limit <= INLINE_LOCK_BITS
+        terminates by limit - slot
     {
-        let outcome: u64 = match candidate >= limit {
-            true -> limit,
+        let outcome: u64 = match slot == limit {
+            true -> successors & remaining,
             false -> {
-                match (mask & (1u64 << candidate)) != 0u64 {
-                    true -> candidate,
-                    false -> find_next_bit(mask, candidate + 1u64, limit)
-                }
-            }
-        };
-        outcome
-    }
-
-    machine dfs_step(
-        graph: @DeadlockGraph,
-        limit: u64,
-        depth: u64,
-        budget: u64,
-        color: @mutable [u8],
-        stack_node: @mutable [u64],
-        stack_rem: @mutable [u64]
-    ) -> bool8
-        requires limit <= INLINE_LOCK_BITS
-        requires depth <= INLINE_LOCK_BITS
-        requires limit <= color.length && INLINE_LOCK_BITS <= stack_node.length && INLINE_LOCK_BITS <= stack_rem.length
-        terminates by budget
-    {
-        let outcome: bool8 = match depth == 0u64 || budget == 0u64 {
-            true -> false,
-            false -> {
-                let top: u64 = depth - 1u64;
-                let node: u64 = stack_node[top];
-                let remaining: u64 = stack_rem[top];
-                match remaining == 0u64 {
-                    true -> {
-                        match node < limit {
-                            true -> {
-                                color[node] = 2u8;
-                            },
-                            false -> {}
-                        };
-                        dfs_step(graph, limit, top, budget - 1u64, color, stack_node, stack_rem)
-                    },
-                    false -> {
-                        let next_nbr: u64 = find_next_bit(remaining, 0u64, limit);
-                        match next_nbr >= limit {
-                            true -> {
-                                stack_rem[top] = 0u64;
-                                dfs_step(graph, limit, depth, budget - 1u64, color, stack_node, stack_rem)
-                            },
-                            false -> {
-                                let bit: u64 = 1u64 << next_nbr;
-                                stack_rem[top] = remaining & (bit ^ 18446744073709551615u64);
-                                match {
-                                    color[next_nbr] == 1u8 -> true,
-                                    color[next_nbr] == 0u8 && depth < INLINE_LOCK_BITS -> {
-                                        color[next_nbr] = 1u8;
-                                        stack_node[depth] = next_nbr;
-                                        stack_rem[depth] = graph.edge_adj[next_nbr];
-                                        dfs_step(graph, limit, depth + 1u64, budget - 1u64, color, stack_node, stack_rem)
-                                    },
-                                    _ -> dfs_step(graph, limit, depth, budget - 1u64, color, stack_node, stack_rem)
-                                }
-                            }
-                        }
-                    }
-                }
+                let next: u64 = match (remaining & (1u64 << slot)) != 0 {
+                    true -> successors | graph.edge_adj[slot],
+                    false -> successors
+                };
+                incoming(graph, limit, remaining, slot + 1, next)
             }
         };
         outcome
@@ -424,11 +337,11 @@ public machine check_deadlock_graph(
                 // Signals and IRQ-mask changes can fail above without any locks.
                 graph.lock_count == 0u64 -> DEADLOCK_OK,
                 _ -> {
-                    let limit: u64 = match graph.lock_count <= INLINE_LOCK_BITS {
-                        true -> graph.lock_count,
-                        false -> INLINE_LOCK_BITS
+                    let valid: u64 = match graph.lock_count < INLINE_LOCK_BITS {
+                        true -> (1u64 << graph.lock_count) -| 1,
+                        false -> 18446744073709551615u64
                     };
-                    match inline_lock_graph_has_cycle(graph, limit) {
+                    match graph.lock_count > INLINE_LOCK_BITS || inline_lock_graph_has_cycle(graph, graph.lock_count, valid) {
                         true -> DEADLOCK_LOCK_CYCLE,
                         false -> DEADLOCK_OK
                     }
@@ -440,126 +353,32 @@ public machine check_deadlock_graph(
 
 // The zero case has no graph payload. Activate it on the first synchronization
 // operation, preserving all evidence if the machine has further operations.
-public data MachineSync {
-    state: SyncState;
-}
-
 public data SyncState {
     case Idle;
     case HasSyncOps(graph: DeadlockGraph);
 }
 
 public machine record_atomic(
-    sync: @mutable MachineSync
+    sync: @mutable SyncState
 ) {
-    match sync.state in SyncState::Idle {
+    match $sync in SyncState::Idle {
         true -> {
-            sync.state = SyncState::HasSyncOps { graph: DeadlockGraph { has_sync_ops: true,.. } };
+            $sync = SyncState::HasSyncOps { graph: DeadlockGraph { has_sync_ops: true,.. } };
         },
         false -> {}
     };
 }
 
-public machine sync_record_lock_acquire(
-    sync: @mutable MachineSync,
-    lock_id: u64,
-    in_irq: bool8
-) {
-    record_atomic(sync);
-    match sync.state in SyncState::HasSyncOps {
-        true -> record_lock_acquire(@mutable sync.state.graph, lock_id, in_irq),
-        false -> {}
-    };
-}
-
-public machine sync_record_lock_release(
-    sync: @mutable MachineSync,
-    lock_id: u64
-) {
-    match sync.state in SyncState::HasSyncOps {
-        true -> record_lock_release(@mutable sync.state.graph, lock_id),
-        false -> {}
-    };
-}
-
-public machine sync_record_signal_wait(
-    sync: @mutable MachineSync,
-    is_resettable: bool8
-) {
-    record_atomic(sync);
-    match sync.state in SyncState::HasSyncOps {
-        true -> record_signal_wait(@mutable sync.state.graph, is_resettable),
-        false -> {}
-    };
-}
-
-public machine sync_record_callback_invoke(
-    sync: @mutable MachineSync
-) {
-    match sync.state in SyncState::HasSyncOps {
-        true -> record_callback_invoke(@mutable sync.state.graph),
-        false -> {}
-    };
-}
-
-public machine sync_set_irq_masked(
-    sync: @mutable MachineSync,
-    masked: bool8
-) {
-    record_atomic(sync);
-    match sync.state in SyncState::HasSyncOps {
-        true -> set_irq_masked(@mutable sync.state.graph, masked),
-        false -> {}
-    };
-}
-
-public machine sync_record_crash(
-    sync: @mutable MachineSync
-) {
-    match sync.state in SyncState::HasSyncOps {
-        true -> record_lock_crash(@mutable sync.state.graph),
-        false -> {}
-    };
-}
-
-public machine sync_record_suspend(
-    sync: @mutable MachineSync
-) {
-    match sync.state in SyncState::HasSyncOps {
-        true -> record_lock_suspend(@mutable sync.state.graph),
-        false -> {}
-    };
-}
-
-public machine sync_record_back_edge(
-    sync: @mutable MachineSync
-) {
-    match sync.state in SyncState::HasSyncOps {
-        true -> record_lock_back_edge(@mutable sync.state.graph),
-        false -> {}
-    };
-}
-
-public machine sync_record_return(
-    sync: @mutable MachineSync
-) {
-    match sync.state in SyncState::HasSyncOps {
-        true -> record_lock_escape(@mutable sync.state.graph),
-        false -> {}
-    };
-}
-
 public machine finish_machine(
-    sync: @mutable MachineSync
+    sync: @mutable SyncState
 ) -> u8 {
-    let outcome: u8 = match sync.
-    state in SyncState::HasSyncOps {
+    let outcome: u8 = match $sync in SyncState::HasSyncOps {
         true -> {
-            let failure: u8 = check_deadlock_graph(@sync.state.graph);
-            sync.state = SyncState::Idle;
+            let failure: u8 = check_deadlock_graph(@sync.graph);
+            $sync = SyncState::Idle;
             failure
-        }, false -> DEADLOCK_OK
-    }
-    ;
+        },
+        false -> DEADLOCK_OK
+    };
     outcome
 }

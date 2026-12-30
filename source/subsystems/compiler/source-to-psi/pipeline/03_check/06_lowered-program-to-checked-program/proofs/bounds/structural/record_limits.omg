@@ -333,12 +333,8 @@ public machine bounded_cursor(
                 CursorLimit::ReadBelow { .. } -> false,
                 CursorLimit::Step -> false
             };
-            let indexed: bool8 = |lowered_program|::guard_index_ready(program);
-            let first: u64 = match indexed {
-                true -> |lowered_program|::first_guard_for_machine(program, caller),
-                false -> program.guard_count
-            };
-            direct || (caller != 0 && caller <= program.machine_count && program.guard_count <= program.guards.length && at_entry(
+            let first: u64 = |lowered_program|::first_guard_for_machine(program, caller);
+            direct || (caller != 0 && caller <= program.machine_count && at_entry(
                 program,
                 caller,
                 cursor,
@@ -346,9 +342,8 @@ public machine bounded_cursor(
                 branches,
                 positive,
                 negative,
-                indexed,
                 first,
-                program.guard_count
+                program.guards.length
             ))
         }
     };
@@ -362,14 +357,13 @@ public machine bounded_cursor(
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
         negative: @|bounds|::BlockSet,
-        indexed: bool8,
         slot: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining
     {
         let outcome: bool8 = match {
-            slot == 0 || slot > program.guard_count || slot > program.guards.length || remaining == 0 -> false,
+            slot == 0 || slot > program.guards.length || remaining == 0 -> false,
             _ -> {
                 let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1);
                 let found: bool8 = guard.machine_id == caller && cursor != 0 && cursor <= program.locals.length && guard.carrier == |lowered_program|::locals_at(
@@ -401,13 +395,10 @@ public machine bounded_cursor(
                     },
                     _ -> false
                 };
-                let next: u64 = match indexed {
-                    true -> |lowered_program|::next_guard_for_machine(program, slot),
-                    false -> slot - 1
-                };
+                let next: u64 = |lowered_program|::next_guard_for_machine(program, slot);
                 match found {
                     true -> true,
-                    false -> at_entry(program, caller, cursor, goal, branches, positive, negative, indexed, next, remaining - 1)
+                    false -> at_entry(program, caller, cursor, goal, branches, positive, negative, next, remaining - 1)
                 }
             }
         };
@@ -555,7 +546,7 @@ public machine input_bound(
         program,
         (goal.owner + 1) as u32,
         limit,
-        program.guard_count
+        program.guards.length
     ) || returned_unguarded(program, facts, value, limit))
 }
 
@@ -1387,7 +1378,7 @@ machine proves_core(
             )),
         !u64_field(program, facts, owner, field) || (offset != 0 && !u64_field(program, facts, owner, offset)) -> false,
         _ ->
-            scan(program, facts, verdict, limit, branches, positive, negative, 0) || (upper != 0 && inherited(program, caller, limit, program.guard_count))
+            scan(program, facts, verdict, limit, branches, positive, negative, 0) || (upper != 0 && inherited(program, caller, limit, program.guards.length))
                 || (upper != 0 && offset == 0 && returned(program, facts, record_arg, limit, branches, positive, negative))
     };
     outcome

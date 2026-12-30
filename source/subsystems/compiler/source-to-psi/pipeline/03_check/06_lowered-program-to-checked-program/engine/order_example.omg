@@ -1,0 +1,406 @@
+// Project a failed order onto the same terms and visible
+// premises used for discharge. Only report assignments certified by the
+// difference-constraint solver. Node zero is its distinguished constant.
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checks;
+use {stage06_proof_search}/translation.omg as graph;
+use {stage06_proof_search}/splitting.omg;
+use {stage06_proof_search}/fact_tables.omg as tables;
+use {stage06_discharge_knowledge_index}/substitution.omg as bindings;
+use {stage06_discharge_knowledge_index}/knowledge_index.omg as knowledge;
+use {stage06_proof_ordering}/counterexample.omg as model;
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data Postcondition [copy] {
+    case None;
+    case Parameters;
+    case Different;
+    case Result;
+}
+
+public data Check [linear] {
+    index: |checks|::Interval;
+    length: |checks|::Interval;
+    width: u64;
+    postcondition: Postcondition;
+    evidence: |checks|::RefusalEvidence;
+    assignments: |checks|::OrderModel;
+}
+
+public machine release(
+    check: Check
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        index as _,
+        length as _,
+        width as _,
+        postcondition as _,
+        evidence as _,
+        assignments
+    } = move check;
+    |checks|::release_model(move assignments);
+}
+
+// Publish only the first error. A stronger proof can still establish a
+// result bound after this order query has failed.
+public machine finish(
+    check: Check,
+    verdict: @mutable |checks|::CheckedProgramVerdict,
+    machine_id: u32,
+    block_id: u32,
+    proved: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        index as _,
+        length as _,
+        width as _,
+        postcondition as _,
+        evidence,
+        assignments
+    } = move check;
+    match !proved && |checks|::is_ok(verdict) && evidence in |checks|::RefusalEvidence::OrderCounterexample {
+        true -> {
+            |checks|::record_refusal(verdict, |checks|::CHECK_REFUSAL_POSTCONDITION, machine_id, block_id, 0, 0);
+            verdict.refusal.evidence = evidence;
+            |checks|::release_model(|checks|::exchange_model(@mutable verdict.order_model, move assignments));
+        },
+        false -> |checks|::release_model(move assignments)
+    };
+}
+
+machine term(
+    cells: @[|graph|::Cell],
+    endpoint: |graph|::Endpoint
+) -> |model|::OrderTerm {
+    |model|::OrderTerm {
+        node: match (endpoint.subject as u64) < cells.length && cells[endpoint.subject as u64].node.key.origin == |bindings|::ZERO {
+            true -> 0u64,
+            false -> (endpoint.subject as u64) + 1u64
+        },
+        offset: endpoint.offset
+    }
+}
+
+machine atom(
+    cells: @[|graph|::Cell],
+    node: |graph|::Node
+) -> |model|::OrderAtom {
+    let relation: u64 = match {
+        node.kind == |graph|::MODULAR_EQUAL || |graph|::is_equal_relation(node.kind) -> |model|::ATOM_EQUAL,
+        |graph|::is_strict_relation(node.kind) -> |model|::ATOM_LESS_THAN,
+        _ -> |model|::ATOM_LESS_OR_EQUAL
+    };
+    |model|::OrderAtom {
+        left: term(cells, node.left),
+        right: term(cells, node.right),
+        relation: relation
+    }
+}
+
+machine range_edges(
+    edges: @mutable [|model|::DiffEdge],
+    used: u64,
+    nodes: u64,
+    subject: |model|::OrderTerm,
+    bounds: |checks|::Interval
+) -> |model|::EdgePushResult
+    requires used <= edges.length
+    ensures result.edge_count <= edges.length
+{
+    let low: i128 = bounds.minimum;
+    let outcome: |model|::EdgePushResult = match {
+        !bounds.known -> |model|::EdgePushResult { ok: true, edge_count: used },
+        low < -9223372036854775807i128 || low > 9223372036854775807i128 -> |model|::EdgePushResult { .. },
+        _ -> {
+            let lower: |model|::EdgePushResult = |model|::add_le_edge(edges, used, nodes, |model|::OrderTerm { offset: low as i64,.. }, subject, false);
+            match {
+                !lower.ok || bounds.maximum > 9223372036854775807i128 -> lower,
+                bounds.maximum < low -> |model|::EdgePushResult { .. },
+                _ -> |model|::add_le_edge(edges, lower.edge_count, nodes, subject, |model|::OrderTerm { offset: bounds.maximum as i64,.. }, false)
+            }
+        }
+    };
+    outcome
+}
+
+// Select one arm of every disjunctive premise. Mixed radices make
+// each number a distinct combination even for an uneven source tree.
+machine constrain(
+    cells: @[|graph|::Cell],
+    rows: @[|knowledge|::IndexedRow],
+    edges: @mutable [|model|::DiffEdge],
+    used: u64,
+    combination: u64
+) -> |model|::EdgePushResult
+    requires used <= edges.length
+    ensures result.edge_count <= edges.length
+    terminates by rows.length
+{
+    let outcome: |model|::EdgePushResult = match {
+        rows.length == 0 -> |model|::EdgePushResult { ok: combination == 0, edge_count: used },
+        _ -> {
+            let prop: u32 = rows[0].prop;
+            let count: u64 = |splitting|::alternatives(cells, prop);
+            match count == 0 {
+                true -> |model|::EdgePushResult { .. },
+                false -> {
+                    let next: |model|::EdgePushResult = add_case(cells, prop, combination % count, edges, used);
+                    match next.ok {
+                        false -> next,
+                        true -> constrain(cells, @rows[1..], edges, next.edge_count, combination / count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine add_case(
+        cells: @[|graph|::Cell],
+        slot: u32,
+        arm: u64,
+        edges: @mutable [|model|::DiffEdge],
+        used: u64
+    ) -> |model|::EdgePushResult
+        requires used <= edges.length
+        ensures result.edge_count <= edges.length
+        terminates by slot
+    {
+        let outcome: |model|::EdgePushResult = match (slot as u64) >= cells.length {
+            true -> |model|::EdgePushResult { .. },
+            false -> {
+                let node: |graph|::Node = cells[slot as u64].node;
+                let left: u32 = node.left.subject;
+                let right: u32 = node.right.subject;
+                match {
+                    |graph|::any_relation(node.kind) && arm == 0 -> |model|::add_atom_edges(edges, used, cells.length +| 1, atom(cells, node)),
+                    left >= slot || right >= slot -> |model|::EdgePushResult { .. },
+                    node.kind == |tables|::PROP_DISJUNCTION -> {
+                        let width: u64 = |splitting|::alternatives(cells, left);
+                        match arm < width {
+                            true -> add_case(cells, left, arm, edges, used),
+                            false -> add_case(cells, right, arm - width, edges, used)
+                        }
+                    },
+                    node.kind == |tables|::PROP_CONJUNCTION && arm == 0 && (left as u64) < cells.length && |graph|::any_relation(cells[left as u64].node.kind) -> {
+                        let first: |model|::EdgePushResult = |model|::add_atom_edges(edges, used, cells.length +| 1, atom(cells, cells[left as u64].node));
+                        match first.ok {
+                            true -> add_case(cells, right, 0, edges, first.edge_count),
+                            false -> first
+                        }
+                    },
+                    _ -> |model|::EdgePushResult { .. }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Only describe an assignment if every subject has a source binding.
+// Interned terms occur once, even for x != x or a long transitive chain.
+machine collect(
+    program: @|ir|::LoweredProgram,
+    cells: @[|graph|::Cell],
+    values: @[i64],
+    entries: @mutable |buffer|::DynamicBuffer<|checks|::OrderBinding>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates by cells.length
+{
+    let outcome: bool8 = match {
+        cells.length == 0 -> entries.length > 0,
+        values.length == 0 -> false,
+        _ -> {
+            let node: |graph|::Node = cells[0].node;
+            let local: u64 = node.key.root as u64;
+            let value: i64 = values[0];
+            let valid: bool8 = match {
+                node.kind != |graph|::TERM || node.key.origin == |bindings|::ZERO -> true,
+                node.key.origin != |bindings|::PARAMETER || local == 0 || local > program.locals.length -> false,
+                _ -> {
+                    let symbol: u32 = |ir|::locals_at(program, local - 1).sym_id;
+                    // An entry endpoint outside the solver's weight range
+                    // cannot be used to justify a partial assignment.
+                    let valid_value: bool8 = match |ir|::local_entry_range_at(program, local - 1) {
+                        |ir|::EntryRange::Bounded { minimum, maximum } -> minimum <= (value as i128) && (value as i128) <= maximum,
+                        |ir|::EntryRange::Unrestricted -> true
+                    };
+                    valid_value && symbol > 0 && |buffer|::push_in_place::<|checks|::OrderBinding>(
+                        entries,
+                        |checks|::OrderBinding {
+                            subject: |checks|::OrderSubject::Parameter { symbol: symbol },
+                            value: value as i128
+                        }
+                    )
+                }
+            };
+            match valid {
+                false -> false,
+                true -> collect(program, @cells[1..], @values[1..], entries)
+            }
+        }
+    };
+    outcome
+}
+
+machine describe(
+    program: @|ir|::LoweredProgram,
+    cells: @[|graph|::Cell],
+    values: @[i64],
+    left: i128,
+    kind: Postcondition,
+    entries: @mutable |buffer|::DynamicBuffer<|checks|::OrderBinding>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let returns: bool8 = match kind in Postcondition::Result {
+        false -> true,
+        true ->
+            left >= 0 && left <= 18446744073709551615i128 && |buffer|::push_in_place::<|checks|::OrderBinding>(
+                entries,
+                |checks|::OrderBinding { subject: |checks|::OrderSubject::Result, value: left }
+            )
+    };
+    returns && collect(program, cells, values, entries)
+}
+
+machine capture(
+    program: @|ir|::LoweredProgram,
+    cells: @[|graph|::Cell],
+    values: @[i64],
+    left: i128,
+    check: @mutable Check
+) -> |checks|::RefusalEvidence
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |checks|::RefusalEvidence = match |buffer|::allocate::<|checks|::OrderBinding>(cells.length) {
+        |buffer|::CreateOutcome::Failed -> |checks|::RefusalEvidence::Unknown,
+        |buffer|::CreateOutcome::Ok { buffer as owned } -> {
+            mutable entries: |buffer|::DynamicBuffer<|checks|::OrderBinding> = move owned;
+            match describe(program, cells, values, left, check.postcondition, @mutable entries) {
+                true -> {
+                    |checks|::release_model(|checks|::exchange_model(@mutable check.assignments, |checks|::OrderModel::Present { entries: move entries }));
+                    |checks|::RefusalEvidence::OrderCounterexample
+                },
+                false -> {
+                    |buffer|::release::<|checks|::OrderBinding>(move entries);
+                    |checks|::RefusalEvidence::Unknown
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine solve(
+    program: @|ir|::LoweredProgram,
+    cells: @[|graph|::Cell],
+    rows: @[|knowledge|::IndexedRow],
+    goal: |model|::OrderAtom,
+    check: @mutable Check,
+    edges: @mutable [|model|::DiffEdge],
+    values: @mutable [i64]
+) -> |checks|::RefusalEvidence
+    reaches |virtual_memory|::OsPageMemory
+{
+    let nodes: u64 = values.length;
+    let none: |checks|::RefusalEvidence = |checks|::RefusalEvidence::Unknown;
+    let left: |model|::EdgePushResult = range_edges(edges, 0, nodes, goal.left, check.index);
+    let right: |model|::EdgePushResult = range_edges(edges, left.edge_count, nodes, goal.right, check.length);
+
+    let outcome: |checks|::RefusalEvidence = match {
+        !left.ok || !right.ok || nodes == 0 || goal.left.node >= nodes || goal.right.node >= nodes -> none,
+        !witness(cells, rows, edges, right.edge_count, goal, values, 0) -> none,
+        _ -> {
+            let i: i128 = (values[goal.left.node] as i128) + (goal.left.offset as i128);
+            let n: i128 = (values[goal.right.node] as i128) + (goal.right.offset as i128);
+            match {
+                !(check.postcondition in Postcondition::None) -> capture(program, cells, @values[1..], i, check),
+                n >= 0 && i >= n && i <= 18446744073709551615i128 -> |checks|::RefusalEvidence::IndexCounterexample { index: i as u64, length: n as u64 },
+                _ -> none
+            }
+        }
+    };
+    outcome
+
+    machine witness(
+        cells: @[|graph|::Cell],
+        rows: @[|knowledge|::IndexedRow],
+        edges: @mutable [|model|::DiffEdge],
+        base: u64,
+        goal: |model|::OrderAtom,
+        values: @mutable [i64],
+        combination: u64
+    ) -> bool8
+        requires base <= edges.length && values.length > 0
+        requires combination <= |splitting|::CASE_COMBINATION_BUDGET
+        terminates by |splitting|::CASE_COMBINATION_BUDGET - combination
+    {
+        let outcome: bool8 = match combination == |splitting|::CASE_COMBINATION_BUDGET {
+            true -> false,
+            false -> {
+                let premises: |model|::EdgePushResult = constrain(cells, rows, edges, base, combination);
+                let nodes: u64 = values.length;
+                match {
+                    !premises.ok -> false,
+                    |model|::violate_goal(edges, premises.edge_count, nodes, goal, values) -> true,
+                    _ -> witness(cells, rows, edges, base, goal, values, combination + 1)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine find(
+    program: @|ir|::LoweredProgram,
+    cells: @[|graph|::Cell],
+    rows: @[|knowledge|::IndexedRow],
+    goal: |graph|::Node,
+    check: @mutable Check
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Carrier and parameter bounds are already premise rows. Reserve
+    // four more edges for live operands and one for the negated goal.
+    mutable obligation: |model|::OrderAtom = atom(cells, goal);
+    match check.postcondition in Postcondition::Different {
+        true -> {
+            obligation.relation = |model|::ATOM_NOT_EQUAL;
+        },
+        false -> {}
+    };
+    let count: u64 = (cells.length *| 2u64) +| 6u64;
+    let outcome: |checks|::RefusalEvidence = match |buffer|::allocate_zeroed::<|model|::DiffEdge>(count) {
+        |buffer|::CreateOutcome::Failed -> |checks|::RefusalEvidence::Unknown,
+        |buffer|::CreateOutcome::Ok { buffer as owned_edges } -> {
+            mutable edges: |buffer|::DynamicBuffer<|model|::DiffEdge> = move owned_edges;
+            let result: |checks|::RefusalEvidence = match |buffer|::allocate_zeroed::<i64>(cells.length +| 1u64) {
+                |buffer|::CreateOutcome::Failed -> |checks|::RefusalEvidence::Unknown,
+                |buffer|::CreateOutcome::Ok { buffer as owned_values } -> {
+                    mutable values: |buffer|::DynamicBuffer<i64> = move owned_values;
+                    let witness: |checks|::RefusalEvidence = solve(
+                        program,
+                        cells,
+                        rows,
+                        obligation,
+                        check,
+                        |buffer|::as_mut_slice::<|model|::DiffEdge>(@mutable edges),
+                        |buffer|::as_mut_slice::<i64>(@mutable values)
+                    );
+                    |buffer|::release::<i64>(move values);
+                    witness
+                }
+            };
+            |buffer|::release::<|model|::DiffEdge>(move edges);
+            result
+        }
+    };
+    check.evidence = outcome;
+}

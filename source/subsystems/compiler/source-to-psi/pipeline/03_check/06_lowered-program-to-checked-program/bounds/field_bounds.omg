@@ -1383,8 +1383,7 @@ machine apply_param_field_bounds(
                 0u64
             )
     };
-    let outcome: |cverdict|::Interval = match !carrier.known || is_length || machine_idx == 0u32 || program.guard_count == 0u64 || program.guard_count > program.guards.length
-            || field_offset == 4294967295u32 {
+    let outcome: |cverdict|::Interval = match !carrier.known || is_length || machine_idx == 0u32 || program.guards.length == 0u64 || field_offset == 4294967295u32 {
         true -> from_parameter_fields,
         false -> {
             let root_local: u32 = root_param_local_of_val_or_clean_ref(
@@ -1399,11 +1398,7 @@ machine apply_param_field_bounds(
             match root_local == 0u32 {
                 true -> from_parameter_fields,
                 false -> {
-                    let indexed: bool8 = |lowered_program|::guard_index_ready(program);
-                    let first: u64 = match indexed {
-                        true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
-                        false -> program.guard_count
-                    };
+                    let first: u64 = |lowered_program|::first_guard_for_machine(program, machine_idx);
                     scan_length_bound_guards(
                         program,
                         machine_idx,
@@ -1411,9 +1406,8 @@ machine apply_param_field_bounds(
                         field_offset + 1u32,
                         carrier,
                         from_parameter_fields,
-                        indexed,
                         first,
-                        program.guard_count
+                        program.guards.length
                     )
                 }
             }
@@ -1428,13 +1422,12 @@ machine apply_param_field_bounds(
         field_one_based: u32,
         carrier: |cverdict|::Interval,
         accumulator: |cverdict|::Interval,
-        indexed: bool8,
         slot: u64,
         remaining: u64
     ) -> |cverdict|::Interval
         terminates by remaining
     {
-        let outcome: |cverdict|::Interval = match remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
+        let outcome: |cverdict|::Interval = match remaining == 0u64 || slot == 0u64 || slot > program.guards.length {
             true -> accumulator,
             false -> {
                 let group: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
@@ -1467,11 +1460,8 @@ machine apply_param_field_bounds(
                             _ -> accumulator
                         }
                 };
-                let next_slot: u64 = match indexed {
-                    true -> |lowered_program|::next_guard_for_machine(program, slot),
-                    false -> slot - 1u64
-                };
-                scan_length_bound_guards(program, machine_idx, root_local, field_one_based, carrier, next_acc, indexed, next_slot, remaining - 1u64)
+                let next_slot: u64 = |lowered_program|::next_guard_for_machine(program, slot);
+                scan_length_bound_guards(program, machine_idx, root_local, field_one_based, carrier, next_acc, next_slot, remaining - 1u64)
             }
         };
         outcome

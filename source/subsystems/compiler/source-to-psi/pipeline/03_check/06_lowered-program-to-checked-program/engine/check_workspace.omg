@@ -1,7 +1,7 @@
 use engine/dominance.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use invocations/call_progress.omg;
-use engine/deadlock_graph.omg;
+use {stage06_control_flow_check}/deadlock_graph.omg;
 use {stage06_assembly}/scalar.omg as asm_scalar;
 use dataflow/fact_dag.omg;
 use proof_read_deps.omg;
@@ -236,7 +236,8 @@ public data PartialFieldMove [copy] {
 
 public data MachineCheckWorkspace [linear] {
     calls: |call_progress|::CallGraph;
-    deadlock: |deadlock_graph|::MachineSync;
+    deadlock: |deadlock_graph|::SyncState;
+    floor_only: bool8;
     proof_index_expansion_terms: u64;
     // Without a selected target policy, packed operations must hold on every
     // supported architecture's baseline.
@@ -1691,24 +1692,6 @@ machine WsBundleF_create(
     outcome
 }
 
-public machine contracts_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[CrashContract]
-    reaches none
-    ensures result.length == workspace.contracts.length
-{
-    |dynamic_buffer|::as_slice::<CrashContract>(@workspace.contracts)
-}
-
-public machine contracts_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [CrashContract]
-    reaches none
-    ensures result.length == workspace.contracts.length
-{
-    |dynamic_buffer|::as_mut_slice::<CrashContract>(@mutable workspace.contracts)
-}
-
 public machine contracts_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -1732,24 +1715,6 @@ public machine set_contracts(
         },
         false -> {}
     };
-}
-
-public machine cfg_edges_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[|s6_cf|::EdgeRow]
-    reaches none
-    ensures result.length == workspace.cfg_edges.length
-{
-    |dynamic_buffer|::as_slice::<|s6_cf|::EdgeRow>(@workspace.cfg_edges)
-}
-
-public machine cfg_edges_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [|s6_cf|::EdgeRow]
-    reaches none
-    ensures result.length == workspace.cfg_edges.length
-{
-    |dynamic_buffer|::as_mut_slice::<|s6_cf|::EdgeRow>(@mutable workspace.cfg_edges)
 }
 
 public machine cfg_edges_at(
@@ -1777,24 +1742,6 @@ public machine set_cfg_edges(
     };
 }
 
-public machine succ_offsets_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u64]
-    reaches none
-    ensures result.length == workspace.succ_offsets.length
-{
-    |dynamic_buffer|::as_slice::<u64>(@workspace.succ_offsets)
-}
-
-public machine succ_offsets_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.succ_offsets.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.succ_offsets)
-}
-
 public machine succ_offsets_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -1804,38 +1751,6 @@ public machine succ_offsets_at(
         true -> successor_offsets_slice[slot],
         false -> 0u64
     }
-}
-
-public machine set_succ_offsets(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: u64
-) {
-    let successor_offsets_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.succ_offsets);
-    match slot < successor_offsets_slice.length {
-        true -> {
-            successor_offsets_slice[slot] = value;
-        },
-        false -> {}
-    };
-}
-
-public machine succ_targets_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u64]
-    reaches none
-    ensures result.length == workspace.succ_targets.length
-{
-    |dynamic_buffer|::as_slice::<u64>(@workspace.succ_targets)
-}
-
-public machine succ_targets_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.succ_targets.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.succ_targets)
 }
 
 public machine succ_targets_at(
@@ -1849,20 +1764,6 @@ public machine succ_targets_at(
     }
 }
 
-public machine set_succ_targets(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: u64
-) {
-    let successor_targets_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.succ_targets);
-    match slot < successor_targets_slice.length {
-        true -> {
-            successor_targets_slice[slot] = value;
-        },
-        false -> {}
-    };
-}
-
 public machine pred_offsets_slice(
     workspace: @MachineCheckWorkspace
 ) -> @[u64]
@@ -1870,15 +1771,6 @@ public machine pred_offsets_slice(
     ensures result.length == workspace.pred_offsets.length
 {
     |dynamic_buffer|::as_slice::<u64>(@workspace.pred_offsets)
-}
-
-public machine pred_offsets_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.pred_offsets.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.pred_offsets)
 }
 
 public machine pred_offsets_at(
@@ -1915,15 +1807,6 @@ public machine pred_sources_slice(
     |dynamic_buffer|::as_slice::<u64>(@workspace.pred_sources)
 }
 
-public machine pred_sources_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.pred_sources.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.pred_sources)
-}
-
 public machine pred_sources_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -1949,24 +1832,6 @@ public machine set_pred_sources(
     };
 }
 
-public machine incoming_edges_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u64]
-    reaches none
-    ensures result.length == workspace.incoming_edges.length
-{
-    |dynamic_buffer|::as_slice::<u64>(@workspace.incoming_edges)
-}
-
-public machine incoming_edges_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.incoming_edges.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.incoming_edges)
-}
-
 public machine incoming_edges_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -1978,210 +1843,6 @@ public machine incoming_edges_at(
     }
 }
 
-public machine set_incoming_edges(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: u64
-) {
-    let s: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.incoming_edges);
-    match slot < s.length {
-        true -> {
-            s[slot] = value;
-        },
-        false -> {}
-    };
-}
-
-public machine succ_cursor_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u64]
-    reaches none
-    ensures result.length == workspace.succ_cursor.length
-{
-    |dynamic_buffer|::as_slice::<u64>(@workspace.succ_cursor)
-}
-
-public machine succ_cursor_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.succ_cursor.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.succ_cursor)
-}
-
-public machine succ_cursor_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> u64 {
-    let successor_cursor_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@workspace.succ_cursor);
-    transition slot < successor_cursor_slice.length {
-        true -> successor_cursor_slice[slot],
-        false -> 0u64
-    }
-}
-
-public machine set_succ_cursor(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: u64
-) {
-    let successor_cursor_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.succ_cursor);
-    match slot < successor_cursor_slice.length {
-        true -> {
-            successor_cursor_slice[slot] = value;
-        },
-        false -> {}
-    };
-}
-
-public machine pred_cursor_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u64]
-    reaches none
-    ensures result.length == workspace.pred_cursor.length
-{
-    |dynamic_buffer|::as_slice::<u64>(@workspace.pred_cursor)
-}
-
-public machine pred_cursor_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.pred_cursor.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.pred_cursor)
-}
-
-public machine pred_cursor_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> u64 {
-    let predecessor_cursor_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@workspace.pred_cursor);
-    transition slot < predecessor_cursor_slice.length {
-        true -> predecessor_cursor_slice[slot],
-        false -> 0u64
-    }
-}
-
-public machine set_pred_cursor(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: u64
-) {
-    let predecessor_cursor_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.pred_cursor);
-    match slot < predecessor_cursor_slice.length {
-        true -> {
-            predecessor_cursor_slice[slot] = value;
-        },
-        false -> {}
-    };
-}
-
-public machine visited_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u8]
-    reaches none
-    ensures result.length == workspace.visited.length
-{
-    |dynamic_buffer|::as_slice::<u8>(@workspace.visited)
-}
-
-public machine visited_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u8]
-    reaches none
-    ensures result.length == workspace.visited.length
-{
-    |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.visited)
-}
-
-public machine visited_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> u8 {
-    let s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@workspace.visited);
-    transition slot < s.length {
-        true -> s[slot],
-        false -> 0u8
-    }
-}
-
-public machine set_visited(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: u8
-) {
-    let s: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.visited);
-    match slot < s.length {
-        true -> {
-            s[slot] = value;
-        },
-        false -> {}
-    };
-}
-
-public machine dfs_stack_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[|s6_cf|::DfsFrame]
-    reaches none
-    ensures result.length == workspace.dfs_stack.length
-{
-    |dynamic_buffer|::as_slice::<|s6_cf|::DfsFrame>(@workspace.dfs_stack)
-}
-
-public machine dfs_stack_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [|s6_cf|::DfsFrame]
-    reaches none
-    ensures result.length == workspace.dfs_stack.length
-{
-    |dynamic_buffer|::as_mut_slice::<|s6_cf|::DfsFrame>(@mutable workspace.dfs_stack)
-}
-
-public machine dfs_stack_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> |s6_cf|::DfsFrame {
-    let s: @[|s6_cf|::DfsFrame] = |dynamic_buffer|::as_slice::<|s6_cf|::DfsFrame>(@workspace.dfs_stack);
-    transition slot < s.length {
-        true -> s[slot],
-        false -> |s6_cf|::DfsFrame { .. }
-    }
-}
-
-public machine set_dfs_stack(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: |s6_cf|::DfsFrame
-) {
-    let s: @mutable [|s6_cf|::DfsFrame] = |dynamic_buffer|::as_mut_slice::<|s6_cf|::DfsFrame>(@mutable workspace.dfs_stack);
-    match slot < s.length {
-        true -> {
-            s[slot] = value;
-        },
-        false -> {}
-    };
-}
-
-public machine ordered_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u64]
-    reaches none
-    ensures result.length == workspace.ordered.length
-{
-    |dynamic_buffer|::as_slice::<u64>(@workspace.ordered)
-}
-
-public machine ordered_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.ordered.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.ordered)
-}
-
 public machine ordered_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -2190,49 +1851,6 @@ public machine ordered_at(
     transition slot < s.length {
         true -> s[slot],
         false -> 0u64
-    }
-}
-
-public machine set_ordered(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: u64
-) {
-    let s: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.ordered);
-    match slot < s.length {
-        true -> {
-            s[slot] = value;
-        },
-        false -> {}
-    };
-}
-
-public machine assigned_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u8]
-    reaches none
-    ensures result.length == workspace.assigned.length
-{
-    |dynamic_buffer|::as_slice::<u8>(@workspace.assigned)
-}
-
-public machine assigned_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u8]
-    reaches none
-    ensures result.length == workspace.assigned.length
-{
-    |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.assigned)
-}
-
-public machine assigned_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> u8 {
-    let s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@workspace.assigned);
-    transition slot < s.length {
-        true -> s[slot],
-        false -> 0u8
     }
 }
 
@@ -2250,49 +1868,6 @@ public machine set_assigned(
     };
 }
 
-public machine component_buf_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u64]
-    reaches none
-    ensures result.length == workspace.component_buf.length
-{
-    |dynamic_buffer|::as_slice::<u64>(@workspace.component_buf)
-}
-
-public machine component_buf_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.component_buf.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.component_buf)
-}
-
-public machine component_buf_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> u64 {
-    let component_buffer_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@workspace.component_buf);
-    transition slot < component_buffer_slice.length {
-        true -> component_buffer_slice[slot],
-        false -> 0u64
-    }
-}
-
-public machine set_component_buf(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: u64
-) {
-    let component_buffer_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.component_buf);
-    match slot < component_buffer_slice.length {
-        true -> {
-            component_buffer_slice[slot] = value;
-        },
-        false -> {}
-    };
-}
-
 public machine pending_slice(
     workspace: @MachineCheckWorkspace
 ) -> @[u64]
@@ -2300,15 +1875,6 @@ public machine pending_slice(
     ensures result.length == workspace.pending.length
 {
     |dynamic_buffer|::as_slice::<u64>(@workspace.pending)
-}
-
-public machine pending_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.pending.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.pending)
 }
 
 public machine pending_at(
@@ -2336,24 +1902,6 @@ public machine set_pending(
     };
 }
 
-public machine out_cyclic_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u8]
-    reaches none
-    ensures result.length == workspace.out_cyclic.length
-{
-    |dynamic_buffer|::as_slice::<u8>(@workspace.out_cyclic)
-}
-
-public machine out_cyclic_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u8]
-    reaches none
-    ensures result.length == workspace.out_cyclic.length
-{
-    |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.out_cyclic)
-}
-
 public machine out_cyclic_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -2363,20 +1911,6 @@ public machine out_cyclic_at(
         true -> output_cyclic_slice[slot],
         false -> 0u8
     }
-}
-
-public machine set_out_cyclic(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: u8
-) {
-    let output_cyclic_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.out_cyclic);
-    match slot < output_cyclic_slice.length {
-        true -> {
-            output_cyclic_slice[slot] = value;
-        },
-        false -> {}
-    };
 }
 
 // Block checking mutates loans and values in the workspace. Borrow the
@@ -2423,24 +1957,6 @@ public machine set_dominator_effect(
     };
 }
 
-public machine block_checked_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[bool8]
-    reaches none
-    ensures result.length == workspace.block_checked.length
-{
-    |dynamic_buffer|::as_slice::<bool8>(@workspace.block_checked)
-}
-
-public machine block_checked_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [bool8]
-    reaches none
-    ensures result.length == workspace.block_checked.length
-{
-    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable workspace.block_checked)
-}
-
 public machine block_checked_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -2464,24 +1980,6 @@ public machine set_block_checked(
         },
         false -> {}
     };
-}
-
-public machine normal_entry_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[bool8]
-    reaches none
-    ensures result.length == workspace.normal_entry.length
-{
-    |dynamic_buffer|::as_slice::<bool8>(@workspace.normal_entry)
-}
-
-public machine normal_entry_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [bool8]
-    reaches none
-    ensures result.length == workspace.normal_entry.length
-{
-    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable workspace.normal_entry)
 }
 
 public machine normal_entry_at(
@@ -2509,24 +2007,6 @@ public machine set_normal_entry(
     };
 }
 
-public machine normal_exit_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[bool8]
-    reaches none
-    ensures result.length == workspace.normal_exit.length
-{
-    |dynamic_buffer|::as_slice::<bool8>(@workspace.normal_exit)
-}
-
-public machine normal_exit_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [bool8]
-    reaches none
-    ensures result.length == workspace.normal_exit.length
-{
-    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable workspace.normal_exit)
-}
-
 public machine normal_exit_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -2550,24 +2030,6 @@ public machine set_normal_exit(
         },
         false -> {}
     };
-}
-
-public machine known_taken_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u32]
-    reaches none
-    ensures result.length == workspace.known_taken.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@workspace.known_taken)
-}
-
-public machine known_taken_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.known_taken.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.known_taken)
 }
 
 public machine known_taken_at(
@@ -2604,15 +2066,6 @@ public machine branches_slice(
     |dynamic_buffer|::as_slice::<|branch_bounds|::Branch>(@workspace.branches)
 }
 
-public machine branches_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [|branch_bounds|::Branch]
-    reaches none
-    ensures result.length == workspace.branches.length
-{
-    |dynamic_buffer|::as_mut_slice::<|branch_bounds|::Branch>(@mutable workspace.branches)
-}
-
 public machine branches_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -2636,24 +2089,6 @@ public machine set_branches(
         },
         false -> {}
     };
-}
-
-public machine exit_init_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[bool8]
-    reaches none
-    ensures result.length == workspace.exit_init.length
-{
-    |dynamic_buffer|::as_slice::<bool8>(@workspace.exit_init)
-}
-
-public machine exit_init_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [bool8]
-    reaches none
-    ensures result.length == workspace.exit_init.length
-{
-    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable workspace.exit_init)
 }
 
 public machine exit_init_at(
@@ -2681,24 +2116,6 @@ public machine set_exit_init(
     };
 }
 
-public machine exit_ranges_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[|cverdict|::Interval]
-    reaches none
-    ensures result.length == workspace.exit_ranges.length
-{
-    |dynamic_buffer|::as_slice::<|cverdict|::Interval>(@workspace.exit_ranges)
-}
-
-public machine exit_ranges_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [|cverdict|::Interval]
-    reaches none
-    ensures result.length == workspace.exit_ranges.length
-{
-    |dynamic_buffer|::as_mut_slice::<|cverdict|::Interval>(@mutable workspace.exit_ranges)
-}
-
 public machine exit_ranges_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -2722,24 +2139,6 @@ public machine set_exit_ranges(
         },
         false -> {}
     };
-}
-
-public machine exit_kb_mask_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u64]
-    reaches none
-    ensures result.length == workspace.exit_kb_mask.length
-{
-    |dynamic_buffer|::as_slice::<u64>(@workspace.exit_kb_mask)
-}
-
-public machine exit_kb_mask_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.exit_kb_mask.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.exit_kb_mask)
 }
 
 public machine exit_kb_mask_at(
@@ -2767,24 +2166,6 @@ public machine set_exit_kb_mask(
     };
 }
 
-public machine exit_kb_value_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u64]
-    reaches none
-    ensures result.length == workspace.exit_kb_value.length
-{
-    |dynamic_buffer|::as_slice::<u64>(@workspace.exit_kb_value)
-}
-
-public machine exit_kb_value_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.exit_kb_value.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.exit_kb_value)
-}
-
 public machine exit_kb_value_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -2808,24 +2189,6 @@ public machine set_exit_kb_value(
         },
         false -> {}
     };
-}
-
-public machine exit_kb_width_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u32]
-    reaches none
-    ensures result.length == workspace.exit_kb_width.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@workspace.exit_kb_width)
-}
-
-public machine exit_kb_width_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.exit_kb_width.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.exit_kb_width)
 }
 
 public machine exit_kb_width_at(
@@ -2879,42 +2242,6 @@ public machine set_exit_restorable_field(
     };
 }
 
-public machine val_retired_in_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u32]
-    reaches none
-    ensures result.length == workspace.val_retired_in.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@workspace.val_retired_in)
-}
-
-public machine val_retired_in_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.val_retired_in.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.val_retired_in)
-}
-
-public machine val_moved_block_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u32]
-    reaches none
-    ensures result.length == workspace.val_moved_block.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@workspace.val_moved_block)
-}
-
-public machine val_moved_block_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.val_moved_block.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.val_moved_block)
-}
-
 public machine val_def_block_slice(
     workspace: @MachineCheckWorkspace
 ) -> @[u32]
@@ -2922,15 +2249,6 @@ public machine val_def_block_slice(
     ensures result.length == workspace.val_def_block.length
 {
     |dynamic_buffer|::as_slice::<u32>(@workspace.val_def_block)
-}
-
-public machine val_def_block_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.val_def_block.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.val_def_block)
 }
 
 public machine val_kb_mask_slice(
@@ -2942,15 +2260,6 @@ public machine val_kb_mask_slice(
     |dynamic_buffer|::as_slice::<u64>(@workspace.val_kb_mask)
 }
 
-public machine val_kb_mask_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.val_kb_mask.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.val_kb_mask)
-}
-
 public machine val_kb_value_slice(
     workspace: @MachineCheckWorkspace
 ) -> @[u64]
@@ -2960,159 +2269,6 @@ public machine val_kb_value_slice(
     |dynamic_buffer|::as_slice::<u64>(@workspace.val_kb_value)
 }
 
-public machine val_kb_value_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.val_kb_value.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.val_kb_value)
-}
-
-public machine val_kb_width_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u32]
-    reaches none
-    ensures result.length == workspace.val_kb_width.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@workspace.val_kb_width)
-}
-
-public machine val_kb_width_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.val_kb_width.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.val_kb_width)
-}
-
-public machine val_origin_local_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u32]
-    reaches none
-    ensures result.length == workspace.val_origin_local.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@workspace.val_origin_local)
-}
-
-public machine val_origin_local_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.val_origin_local.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.val_origin_local)
-}
-
-public machine val_ctor_origin_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u32]
-    reaches none
-    ensures result.length == workspace.val_ctor_origin.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@workspace.val_ctor_origin)
-}
-
-public machine val_ctor_origin_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.val_ctor_origin.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.val_ctor_origin)
-}
-
-public machine val_opaque_owner_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u32]
-    reaches none
-    ensures result.length == workspace.val_opaque_owner.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@workspace.val_opaque_owner)
-}
-
-public machine val_opaque_owner_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.val_opaque_owner.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.val_opaque_owner)
-}
-
-public machine val_write_only_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[bool8]
-    reaches none
-    ensures result.length == workspace.val_write_only.length
-{
-    |dynamic_buffer|::as_slice::<bool8>(@workspace.val_write_only)
-}
-
-public machine val_write_only_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [bool8]
-    reaches none
-    ensures result.length == workspace.val_write_only.length
-{
-    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable workspace.val_write_only)
-}
-
-public machine val_projection_writable_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[bool8]
-    reaches none
-    ensures result.length == workspace.val_projection_writable.length
-{
-    |dynamic_buffer|::as_slice::<bool8>(@workspace.val_projection_writable)
-}
-
-public machine val_projection_writable_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [bool8]
-    reaches none
-    ensures result.length == workspace.val_projection_writable.length
-{
-    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable workspace.val_projection_writable)
-}
-
-public machine val_origin_has_field_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[bool8]
-    reaches none
-    ensures result.length == workspace.val_origin_has_field.length
-{
-    |dynamic_buffer|::as_slice::<bool8>(@workspace.val_origin_has_field)
-}
-
-public machine val_origin_has_field_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [bool8]
-    reaches none
-    ensures result.length == workspace.val_origin_has_field.length
-{
-    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable workspace.val_origin_has_field)
-}
-
-public machine val_origin_field_offset_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u64]
-    reaches none
-    ensures result.length == workspace.val_origin_field_offset.length
-{
-    |dynamic_buffer|::as_slice::<u64>(@workspace.val_origin_field_offset)
-}
-
-public machine val_origin_field_offset_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.val_origin_field_offset.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.val_origin_field_offset)
-}
-
 public machine collection_length_known_slice(
     workspace: @MachineCheckWorkspace
 ) -> @[bool8]
@@ -3120,15 +2276,6 @@ public machine collection_length_known_slice(
     ensures result.length == workspace.collection_length_known.length
 {
     |dynamic_buffer|::as_slice::<bool8>(@workspace.collection_length_known)
-}
-
-public machine collection_length_known_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [bool8]
-    reaches none
-    ensures result.length == workspace.collection_length_known.length
-{
-    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable workspace.collection_length_known)
 }
 
 public machine set_collection_length_known(
@@ -3152,15 +2299,6 @@ public machine collection_length_min_slice(
     ensures result.length == workspace.collection_length_min.length
 {
     |dynamic_buffer|::as_slice::<u64>(@workspace.collection_length_min)
-}
-
-public machine collection_length_min_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.collection_length_min.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.collection_length_min)
 }
 
 public machine collection_length_min_at(
@@ -3197,15 +2335,6 @@ public machine collection_length_max_slice(
     |dynamic_buffer|::as_slice::<u64>(@workspace.collection_length_max)
 }
 
-public machine collection_length_max_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u64]
-    reaches none
-    ensures result.length == workspace.collection_length_max.length
-{
-    |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.collection_length_max)
-}
-
 public machine collection_length_max_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -3240,15 +2369,6 @@ public machine loans_slice(
     |dynamic_buffer|::as_slice::<ActiveLoan>(@workspace.loans)
 }
 
-public machine loans_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [ActiveLoan]
-    reaches none
-    ensures result.length == workspace.loans.length
-{
-    |dynamic_buffer|::as_mut_slice::<ActiveLoan>(@mutable workspace.loans)
-}
-
 public machine loans_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -3274,85 +2394,6 @@ public machine set_loans(
     };
 }
 
-public machine local_loan_head_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u32]
-    reaches none
-    ensures result.length == workspace.local_loan_head.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@workspace.local_loan_head)
-}
-
-public machine local_loan_head_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.local_loan_head.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.local_loan_head)
-}
-
-public machine local_loan_head_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> u32 {
-    let s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@workspace.local_loan_head);
-    transition slot < s.length {
-        true -> s[slot],
-        false -> 0u32
-    }
-}
-
-public machine set_local_loan_head(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: u32
-) {
-    let s: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.local_loan_head);
-    match slot < s.length {
-        true -> {
-            s[slot] = value;
-        },
-        false -> {}
-    };
-}
-
-public machine first_use_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u32]
-    reaches none
-    ensures result.length == workspace.first_use.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@workspace.first_use)
-}
-
-public machine first_use_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.first_use.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.first_use)
-}
-
-public machine touched_values_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u32]
-    reaches none
-    ensures result.length == workspace.touched_values.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@workspace.touched_values)
-}
-
-public machine touched_values_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.touched_values.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.touched_values)
-}
-
 public machine touched_values_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
@@ -3376,24 +2417,6 @@ public machine set_touched_values(
         },
         false -> {}
     };
-}
-
-public machine value_dirty_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[bool8]
-    reaches none
-    ensures result.length == workspace.value_dirty.length
-{
-    |dynamic_buffer|::as_slice::<bool8>(@workspace.value_dirty)
-}
-
-public machine value_dirty_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [bool8]
-    reaches none
-    ensures result.length == workspace.value_dirty.length
-{
-    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable workspace.value_dirty)
 }
 
 public machine value_dirty_at(
@@ -3430,83 +2453,6 @@ public machine fact_dag_nodes_slice(
     |dynamic_buffer|::as_slice::<|fact_dag|::FactNode>(@workspace.fact_dag_nodes)
 }
 
-public machine fact_dag_nodes_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [|fact_dag|::FactNode]
-    reaches none
-    ensures result.length == workspace.fact_dag_nodes.length
-{
-    |dynamic_buffer|::as_mut_slice::<|fact_dag|::FactNode>(@mutable workspace.fact_dag_nodes)
-}
-
-public machine fact_dag_nodes_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> |fact_dag|::FactNode {
-    let s: @[|fact_dag|::FactNode] = |dynamic_buffer|::as_slice::<|fact_dag|::FactNode>(@workspace.fact_dag_nodes);
-    transition slot < s.length {
-        true -> s[slot],
-        false -> |fact_dag|::FactNode { .. }
-    }
-}
-
-public machine set_fact_dag_nodes(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: |fact_dag|::FactNode
-) {
-    let s: @mutable [|fact_dag|::FactNode] = |dynamic_buffer|::as_mut_slice::<|fact_dag|::FactNode>(@mutable workspace.fact_dag_nodes);
-    match slot < s.length {
-        true -> {
-            s[slot] = value;
-        },
-        false -> {}
-    };
-}
-
-public machine fact_dag_probe_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[|probe|::DirectProbeSlotU64U32]
-    reaches none
-    ensures result.length == workspace.fact_dag_probe.length
-{
-    |dynamic_buffer|::as_slice::<|probe|::DirectProbeSlotU64U32>(@workspace.fact_dag_probe)
-}
-
-public machine fact_dag_probe_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [|probe|::DirectProbeSlotU64U32]
-    reaches none
-    ensures result.length == workspace.fact_dag_probe.length
-{
-    |dynamic_buffer|::as_mut_slice::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe)
-}
-
-public machine fact_dag_probe_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> |probe|::DirectProbeSlotU64U32 {
-    let s: @[|probe|::DirectProbeSlotU64U32] = |dynamic_buffer|::as_slice::<|probe|::DirectProbeSlotU64U32>(@workspace.fact_dag_probe);
-    transition slot < s.length {
-        true -> s[slot],
-        false -> |probe|::DirectProbeSlotU64U32 { .. }
-    }
-}
-
-public machine set_fact_dag_probe(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: |probe|::DirectProbeSlotU64U32
-) {
-    let s: @mutable [|probe|::DirectProbeSlotU64U32] = |dynamic_buffer|::as_mut_slice::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe);
-    match slot < s.length {
-        true -> {
-            s[slot] = value;
-        },
-        false -> {}
-    };
-}
-
 public machine fact_dag_active_slice(
     workspace: @MachineCheckWorkspace
 ) -> @[u32]
@@ -3514,58 +2460,6 @@ public machine fact_dag_active_slice(
     ensures result.length == workspace.fact_dag_active.length
 {
     |dynamic_buffer|::as_slice::<u32>(@workspace.fact_dag_active)
-}
-
-public machine fact_dag_active_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.fact_dag_active.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.fact_dag_active)
-}
-
-public machine fact_dag_active_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> u32 {
-    let s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@workspace.fact_dag_active);
-    transition slot < s.length {
-        true -> s[slot],
-        false -> 0u32
-    }
-}
-
-public machine set_fact_dag_active(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: u32
-) {
-    let s: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.fact_dag_active);
-    match slot < s.length {
-        true -> {
-            s[slot] = value;
-        },
-        false -> {}
-    };
-}
-
-public machine fact_dag_trail_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u32]
-    reaches none
-    ensures result.length == workspace.fact_dag_trail.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@workspace.fact_dag_trail)
-}
-
-public machine fact_dag_trail_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [u32]
-    reaches none
-    ensures result.length == workspace.fact_dag_trail.length
-{
-    |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.fact_dag_trail)
 }
 
 public machine fact_dag_trail_at(
@@ -3579,29 +2473,6 @@ public machine fact_dag_trail_at(
     }
 }
 
-public machine set_fact_dag_trail(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: u32
-) {
-    let s: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.fact_dag_trail);
-    match slot < s.length {
-        true -> {
-            s[slot] = value;
-        },
-        false -> {}
-    };
-}
-
-public machine proof_read_seen_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[u32]
-    reaches none
-    ensures result.length == workspace.proof_read_seen.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@workspace.proof_read_seen)
-}
-
 public machine proof_read_seen_mut_slice(
     workspace: @mutable MachineCheckWorkspace
 ) -> @mutable [u32]
@@ -3611,31 +2482,6 @@ public machine proof_read_seen_mut_slice(
     |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.proof_read_seen)
 }
 
-public machine proof_read_seen_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> u32 {
-    let s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@workspace.proof_read_seen);
-    transition slot < s.length {
-        true -> s[slot],
-        false -> 0u32
-    }
-}
-
-public machine set_proof_read_seen(
-    workspace: @mutable MachineCheckWorkspace,
-    slot: u64,
-    value: u32
-) {
-    let s: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable workspace.proof_read_seen);
-    match slot < s.length {
-        true -> {
-            s[slot] = value;
-        },
-        false -> {}
-    };
-}
-
 public machine proof_read_edges_slice(
     workspace: @MachineCheckWorkspace
 ) -> @[|proof_read_deps|::ProofReadEdge]
@@ -3643,26 +2489,6 @@ public machine proof_read_edges_slice(
     ensures result.length == workspace.proof_read_edges.length
 {
     |dynamic_buffer|::as_slice::<|proof_read_deps|::ProofReadEdge>(@workspace.proof_read_edges)
-}
-
-public machine proof_read_edges_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [|proof_read_deps|::ProofReadEdge]
-    reaches none
-    ensures result.length == workspace.proof_read_edges.length
-{
-    |dynamic_buffer|::as_mut_slice::<|proof_read_deps|::ProofReadEdge>(@mutable workspace.proof_read_edges)
-}
-
-public machine proof_read_edges_at(
-    workspace: @MachineCheckWorkspace,
-    slot: u64
-) -> |proof_read_deps|::ProofReadEdge {
-    let s: @[|proof_read_deps|::ProofReadEdge] = |dynamic_buffer|::as_slice::<|proof_read_deps|::ProofReadEdge>(@workspace.proof_read_edges);
-    transition slot < s.length {
-        true -> s[slot],
-        false -> |proof_read_deps|::ProofReadEdge { .. }
-    }
 }
 
 public machine set_proof_read_edges(
@@ -3677,24 +2503,6 @@ public machine set_proof_read_edges(
         },
         false -> {}
     };
-}
-
-public machine established_embeds_slice(
-    workspace: @MachineCheckWorkspace
-) -> @[EstablishedEmbed]
-    reaches none
-    ensures result.length == workspace.established_embeds.length
-{
-    |dynamic_buffer|::as_slice::<EstablishedEmbed>(@workspace.established_embeds)
-}
-
-public machine established_embeds_mut_slice(
-    workspace: @mutable MachineCheckWorkspace
-) -> @mutable [EstablishedEmbed]
-    reaches none
-    ensures result.length == workspace.established_embeds.length
-{
-    |dynamic_buffer|::as_mut_slice::<EstablishedEmbed>(@mutable workspace.established_embeds)
 }
 
 public machine established_embeds_at(
@@ -4219,7 +3027,8 @@ machine workspace_create_s4(
             WorkspaceCreateOutcome::Ok {
                 workspace: MachineCheckWorkspace {
                     calls: move calls,
-                    deadlock: zero_value::<|deadlock_graph|::MachineSync>(),
+                    deadlock: zero_value::<|deadlock_graph|::SyncState>(),
+                    floor_only: false,
                     proof_index_expansion_terms: 0u64,
                     has_cpu_policies: false,
                     cpu_policies: |cpu_features|::TargetCpuFeaturePolicies { .. },
@@ -4434,6 +3243,7 @@ public machine workspace_release(
     let {
         calls,
         deadlock as _,
+        floor_only as _,
         proof_index_expansion_terms as _,
         has_cpu_policies as _,
         cpu_policies as _,

@@ -1706,18 +1706,14 @@ machine valid_stored_contract(
             match {
                 |lowered_program|::service_row_count(@program.reach, id - 1) != 0 || |lowered_program|::residual_requires_at(program, id - 1) || |lowered_program|::residual_ensures_at(program, id - 1) ->
                     false,
-                program.comparison_count != 0 && (!|lowered_program|::comparison_index_ready(program) || |lowered_program|::first_comparison_for_owner(program, id - 1) != 0) ->
-                    false,
+                |lowered_program|::first_comparison_for_owner(program, id - 1) != 0 -> false,
                 effects.trap.may_crash || effects.abort.may_crash || effects.guaranteed -> false,
                 // Private declarations may discharge optional termination in their bodies.
                 |lowered_program|::progress_at(program, id - 1).may_diverge || !nonwaiting(facts, row.sym_id as u64) -> false,
                 row.return_type != |lowered_types|::TYPE_UNIT && !scalar(facts, row.return_type) && !shared_byte_slice_ref(facts, row.return_type) -> false,
                 closed_binding(program, facts, local) ->
-                    |lowered_program|::machine_meta_at(program, id - 1).guarantee in |lowered_program|::ScalarGuarantee::Absent && no_extra_guards(
-                        program,
-                        id,
-                        program.guard_count
-                    ) && no_param_field_bounds(program, id - 1u64, program.param_field_bound_count) && unrestricted(
+                    |lowered_program|::machine_meta_at(program, id - 1).guarantee in |lowered_program|::ScalarGuarantee::Absent && no_extra_guards(program, id)
+                        && no_param_field_bounds(program, id - 1u64, program.param_field_bound_count) && unrestricted(
                         program,
                         facts,
                         row.param_start as u64,
@@ -1750,11 +1746,7 @@ machine valid_stored_contract(
                         match bound_for_local(program, facts, |lowered_program|::locals_at(program, local - 1)) {
                             |lowered_program|::CallableBound::Input { maximum } ->
                                 |lowered_program|::machine_meta_at(program, owner).guarantee in |lowered_program|::ScalarGuarantee::Precondition
-                                    && exact(|lowered_program|::local_entry_range_at(program, position), maximum) && no_extra_guards(
-                                    program,
-                                    owner + 1,
-                                    program.guard_count
-                                ),
+                                    && exact(|lowered_program|::local_entry_range_at(program, position), maximum) && no_extra_guards(program, owner + 1),
                             |lowered_program|::CallableBound::Output { maximum } ->
                                 |lowered_program|::machine_meta_at(program, owner).guarantee in |lowered_program|::ScalarGuarantee::Relation && |lowered_program|::local_entry_range_at(
                                     program,
@@ -1773,29 +1765,9 @@ machine valid_stored_contract(
 
     machine no_extra_guards(
         program: @|lowered_program|::LoweredProgram,
-        machine_id: u64,
-        remaining: u64
+        machine_id: u64
     ) -> bool8 {
-        let outcome: bool8 = match remaining == program.guard_count && machine_id > 0u64 && machine_id <= (program.machine_count as u64) && |lowered_program|::guard_index_ready(program) {
-            true -> |lowered_program|::first_guard_for_machine(program, machine_id as u32) == 0u64,
-            false -> scan_linear(program, machine_id, remaining)
-        };
-        outcome
-
-        machine scan_linear(
-            program: @|lowered_program|::LoweredProgram,
-            machine_id: u64,
-            remaining: u64
-        ) -> bool8
-            terminates by remaining
-        {
-            let outcome: bool8 = match {
-                remaining == 0 -> true,
-                remaining > program.guards.length || (|lowered_program|::guards_at(program, remaining - 1).machine_id as u64) == machine_id -> false,
-                _ -> scan_linear(program, machine_id, remaining - 1)
-            };
-            outcome
-        }
+        machine_id > 0 && machine_id <= (program.machine_count as u64) && |lowered_program|::first_guard_for_machine(program, machine_id as u32) == 0
     }
 
     machine bound_for_local(

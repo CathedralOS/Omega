@@ -707,7 +707,7 @@ public machine retain_guard(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let slot: u64 = program.guard_count;
+    let slot: u64 = program.guards.length;
     let owner: u32 = match target {
         |pb_root|::Target::Machine { machine_index, postcondition } ->
             match !postcondition && machine_index < 4294967294u64 {
@@ -737,6 +737,41 @@ public machine retain_guard(
     outcome
 }
 
+machine parse_const(
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    slot: u64
+) -> ParsedConst {
+    let outcome: ParsedConst = match slot >= prepared.expr_const.length {
+        true -> ParsedConst { .. },
+        false -> {
+            let cv: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::expr_const_get(prepared, slot);
+            match {
+                cv.kind == |prepared_syntax_side_table|::CONST_UINT -> ParsedConst { valid: true, value: cv.u64_val as i128 },
+                cv.kind == |prepared_syntax_side_table|::CONST_INT -> ParsedConst { valid: true, value: cv.i64_val as i128 },
+                cv.kind == |prepared_syntax_side_table|::CONST_BOOL -> ParsedConst { valid: true, value: cv.u64_val as i128 },
+                cv.kind == |prepared_syntax_side_table|::CONST_INTEGER128 && cv.i64_val == 0i64 -> ParsedConst { valid: true, value: cv.u64_val as i128 },
+                _ -> ParsedConst { .. }
+            }
+        }
+    };
+    outcome
+}
+
+machine flip_ir_op(
+    op: u8
+) -> u8 {
+    let outcome: u8 = match {
+        op == |lowered_program|::OP_EQ -> |lowered_program|::OP_EQ,
+        op == |lowered_program|::OP_NE -> |lowered_program|::OP_NE,
+        op == |lowered_program|::OP_LT -> |lowered_program|::OP_GT,
+        op == |lowered_program|::OP_LE -> |lowered_program|::OP_GE,
+        op == |lowered_program|::OP_GT -> |lowered_program|::OP_LT,
+        op == |lowered_program|::OP_GE -> |lowered_program|::OP_LE,
+        _ -> |lowered_program|::OP_NONE
+    };
+    outcome
+}
+
 public machine alternative(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -748,41 +783,234 @@ public machine alternative(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let pair: Pair = binary_pair(tables, typed, slot);
-    let first: Pair = binary_pair(tables, typed, pair.left);
-    let second: Pair = binary_pair(tables, typed, pair.right);
-    let outcome: bool8 = match {
-        !pair.valid || !first.valid || !second.valid || !(pair.operator in |exprs|::BinaryOperator::Or) || !(first.operator in |exprs|::BinaryOperator::LessOrEqual) || !(second.operator in |exprs|::BinaryOperator::LessOrEqual) ->
-            false,
-        first.left >= typed.expr_types.length || second.left >= typed.expr_types.length || first.right >= prepared.expr_const.length || second.right >= prepared.expr_const.length ->
-            false,
-        |prepared_syntax_side_table|::expr_const_get(prepared, first.right).kind != |prepared_syntax_side_table|::CONST_UINT || |prepared_syntax_side_table|::expr_const_get(prepared, second.right).kind != |prepared_syntax_side_table|::CONST_UINT ->
-            false,
-        _ -> {
-            let carrier: u32 = |typed_syntax_side_table|::expr_types_get(typed, first.left);
-            let left: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, first.left);
-            let right: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, second.left);
-            match {
-                carrier != |typed_syntax_side_table|::expr_types_get(typed, second.left) || |typed_syntax_side_table|::type_kind(@typed.pool, carrier) != |typed_syntax_side_table|::TY_KIND_INT || |typed_syntax_side_table|::type_data_a(@typed.pool, carrier) != 0 || |typed_syntax_side_table|::type_data_b(@typed.pool, carrier) > 64 ->
-                    false,
-                target in |pb_root|::Target::Record && (left.field == 0 || right.field == 0) -> false,
-                !(target in |pb_root|::Target::Record) && (left.local == 0 || right.local == 0 || left.field != 0 || right.field != 0) -> false,
-                _ ->
-                    retain_guard(
-                        program,
-                        target,
-                        carrier,
-                        |lowered_program|::ScalarGuard::Alternative {
-                            first: left,
-                            first_max: |prepared_syntax_side_table|::expr_const_get(prepared, first.right).u64_val,
-                            second: right,
-                            second_max: |prepared_syntax_side_table|::expr_const_get(prepared, second.right).u64_val
-                        }
-                    )
-            }
-        }
+    // Keep every arm or none. Dropping an unsupported arm would
+    // strengthen an entry assumption and could prove an invalid goal.
+    let start: u64 = program.order_arms.length;
+    mutable terms: Terms;
+    start_terms(@mutable terms, slot, 64);
+    let carrier: u32 = read_arms(tables, resolved, typed, prepared, target, program, @mutable terms, 0, 127);
+    let count: u64 = program.order_arms.length -| start;
+    let retained: bool8 = carrier != 0 && count >= 2 && (count == 2 || !(target in |pb_root|::Target::Record)) && retain_guard(
+        program,
+        target,
+        carrier,
+        |lowered_program|::ScalarGuard::Alternative { start: start, count: count }
+    );
+    match retained {
+        false -> |dynamic_buffer|::truncate::<|lowered_program|::OrderArm>(@mutable program.order_arms, start),
+        true -> {}
     };
-    outcome
+    retained
+
+    machine read_arms(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        program: @mutable |lowered_program|::LoweredProgram,
+        terms: @mutable Terms,
+        carrier: u32,
+        fuel: u64
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let pending: u64 = terms.count;
+        let outcome: u32 = match {
+            pending == 0 -> carrier,
+            fuel == 0 -> 0,
+            _ -> {
+                let id: u64 = next_term(tables, typed, terms, true);
+                match {
+                    id == 0 && terms.count <= pending -> 0,
+                    id == 0 -> read_arms(tables, resolved, typed, prepared, target, program, terms, carrier, fuel - 1),
+                    _ -> {
+                        let pair: Pair = binary_pair(tables, typed, id - 1);
+                        let ty: u32 = match pair.valid && pair.left < typed.expr_types.length && pair.right < typed.expr_types.length {
+                            false -> 0,
+                            true -> |typed_syntax_side_table|::expr_types_get(typed, pair.left)
+                        };
+                        match ty != 0 && (carrier == 0 || carrier == ty) && |typed_syntax_side_table|::type_kind(@typed.pool, ty) == |typed_syntax_side_table|::TY_KIND_INT
+                                && |typed_syntax_side_table|::type_data_b(@typed.pool, ty) <= 64 && read_arm(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                target,
+                                program,
+                                pair,
+                                ty
+                            ) {
+                            true -> read_arms(tables, resolved, typed, prepared, target, program, terms, ty, fuel - 1),
+                            false -> 0
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine read_arm(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        program: @mutable |lowered_program|::LoweredProgram,
+        pair: Pair,
+        ty: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let op: u8 = |binary|::opcode(pair.operator);
+        let swap: bool8 = parse_const(prepared, pair.left).valid;
+        let lhs: u64 = match swap {
+            true -> pair.right,
+            false -> pair.left
+        };
+        let rhs: u64 = match swap {
+            true -> pair.left,
+            false -> pair.right
+        };
+        let fixed: ParsedConst = parse_const(prepared, rhs);
+        let record: bool8 = target in |pb_root|::Target::Record;
+        let left: |lowered_program|::GuardSubject = match record {
+            true -> subject(tables, resolved, typed, prepared, program, target, lhs),
+            false -> scalar_or_length_subject(tables, resolved, typed, prepared, program, target, lhs)
+        };
+        let right: |lowered_program|::GuardSubject = match fixed.valid {
+            true -> |lowered_program|::GuardSubject { .. },
+            false -> scalar_or_length_subject(tables, resolved, typed, prepared, program, target, rhs)
+        };
+        let outcome: bool8 = match {
+            op != |lowered_program|::OP_LT && op != |lowered_program|::OP_LE && op != |lowered_program|::OP_EQ && op != |lowered_program|::OP_GT && op != |lowered_program|::OP_GE ->
+                false,
+            record && (swap || left.field == 0 || !fixed.valid || fixed.value < 0 || op != |lowered_program|::OP_LE || |typed_syntax_side_table|::type_data_a(@typed.pool, ty) != 0) ->
+                false,
+            !record && (left.local == 0 || left.field != 0 || (!fixed.valid && (right.local == 0 || right.field != 0))) -> false,
+            |typed_syntax_side_table|::expr_types_get(typed, pair.right) != ty -> false,
+            _ ->
+                |dynamic_buffer|::push_in_place::<|lowered_program|::OrderArm>(
+                    @mutable program.order_arms,
+                    |lowered_program|::OrderArm {
+                        left: left,
+                        comparison: match swap {
+                            true -> flip_ir_op(op),
+                            false -> op
+                        },
+                        right: match fixed.valid {
+                            true -> |lowered_program|::OrderOperand::Literal { value: fixed.value },
+                            false -> |lowered_program|::OrderOperand::Subject { value: right }
+                        }
+                    }
+                )
+        };
+        outcome
+    }
+}
+
+// Normalizing a bound loses whether the written operation needed
+// an overflow proof. Preserve that obligation before discarding the AST.
+// Mathematical embeddings do not perform a machine addition.
+public machine require_shift_bounds(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: |pb_root|::Target,
+    slot: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pair: Pair = binary_pair(tables, typed, slot);
+    let entry: bool8 = match target {
+        |pb_root|::Target::Machine { postcondition,.. } -> !postcondition,
+        |pb_root|::Target::Record { .. } -> false,
+        |pb_root|::Target::Domain { .. } -> false,
+        |pb_root|::Target::Boundary { .. } -> false
+    };
+    match entry && pair.valid {
+        true -> {
+            require_term(tables, resolved, typed, prepared, target, pair.left, program);
+            require_term(tables, resolved, typed, prepared, target, pair.right, program)
+        },
+        false -> {}
+    };
+
+    machine require_term(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        slot: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let operation: Pair = binary_pair(tables, typed, slot);
+        let add: bool8 = operation.operator in |exprs|::BinaryOperator::Add;
+        match operation.valid && (add || operation.operator in |exprs|::BinaryOperator::Subtract) && slot < typed.expr_types.length {
+            false -> {},
+            true -> {
+                let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, |typed_syntax_side_table|::expr_types_get(typed, slot));
+                let width: u64 = |float_and_intervals|::integer_bit_width(typed, runtime.carrier);
+                let right: ParsedConst = parse_const(prepared, operation.right);
+                let fixed: ParsedConst = match right.valid {
+                    true -> right,
+                    false -> parse_const(prepared, operation.left)
+                };
+                let variable: u64 = match right.valid {
+                    true -> operation.left,
+                    false -> operation.right
+                };
+                let input: |lowered_program|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, target, variable);
+                let local: u64 = input.local as u64;
+                match runtime.policy == 0 && |typed_syntax_side_table|::type_kind(@typed.pool, runtime.carrier) == |typed_syntax_side_table|::TY_KIND_INT
+                        && width > 0 && width <= 64 && fixed.valid && local > 0 && local <= program.locals.length && input.field == 0 && |lowered_program|::locals_at(
+                        program,
+                        local - 1
+                    ).is_param {
+                    false -> {},
+                    true -> {
+                        let carrier: |lowered_program|::EntryRange = |float_and_intervals|::intersect(
+                            typed,
+                            runtime.carrier,
+                            |lowered_program|::EntryRange::Unrestricted,
+                            false,
+                            false,
+                            false,
+                            0
+                        );
+                        // All operands are at most 64 bits wide. The inverse
+                        // image of this carrier is exact in i128.
+                        match carrier {
+                            |lowered_program|::EntryRange::Unrestricted -> {},
+                            |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
+                                let low: i128 = match {
+                                    add -> minimum -| fixed.value,
+                                    right.valid -> minimum +| fixed.value,
+                                    _ -> fixed.value -| maximum
+                                };
+                                let high: i128 = match {
+                                    add -> maximum -| fixed.value,
+                                    right.valid -> maximum +| fixed.value,
+                                    _ -> fixed.value -| minimum
+                                };
+                                match low > minimum || high < maximum {
+                                    true -> |lowered_program|::require_formation(program, local - 1, low, high),
+                                    false -> {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
 }
 
 public machine natural(
@@ -1022,26 +1250,29 @@ public machine compound(
         |exprs|::BinaryOperator::GreaterOrEqual -> |lowered_program|::OP_GE,
         _ -> 0
     };
-    // Normalize both spellings of cursor <= record.field. A strict
-    // comparison cannot be represented by an Ordered entry guard.
-    let upper_slot: u64 = match comparison == |lowered_program|::OP_GE {
+    // Use the same ordered operands for both directions.
+    let reversed: bool8 = comparison == |lowered_program|::OP_GE || comparison == |lowered_program|::OP_GT;
+    let upper_slot: u64 = match reversed {
         true -> test.left,
         false -> test.right
     };
-    let lower_slot: u64 = match comparison == |lowered_program|::OP_GE {
+    let lower_slot: u64 = match reversed {
         true -> test.right,
         false -> test.left
     };
-    let ordered: bool8 = comparison == |lowered_program|::OP_LE || comparison == |lowered_program|::OP_GE;
     let strict_cmp: bool8 = comparison == |lowered_program|::OP_LT || comparison == |lowered_program|::OP_GT;
-    let strict_upper: u64 = match comparison == |lowered_program|::OP_GT {
-        true -> test.left,
-        false -> test.right
+    let ordered: bool8 = !strict_cmp;
+    let carrier: u32 = match test.left < typed.expr_types.length {
+        true -> |typed_syntax_side_table|::expr_types_get(typed, test.left),
+        false -> |typed_syntax_side_table|::TYPE_NONE
     };
-    let strict_lower: u64 = match comparison == |lowered_program|::OP_GT {
-        true -> test.right,
-        false -> test.left
-    };
+    let same_type: bool8 = test.right < typed.expr_types.length && carrier == |typed_syntax_side_table|::expr_types_get(typed, test.right);
+    let unsigned: bool8 = same_type && |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(
+        @typed.pool,
+        carrier
+    ) == 0 && |typed_syntax_side_table|::type_data_b(@typed.pool, carrier) <= 64;
+    let both_u64: bool8 = same_type && carrier == |typed_syntax_side_table|::TYPE_U64;
+    let upper_term: Pair = binary_pair(tables, typed, upper_slot);
     let is_post: bool8 = match target {
         |pb_root|::Target::Machine { postcondition,.. } -> postcondition,
         _ -> false
@@ -1066,23 +1297,22 @@ public machine compound(
     let outcome: bool8 = match {
         !test.valid || comparison == 0 || test.left >= typed.expr_types.length || test.right >= typed.expr_types.length || !(target in |pb_root|::Target::Machine) ->
             false,
-        (comparison == |lowered_program|::OP_LT || comparison == |lowered_program|::OP_LE || comparison == |lowered_program|::OP_GT || comparison == |lowered_program|::OP_GE) && !is_post && retain_policy_length_bound(tables, resolved, typed, prepared, target, comparison, test.left, test.right, program) ->
-            true,
+        !is_post && retain_policy_length_bound(tables, resolved, typed, prepared, target, comparison, test.left, test.right, program) -> true,
         // Strict `ensures` bounds between a `result` field and a parameter or slice length
         // (e.g. `ensures offset < result.next` or `ensures result.index < bytes.length`).
-        strict_cmp && is_post && |typed_syntax_side_table|::expr_types_get(typed, strict_lower) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, strict_upper) == |typed_syntax_side_table|::TYPE_U64 && strict_lower < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, strict_lower) != 0 && strict_upper < tables.expressions.nodes.length && ((|exprs|::expr_nodes_get(@tables.expressions, strict_upper) in |exprs|::ExpressionNode::Name) || (|exprs|::expr_nodes_get(@tables.expressions, strict_upper) in |exprs|::ExpressionNode::Member)) ->
-            retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, strict_lower, strict_upper, false, true, true, program),
-        strict_cmp && is_post && |typed_syntax_side_table|::expr_types_get(typed, strict_lower) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, strict_upper) == |typed_syntax_side_table|::TYPE_U64 && strict_upper < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, strict_upper) != 0 && strict_lower < tables.expressions.nodes.length && (|exprs|::expr_nodes_get(@tables.expressions, strict_lower) in |exprs|::ExpressionNode::Name) ->
-            retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, strict_upper, strict_lower, true, false, true, program),
+        strict_cmp && is_post && both_u64 && lower_slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, lower_slot) != 0 && upper_slot < tables.expressions.nodes.length && ((|exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Name) || (|exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Member)) ->
+            retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, lower_slot, upper_slot, false, true, true, program),
+        strict_cmp && is_post && both_u64 && upper_slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, upper_slot) != 0 && lower_slot < tables.expressions.nodes.length && (|exprs|::expr_nodes_get(@tables.expressions, lower_slot) in |exprs|::ExpressionNode::Name) ->
+            retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, upper_slot, lower_slot, true, false, true, program),
         // A field below a scalar parameter is an assumption only in requires.
         // The same shape on result must be proved at every normal exit.
-        ordered && |typed_syntax_side_table|::expr_types_get(typed, lower_slot) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, upper_slot) == |typed_syntax_side_table|::TYPE_U64 && lower_slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, lower_slot) != 0 && upper_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Member && is_post ->
+        ordered && both_u64 && lower_slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, lower_slot) != 0 && upper_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Member && is_post ->
             retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, lower_slot, upper_slot, false, true, false, program),
-        !ordered && strict_cmp && (carrier_unsigned || carrier_signed) && !is_post && try_strict_field_or_dyn_len_bound(tables, resolved, typed, prepared, target, left_carrier, comparison, test.left, test.right, program) ->
+        strict_cmp && (carrier_unsigned || carrier_signed) && !is_post && try_strict_field_or_dyn_len_bound(tables, resolved, typed, prepared, target, left_carrier, comparison, test.left, test.right, program) ->
             true,
         ordered && carrier_unsigned && !is_post && try_ordered_widening_bound(tables, resolved, typed, prepared, target, left_carrier, lower_slot, upper_slot, program) ->
             true,
-        ordered && |typed_syntax_side_table|::expr_types_get(typed, lower_slot) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, upper_slot) == |typed_syntax_side_table|::TYPE_U64 && lower_slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, lower_slot) != 0 && upper_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Name -> {
+        ordered && both_u64 && lower_slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, lower_slot) != 0 && upper_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Name -> {
             match target {
                 |pb_root|::Target::Machine { postcondition,.. } if postcondition ->
                     retain_ensures_field_bound_param_mode(tables, resolved, typed, prepared, target, lower_slot, upper_slot, false, true, false, true, program),
@@ -1101,7 +1331,7 @@ public machine compound(
                 }
             }
         },
-        ordered && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, test.right) == |typed_syntax_side_table|::TYPE_U64 && upper_slot < tables.expressions.nodes.length && (|exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Call) && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) -> {
+        ordered && both_u64 && upper_slot < tables.expressions.nodes.length && (|exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Call) && !is_post -> {
             let lower_subject: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, lower_slot);
             let upper_subject: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, upper_slot);
             lower_subject.local != 0u32 && !lower_subject.is_length && upper_subject.local != 0u32 && upper_subject.field != 0u32 && !upper_subject.is_length
@@ -1147,18 +1377,8 @@ public machine compound(
                 }
             }
         },
-        (comparison == |lowered_program|::OP_LE || comparison == |lowered_program|::OP_LT || comparison == |lowered_program|::OP_GE || comparison == |lowered_program|::OP_GT) && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, test.right) == |typed_syntax_side_table|::TYPE_U64 && (match comparison == |lowered_program|::OP_GE || comparison == |lowered_program|::OP_GT { true -> test.left, false -> test.right }) < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, match comparison == |lowered_program|::OP_GE || comparison == |lowered_program|::OP_GT { true -> test.left, false -> test.right }) == 0 && (match comparison == |lowered_program|::OP_GE || comparison == |lowered_program|::OP_GT { true -> test.left, false -> test.right }) < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, match comparison == |lowered_program|::OP_GE || comparison == |lowered_program|::OP_GT { true -> test.left, false -> test.right }) in |exprs|::ExpressionNode::Member -> {
-            let flipped_length: bool8 = comparison == |lowered_program|::OP_GE || comparison == |lowered_program|::OP_GT;
-            let strict_length: bool8 = comparison == |lowered_program|::OP_LT || comparison == |lowered_program|::OP_GT;
-            let value_slot: u64 = match flipped_length {
-                true -> test.right,
-                false -> test.left
-            };
-            let length_slot: u64 = match flipped_length {
-                true -> test.left,
-                false -> test.right
-            };
-            let receiver: u64 = match |exprs|::expr_nodes_get(@tables.expressions, length_slot) {
+        both_u64 && upper_slot < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, upper_slot) == 0 && upper_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, upper_slot) in |exprs|::ExpressionNode::Member -> {
+            let receiver: u64 = match |exprs|::expr_nodes_get(@tables.expressions, upper_slot) {
                 |exprs|::ExpressionNode::Member { slot as member_slot } ->
                     match (member_slot as u64) < tables.expressions.member_expressions.length && |exprs|::expr_member_expressions_get(
                             @tables.expressions,
@@ -1169,7 +1389,7 @@ public machine compound(
                     },
                 _ -> 0
             };
-            let recv_k: u8 = match receiver > 0 && receiver <= length_slot && receiver <= typed.expr_types.length {
+            let recv_k: u8 = match receiver > 0 && receiver <= upper_slot && receiver <= typed.expr_types.length {
                 true ->
                     |typed_syntax_side_table|::type_kind(
                         @typed.pool,
@@ -1180,7 +1400,7 @@ public machine compound(
             match recv_k == |typed_syntax_side_table|::TY_KIND_SLICE || recv_k == |typed_syntax_side_table|::TY_KIND_ARRAY {
                 false -> false,
                 true -> {
-                    let value: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, value_slot);
+                    let value: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, lower_slot);
                     let collection: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, receiver - 1);
                     let value_valid: bool8 = value.local != 0 && !value.is_length && (value.field == 0 || record_parameter_or_ref(program, typed, value));
                     let col_ok: bool8 = collection.local != 0 && !collection.is_length && (collection.field == 0 || record_parameter_or_ref(
@@ -1188,8 +1408,8 @@ public machine compound(
                         typed,
                         collection
                     ));
-                    let value_is_dereference: bool8 = value_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, value_slot) in |exprs|::ExpressionNode::Unary;
-                    let value_is_cast: bool8 = value_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, value_slot) in |exprs|::ExpressionNode::Cast;
+                    let value_is_dereference: bool8 = lower_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, lower_slot) in |exprs|::ExpressionNode::Unary;
+                    let value_is_cast: bool8 = lower_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, lower_slot) in |exprs|::ExpressionNode::Cast;
                     let direct_ok: bool8 = value_valid && col_ok && match recv_k == |typed_syntax_side_table|::TY_KIND_SLICE {
                         true -> value.field != 0 || collection.field != 0 || value_is_dereference || value_is_cast,
                         false -> value_is_dereference || value_is_cast
@@ -1200,12 +1420,12 @@ public machine compound(
                                 program,
                                 target,
                                 |typed_syntax_side_table|::TYPE_U64,
-                                |lowered_program|::ScalarGuard::LengthBound { value: value, collection: collection, strict: strict_length }
+                                |lowered_program|::ScalarGuard::LengthBound { value: value, collection: collection, strict: strict_cmp }
                             ),
                         false -> {
                             // Exact unsigned `field - 1 < slice.length` is equivalent to `field >= 1 && field <= slice.length`.
-                            let sub_pair: Pair = binary_pair(tables, typed, value_slot);
-                            let sub_ok: bool8 = strict_length && sub_pair.valid && sub_pair.suffix == 0u64 && sub_pair.operator in |exprs|::BinaryOperator::Subtract
+                            let sub_pair: Pair = binary_pair(tables, typed, lower_slot);
+                            let sub_ok: bool8 = strict_cmp && sub_pair.valid && sub_pair.suffix == 0u64 && sub_pair.operator in |exprs|::BinaryOperator::Subtract
                                 && natural(prepared, sub_pair.right) == 1i128;
                             match sub_ok {
                                 false -> false,
@@ -1235,115 +1455,56 @@ public machine compound(
                 }
             }
         },
-        (comparison == |lowered_program|::OP_LE || comparison == |lowered_program|::OP_LT) && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::expr_types_get(typed, test.right) && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == 0 && |typed_syntax_side_table|::type_data_b(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) <= 64 && binary_pair(tables, typed, test.right).valid && binary_pair(tables, typed, test.right).operator in |exprs|::BinaryOperator::Divide -> {
-            let div_pair: Pair = binary_pair(tables, typed, test.right);
-            let q_val: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, test.left);
-            let q_num: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, div_pair.left);
-            let q_div: i128 = fixed_or_natural(tables, typed, prepared, div_pair.right);
-            div_pair.suffix == 0u64 && q_val.local != 0u32 && q_val.field == 0u32 && q_num.local != 0u32 && q_num.field == 0u32 && q_div >= 1i128
-                && q_div <= 18446744073709551615i128 && retain_guard(
+        !is_post && unsigned && upper_term.valid && upper_term.operator in |exprs|::BinaryOperator::Divide -> {
+            let q_val: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, lower_slot);
+            let q_num: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, upper_term.left);
+            let q_div: i128 = fixed_or_natural(tables, typed, prepared, upper_term.right);
+            q_val.local != 0u32 && q_val.field == 0u32 && q_num.local != 0u32 && q_num.field == 0u32 && q_div >= 1i128 && q_div <= 18446744073709551615i128
+                && retain_guard(
                 program,
                 target,
-                |typed_syntax_side_table|::expr_types_get(typed, test.left),
+                carrier,
                 |lowered_program|::ScalarGuard::QuotientUpper {
                     value: q_val,
                     numerator: q_num,
                     divisor: q_div as u64,
-                    strict: comparison == |lowered_program|::OP_LT
+                    strict: strict_cmp
                 }
             )
         },
-        (comparison == |lowered_program|::OP_GE || comparison == |lowered_program|::OP_GT) && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::expr_types_get(typed, test.right) && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == 0 && |typed_syntax_side_table|::type_data_b(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) <= 64 && binary_pair(tables, typed, test.left).valid && binary_pair(tables, typed, test.left).operator in |exprs|::BinaryOperator::Divide -> {
-            let div_pair: Pair = binary_pair(tables, typed, test.left);
-            let q_val: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, test.right);
-            let q_num: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, div_pair.left);
-            let q_div: i128 = fixed_or_natural(tables, typed, prepared, div_pair.right);
-            div_pair.suffix == 0u64 && q_val.local != 0u32 && q_val.field == 0u32 && q_num.local != 0u32 && q_num.field == 0u32 && q_div >= 1i128
-                && q_div <= 18446744073709551615i128 && retain_guard(
-                program,
-                target,
-                |typed_syntax_side_table|::expr_types_get(typed, test.left),
-                |lowered_program|::ScalarGuard::QuotientUpper {
-                    value: q_val,
-                    numerator: q_num,
-                    divisor: q_div as u64,
-                    strict: comparison == |lowered_program|::OP_GT
-                }
-            )
-        },
-        comparison == |lowered_program|::OP_LE && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::expr_types_get(typed, test.right) && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == 0 && |typed_syntax_side_table|::type_data_b(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) <= 64 && binary_pair(tables, typed, test.right).valid && binary_pair(tables, typed, test.right).operator in |exprs|::BinaryOperator::Subtract -> {
-            let difference: Pair = binary_pair(tables, typed, test.right);
-            let value: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, test.left);
-            let upper: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, difference.left);
-            let lower: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, difference.right);
-            let left_operand_constant: i128 = natural(prepared, test.left);
+        !is_post && unsigned && upper_term.valid && upper_term.operator in |exprs|::BinaryOperator::Subtract -> {
+            let value: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, lower_slot);
+            let upper: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, upper_term.left);
+            let lower: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, upper_term.right);
+            let left_operand_constant: i128 = natural(prepared, lower_slot);
             let scalars: bool8 = value.field == 0 && lower.field == 0;
             let fields_ok: bool8 = (value.field == 0 || record_parameter_or_ref(program, typed, value)) && (lower.field == 0 || record_parameter_or_ref(
                 program,
                 typed,
                 lower
             )) && (upper.field == 0 || record_parameter_or_ref_allow_len(program, typed, upper));
-            let span: bool8 = difference.suffix == 0 && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::TYPE_U64
-                && upper.is_length && value.local == lower.local && lower.field != 0 && !lower.is_length && value.field != lower.field && record_parameter(
-                program,
-                typed,
-                value
-            );
-            let left_const: i128 = fixed_or_natural(tables, typed, prepared, difference.left);
+            let span: bool8 = carrier == |typed_syntax_side_table|::TYPE_U64 && upper.is_length && value.local == lower.local && lower.field != 0
+                && !lower.is_length && value.field != lower.field && record_parameter(program, typed, value);
+            let left_const: i128 = fixed_or_natural(tables, typed, prepared, upper_term.left);
             let max_const: bool8 = upper.local == 0 && (scalars || fields_ok) && value.local != 0 && lower.local != 0 && !value.is_length && !lower.is_length
                 && left_const == 18446744073709551615i128;
-            let const_upper: bool8 = difference.suffix == 0 && (scalars || fields_ok) && value.local != 0 && lower.local != 0 && !value.is_length
-                && !lower.is_length && left_const > 0 && left_const < 18446744073709551615i128;
-            let count: i128 = natural(prepared, difference.right);
+            let const_upper: bool8 = (scalars || fields_ok) && value.local != 0 && lower.local != 0 && !value.is_length && !lower.is_length && left_const > 0
+                && left_const < 18446744073709551615i128;
+            let count: i128 = natural(prepared, upper_term.right);
+            let step: i128 = match strict_cmp {
+                true -> 1,
+                false -> 0
+            };
             match {
-                difference.suffix == 0 && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::TYPE_U64 && scalars && value.local != 0 && !value.is_length && upper.is_length && upper.local != 0 && upper.field == 0 && count > 0 && count <= 18446744073709551615i128 ->
+                both_u64 && count >= 0 -> retain_shifted_upper(program, target, value, upper, count +| step),
+                both_u64 && left_operand_constant >= 0 -> retain_shifted_upper(program, target, lower, upper, left_operand_constant +| step),
+                strict_cmp -> false,
+                max_const -> retain_guard(program, target, carrier, |lowered_program|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }),
+                const_upper ->
                     retain_guard(
                         program,
                         target,
-                        |typed_syntax_side_table|::TYPE_U64,
-                        |lowered_program|::ScalarGuard::Window { start: value.local, buffer: upper.local, count: count as u64 }
-                    ),
-                difference.suffix == 0 && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::TYPE_U64 && scalars && value.local != 0 && !value.is_length && upper.local != 0 && upper.field == 0 && !upper.is_length && count > 0 && count <= 18446744073709551615i128 ->
-                    retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::TYPE_U64,
-                        |lowered_program|::ScalarGuard::SubConstUpper { value: value, upper: upper, delta: count as u64 }
-                    ),
-                difference.suffix == 0 && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::TYPE_U64 && lower.field == 0 && lower.local != 0 && !lower.is_length && upper.is_length && upper.local != 0 && upper.field == 0 && left_operand_constant > 0 && left_operand_constant <= 18446744073709551615i128 ->
-                    retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::TYPE_U64,
-                        |lowered_program|::ScalarGuard::Window {
-                            start: lower.local,
-                            buffer: upper.local,
-                            count: left_operand_constant as u64
-                        }
-                    ),
-                difference.suffix == 0 && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::TYPE_U64 && lower.field == 0 && lower.local != 0 && !lower.is_length && upper.local != 0 && upper.field == 0 && !upper.is_length && left_operand_constant > 0 && left_operand_constant <= 18446744073709551615i128 ->
-                    retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::TYPE_U64,
-                        |lowered_program|::ScalarGuard::SubConstUpper {
-                            value: lower,
-                            upper: upper,
-                            delta: left_operand_constant as u64
-                        }
-                    ),
-                max_const ->
-                    retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::expr_types_get(typed, test.left),
-                        |lowered_program|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }
-                    ),
-                const_upper && left_const > 0 && left_const < 18446744073709551615i128 ->
-                    retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::expr_types_get(typed, test.left),
+                        carrier,
                         |lowered_program|::ScalarGuard::LinearRelation {
                             left_a: value,
                             left_b: lower,
@@ -1353,151 +1514,12 @@ public machine compound(
                         }
                     ),
                 _ ->
-                    value.local != 0 && lower.local != 0 && upper.local != 0 && ((upper.field == 0 && (scalars || span)) || (difference.suffix == 0
-                        && fields_ok)) && retain_guard(
+                    value.local != 0 && lower.local != 0 && upper.local != 0 && ((upper.field == 0 && (scalars || span)) || fields_ok) && retain_guard(
                         program,
                         target,
-                        |typed_syntax_side_table|::expr_types_get(typed, test.left),
+                        carrier,
                         |lowered_program|::ScalarGuard::DifferenceBound { value: value, lower: lower, upper: upper }
                     )
-            }
-        },
-        comparison == |lowered_program|::OP_GE && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::expr_types_get(typed, test.right) && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_a(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) == 0 && |typed_syntax_side_table|::type_data_b(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, test.left)) <= 64 && binary_pair(tables, typed, test.left).valid && binary_pair(tables, typed, test.left).operator in |exprs|::BinaryOperator::Subtract -> {
-            let difference: Pair = binary_pair(tables, typed, test.left);
-            let value: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, test.right);
-            let upper: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, difference.left);
-            let lower: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, difference.right);
-            let right_operand_constant: i128 = natural(prepared, test.right);
-            let scalars: bool8 = value.field == 0 && lower.field == 0;
-            let fields_ok: bool8 = (value.field == 0 || record_parameter_or_ref(program, typed, value)) && (lower.field == 0 || record_parameter_or_ref(
-                program,
-                typed,
-                lower
-            )) && (upper.field == 0 || record_parameter_or_ref_allow_len(program, typed, upper));
-            let span: bool8 = difference.suffix == 0 && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::TYPE_U64
-                && upper.is_length && value.local == lower.local && lower.field != 0 && !lower.is_length && value.field != lower.field && record_parameter(
-                program,
-                typed,
-                value
-            );
-            let left_const: i128 = fixed_or_natural(tables, typed, prepared, difference.left);
-            let max_const: bool8 = upper.local == 0 && (scalars || fields_ok) && value.local != 0 && lower.local != 0 && !value.is_length && !lower.is_length
-                && left_const == 18446744073709551615i128;
-            let const_upper: bool8 = difference.suffix == 0 && (scalars || fields_ok) && value.local != 0 && lower.local != 0 && !value.is_length
-                && !lower.is_length && left_const > 0 && left_const < 18446744073709551615i128;
-            match {
-                difference.suffix == 0 && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::TYPE_U64 && lower.field == 0 && lower.local != 0 && !lower.is_length && upper.is_length && upper.local != 0 && upper.field == 0 && right_operand_constant > 0 && right_operand_constant <= 18446744073709551615i128 ->
-                    retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::TYPE_U64,
-                        |lowered_program|::ScalarGuard::Window {
-                            start: lower.local,
-                            buffer: upper.local,
-                            count: right_operand_constant as u64
-                        }
-                    ),
-                difference.suffix == 0 && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::TYPE_U64 && lower.field == 0 && lower.local != 0 && !lower.is_length && upper.local != 0 && upper.field == 0 && !upper.is_length && right_operand_constant > 0 && right_operand_constant <= 18446744073709551615i128 ->
-                    retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::TYPE_U64,
-                        |lowered_program|::ScalarGuard::SubConstUpper {
-                            value: lower,
-                            upper: upper,
-                            delta: right_operand_constant as u64
-                        }
-                    ),
-                max_const ->
-                    retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::expr_types_get(typed, test.left),
-                        |lowered_program|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }
-                    ),
-                const_upper && left_const > 0 && left_const < 18446744073709551615i128 ->
-                    retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::expr_types_get(typed, test.left),
-                        |lowered_program|::ScalarGuard::LinearRelation {
-                            left_a: value,
-                            left_b: lower,
-                            right: |lowered_program|::GuardSubject { .. },
-                            right_const: left_const as u64,
-                            equal: false
-                        }
-                    ),
-                _ ->
-                    value.local != 0 && lower.local != 0 && upper.local != 0 && ((upper.field == 0 && (scalars || span)) || (difference.suffix == 0
-                        && fields_ok)) && retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::expr_types_get(typed, test.left),
-                        |lowered_program|::ScalarGuard::DifferenceBound { value: value, lower: lower, upper: upper }
-                    )
-            }
-        },
-        comparison == |lowered_program|::OP_GT && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, test.right) == |typed_syntax_side_table|::TYPE_U64 && binary_pair(tables, typed, test.left).valid && binary_pair(tables, typed, test.left).operator in |exprs|::BinaryOperator::Subtract -> {
-            let difference: Pair = binary_pair(tables, typed, test.left);
-            let upper: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, difference.left);
-            let lower: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, difference.right);
-            let right_operand_constant: i128 = natural(prepared, test.right);
-            match {
-                difference.suffix == 0 && lower.field == 0 && lower.local != 0 && !lower.is_length && upper.is_length && upper.local != 0 && upper.field == 0 && right_operand_constant >= 0 && right_operand_constant < 18446744073709551615i128 ->
-                    retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::TYPE_U64,
-                        |lowered_program|::ScalarGuard::Window {
-                            start: lower.local,
-                            buffer: upper.local,
-                            count: (right_operand_constant + 1i128) as u64
-                        }
-                    ),
-                difference.suffix == 0 && lower.field == 0 && lower.local != 0 && !lower.is_length && upper.local != 0 && upper.field == 0 && !upper.is_length && right_operand_constant >= 0 && right_operand_constant < 18446744073709551615i128 ->
-                    retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::TYPE_U64,
-                        |lowered_program|::ScalarGuard::SubConstUpper {
-                            value: lower,
-                            upper: upper,
-                            delta: (right_operand_constant + 1i128) as u64
-                        }
-                    ),
-                _ -> false
-            }
-        },
-        comparison == |lowered_program|::OP_LT && |typed_syntax_side_table|::expr_types_get(typed, test.left) == |typed_syntax_side_table|::TYPE_U64 && |typed_syntax_side_table|::expr_types_get(typed, test.right) == |typed_syntax_side_table|::TYPE_U64 && binary_pair(tables, typed, test.right).valid && binary_pair(tables, typed, test.right).operator in |exprs|::BinaryOperator::Subtract -> {
-            let difference: Pair = binary_pair(tables, typed, test.right);
-            let upper: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, difference.left);
-            let lower: |lowered_program|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, difference.right);
-            let left_operand_constant: i128 = natural(prepared, test.left);
-            match {
-                difference.suffix == 0 && lower.field == 0 && lower.local != 0 && !lower.is_length && upper.is_length && upper.local != 0 && upper.field == 0 && left_operand_constant >= 0 && left_operand_constant < 18446744073709551615i128 ->
-                    retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::TYPE_U64,
-                        |lowered_program|::ScalarGuard::Window {
-                            start: lower.local,
-                            buffer: upper.local,
-                            count: (left_operand_constant + 1i128) as u64
-                        }
-                    ),
-                difference.suffix == 0 && lower.field == 0 && lower.local != 0 && !lower.is_length && upper.local != 0 && upper.field == 0 && !upper.is_length && left_operand_constant >= 0 && left_operand_constant < 18446744073709551615i128 ->
-                    retain_guard(
-                        program,
-                        target,
-                        |typed_syntax_side_table|::TYPE_U64,
-                        |lowered_program|::ScalarGuard::SubConstUpper {
-                            value: lower,
-                            upper: upper,
-                            delta: (left_operand_constant + 1i128) as u64
-                        }
-                    ),
-                _ -> false
             }
         },
         _ -> {
@@ -1512,20 +1534,20 @@ public machine compound(
                     false,
                 _ -> {
                     let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, |typed_syntax_side_table|::expr_types_get(typed, product.left));
-                    let carrier: u32 = runtime.carrier;
+                    let factor_carrier: u32 = runtime.carrier;
                     let factor: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, product.left);
                     let addend: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, sum.right);
                     let policy: u8 = runtime.policy;
                     factor.local != 0 && addend.local != 0 && policy <= 1 && |typed_syntax_side_table|::expr_types_get(typed, product.left) == |typed_syntax_side_table|::expr_types_get(
                         typed,
                         sum.right
-                    ) && |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_b(
+                    ) && |typed_syntax_side_table|::type_kind(@typed.pool, factor_carrier) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_b(
                         @typed.pool,
-                        carrier
+                        factor_carrier
                     ) <= 64 && retain_guard(
                         program,
                         target,
-                        carrier,
+                        factor_carrier,
                         |lowered_program|::ScalarGuard::Affine {
                             factor: factor,
                             scale: scale as u64,
@@ -1537,6 +1559,35 @@ public machine compound(
                     )
                 }
             }
+        }
+    };
+    outcome
+}
+
+// A bound on a slice length is a window. Scalar bounds use
+// the same offset with the scalar as the upper endpoint.
+machine retain_shifted_upper(
+    program: @mutable |lowered_program|::LoweredProgram,
+    target: |pb_root|::Target,
+    value: |lowered_program|::GuardSubject,
+    upper: |lowered_program|::GuardSubject,
+    amount: i128
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid: bool8 = value.local != 0 && value.field == 0 && !value.is_length && upper.local != 0 && upper.field == 0 && amount > 0 && amount <= 18446744073709551615i128;
+    let outcome: bool8 = match valid {
+        false -> false,
+        true -> {
+            let predicate: |lowered_program|::ScalarGuard = match upper.is_length {
+                true -> |lowered_program|::ScalarGuard::Window {
+                        start: value.local,
+                        buffer: upper.local,
+                        count: amount as u64
+                    },
+                false -> |lowered_program|::ScalarGuard::SubConstUpper { value: value, upper: upper, delta: amount as u64 }
+            };
+            retain_guard(program, target, |typed_syntax_side_table|::TYPE_U64, predicate)
         }
     };
     outcome
@@ -1586,7 +1637,7 @@ data PendingTerm [copy] {
 }
 
 data Terms {
-    stack: [PendingTerm; 16];
+    stack: [PendingTerm; 64];
     count: u64;
 }
 
@@ -2091,15 +2142,15 @@ public machine retain_ensures_parameters(
     let reverse: bool8 = operator in |exprs|::BinaryOperator::Greater || operator in |exprs|::BinaryOperator::GreaterOrEqual;
     let strict: bool8 = operator in |exprs|::BinaryOperator::Less || operator in |exprs|::BinaryOperator::Greater;
     let equal: bool8 = operator in |exprs|::BinaryOperator::Equal;
+    let distinct: bool8 = operator in |exprs|::BinaryOperator::NotEqual;
     let outcome: bool8 = match {
-        |typed_syntax_side_table|::type_kind(@typed.pool, carrier) != |typed_syntax_side_table|::TY_KIND_INT || |typed_syntax_side_table|::type_data_a(@typed.pool, carrier) != 0u32 || width == 0u32 || width > 64u32 ->
-            false,
+        |typed_syntax_side_table|::type_kind(@typed.pool, carrier) != |typed_syntax_side_table|::TY_KIND_INT || width == 0u32 || width > 64u32 -> false,
         left == |lowered_program|::LOCAL_NONE || right == |lowered_program|::LOCAL_NONE -> false,
-        !equal && !strict && !reverse && !(operator in |exprs|::BinaryOperator::LessOrEqual) -> false,
+        !equal && !distinct && !strict && !reverse && !(operator in |exprs|::BinaryOperator::LessOrEqual) -> false,
         _ -> {
             let appended: bool8 = |lowered_program|::append_ensures_comparison(
                 program,
-                |lowered_program|::ParameterComparison {
+                |lowered_program|::EnsuresComparison {
                     owner: owner,
                     carrier: carrier,
                     left: match reverse {
@@ -2110,12 +2161,11 @@ public machine retain_ensures_parameters(
                         true -> left,
                         false -> right
                     },
-                    left_length: false,
-                    right_length: false,
-                    relation: match {
-                        equal -> |lowered_program|::ParameterRelation::Equal,
-                        strict -> |lowered_program|::ParameterRelation::Less,
-                        _ -> |lowered_program|::ParameterRelation::LessOrEqual
+                    comparison: match {
+                        equal -> |lowered_program|::OP_EQ,
+                        distinct -> |lowered_program|::OP_NE,
+                        strict -> |lowered_program|::OP_LT,
+                        _ -> |lowered_program|::OP_LE
                     }
                 },
                 target.sym_id
@@ -4312,6 +4362,61 @@ public machine retain_linear_relation(
         }
     }
 
+    // Move both literal offsets to the right in mathematical integers.
+    // A strict integer comparison consumes one unit. Equality also lets
+    // us reverse the endpoints to represent a negative offset.
+    machine retain_offset(
+        program: @mutable |lowered_program|::LoweredProgram,
+        target: |pb_root|::Target,
+        carrier: u32,
+        left: LinearTerm,
+        right: LinearTerm,
+        equal: bool8,
+        strict: bool8
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let left_offset: i128 = match left.is_sub {
+            true -> -(left.constant as i128),
+            false -> left.constant as i128
+        };
+        let right_offset: i128 = match right.is_sub {
+            true -> -(right.constant as i128),
+            false -> right.constant as i128
+        };
+        let step: i128 = match strict {
+            true -> 1,
+            false -> 0
+        };
+        let delta: i128 = right_offset -| left_offset -| step;
+        let reversed: bool8 = delta < 0;
+        let distance: i128 = match reversed {
+            true -> 0i128 -| delta,
+            false -> delta
+        };
+        let outcome: bool8 = match {
+            distance > 18446744073709551615i128 -> false,
+            reversed && !equal -> carrier == |typed_syntax_side_table|::TYPE_U64 && retain_shifted_upper(program, target, left.var_a, right.var_a, distance),
+            _ -> {
+                let relation: |lowered_program|::ScalarGuard = |lowered_program|::ScalarGuard::LinearRelation {
+                    left_a: match reversed {
+                        true -> right.var_a,
+                        false -> left.var_a
+                    },
+                    left_b: |lowered_program|::GuardSubject { .. },
+                    right: match reversed {
+                        true -> left.var_a,
+                        false -> right.var_a
+                    },
+                    right_const: distance as u64,
+                    equal: equal
+                };
+                retain_guard(program, target, carrier, relation)
+            }
+        };
+        outcome
+    }
+
     machine lower_oriented_linear(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -4344,56 +4449,13 @@ public machine retain_linear_relation(
                 ),
             false ->
                 match {
-                    // Case -1: Record-field equality (`a.f == b.g`) -> `LinearRelation(equal: true)`
-                    is_eq && !first_linear_term.is_sub && !second_linear_term.is_sub && first_linear_term.var_a.local != 0u32 && first_linear_term.var_b.local == 0u32 && first_linear_term.constant == 0u64 && second_linear_term.var_a.local != 0u32 && second_linear_term.var_b.local == 0u32 && second_linear_term.constant == 0u64 && (first_linear_term.var_a.field != 0u32 || second_linear_term.var_a.field != 0u32) ->
-                        retain_guard(
-                            program,
-                            target,
-                            carrier,
-                            |lowered_program|::ScalarGuard::LinearRelation {
-                                left_a: first_linear_term.var_a,
-                                left_b: |lowered_program|::GuardSubject { .. },
-                                right: second_linear_term.var_a,
-                                right_const: 0u64,
-                                equal: true
-                            }
-                        ),
-                    // Case 0: `a + C1 <= r - C2` (or `a < r - C2`) -> `Window` / `SubConstUpper` with `C1 + C2 (+ 1)`
-                    carrier == |typed_syntax_side_table|::TYPE_U64 && !is_eq && !first_linear_term.is_sub && first_linear_term.var_a.local != 0u32 && first_linear_term.var_b.local == 0u32 && !first_linear_term.var_a.is_length && first_linear_term.var_a.field == 0u32 && (first_linear_term.constant > 0u64 || strict) && second_linear_term.is_sub && second_linear_term.var_a.local != 0u32 && second_linear_term.sub_var.local == 0u32 && second_linear_term.var_a.field == 0u32 && second_linear_term.constant > 0u64 && first_linear_term.constant <= 18446744073709551615u64 - second_linear_term.constant && (!strict || first_linear_term.constant + second_linear_term.constant < 18446744073709551615u64) -> {
-                        let total: u64 = match strict {
-                            true -> first_linear_term.constant + second_linear_term.constant + 1u64,
-                            false -> first_linear_term.constant + second_linear_term.constant
-                        };
-                        match second_linear_term.var_a.is_length {
-                            true ->
-                                retain_guard(
-                                    program,
-                                    target,
-                                    |typed_syntax_side_table|::TYPE_U64,
-                                    |lowered_program|::ScalarGuard::Window {
-                                        start: first_linear_term.var_a.local,
-                                        buffer: second_linear_term.var_a.local,
-                                        count: total
-                                    }
-                                ),
-                            false ->
-                                retain_guard(
-                                    program,
-                                    target,
-                                    |typed_syntax_side_table|::TYPE_U64,
-                                    |lowered_program|::ScalarGuard::SubConstUpper {
-                                        value: first_linear_term.var_a,
-                                        upper: second_linear_term.var_a,
-                                        delta: total
-                                    }
-                                )
-                        }
-                    },
-                    // Case 1b (Pass 10): strict unsigned `a < r - b` (e.g. `bc < storage.length - b_lo`)
+                    first_linear_term.var_a.local != 0 && first_linear_term.var_b.local == 0 && first_linear_term.sub_var.local == 0 && second_linear_term.var_a.local != 0 && second_linear_term.var_b.local == 0 && second_linear_term.sub_var.local == 0 ->
+                        retain_offset(program, target, carrier, first_linear_term, second_linear_term, is_eq, strict),
+                    // Strict unsigned `a < r - b` (e.g. `bc < storage.length - b_lo`)
                     // Exact mathematical equivalence: `embed(a) + embed(b) + 1 <= embed(r)`.
                     carrier == |typed_syntax_side_table|::TYPE_U64 && !is_eq && strict && !first_linear_term.is_sub && first_linear_term.var_a.local != 0u32 && first_linear_term.var_b.local == 0u32 && first_linear_term.constant == 0u64 && !first_linear_term.var_a.is_length && second_linear_term.is_sub && second_linear_term.var_a.local != 0u32 && second_linear_term.sub_var.local != 0u32 && second_linear_term.constant == 0u64 && !second_linear_term.var_a.is_length && !second_linear_term.sub_var.is_length ->
                         emit_chained_strict_sub_embed_le(tables, resolved, typed, prepared, target, first_linear_term.var_a, rhs_slot, program),
-                    // Case 1: `a == / <= / < (r + C) - b` or `C - b` (and symmetric `(r + C) - b == a`)
+                    // `a == / <= / < (r + C) - b` or `C - b` (and symmetric `(r + C) - b == a`)
                     !first_linear_term.is_sub && first_linear_term.var_a.local != 0u32 && first_linear_term.var_b.local == 0u32 && first_linear_term.constant == 0u64 && second_linear_term.is_sub && second_linear_term.sub_var.local != 0u32 && (!strict || second_linear_term.constant >= 1u64) -> {
                         let adj_const: u64 = match strict {
                             true -> second_linear_term.constant -| 1u64,
@@ -4425,7 +4487,7 @@ public machine retain_linear_relation(
                                 equal: true
                             }
                         ),
-                    // Case 2: `a + b == r + C` / `a + b <= r + C` / `a <= r + C` / `a < r + C` (with C >= 1)
+                    // `a + b == r + C` / `a + b <= r + C` / `a <= r + C` / `a < r + C` (with C >= 1)
                     // Require at least two subjects so single-subject constant bounds (e.g. `p.f <= C1 - C2`)
                     // fall through to `compare(...)` for canonical `ParameterFieldBound` / `EntryRange`.
                     !first_linear_term.is_sub && !second_linear_term.is_sub && first_linear_term.var_a.local != 0u32 && first_linear_term.constant == 0u64 && second_linear_term.var_b.local == 0u32 && (first_linear_term.var_b.local != 0u32 || second_linear_term.var_a.local != 0u32) && (!strict || second_linear_term.constant >= 1u64) -> {
@@ -4446,7 +4508,7 @@ public machine retain_linear_relation(
                             }
                         )
                     },
-                    // Case 3: symmetric `r + C == a + b`
+                    // Symmetric `r + C == a + b`
                     is_eq && !first_linear_term.is_sub && !second_linear_term.is_sub && second_linear_term.var_a.local != 0u32 && second_linear_term.constant == 0u64 && first_linear_term.var_b.local == 0u32 ->
                         retain_guard(
                             program,
@@ -4460,7 +4522,7 @@ public machine retain_linear_relation(
                                 equal: true
                             }
                         ),
-                    // Case 6: `a - b <= C - d` (or `==`, `<`) -> `a + d <= b + C` (exact unsigned)
+                    // `a - b <= C - d` (or `==`, `<`) -> `a + d <= b + C` (exact unsigned)
                     first_linear_term.is_sub && first_linear_term.var_a.local != 0u32 && first_linear_term.sub_var.local != 0u32 && first_linear_term.constant == 0u64 && second_linear_term.is_sub && second_linear_term.var_a.local == 0u32 && second_linear_term.sub_var.local != 0u32 && (!strict || second_linear_term.constant >= 1u64) -> {
                         let adj_const: u64 = match strict {
                             true -> second_linear_term.constant -| 1u64,
@@ -4479,7 +4541,7 @@ public machine retain_linear_relation(
                             }
                         )
                     },
-                    // Case 5: `a - b <= C` / `a - b < C` / `a - b == C` -> `a <= b + C` (or `==`)
+                    // `a - b <= C` / `a - b < C` / `a - b == C` -> `a <= b + C` (or `==`)
                     first_linear_term.is_sub && first_linear_term.var_a.local != 0u32 && first_linear_term.sub_var.local != 0u32 && first_linear_term.constant == 0u64 && !second_linear_term.is_sub && second_linear_term.var_a.local == 0u32 && second_linear_term.var_b.local == 0u32 && (!strict || second_linear_term.constant >= 1u64) -> {
                         let adj_const: u64 = match strict {
                             true -> second_linear_term.constant -| 1u64,
@@ -4498,103 +4560,6 @@ public machine retain_linear_relation(
                             }
                         )
                     },
-                    // Case 6: `a - C < r` / `a - C <= r` (e.g. `lt_index - 1 < tokens.length`)
-                    carrier == |typed_syntax_side_table|::TYPE_U64 && !is_eq && first_linear_term.is_sub && first_linear_term.var_a.local != 0u32 && first_linear_term.sub_var.local == 0u32 && first_linear_term.var_a.field == 0u32 && !first_linear_term.var_a.is_length && first_linear_term.constant > 0u64 && !second_linear_term.is_sub && second_linear_term.var_a.local != 0u32 && second_linear_term.var_b.local == 0u32 && second_linear_term.constant <= 18446744073709551615u64 - first_linear_term.constant -> {
-                        let adj_lt: u64 = match strict {
-                            true -> first_linear_term.constant -| 1u64,
-                            false -> first_linear_term.constant
-                        };
-                        let slot_l: u64 = (first_linear_term.var_a.local as u64) -| 1u64;
-                        let prior_r: |lowered_program|::EntryRange = match slot_l < program.locals.length {
-                            true -> |lowered_program|::local_entry_range_at(program, slot_l),
-                            false -> |lowered_program|::EntryRange::Unrestricted
-                        };
-                        let narrowed_r: |lowered_program|::EntryRange = |float_and_intervals|::intersect(
-                            typed,
-                            |typed_syntax_side_table|::TYPE_U64,
-                            prior_r,
-                            true,
-                            false,
-                            false,
-                            first_linear_term.constant as i128
-                        );
-                        match slot_l < program.locals.length && second_linear_term.constant <= 18446744073709551615u64 - adj_lt && narrowed_r in |lowered_program|::EntryRange::Bounded {
-                            false -> false,
-                            true -> {
-                                |lowered_program|::set_local_entry_range(program, slot_l, narrowed_r);
-                                retain_guard(
-                                    program,
-                                    target,
-                                    |typed_syntax_side_table|::TYPE_U64,
-                                    |lowered_program|::ScalarGuard::LinearRelation {
-                                        left_a: first_linear_term.var_a,
-                                        left_b: |lowered_program|::GuardSubject { .. },
-                                        right: second_linear_term.var_a,
-                                        right_const: second_linear_term.constant + adj_lt,
-                                        equal: false
-                                    }
-                                )
-                            }
-                        }
-                    },
-                    // Case 7: `a + C <= r` / `a + C < r` (e.g. `call_offsets.length >= count + 1u64`)
-                    carrier == |typed_syntax_side_table|::TYPE_U64 && !is_eq && !first_linear_term.is_sub && first_linear_term.var_a.local != 0u32 && first_linear_term.var_b.local == 0u32 && !first_linear_term.var_a.is_length && first_linear_term.var_a.field == 0u32 && first_linear_term.constant > 0u64 && !second_linear_term.is_sub && second_linear_term.var_a.local != 0u32 && second_linear_term.var_b.local == 0u32 && second_linear_term.var_a.field == 0u32 && second_linear_term.constant == 0u64 && (!strict || first_linear_term.constant < 18446744073709551615u64) -> {
-                        let total: u64 = match strict {
-                            true -> first_linear_term.constant + 1u64,
-                            false -> first_linear_term.constant
-                        };
-                        match second_linear_term.var_a.is_length {
-                            true ->
-                                retain_guard(
-                                    program,
-                                    target,
-                                    |typed_syntax_side_table|::TYPE_U64,
-                                    |lowered_program|::ScalarGuard::Window {
-                                        start: first_linear_term.var_a.local,
-                                        buffer: second_linear_term.var_a.local,
-                                        count: total
-                                    }
-                                ),
-                            false ->
-                                retain_guard(
-                                    program,
-                                    target,
-                                    |typed_syntax_side_table|::TYPE_U64,
-                                    |lowered_program|::ScalarGuard::SubConstUpper {
-                                        value: first_linear_term.var_a,
-                                        upper: second_linear_term.var_a,
-                                        delta: total
-                                    }
-                                )
-                        }
-                    },
-                    // Case 4: `a == b - C` or `b - C == a` (exact u64 subtraction implies `b == a + C`)
-                    is_eq && !first_linear_term.is_sub && first_linear_term.var_a.local != 0u32 && first_linear_term.var_b.local == 0u32 && first_linear_term.constant == 0u64 && second_linear_term.is_sub && second_linear_term.sub_var.local == 0u32 && second_linear_term.var_a.local != 0u32 ->
-                        retain_guard(
-                            program,
-                            target,
-                            |typed_syntax_side_table|::TYPE_U64,
-                            |lowered_program|::ScalarGuard::LinearRelation {
-                                left_a: second_linear_term.var_a,
-                                left_b: |lowered_program|::GuardSubject { .. },
-                                right: first_linear_term.var_a,
-                                right_const: second_linear_term.constant,
-                                equal: true
-                            }
-                        ),
-                    is_eq && !second_linear_term.is_sub && second_linear_term.var_a.local != 0u32 && second_linear_term.var_b.local == 0u32 && second_linear_term.constant == 0u64 && first_linear_term.is_sub && first_linear_term.sub_var.local == 0u32 && first_linear_term.var_a.local != 0u32 ->
-                        retain_guard(
-                            program,
-                            target,
-                            |typed_syntax_side_table|::TYPE_U64,
-                            |lowered_program|::ScalarGuard::LinearRelation {
-                                left_a: first_linear_term.var_a,
-                                left_b: |lowered_program|::GuardSubject { .. },
-                                right: second_linear_term.var_a,
-                                right_const: first_linear_term.constant,
-                                equal: true
-                            }
-                        ),
                     _ -> false
                 }
         };
@@ -6515,9 +6480,8 @@ public machine retain_entry_cond_order_disjunction(
     }
 }
 
-// Lower signed parameter ordering `requires lower <= upper` / `upper >= lower`
-// (e.g. `clamp_i32`) into `ScalarGuard::Ordered` without widening unsigned-only
-// `ParameterComparison` lowering.
+// Plain integer pairs use ParameterComparison. Retain the projection
+// when an ordered guard compares a signed field or a float.
 public machine retain_signed_ordered_params(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -6922,26 +6886,6 @@ public machine retain_param_element_comparison(
     };
     outcome
 
-    machine parse_const(
-        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-        slot: u64
-    ) -> ParsedConst {
-        let outcome: ParsedConst = match slot >= prepared.expr_const.length {
-            true -> ParsedConst { .. },
-            false -> {
-                let cv: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::expr_const_get(prepared, slot);
-                match {
-                    cv.kind == |prepared_syntax_side_table|::CONST_UINT -> ParsedConst { valid: true, value: cv.u64_val as i128 },
-                    cv.kind == |prepared_syntax_side_table|::CONST_INT -> ParsedConst { valid: true, value: cv.i64_val as i128 },
-                    cv.kind == |prepared_syntax_side_table|::CONST_BOOL -> ParsedConst { valid: true, value: cv.u64_val as i128 },
-                    cv.kind == |prepared_syntax_side_table|::CONST_INTEGER128 && cv.i64_val == 0i64 -> ParsedConst { valid: true, value: cv.u64_val as i128 },
-                    _ -> ParsedConst { .. }
-                }
-            }
-        };
-        outcome
-    }
-
     machine parse_indexed(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -7304,21 +7248,6 @@ public machine retain_param_negated_conjunction(
             |exprs|::BinaryOperator::LessOrEqual -> |lowered_program|::OP_LE,
             |exprs|::BinaryOperator::Greater -> |lowered_program|::OP_GT,
             |exprs|::BinaryOperator::GreaterOrEqual -> |lowered_program|::OP_GE,
-            _ -> |lowered_program|::OP_NONE
-        };
-        outcome
-    }
-
-    machine flip_ir_op(
-        op: u8
-    ) -> u8 {
-        let outcome: u8 = match {
-            op == |lowered_program|::OP_EQ -> |lowered_program|::OP_EQ,
-            op == |lowered_program|::OP_NE -> |lowered_program|::OP_NE,
-            op == |lowered_program|::OP_LT -> |lowered_program|::OP_GT,
-            op == |lowered_program|::OP_LE -> |lowered_program|::OP_GE,
-            op == |lowered_program|::OP_GT -> |lowered_program|::OP_LT,
-            op == |lowered_program|::OP_GE -> |lowered_program|::OP_LE,
             _ -> |lowered_program|::OP_NONE
         };
         outcome
