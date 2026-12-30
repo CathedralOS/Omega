@@ -4133,6 +4133,10 @@ public machine test_stage07_write_capacity_sets_exhausted_and_preserves_invalid_
         }
     };
 
+    // 7. Linear scale_shift growth (no 4^scale_shift double-shift) + layout_targets floor
+    //    + retained-prefix preservation vs ephemeral zero-copy grow.
+    verify_linear_arena_scaling_and_scratch_grow_twins();
+
     machine check_emitters(
         arena: @mutable |publisher|::CanonicalPublishArena
     )
@@ -4225,6 +4229,169 @@ public machine test_stage07_write_capacity_sets_exhausted_and_preserves_invalid_
         require_ok(|index_evidence|::measured_operand(@mutable ws.input, 99u64) == 1u64 && !ws.input.exhausted);
         require_ok(|index_evidence|::measured_operand(@mutable ws.input, 0u64) == 1u64 && ws.input.exhausted);
     }
+}
+
+machine verify_linear_arena_scaling_and_scratch_grow_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // A. InputSizing and ScratchSizing must scale strictly linearly by (1 << scale_shift),
+    //    never quadratically (4^scale_shift), and clamp at scale_shift == 6 (64x).
+    match |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as created_program } -> {
+            mutable large_program: |lowered|::LoweredProgram = move created_program;
+            large_program.machine_count = 15000u32;
+            large_program.block_count = 40000u32;
+            large_program.inst_count = 120000u32;
+            large_program.local_count = 50000u32;
+            large_program.field_count = 30000u64;
+            large_program.literal_count = 20000u64;
+
+            mutable large_state: |pub_arena|::InputScalarState;
+            large_state.machine_count = 15000u64;
+            large_state.param_count = 30000u64;
+            large_state.structural_type_count = 10000u64;
+            large_state.structural_field_count = 30000u64;
+            large_state.structural_case_count = 4000u64;
+            large_state.boundary_machine_count = 200u64;
+            large_state.service_count = 100u64;
+            large_state.name_len = 6000000u64;
+            large_state.layouts_count = 500u64;
+            large_state.layouts_target_count = 0u64;
+
+            let in0: |pub_arena|::InputSizing = |pub_arena|::sizing_for_program(@large_state, @large_program, 0u64);
+            let in3: |pub_arena|::InputSizing = |pub_arena|::sizing_for_program(@large_state, @large_program, 3u64);
+            let in6: |pub_arena|::InputSizing = |pub_arena|::sizing_for_program(@large_state, @large_program, 6u64);
+            let in7: |pub_arena|::InputSizing = |pub_arena|::sizing_for_program(@large_state, @large_program, 7u64);
+
+            // All derived InputSizing fields must scale by exactly 8x at shift=3 and 64x at shift=6.
+            require_ok(in0.cleanup_consumers > 0u64 && in0.cleanup_consumers < 1000000000u64);
+            require_ok(in3.cleanup_consumers == in0.cleanup_consumers *| 8u64);
+            require_ok(in6.cleanup_consumers == in0.cleanup_consumers *| 64u64);
+            require_ok(in6.req_bytes == in0.req_bytes *| 64u64);
+            require_ok(in6.service_parents == in0.service_parents *| 64u64);
+            require_ok(in6.bparam_order == in0.bparam_order *| 64u64);
+            require_ok(in6.bscalar_params == in0.bscalar_params *| 64u64);
+            require_ok(in6.bstruct_params == in0.bstruct_params *| 64u64);
+            require_ok(in6.brequires == in0.brequires *| 64u64);
+            require_ok(in6.bservice_ids == in0.bservice_ids *| 64u64);
+            require_ok(in6.mservice_ids == in0.mservice_ids *| 64u64);
+            require_ok(in6.calling_items == in0.calling_items *| 64u64);
+            require_ok(in6.calling_refs == in0.calling_refs *| 64u64);
+            require_ok(in6.schemas == in0.schemas *| 64u64);
+            require_ok(in6.providers == in0.providers *| 64u64);
+            // Fail-closed clamp at shift >= 6.
+            require_ok(in7.cleanup_consumers == in6.cleanup_consumers);
+            require_ok(in7.mservice_ids == in6.mservice_ids);
+
+            |lowered|::lowered_program_release(move large_program);
+
+            match |pub_arena|::create_scratcharena() {
+                |pub_arena|::ScratchArenaOutcome::Failed -> {
+                    crash Trap;
+                },
+                |pub_arena|::ScratchArenaOutcome::Ok { arena as created_scratch } -> {
+                    mutable scratch_arena: |pub_arena|::ScratchArena = move created_scratch;
+                    let sc0: |pub_arena|::ScratchSizing = |pub_arena|::scratch_sizing_for_input(@large_state, @scratch_arena, 0u64);
+                    let sc3: |pub_arena|::ScratchSizing = |pub_arena|::scratch_sizing_for_input(@large_state, @scratch_arena, 3u64);
+                    let sc6: |pub_arena|::ScratchSizing = |pub_arena|::scratch_sizing_for_input(@large_state, @scratch_arena, 6u64);
+                    let sc7: |pub_arena|::ScratchSizing = |pub_arena|::scratch_sizing_for_input(@large_state, @scratch_arena, 7u64);
+
+                    require_ok(sc0.identity_text > 0u64 && sc0.identity_text < 1000000000u64);
+                    require_ok(sc3.identities == sc0.identities *| 8u64);
+                    require_ok(sc6.identities == sc0.identities *| 64u64);
+                    require_ok(sc3.identity_text == sc0.identity_text *| 8u64);
+                    require_ok(sc6.identity_text == sc0.identity_text *| 64u64);
+                    require_ok(sc7.identity_text == sc6.identity_text);
+                    // layout_targets must cover layouts_count even when layouts_target_count == 0.
+                    require_ok(sc0.layout_targets >= 516u64);
+
+                    // B. Retained-prefix preservation vs ephemeral-scratch clear-on-grow twin.
+                    // Start at one 4 KiB page and grow past 16 KiB to force an OS-page reallocation.
+                    let compact_sz: |pub_arena|::ScratchSizing = |pub_arena|::ScratchSizing {
+                        machines: 8u64,
+                        machines_plus1: 9u64,
+                        blocks: 8u64,
+                        params: 8u64,
+                        stypes: 8u64,
+                        sfields: 8u64,
+                        scases: 8u64,
+                        srefs: 8u64,
+                        domains: 8u64,
+                        domain_routes: 8u64,
+                        services: 8u64,
+                        boundaries: 8u64,
+                        bparam_order: 8u64,
+                        bstruct_params: 8u64,
+                        brequires: 8u64,
+                        root_deps: 8u64,
+                        callable_contracts: 8u64,
+                        callable_descriptors: 8u64,
+                        layout_targets: 8u64,
+                        seals: 8u64,
+                        struct_args: 8u64,
+                        schemas: 8u64,
+                        providers: 8u64,
+                        calling_items: 8u64,
+                        calling_refs: 8u64,
+                        sites: 8u64,
+                        behavior_edges: 8u64,
+                        identities: 8u64,
+                        identity_heads: 16u64,
+                        identity_text: 4096u64,
+                        id_tmp: 64u64,
+                        col_pages: 64u64,
+                        col_records: 4096u64,
+                        meta_bytes: 64u64,
+                        evidence_bytes: 64u64,
+                        pub_bytes: 64u64,
+                        encode_arena: 64u64,
+                        scalar_req: 64u64,
+                        contract_env: 8u64
+                    };
+                    require_ok(|pub_arena|::ensure_scratch_arena(@mutable scratch_arena, @compact_sz));
+                    let initial_rec_cap: u64 = scratch_arena.cols.column_records.run.count;
+                    let initial_id_cap: u64 = scratch_arena.ids.identity_text.run.count;
+
+                    // Seed live retained prefix (columns_used = 4, columns_retired = 1) + dead tail + ephemeral sentinel.
+                    let rec_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch_arena.cols.column_records);
+                    require_ok(rec_mut.length >= 8u64);
+                    rec_mut[0u64] = 11u8;
+                    rec_mut[1u64] = 22u8;
+                    rec_mut[2u64] = 33u8;
+                    rec_mut[3u64] = 44u8;
+                    rec_mut[4u64] = 99u8;
+                    scratch_arena.state.columns_used = 4u64;
+                    scratch_arena.state.columns_retired = 1u64;
+
+                    let id_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch_arena.ids.identity_text);
+                    require_ok(id_mut.length >= 4u64);
+                    id_mut[0u64] = 77u8;
+
+                    // Grow strictly past existing backing run capacity to force reallocation.
+                    mutable grown_sz: |pub_arena|::ScratchSizing = compact_sz;
+                    grown_sz.col_records = initial_rec_cap +| 4096u64;
+                    grown_sz.identity_text = initial_id_cap +| 4096u64;
+                    require_ok(|pub_arena|::ensure_scratch_arena(@mutable scratch_arena, @grown_sz));
+
+                    // Retained prefix [0..4) MUST be preserved intact; dead tail [4] and ephemeral buffer MUST be zeroed.
+                    let rec_after: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scratch_arena.cols.column_records);
+                    require_ok(rec_after.length >= grown_sz.col_records && rec_after.length >= 8u64);
+                    require_ok(rec_after[0u64] == 11u8 && rec_after[1u64] == 22u8 && rec_after[2u64] == 33u8 && rec_after[3u64] == 44u8);
+                    require_ok(rec_after[4u64] == 0u8);
+
+                    let id_after: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scratch_arena.ids.identity_text);
+                    require_ok(id_after.length >= grown_sz.identity_text && id_after.length >= 4u64);
+                    require_ok(id_after[0u64] == 0u8);
+
+                    |pub_arena|::release_scratcharena(move scratch_arena);
+                }
+            };
+        }
+    };
 }
 
 public machine test_stage07_wave_retry_rolls_back_translation_arenas_cleanly()
