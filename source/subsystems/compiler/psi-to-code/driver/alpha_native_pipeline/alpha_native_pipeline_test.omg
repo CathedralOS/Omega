@@ -1072,11 +1072,15 @@ public machine test_alpha_grows_admitted_slices_from_tiny_seed_and_executes(
 // (`74565` and `77`) so post-link constant-pool compaction has clear reuse.
 machine publish_repeated_constants_program(
     output: @mutable [u8]
-) -> |publication|::CanonicalPublishResult {
+) -> |publication|::CanonicalPublishResult
+    crashes? Trap
+{
+    mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
     mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
     mutable input: |publication|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(@mutable input_storage);
-    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable scratch_storage);
+    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch_storage);
     |publication|::reset_publish_input(@mutable input);
     input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     mutable package_key: [u8; 32];
@@ -1086,7 +1090,9 @@ machine publish_repeated_constants_program(
     input.op_count = total_machines;
     input.blocks.count = total_machines;
     input.machine_count = total_machines;
-    |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output)
+    let published: |publication|::CanonicalPublishResult = |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output);
+    |pub_test_storage|::release_metadata(move metadata_rows);
+    published
 
     machine populate_repeated(
         target_input: @mutable |publication|::CanonicalPublishInput,

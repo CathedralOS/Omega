@@ -954,147 +954,6 @@ machine grow_reported_storage(
     outcome
 }
 
-public machine inspect_saved_program_dynamic(
-    artifact_bytes: @[u8],
-    load_limits: |closed_module|::PsiLoadLimits,
-    selected_profile: u8,
-    external_imports: @|publication|::ExternalImportTable,
-    import_entries: @[|publication|::ExternalImportEntry],
-    import_boundary_ids: @[u64],
-    machines: @mutable [|scalar_inspection|::MachineSummary],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
-    block_literals: @mutable [u8],
-    record_rows: @mutable [|inputs|::Input],
-    proof_rows: @mutable [[u64; 4]],
-    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
-    rr_rows: @mutable [|inputs|::RecordResult],
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
-    dyn_bufs: @mutable DynamicInspectionBuffers
-) -> |bridge|::BlockTranslationStatus
-    reaches |virtual_memory|::OsPageMemory
-{
-    attempt(
-        artifact_bytes,
-        load_limits,
-        selected_profile,
-        external_imports,
-        import_entries,
-        import_boundary_ids,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_params,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        ids,
-        scratch,
-        dyn_bufs,
-        INSPECTION_GROWTH_STEPS
-    )
-
-    machine attempt(
-        artifact_bytes: @[u8],
-        load_limits: |closed_module|::PsiLoadLimits,
-        selected_profile: u8,
-        external_imports: @|publication|::ExternalImportTable,
-        import_entries: @[|publication|::ExternalImportEntry],
-        import_boundary_ids: @[u64],
-        machines: @mutable [|scalar_inspection|::MachineSummary],
-        parameters: @mutable [|scalar_body|::ScalarValue],
-        operations: @mutable [|scalar_body|::ScalarOperation],
-        arguments: @mutable [u64],
-        block_rows: @mutable [|scalar_body|::ScalarBlock],
-        block_parameters: @mutable [|scalar_body|::ScalarValue],
-        block_literals: @mutable [u8],
-        record_rows: @mutable [|inputs|::Input],
-        proof_rows: @mutable [[u64; 4]],
-        rt_rows: @mutable [|scalar_body|::RuntimeIndex],
-        rr_rows: @mutable [|inputs|::RecordResult],
-        ids: @mutable [|semantic_prefix|::IdentitySlot],
-        scratch: @mutable |scalar_inspection|::InspectionWorkspace,
-        dynamic_inspection_buffers: @mutable DynamicInspectionBuffers,
-        remaining_grows: u64
-    ) -> |bridge|::BlockTranslationStatus
-        reaches |virtual_memory|::OsPageMemory
-        terminates by remaining_grows
-    {
-        |scalar_inspection|::reset_capacity_requests(scratch);
-        let status: |bridge|::BlockTranslationStatus = |bridge|::inspect_saved_program(
-            artifact_bytes,
-            load_limits,
-            selected_profile,
-            external_imports,
-            import_entries,
-            import_boundary_ids,
-            machines,
-            parameters,
-            operations,
-            arguments,
-            block_rows,
-            block_parameters,
-            block_literals,
-            record_rows,
-            proof_rows,
-            rt_rows,
-            rr_rows,
-            ids,
-            scratch,
-            |dynamic_buffer|::as_mut_slice::<u8>(@mutable dynamic_inspection_buffers.declaration_scratch),
-            |dynamic_buffer|::as_mut_slice::<|evidence|::GoalLink>(@mutable dynamic_inspection_buffers.goals),
-            |dynamic_buffer|::as_mut_slice::<u32>(@mutable dynamic_inspection_buffers.types),
-            |dynamic_buffer|::as_mut_slice::<|scope|::GraphMachine>(@mutable dynamic_inspection_buffers.graph_rows),
-            |dynamic_buffer|::as_mut_slice::<|retained|::Place>(@mutable dynamic_inspection_buffers.rl_places),
-            |dynamic_buffer|::as_mut_slice::<|retained|::Field>(@mutable dynamic_inspection_buffers.rl_fields),
-            |dynamic_buffer|::as_mut_slice::<u64>(@mutable dynamic_inspection_buffers.rl_key_segments),
-            |dynamic_buffer|::as_mut_slice::<|retained|::DomainRow>(@mutable dynamic_inspection_buffers.rl_domains),
-            |dynamic_buffer|::as_mut_slice::<|conditions|::Comparison>(@mutable dynamic_inspection_buffers.rl_clauses)
-        );
-        let outcome: |bridge|::BlockTranslationStatus = match status.ok || remaining_grows == 0u64 || status.error_code == |bridge|::BRIDGE_ERR_MISSING_ENTRY
-                || status.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE {
-            true -> status,
-            false ->
-                match grow_reported_storage(dynamic_inspection_buffers, scratch, artifact_bytes.length) {
-                    false -> status,
-                    true ->
-                        attempt(
-                            artifact_bytes,
-                            load_limits,
-                            selected_profile,
-                            external_imports,
-                            import_entries,
-                            import_boundary_ids,
-                            machines,
-                            parameters,
-                            operations,
-                            arguments,
-                            block_rows,
-                            block_parameters,
-                            block_literals,
-                            record_rows,
-                            proof_rows,
-                            rt_rows,
-                            rr_rows,
-                            ids,
-                            scratch,
-                            dynamic_inspection_buffers,
-                            remaining_grows - 1u64
-                        )
-                }
-        };
-        outcome
-    }
-}
-
 public machine inspect_program_dynamic(
     artifact: @[u8],
     limits: |closed_module|::PsiLoadLimits,
@@ -1231,6 +1090,7 @@ data HostedCapacities [copy] {
     ops: u64;
     args: u64;
     identities: u64;
+    goals: u64;
     blocks: u64;
     block_params: u64;
     block_literals: u64;
@@ -1244,35 +1104,32 @@ data HostedCapacities [copy] {
     flow_blocks: u64;
 }
 
-machine double_capacities(
-    caps: HostedCapacities
+// A short catalog is not evidence that every body or proof table is full.
+// Grow the directory, its indices and the minimum row per machine. The decoder
+// reports the expanded semantic length independently of the compressed input.
+machine grow_directory(
+    caps: HostedCapacities,
+    expanded: u64
 ) -> HostedCapacities {
-    HostedCapacities {
-        machines: caps.machines *| 2u64,
-        params: caps.params *| 2u64,
-        ops: caps.ops *| 2u64,
-        args: caps.args *| 2u64,
-        identities: caps.identities *| 2u64,
-        blocks: caps.blocks *| 2u64,
-        block_params: caps.block_params *| 2u64,
-        block_literals: caps.block_literals *| 2u64,
-        records: caps.records *| 2u64,
-        proofs: caps.proofs *| 2u64,
-        rt: caps.rt *| 2u64,
-        rr: caps.rr *| 2u64,
-        structural_types: caps.structural_types *| 2u64,
-        policy_requests: caps.policy_requests *| 2u64,
-        descriptor_edges: caps.descriptor_edges *| 2u64,
-        flow_blocks: caps.flow_blocks *| 2u64
-    }
+    mutable next: HostedCapacities = caps;
+    // The prefix reserves two slots per identity. On the first shortage
+    // use its size as a hint, never as a limit on foreign directories.
+    let hint: u64 = min_u64(|semantic_prefix|::PROGRAM_ROWS, (caps.identities -| caps.goals) / 2);
+    next.machines = max_u64(hint, caps.machines *| 2u64);
+    next.structural_types = caps.structural_types *| 2u64;
+    next.policy_requests = caps.policy_requests *| 2u64;
+    next.descriptor_edges = caps.descriptor_edges *| 2u64;
+    next.blocks = max_u64(caps.blocks, next.machines);
+    next.ops = max_u64(caps.ops, next.machines *| 2u64);
+    next.block_literals = max_u64(caps.block_literals, expanded);
+    next
 }
 
-data DecodeCoreBuffers [linear] {
+public data DecodeCoreBuffers [linear] {
     machines: |dynamic_buffer|::DynamicBuffer<|scalar_inspection|::MachineSummary>;
     parameters: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarValue>;
     operations: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarOperation>;
     arguments: |dynamic_buffer|::DynamicBuffer<u64>;
-    identities: |dynamic_buffer|::DynamicBuffer<|semantic_prefix|::IdentitySlot>;
     block_rows: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarBlock>;
     block_params: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarValue>;
     block_literals: |dynamic_buffer|::DynamicBuffer<u8>;
@@ -1297,7 +1154,6 @@ machine release_decode_core(
         parameters,
         operations,
         arguments,
-        identities,
         block_rows,
         block_params,
         block_literals,
@@ -1310,7 +1166,6 @@ machine release_decode_core(
     |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move parameters);
     |dynamic_buffer|::release::<|scalar_body|::ScalarOperation>(move operations);
     |dynamic_buffer|::release::<u64>(move arguments);
-    |dynamic_buffer|::release::<|semantic_prefix|::IdentitySlot>(move identities);
     |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
     |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move block_params);
     |dynamic_buffer|::release::<u8>(move block_literals);
@@ -1325,7 +1180,6 @@ machine alloc_decode_core_part3(
     parameters: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarValue>,
     operations: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarOperation>,
     arguments: |dynamic_buffer|::DynamicBuffer<u64>,
-    identities: |dynamic_buffer|::DynamicBuffer<|semantic_prefix|::IdentitySlot>,
     block_rows: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarBlock>,
     block_parameters: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarValue>,
     block_literals: |dynamic_buffer|::DynamicBuffer<u8>,
@@ -1339,7 +1193,6 @@ machine alloc_decode_core_part3(
             |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move parameters);
             |dynamic_buffer|::release::<|scalar_body|::ScalarOperation>(move operations);
             |dynamic_buffer|::release::<u64>(move arguments);
-            |dynamic_buffer|::release::<|semantic_prefix|::IdentitySlot>(move identities);
             |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
             |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move block_parameters);
             |dynamic_buffer|::release::<u8>(move block_literals);
@@ -1352,7 +1205,6 @@ machine alloc_decode_core_part3(
                     |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move parameters);
                     |dynamic_buffer|::release::<|scalar_body|::ScalarOperation>(move operations);
                     |dynamic_buffer|::release::<u64>(move arguments);
-                    |dynamic_buffer|::release::<|semantic_prefix|::IdentitySlot>(move identities);
                     |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
                     |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move block_parameters);
                     |dynamic_buffer|::release::<u8>(move block_literals);
@@ -1366,7 +1218,6 @@ machine alloc_decode_core_part3(
                             |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move parameters);
                             |dynamic_buffer|::release::<|scalar_body|::ScalarOperation>(move operations);
                             |dynamic_buffer|::release::<u64>(move arguments);
-                            |dynamic_buffer|::release::<|semantic_prefix|::IdentitySlot>(move identities);
                             |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
                             |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move block_parameters);
                             |dynamic_buffer|::release::<u8>(move block_literals);
@@ -1381,7 +1232,6 @@ machine alloc_decode_core_part3(
                                     |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move parameters);
                                     |dynamic_buffer|::release::<|scalar_body|::ScalarOperation>(move operations);
                                     |dynamic_buffer|::release::<u64>(move arguments);
-                                    |dynamic_buffer|::release::<|semantic_prefix|::IdentitySlot>(move identities);
                                     |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
                                     |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move block_parameters);
                                     |dynamic_buffer|::release::<u8>(move block_literals);
@@ -1397,7 +1247,6 @@ machine alloc_decode_core_part3(
                                             parameters: move parameters,
                                             operations: move operations,
                                             arguments: move arguments,
-                                            identities: move identities,
                                             block_rows: move block_rows,
                                             block_params: move block_parameters,
                                             block_literals: move block_literals,
@@ -1423,7 +1272,7 @@ machine alloc_decode_core_part2(
 ) -> DecodeCoreOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: DecodeCoreOutcome = match |dynamic_buffer|::allocate_zeroed::<|semantic_prefix|::IdentitySlot>(nonzero_local_cap(caps.identities)) {
+    let outcome: DecodeCoreOutcome = match |dynamic_buffer|::allocate_zeroed::<|scalar_body|::ScalarBlock>(nonzero_local_cap(caps.blocks)) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines);
             |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move parameters);
@@ -1431,52 +1280,38 @@ machine alloc_decode_core_part2(
             |dynamic_buffer|::release::<u64>(move arguments);
             DecodeCoreOutcome::Failed
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as identities } ->
-            match |dynamic_buffer|::allocate_zeroed::<|scalar_body|::ScalarBlock>(nonzero_local_cap(caps.blocks)) {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as block_rows } ->
+            match |dynamic_buffer|::allocate_zeroed::<|scalar_body|::ScalarValue>(nonzero_local_cap(caps.block_params)) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines);
                     |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move parameters);
                     |dynamic_buffer|::release::<|scalar_body|::ScalarOperation>(move operations);
                     |dynamic_buffer|::release::<u64>(move arguments);
-                    |dynamic_buffer|::release::<|semantic_prefix|::IdentitySlot>(move identities);
+                    |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
                     DecodeCoreOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as block_rows } ->
-                    match |dynamic_buffer|::allocate_zeroed::<|scalar_body|::ScalarValue>(nonzero_local_cap(caps.block_params)) {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as block_params } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(nonzero_local_cap(caps.block_literals)) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines);
                             |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move parameters);
                             |dynamic_buffer|::release::<|scalar_body|::ScalarOperation>(move operations);
                             |dynamic_buffer|::release::<u64>(move arguments);
-                            |dynamic_buffer|::release::<|semantic_prefix|::IdentitySlot>(move identities);
                             |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+                            |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move block_params);
                             DecodeCoreOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as block_params } ->
-                            match |dynamic_buffer|::allocate_zeroed::<u8>(nonzero_local_cap(caps.block_literals)) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines);
-                                    |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move parameters);
-                                    |dynamic_buffer|::release::<|scalar_body|::ScalarOperation>(move operations);
-                                    |dynamic_buffer|::release::<u64>(move arguments);
-                                    |dynamic_buffer|::release::<|semantic_prefix|::IdentitySlot>(move identities);
-                                    |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
-                                    |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move block_params);
-                                    DecodeCoreOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as block_literals } ->
-                                    alloc_decode_core_part3(
-                                        move machines,
-                                        move parameters,
-                                        move operations,
-                                        move arguments,
-                                        move identities,
-                                        move block_rows,
-                                        move block_params,
-                                        move block_literals,
-                                        caps
-                                    )
-                            }
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as block_literals } ->
+                            alloc_decode_core_part3(
+                                move machines,
+                                move parameters,
+                                move operations,
+                                move arguments,
+                                move block_rows,
+                                move block_params,
+                                move block_literals,
+                                caps
+                            )
                     }
             }
     };
@@ -2526,27 +2361,12 @@ machine inspect_with_growing_storage(
     links: @mutable LinkBuffers,
     flow: @mutable FlowScratchBuffers,
     dynamic_inspection_buffers: @mutable DynamicInspectionBuffers,
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    admitted_types: @mutable [u8],
-    admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u32],
-    admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-    admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    external_boundaries: @[u64],
+    identity_slots: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     remaining: u64
 ) -> HostedAttemptOutcome
     reaches |virtual_memory|::OsPageMemory
-    requires admitted_operations.length <= 4294967295u64
-        && admitted_blocks.length <= 4294967295u64
-        && admitted_functions.length <= 4294967295u64
-        && admitted_arguments.length <= 4294967295u64
-        && admitted_bindings.length <= 4294967295u64
-        && admitted_evidence_index.length <= 4294967295u64
-        && admitted_evidence_rows.length <= 4294967295u64
     terminates by remaining
 {
     // Each proof sees one machine layout. All stores and projected calls in
@@ -2578,16 +2398,8 @@ machine inspect_with_growing_storage(
                         links,
                         flow,
                         dynamic_inspection_buffers,
-                        input_program,
-                        admitted_types,
-                        admitted_bindings,
-                        admitted_arguments,
-                        admitted_evidence_index,
-                        admitted_evidence_rows,
-                        admitted_functions,
-                        admitted_blocks,
-                        admitted_operations,
-                        admitted_literals,
+                        external_boundaries,
+                        identity_slots,
                         scratch
                     );
                     |dynamic_buffer|::release::<|predicates|::Field>(move changes);
@@ -2614,16 +2426,8 @@ machine inspect_with_growing_storage(
                 links,
                 flow,
                 dynamic_inspection_buffers,
-                input_program,
-                admitted_types,
-                admitted_bindings,
-                admitted_arguments,
-                admitted_evidence_index,
-                admitted_evidence_rows,
-                admitted_functions,
-                admitted_blocks,
-                admitted_operations,
-                admitted_literals,
+                external_boundaries,
+                identity_slots,
                 scratch,
                 remaining - 1
             )
@@ -2643,26 +2447,11 @@ machine run_hosted_attempt(
     links: @mutable LinkBuffers,
     flow: @mutable FlowScratchBuffers,
     dynamic_inspection_buffers: @mutable DynamicInspectionBuffers,
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    admitted_types: @mutable [u8],
-    admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u32],
-    admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-    admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    external_boundaries: @[u64],
+    identity_slots: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> HostedAttemptOutcome
     reaches |virtual_memory|::OsPageMemory
-    requires admitted_operations.length <= 4294967295u64
-        && admitted_blocks.length <= 4294967295u64
-        && admitted_functions.length <= 4294967295u64
-        && admitted_arguments.length <= 4294967295u64
-        && admitted_bindings.length <= 4294967295u64
-        && admitted_evidence_index.length <= 4294967295u64
-        && admitted_evidence_rows.length <= 4294967295u64
 {
     let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
     let selected_outcome: HostedAttemptOutcome = match |bridge|::arch_for_profile(selected_profile) == 255u8 {
@@ -2675,12 +2464,10 @@ machine run_hosted_attempt(
                 }
             },
         false -> {
-            let empty_ext: [u64; 0] = [];
             let machines_slice: @mutable [|scalar_inspection|::MachineSummary] = |dynamic_buffer|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable core.machines);
             let parameters_slice: @mutable [|scalar_body|::ScalarValue] = |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable core.parameters);
             let operations_slice: @mutable [|scalar_body|::ScalarOperation] = |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable core.operations);
             let arguments_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable core.arguments);
-            let ids_slice: @mutable [|semantic_prefix|::IdentitySlot] = |dynamic_buffer|::as_mut_slice::<|semantic_prefix|::IdentitySlot>(@mutable core.identities);
             let block_rows_slice: @mutable [|scalar_body|::ScalarBlock] = |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable core.block_rows);
             let block_parameters_slice: @mutable [|scalar_body|::ScalarValue] = |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable core.block_params);
             let block_literals_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable core.block_literals);
@@ -2694,7 +2481,7 @@ machine run_hosted_attempt(
                 artifact_bytes,
                 load_limits,
                 |target_profile_mod|::profile_target_name(selected_profile),
-                @empty_ext[..],
+                external_boundaries,
                 |dynamic_buffer|::as_mut_slice::<|proof_crash|::InvariantSpan>(@mutable cat_a.scalar_invariants),
                 |dynamic_buffer|::as_mut_slice::<|record_types|::StructuralRow>(@mutable cat_a.structural_types),
                 |dynamic_buffer|::as_mut_slice::<|access_calling|::BoundaryMachineRow>(@mutable cat_a.boundary_machines),
@@ -2753,7 +2540,7 @@ machine run_hosted_attempt(
                 rt_rows_slice,
                 rr_rows_slice,
                 true,
-                ids_slice,
+                identity_slots,
                 scratch,
                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable dynamic_inspection_buffers.declaration_scratch),
                 |dynamic_buffer|::as_mut_slice::<|evidence|::GoalLink>(@mutable dynamic_inspection_buffers.goals),
@@ -2769,46 +2556,8 @@ machine run_hosted_attempt(
                 |scalar_inspection|::HostedInspectOutcome::Retry -> HostedAttemptOutcome::Retry,
                 |scalar_inspection|::HostedInspectOutcome::Done { status } ->
                     match status {
-                        |scalar_inspection|::InspectionStatus::Program -> {
-                            mutable empty_imports: |publication|::ExternalImportTable;
-                            let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
-                            let no_import_params: [u8; 0] = [];
-                            let lowered: |bridge|::BlockTranslationStatus = lower_input(
-                                selected_profile,
-                                @mutable scratch.summary,
-                                |dynamic_buffer|::as_slice::<|retained|::Place>(@dynamic_inspection_buffers.rl_places),
-                                |dynamic_buffer|::as_slice::<|retained|::Field>(@dynamic_inspection_buffers.rl_fields),
-                                |dynamic_buffer|::as_slice::<u64>(@dynamic_inspection_buffers.rl_key_segments),
-                                |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@dynamic_inspection_buffers.rl_domains),
-                                |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@dynamic_inspection_buffers.rl_clauses),
-                                @machines_slice[..],
-                                empty_imports,
-                                @no_import_entries[..],
-                                @no_import_params[..],
-                                parameters_slice,
-                                operations_slice,
-                                arguments_slice,
-                                block_rows_slice,
-                                block_parameters_slice,
-                                @block_literals_slice[..],
-                                @record_rows_slice[..],
-                                @proof_rows_slice[..],
-                                rt_rows_slice,
-                                @rr_rows_slice[..],
-                                input_program,
-                                admitted_types,
-                                admitted_bindings,
-                                admitted_arguments,
-                                admitted_evidence_index,
-                                admitted_evidence_rows,
-                                admitted_functions,
-                                admitted_blocks,
-                                admitted_operations
-                            );
-                            HostedAttemptOutcome::Done {
-                                status: |bridge|::retain_literals(lowered, input_program.literals.count, @block_literals_slice[..], admitted_literals)
-                            }
-                        },
+                        |scalar_inspection|::InspectionStatus::Program ->
+                            HostedAttemptOutcome::Done { status: |bridge|::BlockTranslationStatus { ok: true,.. } },
                         |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->
                             HostedAttemptOutcome::Done {
                                 status: |bridge|::BlockTranslationStatus {
@@ -2831,13 +2580,9 @@ machine run_hosted_attempt(
                                         }
                                     }
                             },
-                        |scalar_inspection|::InspectionStatus::RecordRefusal { reason } ->
-                            match reason in |records|::InspectionRecords::ResourceLimit {
-                                true -> HostedAttemptOutcome::Retry,
-                                false ->
-                                    HostedAttemptOutcome::Done {
-                                        status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
-                                    }
+                        |scalar_inspection|::InspectionStatus::RecordRefusal { reason as _ } ->
+                            HostedAttemptOutcome::Done {
+                                status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
                             }
                     }
             }
@@ -2846,333 +2591,254 @@ machine run_hosted_attempt(
     selected_outcome
 }
 
-machine run_with_dyn_insp(
+// Decoding owns the rows until lowering and any proof extraction have finished.
+// Catalogs, link tables and flow scratch are only needed during inspection.
+public data InspectedRows [linear] {
+    core: DecodeCoreBuffers;
+    layouts: DynamicInspectionBuffers;
+}
+
+public data InspectRowsOutcome {
+    case Failed(code: u32, site: u64);
+    case Ok(rows: InspectedRows);
+}
+
+public machine release_rows(
+    rows: InspectedRows
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let InspectedRows { core, layouts } = move rows;
+    release_dynamic_inspection_buffers(move layouts);
+    release_decode_core(move core);
+}
+
+machine inspect_with_catalogs(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
     caps: HostedCapacities,
     core: @mutable DecodeCoreBuffers,
-    cat_a: @mutable CatalogBuffersA,
-    cat_b: @mutable CatalogBuffersB,
-    links: @mutable LinkBuffers,
-    flow: @mutable FlowScratchBuffers,
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    admitted_types: @mutable [u8],
-    admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u32],
-    admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-    admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    layouts: @mutable DynamicInspectionBuffers,
+    external_boundaries: @[u64],
+    identity_slots: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> HostedAttemptOutcome
     reaches |virtual_memory|::OsPageMemory
-    requires admitted_operations.length <= 4294967295u64
-        && admitted_blocks.length <= 4294967295u64
-        && admitted_functions.length <= 4294967295u64
-        && admitted_arguments.length <= 4294967295u64
-        && admitted_bindings.length <= 4294967295u64
-        && admitted_evidence_index.length <= 4294967295u64
-        && admitted_evidence_rows.length <= 4294967295u64
 {
-    let declaration_capacity: u64 = max_u64(16384u64, caps.block_literals);
-    let goal_capacity: u64 = max_u64(512u64, caps.machines *| 4u64);
-    let type_capacity: u64 = max_u64(128u64, caps.structural_types *| 2u64);
-    let graph_capacity: u64 = max_u64(1u64, caps.machines);
-    let place_capacity: u64 = max_u64(1024u64, caps.machines *| 4u64);
-    let field_capacity: u64 = max_u64(2048u64, caps.machines *| 8u64);
-    let key_capacity: u64 = max_u64(4096u64, caps.machines *| 16u64);
-    let domain_capacity: u64 = max_u64(256u64, caps.machines *| 2u64);
-    let clause_capacity: u64 = max_u64(256u64, caps.machines *| 2u64);
-    let selected_outcome: HostedAttemptOutcome = match alloc_dynamic_inspection_buffers(
-            declaration_capacity,
-            goal_capacity,
-            type_capacity,
-            graph_capacity,
-            place_capacity,
-            field_capacity,
-            key_capacity,
-            domain_capacity,
-            clause_capacity
-        ) {
-        DynamicInspectionBuffersOutcome::Failed ->
-            HostedAttemptOutcome::Done {
-                status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
-            },
-        DynamicInspectionBuffersOutcome::Ok { bufs as dyn_raw } -> {
-            mutable dynamic_inspection_buffers: DynamicInspectionBuffers = move dyn_raw;
-            let outcome: HostedAttemptOutcome = inspect_with_growing_storage(
-                artifact_bytes,
-                load_limits,
-                selected_profile,
-                core,
-                cat_a,
-                cat_b,
-                links,
-                flow,
-                @mutable dynamic_inspection_buffers,
-                input_program,
-                admitted_types,
-                admitted_bindings,
-                admitted_arguments,
-                admitted_evidence_index,
-                admitted_evidence_rows,
-                admitted_functions,
-                admitted_blocks,
-                admitted_operations,
-                admitted_literals,
-                scratch,
-                INSPECTION_GROWTH_STEPS
-            );
-            release_dynamic_inspection_buffers(move dynamic_inspection_buffers);
-            outcome
+    let failed: HostedAttemptOutcome = HostedAttemptOutcome::Done {
+        status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
+    };
+    let result: HostedAttemptOutcome = match alloc_catalog_a(caps) {
+        CatalogBuffersAOutcome::Failed -> failed,
+        CatalogBuffersAOutcome::Ok { bufs as raw_catalog_a } -> {
+            mutable catalog_a: CatalogBuffersA = move raw_catalog_a;
+            let attempt: HostedAttemptOutcome = match alloc_catalog_b(caps) {
+                CatalogBuffersBOutcome::Failed -> failed,
+                CatalogBuffersBOutcome::Ok { bufs as raw_catalog_b } -> {
+                    mutable catalog_b: CatalogBuffersB = move raw_catalog_b;
+                    let attempt: HostedAttemptOutcome = match alloc_link_buffers(caps) {
+                        LinkBuffersOutcome::Failed -> failed,
+                        LinkBuffersOutcome::Ok { bufs as raw_links } -> {
+                            mutable links: LinkBuffers = move raw_links;
+                            let attempt: HostedAttemptOutcome = match alloc_flow_scratch(caps) {
+                                FlowScratchOutcome::Failed -> failed,
+                                FlowScratchOutcome::Ok { bufs as raw_flow } -> {
+                                    mutable flow: FlowScratchBuffers = move raw_flow;
+                                    let attempt: HostedAttemptOutcome = inspect_with_growing_storage(
+                                        artifact_bytes,
+                                        load_limits,
+                                        selected_profile,
+                                        core,
+                                        @mutable catalog_a,
+                                        @mutable catalog_b,
+                                        @mutable links,
+                                        @mutable flow,
+                                        layouts,
+                                        external_boundaries,
+                                        identity_slots,
+                                        scratch,
+                                        INSPECTION_GROWTH_STEPS
+                                    );
+                                    release_flow_scratch(move flow);
+                                    attempt
+                                }
+                            };
+                            release_link_buffers(move links);
+                            attempt
+                        }
+                    };
+                    release_catalog_b(move catalog_b);
+                    attempt
+                }
+            };
+            release_catalog_a(move catalog_a);
+            attempt
         }
     };
-    selected_outcome
+    result
 }
 
-machine inspect_and_lower_with_caps(
+machine allocate_inspection_tables(
+    caps: HostedCapacities,
+    artifact_length: u64
+) -> DynamicInspectionBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let declaration_capacity: u64 = max_u64(16384u64, artifact_length);
+    // The proof index occupies a subrange of the identity scratch. It is
+    // independent of the number of machines supplying those proofs.
+    let goal_capacity: u64 = max_u64(1u64, caps.goals);
+    let type_capacity: u64 = max_u64(128u64, caps.structural_types *| 2u64);
+    let graph_capacity: u64 = max_u64(1u64, caps.machines);
+    // Retained layouts report their own shortages; most scalar programs
+    // do not need a single place, field, domain or clause per machine.
+    let place_capacity: u64 = 1024;
+    let field_capacity: u64 = 2048;
+    let key_capacity: u64 = 4096;
+    let domain_capacity: u64 = 256;
+    let clause_capacity: u64 = 256;
+    alloc_dynamic_inspection_buffers(
+        declaration_capacity,
+        goal_capacity,
+        type_capacity,
+        graph_capacity,
+        place_capacity,
+        field_capacity,
+        key_capacity,
+        domain_capacity,
+        clause_capacity
+    )
+}
+
+machine inspect_growing(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
+    external_boundaries: @[u64],
+    identity_slots: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     caps: HostedCapacities,
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    ad_types: @mutable [u8],
-    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    ad_args: @mutable [u32],
-    ad_ev_idx: @mutable [u32],
-    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
-    ad_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> HostedAttemptOutcome
+    remaining: u64
+) -> InspectRowsOutcome
     reaches |virtual_memory|::OsPageMemory
-    requires ad_ops.length <= 4294967295u64
-        && ad_blks.length <= 4294967295u64
-        && ad_fns.length <= 4294967295u64
-        && ad_args.length <= 4294967295u64
-        && ad_bindings.length <= 4294967295u64
-        && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64
+    terminates by remaining
 {
-    let selected_outcome: HostedAttemptOutcome = match alloc_decode_core(caps) {
-        DecodeCoreOutcome::Failed ->
-            HostedAttemptOutcome::Done {
-                status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
-            },
-        DecodeCoreOutcome::Ok { bufs as raw_core } -> {
-            mutable core: DecodeCoreBuffers = move raw_core;
-            match alloc_catalog_a(caps) {
-                CatalogBuffersAOutcome::Failed -> {
+    let result: InspectRowsOutcome = match alloc_decode_core(caps) {
+        DecodeCoreOutcome::Failed -> InspectRowsOutcome::Failed { code: |bridge|::BRIDGE_ERR_INVALID_PSIART, site: 0 },
+        DecodeCoreOutcome::Ok { bufs as storage } -> {
+            mutable core: DecodeCoreBuffers = move storage;
+            match allocate_inspection_tables(caps, artifact_bytes.length) {
+                DynamicInspectionBuffersOutcome::Failed -> {
                     release_decode_core(move core);
-                    HostedAttemptOutcome::Done {
-                        status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
-                    }
+                    InspectRowsOutcome::Failed { code: |bridge|::BRIDGE_ERR_INVALID_PSIART, site: 0 }
                 },
-                CatalogBuffersAOutcome::Ok { bufs as raw_a } -> {
-                    mutable cat_a: CatalogBuffersA = move raw_a;
-                    match alloc_catalog_b(caps) {
-                        CatalogBuffersBOutcome::Failed -> {
-                            release_catalog_a(move cat_a);
-                            release_decode_core(move core);
-                            HostedAttemptOutcome::Done {
-                                status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
-                            }
-                        },
-                        CatalogBuffersBOutcome::Ok { bufs as raw_b } -> {
-                            mutable cat_b: CatalogBuffersB = move raw_b;
-                            let outcome: HostedAttemptOutcome = run_with_links_and_flow(
+                DynamicInspectionBuffersOutcome::Ok { bufs as tables } -> {
+                    mutable layouts: DynamicInspectionBuffers = move tables;
+                    let attempt: HostedAttemptOutcome = match caps.identities <= identity_slots.length {
+                        true ->
+                            inspect_with_catalogs(
                                 artifact_bytes,
                                 load_limits,
                                 selected_profile,
                                 caps,
                                 @mutable core,
-                                @mutable cat_a,
-                                @mutable cat_b,
-                                input_program,
-                                ad_types,
-                                ad_bindings,
-                                ad_args,
-                                ad_ev_idx,
-                                ad_ev_rows,
-                                ad_fns,
-                                ad_blks,
-                                ad_ops,
-                                ad_literals,
+                                @mutable layouts,
+                                external_boundaries,
+                                identity_slots,
                                 scratch
-                            );
-                            release_catalog_b(move cat_b);
-                            release_catalog_a(move cat_a);
-                            release_decode_core(move core);
-                            outcome
+                            ),
+                        false ->
+                            match |dynamic_buffer|::allocate_zeroed::<|semantic_prefix|::IdentitySlot>(caps.identities) {
+                                |dynamic_buffer|::CreateOutcome::Failed ->
+                                    HostedAttemptOutcome::Done {
+                                        status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
+                                    },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as storage_ids } -> {
+                                    mutable owned_ids: |dynamic_buffer|::DynamicBuffer<|semantic_prefix|::IdentitySlot> = move storage_ids;
+                                    let inspected: HostedAttemptOutcome = inspect_with_catalogs(
+                                        artifact_bytes,
+                                        load_limits,
+                                        selected_profile,
+                                        caps,
+                                        @mutable core,
+                                        @mutable layouts,
+                                        external_boundaries,
+                                        |dynamic_buffer|::as_mut_slice::<|semantic_prefix|::IdentitySlot>(@mutable owned_ids),
+                                        scratch
+                                    );
+                                    |dynamic_buffer|::release::<|semantic_prefix|::IdentitySlot>(move owned_ids);
+                                    inspected
+                                }
+                            }
+                    };
+                    let rows: InspectedRows = InspectedRows { core: move core, layouts: move layouts };
+                    match attempt {
+                        HostedAttemptOutcome::Done { status } ->
+                            match status.ok {
+                                true -> InspectRowsOutcome::Ok { rows: move rows },
+                                false -> {
+                                    release_rows(move rows);
+                                    InspectRowsOutcome::Failed { code: status.error_code, site: status.error_site }
+                                }
+                            },
+                        HostedAttemptOutcome::Retry -> {
+                            release_rows(move rows);
+                            match remaining == 0 {
+                                true -> InspectRowsOutcome::Failed { code: |bridge|::BRIDGE_ERR_INVALID_PSIART, site: 0 },
+                                false ->
+                                    inspect_growing(
+                                        artifact_bytes,
+                                        load_limits,
+                                        selected_profile,
+                                        external_boundaries,
+                                        identity_slots,
+                                        scratch,
+                                        grow_directory(caps, scratch.tables.expanded.layout.length),
+                                        remaining - 1
+                                    )
+                            }
                         }
                     }
                 }
             }
         }
     };
-    selected_outcome
-
-    machine run_with_links_and_flow(
-        artifact_bytes: @[u8],
-        load_limits: |closed_module|::PsiLoadLimits,
-        selected_profile: u8,
-        caps: HostedCapacities,
-        core: @mutable DecodeCoreBuffers,
-        cat_a: @mutable CatalogBuffersA,
-        cat_b: @mutable CatalogBuffersB,
-        input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-        admitted_types: @mutable [u8],
-        admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
-        admitted_arguments: @mutable [u32],
-        admitted_evidence_index: @mutable [u32],
-        admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
-        admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
-        admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
-        admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-        admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-        scratch: @mutable |scalar_inspection|::InspectionWorkspace
-    ) -> HostedAttemptOutcome
-        reaches |virtual_memory|::OsPageMemory
-        requires admitted_operations.length <= 4294967295u64
-            && admitted_blocks.length <= 4294967295u64
-            && admitted_functions.length <= 4294967295u64
-            && admitted_arguments.length <= 4294967295u64
-            && admitted_bindings.length <= 4294967295u64
-            && admitted_evidence_index.length <= 4294967295u64
-            && admitted_evidence_rows.length <= 4294967295u64
-    {
-        let selected_outcome: HostedAttemptOutcome = match alloc_link_buffers(caps) {
-            LinkBuffersOutcome::Failed ->
-                HostedAttemptOutcome::Done {
-                    status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
-                },
-            LinkBuffersOutcome::Ok { bufs as raw_links } -> {
-                mutable links: LinkBuffers = move raw_links;
-                match alloc_flow_scratch(caps) {
-                    FlowScratchOutcome::Failed -> {
-                        release_link_buffers(move links);
-                        HostedAttemptOutcome::Done {
-                            status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
-                        }
-                    },
-                    FlowScratchOutcome::Ok { bufs as raw_flow } -> {
-                        mutable flow: FlowScratchBuffers = move raw_flow;
-                        let outcome: HostedAttemptOutcome = run_with_dyn_insp(
-                            artifact_bytes,
-                            load_limits,
-                            selected_profile,
-                            caps,
-                            core,
-                            cat_a,
-                            cat_b,
-                            @mutable links,
-                            @mutable flow,
-                            input_program,
-                            admitted_types,
-                            admitted_bindings,
-                            admitted_arguments,
-                            admitted_evidence_index,
-                            admitted_evidence_rows,
-                            admitted_functions,
-                            admitted_blocks,
-                            admitted_operations,
-                            admitted_literals,
-                            scratch
-                        );
-                        release_flow_scratch(move flow);
-                        release_link_buffers(move links);
-                        outcome
-                    }
-                }
-            }
-        };
-        selected_outcome
-    }
+    result
 }
 
-machine inspect_and_lower_grow(
+public machine inspect_saved_rows(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
-    caps: HostedCapacities,
-    remaining_doublings: u64,
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    admitted_types: @mutable [u8],
-    admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u32],
-    admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-    admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    external_imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_boundary_ids: @[u64],
+    identity_slots: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |bridge|::BlockTranslationStatus
+) -> InspectRowsOutcome
     reaches |virtual_memory|::OsPageMemory
-    requires admitted_operations.length <= 4294967295u64
-        && admitted_blocks.length <= 4294967295u64
-        && admitted_functions.length <= 4294967295u64
-        && admitted_arguments.length <= 4294967295u64
-        && admitted_bindings.length <= 4294967295u64
-        && admitted_evidence_index.length <= 4294967295u64
-        && admitted_evidence_rows.length <= 4294967295u64
-    terminates by remaining_doublings
 {
-    let attempt: HostedAttemptOutcome = inspect_and_lower_with_caps(
-        artifact_bytes,
-        load_limits,
-        selected_profile,
-        caps,
-        input_program,
-        admitted_types,
-        admitted_bindings,
-        admitted_arguments,
-        admitted_evidence_index,
-        admitted_evidence_rows,
-        admitted_functions,
-        admitted_blocks,
-        admitted_operations,
-        admitted_literals,
-        scratch
-    );
-    let outcome: |bridge|::BlockTranslationStatus = match attempt {
-        HostedAttemptOutcome::Done { status } -> status,
-        HostedAttemptOutcome::Retry ->
-            match remaining_doublings == 0u64 {
-                true -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
-                false ->
-                    inspect_and_lower_grow(
-                        artifact_bytes,
-                        load_limits,
-                        selected_profile,
-                        double_capacities(caps),
-                        remaining_doublings - 1u64,
-                        input_program,
-                        admitted_types,
-                        admitted_bindings,
-                        admitted_arguments,
-                        admitted_evidence_index,
-                        admitted_evidence_rows,
-                        admitted_functions,
-                        admitted_blocks,
-                        admitted_operations,
-                        admitted_literals,
-                        scratch
-                    )
-            }
+    let imports: |bridge|::BlockTranslationStatus = |bridge|::check_saved_imports(selected_profile, external_imports, import_entries, import_boundary_ids);
+    let count: u64 = external_imports.count;
+    let result: InspectRowsOutcome = match {
+        !imports.ok -> InspectRowsOutcome::Failed { code: imports.error_code, site: imports.error_site },
+        artifact_bytes.length < 16 || count > import_boundary_ids.length -> InspectRowsOutcome::Failed { code: |bridge|::BRIDGE_ERR_INVALID_PSIART, site: 0 },
+        _ -> {
+            let slots: |records|::InspectionSlots = |records|::inspection_slots(artifact_bytes, load_limits);
+            let caps: HostedCapacities = initial_hosted_capacities(artifact_bytes.length, slots);
+            inspect_growing(artifact_bytes, load_limits, selected_profile, @import_boundary_ids[..count], identity_slots, scratch, caps, 10)
+        }
     };
-    outcome
+    result
 }
 
 machine initial_hosted_capacities(
-    artifact_bytes_length: u64
+    artifact_bytes_length: u64,
+    slots: |records|::InspectionSlots
 ) -> HostedCapacities {
     let lit_seed: u64 = max_u64(4096u64, artifact_bytes_length);
+    let identities: u64 = max_u64(1u64, slots.identities);
     transition {
         artifact_bytes_length <= 32768u64 ->
             HostedCapacities {
@@ -3180,7 +2846,8 @@ machine initial_hosted_capacities(
                 params: 512u64,
                 ops: 2048u64,
                 args: 4096u64,
-                identities: 2048u64,
+                identities: identities,
+                goals: slots.goals,
                 blocks: 256u64,
                 block_params: 256u64,
                 block_literals: lit_seed,
@@ -3199,7 +2866,8 @@ machine initial_hosted_capacities(
                 params: 4096u64,
                 ops: 16384u64,
                 args: 32768u64,
-                identities: 32768u64,
+                identities: identities,
+                goals: slots.goals,
                 blocks: 4096u64,
                 block_params: 2048u64,
                 block_literals: lit_seed,
@@ -3218,7 +2886,8 @@ machine initial_hosted_capacities(
                 params: 8192u64,
                 ops: 65536u64,
                 args: 131072u64,
-                identities: 65536u64,
+                identities: identities,
+                goals: slots.goals,
                 blocks: 8192u64,
                 block_params: 4096u64,
                 block_literals: lit_seed,
@@ -3261,15 +2930,57 @@ public machine inspect_and_lower_to_admitted_hosted_with_scratch(
         && ad_ev_idx.length <= 4294967295u64
         && ad_ev_rows.length <= 4294967295u64
 {
-    let outcome: |bridge|::BlockTranslationStatus = match artifact_bytes.length < 16u64 {
-        true -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
-        false ->
-            inspect_and_lower_grow(
-                artifact_bytes,
-                load_limits,
+    mutable empty_imports: |publication|::ExternalImportTable;
+    let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
+    let no_import_params: [u8; 0] = [];
+    let no_boundaries: [u64; 0] = [];
+    mutable identities: [|semantic_prefix|::IdentitySlot; 0];
+    let outcome: |bridge|::BlockTranslationStatus = match inspect_saved_rows(
+            artifact_bytes,
+            load_limits,
+            selected_profile,
+            @empty_imports,
+            @no_import_entries[..],
+            @no_boundaries[..],
+            @mutable identities[..],
+            scratch
+        ) {
+        InspectRowsOutcome::Failed { code, site } -> |bridge|::BlockTranslationStatus { error_code: code, error_site: site, .. },
+        InspectRowsOutcome::Ok { rows as inspected } -> {
+            mutable rows: InspectedRows = move inspected;
+            let machines_slice: @mutable [|scalar_inspection|::MachineSummary] = |dynamic_buffer|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable rows.core.machines);
+            let parameters_slice: @mutable [|scalar_body|::ScalarValue] = |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.core.parameters);
+            let operations_slice: @mutable [|scalar_body|::ScalarOperation] = |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable rows.core.operations);
+            let arguments_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable rows.core.arguments);
+            let block_rows_slice: @mutable [|scalar_body|::ScalarBlock] = |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable rows.core.block_rows);
+            let block_parameters_slice: @mutable [|scalar_body|::ScalarValue] = |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.core.block_params);
+            let block_literals_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable rows.core.block_literals);
+            let record_rows_slice: @mutable [|inputs|::Input] = |dynamic_buffer|::as_mut_slice::<|inputs|::Input>(@mutable rows.core.record_rows);
+            let proof_rows_slice: @mutable [[u64; 4]] = |dynamic_buffer|::as_mut_slice::<[u64; 4]>(@mutable rows.core.proof_rows);
+            let rt_rows_slice: @mutable [|scalar_body|::RuntimeIndex] = |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable rows.core.rt_rows);
+            let rr_rows_slice: @mutable [|inputs|::RecordResult] = |dynamic_buffer|::as_mut_slice::<|inputs|::RecordResult>(@mutable rows.core.rr_rows);
+            let lowered: |bridge|::BlockTranslationStatus = lower_input(
                 selected_profile,
-                initial_hosted_capacities(artifact_bytes.length),
-                10u64,
+                @mutable scratch.summary,
+                |dynamic_buffer|::as_slice::<|retained|::Place>(@rows.layouts.rl_places),
+                |dynamic_buffer|::as_slice::<|retained|::Field>(@rows.layouts.rl_fields),
+                |dynamic_buffer|::as_slice::<u64>(@rows.layouts.rl_key_segments),
+                |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@rows.layouts.rl_domains),
+                |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@rows.layouts.rl_clauses),
+                @machines_slice[..],
+                empty_imports,
+                @no_import_entries[..],
+                @no_import_params[..],
+                parameters_slice,
+                operations_slice,
+                arguments_slice,
+                block_rows_slice,
+                block_parameters_slice,
+                @block_literals_slice[..],
+                @record_rows_slice[..],
+                @proof_rows_slice[..],
+                rt_rows_slice,
+                @rr_rows_slice[..],
                 input_program,
                 ad_types,
                 ad_bindings,
@@ -3278,10 +2989,17 @@ public machine inspect_and_lower_to_admitted_hosted_with_scratch(
                 ad_ev_rows,
                 ad_fns,
                 ad_blks,
-                ad_ops,
-                ad_literals,
-                scratch
-            )
+                ad_ops
+            );
+            let result: |bridge|::BlockTranslationStatus = |bridge|::retain_literals(
+                lowered,
+                input_program.literals.count,
+                @block_literals_slice[..],
+                ad_literals
+            );
+            release_rows(move rows);
+            result
+        }
     };
     outcome
 }
