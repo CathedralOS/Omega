@@ -7324,6 +7324,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
             let add_count: u64 = |build_sources|::additional_count(pages);
             let add_view: |packed|::View = |packed|::prefix(|packed|::view(@page_slabs.additional), add_count);
             mutable policy_reason: [u8; 256];
+            let product_columns_ready: bool8 = product_checked.product_ready && |verdict|::is_admitted(@product_checked.verdict);
             let policy_outcome: |calling_policies|::CallingPolicyCheckOutcome = |calling_policies|::verify_bound_calling_policies(
                 inputs,
                 inputs_pool,
@@ -7343,6 +7344,10 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
                 @mutable product_checked.prepared,
                 @product_checked.lowered,
                 @product_checked.verdict,
+                match product_columns_ready {
+                    true -> @product_checked.product,
+                    false -> @product_checked.absent_product
+                },
                 target,
                 @mutable policy_reason[..]
             );

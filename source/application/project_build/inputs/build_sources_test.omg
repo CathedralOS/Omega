@@ -2,7 +2,17 @@ use arguments/build_arguments.omg;
 use arguments/build_inputs.omg as capture;
 use project_build/inputs/build_inputs.omg as inventory;
 use project_build/planning/bound_product.omg as bound;
+use project_build/planning/calling_policy_check.omg as calling_policies;
 use project_build/planning/project_plan.omg as plan_core;
+use {backend_target}/target_profile.omg as targets;
+use {build_entry}/activation/calling_policy.omg as policy;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/expressions/values.omg as ast_expr;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/types/types.omg as ast_types;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
@@ -438,43 +448,956 @@ public machine test_check_selected_entry_unsafe_twins()
         |pages|::ZeroedAllocation::Failed -> check(false),
         |pages|::ZeroedAllocation::Ready { storage as owned_product } -> {
             mutable product_storage: |pages|::PageBuffer<|bound|::Workspace> = move owned_product;
-            let slots: @mutable [|bound|::Workspace] = |pages|::as_mut_slice::<|bound|::Workspace>(@mutable product_storage);
-            match slots.length == 0u64 {
-                true -> check(false),
-                false ->
-                    match |verdict|::verdict_create() {
-                        |verdict|::VerdictCreateOutcome::Failed -> check(false),
-                        |verdict|::VerdictCreateOutcome::Ok { verdict as owned_proof } -> {
-                            mutable proof: |verdict|::CheckedProgramVerdict = move owned_proof;
-                            proof.admitted = true;
-                            let rw_bits: u8 = |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE;
-                            |verdict|::set_machine_unsafe_atoms(@mutable proof, 0u64, |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ, rw_bits);
-
-                            slots[0u64].planning.validated.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
-                            slots[0u64].machine_id = 1u64;
-
-                            // Negative twin 1: missing all unsafe opt-ins refuses fail-closed.
-                            slots[0u64].enabled_unsafe_atoms = 0u8;
-                            check(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::UnauthorizedUnsafe);
-
-                            // Negative twin 2: partial unsafe opt-in (missing write atom) refuses fail-closed.
-                            slots[0u64].enabled_unsafe_atoms = |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ;
-                            check(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::UnauthorizedUnsafe);
-
-                            // Positive twin: full required unsafe opt-in admits the selected entry.
-                            slots[0u64].enabled_unsafe_atoms = rw_bits;
-                            check(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::Ready);
-
-                            // Non-application products defer to package-level unsafe admission.
-                            slots[0u64].planning.validated.product_kind = |planner|::PRODUCT_KIND_PACKAGE;
-                            slots[0u64].enabled_unsafe_atoms = 0u8;
-                            check(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::Ready);
-
-                            |verdict|::verdict_release(move proof);
-                        }
-                    }
-            };
+            verify_unsafe_slots(@mutable product_storage);
             |pages|::release_plain::<|bound|::Workspace>(move product_storage);
         }
     };
+
+    machine verify_unsafe_slots(
+        product_storage: @mutable |pages|::PageBuffer<|bound|::Workspace>
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let slots: @mutable [|bound|::Workspace] = |pages|::as_mut_slice::<|bound|::Workspace>(product_storage);
+        match slots.length == 0u64 {
+            true -> check(false),
+            false ->
+                match |verdict|::verdict_create() {
+                    |verdict|::VerdictCreateOutcome::Failed -> check(false),
+                    |verdict|::VerdictCreateOutcome::Ok { verdict as owned_proof } -> {
+                        mutable proof: |verdict|::CheckedProgramVerdict = move owned_proof;
+                        proof.admitted = true;
+                        let rw_bits: u8 = |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE;
+                        |verdict|::set_machine_unsafe_atoms(@mutable proof, 0u64, |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ, rw_bits);
+
+                        slots[0u64].planning.validated.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
+                        slots[0u64].machine_id = 1u64;
+
+                        // Negative twin 1: missing all unsafe opt-ins refuses fail-closed.
+                        slots[0u64].enabled_unsafe_atoms = 0u8;
+                        check(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::UnauthorizedUnsafe);
+
+                        // Negative twin 2: partial unsafe opt-in (missing write atom) refuses fail-closed.
+                        slots[0u64].enabled_unsafe_atoms = |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ;
+                        check(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::UnauthorizedUnsafe);
+
+                        // Positive twin: full required unsafe opt-in admits the selected entry.
+                        slots[0u64].enabled_unsafe_atoms = rw_bits;
+                        check(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::Ready);
+
+                        // Non-application products defer to package-level unsafe admission.
+                        slots[0u64].planning.validated.product_kind = |planner|::PRODUCT_KIND_PACKAGE;
+                        slots[0u64].enabled_unsafe_atoms = 0u8;
+                        check(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::Ready);
+
+                        |verdict|::verdict_release(move proof);
+                    }
+                }
+        };
+    }
+}
+
+const CP_SYM_U64: u32 = 2u32;
+const CP_SYM_CALLING_MOD: u32 = 3u32;
+const CP_SYM_CALLING: u32 = 4u32;
+const CP_SYM_CALLING_POLICY: u32 = 6u32;
+const CP_SYM_MAIN_MOD: u32 = 8u32;
+const CP_SYM_GENERIC_POLICY: u32 = 9u32;
+const CP_SYM_GP_PLAN: u32 = 12u32;
+const CP_SYM_BOX: u32 = 14u32;
+const CP_SYM_LOCAL_ENTRY: u32 = 16u32;
+const CP_SYM_VALUE_PLAN: u32 = 17u32;
+const CP_SYM_VALUE_PLAN_PLAN: u32 = 18u32;
+const CP_SYMBOL_COUNT: u64 = 18u64;
+const CP_OCCURRENCE_OFFSET: u64 = 6u64;
+const CP_PLAN_ERR_INCOMPLETE_SOURCE_BYTES: u8 = 13u8;
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    transition left.length != right.length {
+        true -> false,
+        false -> compare_at(left, right, 0u64)
+    }
+
+    machine compare_at(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index
+    {
+        transition {
+            index == left.length -> true,
+            left[index] != right[index] -> false,
+            _ -> compare_at(left, right, index + 1u64)
+        }
+    }
+}
+
+machine seed_calling_policy_symbol_fixture(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ready: bool8 = |symbols|::ensure_symbol_len(resolved, CP_SYMBOL_COUNT);
+    let outcome: bool8 = match ready {
+        false -> false,
+        true -> {
+            resolved.symbol_count = CP_SYMBOL_COUNT as u32;
+            let name_u64: u32 = |symbols|::intern_name(@mutable resolved.names, "u64");
+            let name_calling: u32 = |symbols|::intern_name(@mutable resolved.names, "Calling");
+            let name_policy: u32 = |symbols|::intern_name(@mutable resolved.names, "Policy");
+            let name_calling_policy: u32 = |symbols|::intern_name(@mutable resolved.names, "CallingPolicy");
+            let name_plan: u32 = |symbols|::intern_name(@mutable resolved.names, "plan");
+            let name_main: u32 = |symbols|::intern_name(@mutable resolved.names, "main.omg");
+            let name_generic_policy: u32 = |symbols|::intern_name(@mutable resolved.names, "GenericPolicy");
+            let name_element: u32 = |symbols|::intern_name(@mutable resolved.names, "Element");
+            let name_width: u32 = |symbols|::intern_name(@mutable resolved.names, "Width");
+            let name_policy_width: u32 = |symbols|::intern_name(@mutable resolved.names, "PolicyWidth");
+            let name_box: u32 = |symbols|::intern_name(@mutable resolved.names, "Box");
+            let name_box_elem: u32 = |symbols|::intern_name(@mutable resolved.names, "BoxElem");
+            let name_local_entry: u32 = |symbols|::intern_name(@mutable resolved.names, "LocalEntry");
+            let name_value_plan: u32 = |symbols|::intern_name(@mutable resolved.names, "ValuePlan");
+
+            let one_param: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+                start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                count: 1u32
+            };
+            let two_params: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+                start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                count: 2u32
+            };
+
+            |symbols|::symbol_kind_set(resolved, 0u64, |symbols|::KIND_ROOT);
+
+            |symbols|::symbol_kind_set(resolved, 1u64, |symbols|::KIND_BUILTIN_TYPE);
+            |symbols|::symbol_parent_set(resolved, 1u64, |symbols|::ROOT_SYMBOL);
+            |symbols|::symbol_name_set(resolved, 1u64, name_u64);
+
+            |symbols|::symbol_kind_set(resolved, 2u64, |symbols|::KIND_MODULE);
+            |symbols|::symbol_parent_set(resolved, 2u64, |symbols|::ROOT_SYMBOL);
+
+            |symbols|::symbol_kind_set(resolved, 3u64, |symbols|::KIND_TRAIT);
+            |symbols|::symbol_parent_set(resolved, 3u64, CP_SYM_CALLING_MOD);
+            |symbols|::symbol_name_set(resolved, 3u64, name_calling);
+            |symbols|::type_parameters_set(resolved, 3u64, one_param);
+
+            |symbols|::symbol_kind_set(resolved, 4u64, |symbols|::KIND_GENERIC_PARAM);
+            |symbols|::symbol_parent_set(resolved, 4u64, CP_SYM_CALLING);
+            |symbols|::symbol_name_set(resolved, 4u64, name_policy);
+            |symbols|::parameter_role_set(resolved, 4u64, |symbols|::PARAMETER_VALUE);
+            |symbols|::symbol_decl_index_set(resolved, 4u64, 0u32);
+
+            |symbols|::symbol_kind_set(resolved, 5u64, |symbols|::KIND_TRAIT);
+            |symbols|::symbol_parent_set(resolved, 5u64, CP_SYM_CALLING_MOD);
+            |symbols|::symbol_name_set(resolved, 5u64, name_calling_policy);
+
+            |symbols|::symbol_kind_set(resolved, 6u64, |symbols|::KIND_STATE);
+            |symbols|::symbol_parent_set(resolved, 6u64, CP_SYM_CALLING_POLICY);
+            |symbols|::symbol_name_set(resolved, 6u64, name_plan);
+
+            |symbols|::symbol_kind_set(resolved, 7u64, |symbols|::KIND_MODULE);
+            |symbols|::symbol_parent_set(resolved, 7u64, |symbols|::ROOT_SYMBOL);
+            |symbols|::module_filename_set(resolved, 7u64, name_main);
+
+            |symbols|::symbol_kind_set(resolved, 8u64, |symbols|::KIND_CONFORMANCE);
+            |symbols|::symbol_parent_set(resolved, 8u64, CP_SYM_MAIN_MOD);
+            |symbols|::symbol_name_set(resolved, 8u64, name_generic_policy);
+            |symbols|::type_parameters_set(resolved, 8u64, two_params);
+            |symbols|::implementation_heads_set(resolved, 8u64, |symbols|::ImplementationHead { selected_trait: CP_SYM_CALLING_POLICY,.. });
+
+            |symbols|::symbol_kind_set(resolved, 9u64, |symbols|::KIND_GENERIC_PARAM);
+            |symbols|::symbol_parent_set(resolved, 9u64, CP_SYM_GENERIC_POLICY);
+            |symbols|::symbol_name_set(resolved, 9u64, name_element);
+            |symbols|::parameter_role_set(resolved, 9u64, |symbols|::PARAMETER_TYPE);
+            |symbols|::symbol_decl_index_set(resolved, 9u64, 0u32);
+
+            |symbols|::symbol_kind_set(resolved, 10u64, |symbols|::KIND_GENERIC_PARAM);
+            |symbols|::symbol_parent_set(resolved, 10u64, CP_SYM_GENERIC_POLICY);
+            |symbols|::symbol_name_set(resolved, 10u64, name_width);
+            |symbols|::parameter_role_set(resolved, 10u64, |symbols|::PARAMETER_VALUE);
+            |symbols|::symbol_decl_index_set(resolved, 10u64, 1u32);
+
+            |symbols|::symbol_kind_set(resolved, 11u64, |symbols|::KIND_MACHINE);
+            |symbols|::symbol_parent_set(resolved, 11u64, CP_SYM_GENERIC_POLICY);
+            |symbols|::symbol_name_set(resolved, 11u64, name_plan);
+            |symbols|::symbol_decl_index_set(resolved, 11u64, 1u32);
+
+            |symbols|::symbol_kind_set(resolved, 12u64, |symbols|::KIND_CONSTANT);
+            |symbols|::symbol_parent_set(resolved, 12u64, CP_SYM_MAIN_MOD);
+            |symbols|::symbol_name_set(resolved, 12u64, name_policy_width);
+
+            |symbols|::symbol_kind_set(resolved, 13u64, |symbols|::KIND_DATA);
+            |symbols|::symbol_parent_set(resolved, 13u64, CP_SYM_MAIN_MOD);
+            |symbols|::symbol_name_set(resolved, 13u64, name_box);
+            |symbols|::type_parameters_set(resolved, 13u64, one_param);
+
+            |symbols|::symbol_kind_set(resolved, 14u64, |symbols|::KIND_GENERIC_PARAM);
+            |symbols|::symbol_parent_set(resolved, 14u64, CP_SYM_BOX);
+            |symbols|::symbol_name_set(resolved, 14u64, name_box_elem);
+            |symbols|::parameter_role_set(resolved, 14u64, |symbols|::PARAMETER_TYPE);
+            |symbols|::symbol_decl_index_set(resolved, 14u64, 0u32);
+
+            |symbols|::symbol_kind_set(resolved, 15u64, |symbols|::KIND_TRAIT);
+            |symbols|::symbol_parent_set(resolved, 15u64, CP_SYM_MAIN_MOD);
+            |symbols|::symbol_name_set(resolved, 15u64, name_local_entry);
+
+            |symbols|::symbol_kind_set(resolved, 16u64, |symbols|::KIND_TRAIT);
+            |symbols|::symbol_parent_set(resolved, 16u64, CP_SYM_MAIN_MOD);
+            |symbols|::symbol_name_set(resolved, 16u64, name_value_plan);
+
+            |symbols|::symbol_kind_set(resolved, 17u64, |symbols|::KIND_STATE);
+            |symbols|::symbol_parent_set(resolved, 17u64, CP_SYM_VALUE_PLAN);
+            |symbols|::symbol_name_set(resolved, 17u64, name_plan);
+
+            |symbols|::rebuild_symbol_index(resolved);
+            |typed_table|::init_for_symbols(typed, CP_SYMBOL_COUNT);
+            |typed_table|::sym_types_set(typed, 1u64, |typed_table|::TYPE_U64);
+            |prepared_table|::init_prepared_side_table_for_symbols(prepared, CP_SYMBOL_COUNT);
+            prepared.expressions_empty = true;
+            let sym_ready: bool8 = |prepared_table|::ensure_sym_len(prepared, CP_SYMBOL_COUNT);
+            match sym_ready {
+                false -> false,
+                true -> {
+                    let sym_consts: @mutable [|prepared_table|::ConstValue] = |dynamic_buffer|::as_mut_slice::<|prepared_table|::ConstValue>(@mutable prepared.sym_const);
+                    match sym_consts.length >= CP_SYMBOL_COUNT {
+                        false -> false,
+                        true -> {
+                            sym_consts[12u64] = |prepared_table|::const_uint(8u64);
+                            name_u64 != 0u32 && name_calling != 0u32 && name_calling_policy != 0u32 && name_plan != 0u32 && name_main != 0u32
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine bind_calling_occurrences_for_root_page(
+    source_bytes: @[u8],
+    type_tables: @|ast_types|::TypeReferenceTable,
+    expr_tables: @|ast_expr|::ExpressionTable,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let type_count: u64 = type_tables.count;
+    let static_count: u64 = expr_tables.static_count as u64;
+    let total_occ: u64 = CP_OCCURRENCE_OFFSET +| type_count +| static_count;
+    let reserved: bool8 = |symbols|::resolved_syntax_side_table_reserve_occurrences(resolved, total_occ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
+        @mutable resolved.type_syms,
+        type_count
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.static_syms, static_count);
+    let outcome: bool8 = match reserved {
+        false -> false,
+        true -> {
+            let stale_type_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable resolved.type_syms);
+            let stale_static_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable resolved.static_syms);
+            match stale_type_slice.length >= type_count && stale_static_slice.length >= static_count {
+                false -> false,
+                true -> {
+                    zero_stale_type_syms(stale_type_slice, type_count, 0u64);
+                    zero_stale_type_syms(stale_static_slice, static_count, 0u64);
+                    populate_occurrences(source_bytes, type_tables, expr_tables, resolved, type_count, 0u64);
+                    populate_static_occurrences(resolved, CP_OCCURRENCE_OFFSET +| type_count, static_count, 0u64);
+                    true
+                }
+            }
+        }
+    };
+    outcome
+
+    machine zero_stale_type_syms(
+        stale_slice: @mutable [u32],
+        limit: u64,
+        index: u64
+    )
+        requires index <= limit && limit <= stale_slice.length
+        terminates by limit - index
+    {
+        match index == limit {
+            true -> {},
+            false -> {
+                stale_slice[index] = 0u32;
+                zero_stale_type_syms(stale_slice, limit, index + 1u64)
+            }
+        };
+    }
+
+    machine is_calling_static_name(
+        source_bytes: @[u8],
+        type_tables: @|ast_types|::TypeReferenceTable,
+        static_name: |ast_types|::StaticName
+    ) -> bool8 {
+        let count: u64 = static_name.path.count as u64;
+        let start: u64 = static_name.path.start.arena_index as u64;
+        let names_slice: @[|ids|::Identifier] = |dynamic_buffer|::as_slice::<|ids|::Identifier>(@type_tables.names);
+        let outcome: bool8 = match count == 0u64 || start == 0u64 {
+            true -> false,
+            false -> {
+                let last_index: u64 = (start - 1u64) +| (count - 1u64);
+                match last_index < names_slice.length {
+                    false -> false,
+                    true -> {
+                        let ident: |ids|::Identifier = names_slice[last_index];
+                        let span_start: u64 = ident.source_span.span.start as u64;
+                        let span_end: u64 = ident.source_span.span.end as u64;
+                        match span_start <= span_end && span_end <= source_bytes.length {
+                            true -> bytes_equal(@source_bytes[span_start..span_end], "Calling"),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine is_calling_selection(
+        source_bytes: @[u8],
+        expr_tables: @|ast_expr|::ExpressionTable,
+        selection: |relocation|::PageHandle
+    ) -> bool8 {
+        let sel_idx: u64 = selection.arena_index as u64;
+        let outcome: bool8 = match sel_idx == 0u64 || sel_idx >(expr_tables.static_count as u64) || sel_idx > expr_tables.static_arguments.length {
+            true -> false,
+            false ->
+                match |ast_expr|::expr_static_arguments_get(expr_tables, sel_idx - 1u64) {
+                    |ast_expr|::StaticMachineArgument::Name { path,.. } -> {
+                        let count: u64 = path.count as u64;
+                        let start: u64 = path.start.arena_index as u64;
+                        let path_slice: @[|ids|::Identifier] = |dynamic_buffer|::as_slice::<|ids|::Identifier>(@expr_tables.path_members);
+                        match count == 0u64 || start == 0u64 {
+                            true -> false,
+                            false -> {
+                                let last_index: u64 = (start - 1u64) +| (count - 1u64);
+                                match last_index < path_slice.length {
+                                    false -> false,
+                                    true -> {
+                                        let ident: |ids|::Identifier = path_slice[last_index];
+                                        let span_start: u64 = ident.source_span.span.start as u64;
+                                        let span_end: u64 = ident.source_span.span.end as u64;
+                                        match span_start <= span_end && span_end <= source_bytes.length {
+                                            true ->
+                                                bytes_equal(@source_bytes[span_start..span_end], "Calling") || bytes_equal(
+                                                    @source_bytes[span_start..span_end],
+                                                    "|calling|::Calling"
+                                                ),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+        };
+        outcome
+    }
+
+    machine populate_occurrences(
+        source_bytes: @[u8],
+        type_tables: @|ast_types|::TypeReferenceTable,
+        expr_tables: @|ast_expr|::ExpressionTable,
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        limit: u64,
+        index: u64
+    )
+        requires index <= limit
+        terminates by limit - index
+    {
+        match index == limit {
+            true -> {},
+            false -> {
+                let target_sym: u32 = match index < type_tables.nodes.length {
+                    false -> 0u32,
+                    true ->
+                        match |ast_types|::tref_nodes_get(type_tables, index) {
+                            |ast_types|::TypeReferenceNode::Generic { base_name,.. } ->
+                                match is_calling_static_name(source_bytes, type_tables, base_name) {
+                                    true -> CP_SYM_CALLING,
+                                    false -> 0u32
+                                },
+                            |ast_types|::TypeReferenceNode::StaticSelection { selection } ->
+                                match is_calling_selection(source_bytes, expr_tables, selection) {
+                                    true -> CP_SYM_CALLING,
+                                    false -> 0u32
+                                },
+                            _ -> 0u32
+                        }
+                };
+                |symbols|::resolved_syntax_side_table_set_occurrence(resolved, CP_OCCURRENCE_OFFSET +| index, target_sym, 0u32, |symbols|::CallRoute { .. });
+                populate_occurrences(source_bytes, type_tables, expr_tables, resolved, limit, index + 1u64)
+            }
+        };
+    }
+
+    machine populate_static_occurrences(
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        base_offset: u64,
+        limit: u64,
+        index: u64
+    )
+        requires index <= limit
+        terminates by limit - index
+    {
+        match index == limit {
+            true -> {},
+            false -> {
+                |symbols|::resolved_syntax_side_table_set_occurrence(resolved, base_offset +| index, 0u32, 0u32, |symbols|::CallRoute { .. });
+                populate_static_occurrences(resolved, base_offset, limit, index + 1u64)
+            }
+        };
+    }
+}
+
+machine run_calling_policy_plan_case(
+    source_bytes: @[u8],
+    inputs: @mutable |sources|::Workspace,
+    root_parsed: @mutable |syntax|::ParsedText,
+    scratch_parsed: @mutable |syntax|::ParsedText,
+    additional_view: |packed|::View,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |syntax|::parsed_text_reset(root_parsed);
+    let parse_ok: bool8 = |syntax|::parse_scalar_text(source_bytes, root_parsed) in |syntax|::ParseResult::Complete;
+    let bound_ok: bool8 = match parse_ok {
+        false -> false,
+        true -> bind_calling_occurrences_for_root_page(source_bytes, @root_parsed.roots.tables.type_references, @root_parsed.roots.tables.expressions, resolved)
+    };
+    let status: u8 = match bound_ok {
+        false -> |calling_policies|::POLICY_CHECK_ERR_ALLOCATION,
+        true -> {
+            |prepared_table|::init_prepared_side_table_for_symbols(prepared, CP_SYMBOL_COUNT);
+            prepared.expressions_empty = true;
+            prepared.specs.type_args_count = 0u32;
+            let sym_ready: bool8 = |prepared_table|::ensure_sym_len(prepared, CP_SYMBOL_COUNT);
+            let sym_consts: @mutable [|prepared_table|::ConstValue] = |dynamic_buffer|::as_mut_slice::<|prepared_table|::ConstValue>(@mutable prepared.sym_const);
+            match sym_ready && sym_consts.length >= CP_SYMBOL_COUNT {
+                false -> |calling_policies|::POLICY_CHECK_ERR_ALLOCATION,
+                true -> {
+                    sym_consts[12u64] = |prepared_table|::const_uint(8u64);
+                    inputs.source_length = source_bytes.length;
+                    inputs.prepared.byte_count = source_bytes.length;
+                    inputs.entry_binding.module_scope = CP_SYM_MAIN_MOD;
+                    inputs.entry_binding.type_syms = |symbols|::SymbolSpan {
+                        start: CP_OCCURRENCE_OFFSET,
+                        length: root_parsed.roots.tables.type_references.count
+                    };
+                    inputs.entry_binding.static_syms = |symbols|::SymbolSpan {
+                        start: CP_OCCURRENCE_OFFSET +| root_parsed.roots.tables.type_references.count,
+                        length: root_parsed.roots.tables.expressions.static_count as u64
+                    };
+                    let empty_bindings: [|resolver|::ResolvedPage; 0] = [];
+                    |calling_policies|::plan_calling_policy_specs(
+                        @($inputs),
+                        source_bytes,
+                        @($root_parsed),
+                        additional_view,
+                        @empty_bindings[..],
+                        scratch_parsed,
+                        @($resolved),
+                        typed,
+                        prepared
+                    )
+                }
+            }
+        }
+    };
+    status
+}
+
+machine verify_calling_policy_diagnostic_twins(
+    resolved: @|symbols|::ResolvedSyntaxSideTable
+) -> bool8 {
+    mutable diagnostic_buffer: [u8; 256];
+
+    let missing_outcome: |calling_policies|::CallingPolicyCheckOutcome = |calling_policies|::CallingPolicyCheckOutcome {
+        status: |calling_policies|::POLICY_CHECK_ERR_MISSING_PROVIDER,
+        missing_requirement: CP_SYM_VALUE_PLAN_PLAN,
+        policy_machine: 0u32,
+        owner_trait: CP_SYM_LOCAL_ENTRY,
+        plan_validation: |policy|::BoundaryPlanValidation { .. },
+        rejection_reason_len: 0u64
+    };
+    let missing_len: u64 = |calling_policies|::format_calling_policy_check_error(
+        missing_outcome,
+        |targets|::PROFILE_LINUX_X64,
+        resolved,
+        "",
+        @mutable diagnostic_buffer[..]
+    );
+    let missing_ok: bool8 = bytes_equal(
+        @diagnostic_buffer[..missing_len],
+        "calling policy calls `main.omg::ValuePlan::plan` without a selected provider for target `linux_x86_64`"
+    );
+
+    let rejection_text: @[u8] = "selected policy helper denied this signature";
+    let rejected_outcome: |calling_policies|::CallingPolicyCheckOutcome = |calling_policies|::CallingPolicyCheckOutcome {
+        status: |calling_policies|::POLICY_CHECK_ERR_REJECTED,
+        missing_requirement: 0u32,
+        policy_machine: CP_SYM_GP_PLAN,
+        owner_trait: CP_SYM_LOCAL_ENTRY,
+        plan_validation: |policy|::make_rejected_validation(),
+        rejection_reason_len: rejection_text.length
+    };
+    let rejected_len: u64 = |calling_policies|::format_calling_policy_check_error(
+        rejected_outcome,
+        |targets|::PROFILE_LINUX_X64,
+        resolved,
+        rejection_text,
+        @mutable diagnostic_buffer[..]
+    );
+    let rejected_ok: bool8 = bytes_equal(
+        @diagnostic_buffer[..rejected_len],
+        "calling policy rejected the boundary: selected policy helper denied this signature"
+    );
+
+    let invalid_plan_outcome: |calling_policies|::CallingPolicyCheckOutcome = |calling_policies|::CallingPolicyCheckOutcome {
+        status: |calling_policies|::POLICY_CHECK_ERR_INVALID_PLAN,
+        missing_requirement: 0u32,
+        policy_machine: CP_SYM_GP_PLAN,
+        owner_trait: CP_SYM_LOCAL_ENTRY,
+        plan_validation: |policy|::BoundaryPlanValidation {
+            status: CP_PLAN_ERR_INCOMPLETE_SOURCE_BYTES,
+            value_index: 0u64,
+            is_result: true
+        },
+        rejection_reason_len: 0u64
+    };
+    let invalid_plan_len: u64 = |calling_policies|::format_calling_policy_check_error(
+        invalid_plan_outcome,
+        |targets|::PROFILE_LINUX_X64,
+        resolved,
+        "",
+        @mutable diagnostic_buffer[..]
+    );
+    let invalid_plan_ok: bool8 = bytes_equal(
+        @diagnostic_buffer[..invalid_plan_len],
+        "calling policy accepted an invalid plan: value 0 placement does not cover every source byte"
+    );
+
+    let ambiguous_outcome: |calling_policies|::CallingPolicyCheckOutcome = |calling_policies|::CallingPolicyCheckOutcome {
+        status: |calling_policies|::POLICY_CHECK_ERR_AMBIGUOUS_POLICY,
+        missing_requirement: 0u32,
+        policy_machine: 0u32,
+        owner_trait: CP_SYM_LOCAL_ENTRY,
+        plan_validation: |policy|::BoundaryPlanValidation { .. },
+        rejection_reason_len: 0u64
+    };
+    let ambiguous_len: u64 = |calling_policies|::format_calling_policy_check_error(
+        ambiguous_outcome,
+        |targets|::PROFILE_LINUX_X64,
+        resolved,
+        "",
+        @mutable diagnostic_buffer[..]
+    );
+    let ambiguous_ok: bool8 = bytes_equal(@diagnostic_buffer[..ambiguous_len], "ambiguous or duplicate calling policy on boundary trait");
+
+    let allocation_outcome: |calling_policies|::CallingPolicyCheckOutcome = |calling_policies|::CallingPolicyCheckOutcome {
+        status: |calling_policies|::POLICY_CHECK_ERR_ALLOCATION,
+        missing_requirement: 0u32,
+        policy_machine: 0u32,
+        owner_trait: 0u32,
+        plan_validation: |policy|::BoundaryPlanValidation { .. },
+        rejection_reason_len: 0u64
+    };
+    let allocation_len: u64 = |calling_policies|::format_calling_policy_check_error(
+        allocation_outcome,
+        |targets|::PROFILE_LINUX_X64,
+        resolved,
+        "",
+        @mutable diagnostic_buffer[..]
+    );
+    let allocation_ok: bool8 = bytes_equal(@diagnostic_buffer[..allocation_len], "calling policy check ran out of host memory");
+
+    let invalid_policy_outcome: |calling_policies|::CallingPolicyCheckOutcome = |calling_policies|::CallingPolicyCheckOutcome {
+        status: |calling_policies|::POLICY_CHECK_ERR_INVALID_POLICY,
+        missing_requirement: 0u32,
+        policy_machine: 0u32,
+        owner_trait: CP_SYM_LOCAL_ENTRY,
+        plan_validation: |policy|::BoundaryPlanValidation { .. },
+        rejection_reason_len: 0u64
+    };
+    let invalid_policy_len: u64 = |calling_policies|::format_calling_policy_check_error(
+        invalid_policy_outcome,
+        |targets|::PROFILE_LINUX_X64,
+        resolved,
+        "",
+        @mutable diagnostic_buffer[..]
+    );
+    let invalid_policy_ok: bool8 = bytes_equal(@diagnostic_buffer[..invalid_policy_len], "calling policy specification or plan is invalid");
+
+    let unknown_outcome: |calling_policies|::CallingPolicyCheckOutcome = |calling_policies|::CallingPolicyCheckOutcome {
+        status: 99u8,
+        missing_requirement: 0u32,
+        policy_machine: 0u32,
+        owner_trait: 0u32,
+        plan_validation: |policy|::BoundaryPlanValidation { .. },
+        rejection_reason_len: 0u64
+    };
+    let unknown_len: u64 = |calling_policies|::format_calling_policy_check_error(
+        unknown_outcome,
+        |targets|::PROFILE_LINUX_X64,
+        resolved,
+        "",
+        @mutable diagnostic_buffer[..]
+    );
+    let unknown_ok: bool8 = bytes_equal(@diagnostic_buffer[..unknown_len], "calling policy specification or plan is invalid");
+
+    missing_ok && rejected_ok && invalid_plan_ok && ambiguous_ok && allocation_ok && invalid_policy_ok && unknown_ok
+}
+
+machine verify_calling_policy_spec_twins(
+    inputs: @mutable |sources|::Workspace,
+    root_parsed: @mutable |syntax|::ParsedText,
+    scratch_parsed: @mutable |syntax|::ParsedText,
+    additional_view: |packed|::View,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive twin 1: root page entry_binding.type_syms (stale zero resolved.type_syms),
+    // primitive builtin type arg (`u64` -> type_args[0] = CP_SYM_U64, structures[0] = TYPE_NONE),
+    // and unsigned literal const arg (`8u64`) when `prepared.expressions_empty == true`.
+    let status_prim_lit: u8 = run_calling_policy_plan_case(
+        "public boundary trait LocalEntry: Calling<GenericPolicy<u64, 8u64>> {}",
+        inputs,
+        root_parsed,
+        scratch_parsed,
+        additional_view,
+        resolved,
+        typed,
+        prepared
+    );
+    let prim_lit_ok: bool8 = status_prim_lit == |calling_policies|::POLICY_CHECK_OK && prepared.specs.count == 1u32 && check_prim_spec_row(
+        @($prepared),
+        CP_SYM_U64,
+        8u64
+    );
+
+    // Positive twin 2: untyped unsigned integer literal (`8`) when `prepared.expressions_empty == true`.
+    let status_untyped_lit: u8 = run_calling_policy_plan_case(
+        "public boundary trait LocalEntry: Calling<GenericPolicy<u64, 8>> {}",
+        inputs,
+        root_parsed,
+        scratch_parsed,
+        additional_view,
+        resolved,
+        typed,
+        prepared
+    );
+    let untyped_lit_ok: bool8 = status_untyped_lit == |calling_policies|::POLICY_CHECK_OK && prepared.specs.count == 1u32 && check_prim_spec_row(
+        @($prepared),
+        CP_SYM_U64,
+        8u64
+    );
+
+    // Positive twin 3: structured generic type arg (`Box<u64>`) + named `const` (`PolicyWidth`).
+    let status_box_const: u8 = run_calling_policy_plan_case(
+        "public boundary trait LocalEntry: Calling<GenericPolicy<Box<u64>, PolicyWidth>> {}",
+        inputs,
+        root_parsed,
+        scratch_parsed,
+        additional_view,
+        resolved,
+        typed,
+        prepared
+    );
+    let box_const_ok: bool8 = status_box_const == |calling_policies|::POLICY_CHECK_OK && prepared.specs.count == 1u32 && check_structured_spec_row(
+        @($typed),
+        @($prepared),
+        CP_SYM_BOX,
+        8u64
+    );
+
+    // Fail-closed negative twin 1: signed integer literal (`8i64`) when `expr_const` is empty.
+    let status_signed_lit: u8 = run_calling_policy_plan_case(
+        "public boundary trait LocalEntry: Calling<GenericPolicy<u64, 8i64>> {}",
+        inputs,
+        root_parsed,
+        scratch_parsed,
+        additional_view,
+        resolved,
+        typed,
+        prepared
+    );
+    let signed_lit_refused: bool8 = status_signed_lit == |calling_policies|::POLICY_CHECK_ERR_INVALID_POLICY && prepared.specs.count == 0u32;
+
+    // Fail-closed negative twin 2: non-literal expression (`1u64 + 2u64`) when `expr_const` is empty.
+    let status_non_lit: u8 = run_calling_policy_plan_case(
+        "public boundary trait LocalEntry: Calling<GenericPolicy<u64, 1u64 + 2u64>> {}",
+        inputs,
+        root_parsed,
+        scratch_parsed,
+        additional_view,
+        resolved,
+        typed,
+        prepared
+    );
+    let non_lit_refused: bool8 = status_non_lit == |calling_policies|::POLICY_CHECK_ERR_INVALID_POLICY && prepared.specs.count == 0u32;
+
+    // Fail-closed negative twin 3: unresolved named type argument (`UnknownType`).
+    let status_unknown_type: u8 = run_calling_policy_plan_case(
+        "public boundary trait LocalEntry: Calling<GenericPolicy<UnknownType, 8u64>> {}",
+        inputs,
+        root_parsed,
+        scratch_parsed,
+        additional_view,
+        resolved,
+        typed,
+        prepared
+    );
+    let unknown_type_refused: bool8 = status_unknown_type == |calling_policies|::POLICY_CHECK_ERR_INVALID_POLICY && prepared.specs.count == 0u32;
+
+    // Fail-closed negative twin 4: duplicate `Calling<...>` attachment on one boundary trait.
+    let status_duplicate: u8 = run_calling_policy_plan_case(
+        "public boundary trait LocalEntry: Calling<GenericPolicy<u64, 8u64>> + Calling<GenericPolicy<u64, 8u64>> {}",
+        inputs,
+        root_parsed,
+        scratch_parsed,
+        additional_view,
+        resolved,
+        typed,
+        prepared
+    );
+    let duplicate_refused: bool8 = status_duplicate == |calling_policies|::POLICY_CHECK_ERR_AMBIGUOUS_POLICY;
+
+    // Positive twin 4: module-qualified `|calling|::Calling<GenericPolicy<Box<u64>, PolicyWidth>>`
+    // (`TypeReferenceNode::StaticSelection` + nested `StaticMachineArgument::Name`, exact real sample shape).
+    let status_qualified_box: u8 = run_calling_policy_plan_case(
+        "public boundary trait LocalEntry: |calling|::Calling<GenericPolicy<Box<u64>, PolicyWidth>> {}",
+        inputs,
+        root_parsed,
+        scratch_parsed,
+        additional_view,
+        resolved,
+        typed,
+        prepared
+    );
+    let qualified_box_ok: bool8 = status_qualified_box == |calling_policies|::POLICY_CHECK_OK && prepared.specs.count == 1u32 && check_structured_spec_row(
+        @($typed),
+        @($prepared),
+        CP_SYM_BOX,
+        8u64
+    );
+
+    // Positive twin 5: module-qualified `|calling|::Calling<GenericPolicy<u64, 8u64>>`
+    // (`StaticSelection` + primitive `KIND_BUILTIN_TYPE` + `StaticMachineArgument::ConstLiteral`).
+    let status_qualified_prim: u8 = run_calling_policy_plan_case(
+        "public boundary trait LocalEntry: |calling|::Calling<GenericPolicy<u64, 8u64>> {}",
+        inputs,
+        root_parsed,
+        scratch_parsed,
+        additional_view,
+        resolved,
+        typed,
+        prepared
+    );
+    let qualified_prim_ok: bool8 = status_qualified_prim == |calling_policies|::POLICY_CHECK_OK && prepared.specs.count == 1u32 && check_prim_spec_row(
+        @($prepared),
+        CP_SYM_U64,
+        8u64
+    );
+
+    // Fail-closed negative twin 5: module-qualified `|calling|::Calling<GenericPolicy<u64, 8i64>>`
+    // rejects signed `StaticMachineArgument::ConstLiteral`.
+    let status_qualified_signed: u8 = run_calling_policy_plan_case(
+        "public boundary trait LocalEntry: |calling|::Calling<GenericPolicy<u64, 8i64>> {}",
+        inputs,
+        root_parsed,
+        scratch_parsed,
+        additional_view,
+        resolved,
+        typed,
+        prepared
+    );
+    let qualified_signed_refused: bool8 = status_qualified_signed == |calling_policies|::POLICY_CHECK_ERR_INVALID_POLICY && prepared.specs.count == 0u32;
+
+    // Fail-closed negative twin 6: module-qualified `|calling|::Calling<GenericPolicy<UnknownType, 8u64>>`
+    // rejects unresolved static type argument.
+    let status_qualified_unknown: u8 = run_calling_policy_plan_case(
+        "public boundary trait LocalEntry: |calling|::Calling<GenericPolicy<UnknownType, 8u64>> {}",
+        inputs,
+        root_parsed,
+        scratch_parsed,
+        additional_view,
+        resolved,
+        typed,
+        prepared
+    );
+    let qualified_unknown_refused: bool8 = status_qualified_unknown == |calling_policies|::POLICY_CHECK_ERR_INVALID_POLICY && prepared.specs.count == 0u32;
+
+    prim_lit_ok && untyped_lit_ok && box_const_ok && signed_lit_refused && non_lit_refused && unknown_type_refused && duplicate_refused && qualified_box_ok
+        && qualified_prim_ok && qualified_signed_refused && qualified_unknown_refused
+
+    machine check_prim_spec_row(
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
+        expected_type_sym: u32,
+        expected_const: u64
+    ) -> bool8 {
+        let starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.arg_start);
+        let counts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.arg_count);
+        let type_args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.type_args);
+        let structures: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.structured_types);
+        let has_const: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@prepared.specs.has_const_value);
+        let const_vals: @[|prepared_table|::ConstValue] = |dynamic_buffer|::as_slice::<|prepared_table|::ConstValue>(@prepared.specs.const_values);
+        let outcome: bool8 = match starts.length > 0u64 && counts.length > 0u64 && counts[0u64] == 2u32 {
+            false -> false,
+            true -> {
+                let first: u64 = starts[0u64] as u64;
+                let second: u64 = first +| 1u64;
+                match first < type_args.length && first < structures.length && first < has_const.length && second < type_args.length && second < structures.length
+                        && second < has_const.length && second < const_vals.length {
+                    false -> false,
+                    true ->
+                        type_args[first] == expected_type_sym && structures[first] == |typed_table|::TYPE_NONE && !has_const[first] && type_args[second] == |symbols|::SYMBOL_NONE
+                            && structures[second] == |typed_table|::TYPE_NONE && has_const[second] && const_vals[second].kind == |prepared_table|::CONST_UINT
+                            && const_vals[second].u64_val == expected_const
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_structured_spec_row(
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
+        expected_base_sym: u32,
+        expected_const: u64
+    ) -> bool8 {
+        let starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.arg_start);
+        let counts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.arg_count);
+        let type_args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.type_args);
+        let structures: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.specs.structured_types);
+        let has_const: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@prepared.specs.has_const_value);
+        let const_vals: @[|prepared_table|::ConstValue] = |dynamic_buffer|::as_slice::<|prepared_table|::ConstValue>(@prepared.specs.const_values);
+        let outcome: bool8 = match starts.length > 0u64 && counts.length > 0u64 && counts[0u64] == 2u32 {
+            false -> false,
+            true -> {
+                let first: u64 = starts[0u64] as u64;
+                let second: u64 = first +| 1u64;
+                match first < type_args.length && first < structures.length && first < has_const.length && second < type_args.length && second < structures.length
+                        && second < has_const.length && second < const_vals.length {
+                    false -> false,
+                    true -> {
+                        let struct_ty: u32 = structures[first];
+                        type_args[first] == |symbols|::SYMBOL_NONE && struct_ty != |typed_table|::TYPE_NONE && |typed_table|::type_kind(@typed.pool, struct_ty) == |typed_table|::TY_KIND_GENERIC_INSTANCE
+                            && |typed_table|::type_data_a(@typed.pool, struct_ty) == expected_base_sym && has_const[second] && const_vals[second].kind == |prepared_table|::CONST_UINT
+                            && const_vals[second].u64_val == expected_const
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine test_calling_policy_check_planning_and_diagnostics_twins()
+    satisfies CapturedSourceTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let passed: bool8 = match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> false,
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as owned_resolved } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move owned_resolved;
+            let step_typed: bool8 = match |typed_table|::typed_syntax_side_table_create() {
+                |typed_table|::TypedSyntaxSideTableCreateOutcome::Failed -> false,
+                |typed_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed as owned_typed } -> {
+                    mutable typed: |typed_table|::TypedSyntaxSideTable = move owned_typed;
+                    let step_prep: bool8 = match |prepared_table|::prepared_syntax_side_table_create() {
+                        |prepared_table|::PreparedCreateOutcome::Failed -> false,
+                        |prepared_table|::PreparedCreateOutcome::Ok { prepared as owned_prepared } -> {
+                            mutable prepared: |prepared_table|::PreparedSyntaxSideTable = move owned_prepared;
+                            let step_root: bool8 = match |syntax|::parsed_text_create() {
+                                |syntax|::ParsedTextCreateOutcome::Failed -> false,
+                                |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_root } -> {
+                                    mutable root_parsed: |syntax|::ParsedText = move owned_root;
+                                    let step_scratch: bool8 = match |syntax|::parsed_text_create() {
+                                        |syntax|::ParsedTextCreateOutcome::Failed -> false,
+                                        |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_scratch } -> {
+                                            mutable scratch_parsed: |syntax|::ParsedText = move owned_scratch;
+                                            let step_block: bool8 = match |packed|::block_create() {
+                                                |packed|::BlockCreateOutcome::Failed -> false,
+                                                |packed|::BlockCreateOutcome::Ok { block as owned_block } -> {
+                                                    mutable additional: |packed|::Block = move owned_block;
+                                                    let step_ws: bool8 = match |pages|::allocate_zeroed::<|sources|::Workspace>(1u64) {
+                                                        |pages|::ZeroedAllocation::Failed -> false,
+                                                        |pages|::ZeroedAllocation::Ready { storage as owned_ws } -> {
+                                                            mutable ws_storage: |pages|::PageBuffer<|sources|::Workspace> = move owned_ws;
+                                                            let ws_slots: @mutable [|sources|::Workspace] = |pages|::as_mut_slice::<|sources|::Workspace>(@mutable ws_storage);
+                                                            let inner_ok: bool8 = match ws_slots.length == 0u64 {
+                                                                true -> false,
+                                                                false -> {
+                                                                    let seeded: bool8 = seed_calling_policy_symbol_fixture(
+                                                                        @mutable resolved,
+                                                                        @mutable typed,
+                                                                        @mutable prepared
+                                                                    );
+                                                                    let diag_ok: bool8 = match seeded {
+                                                                        false -> false,
+                                                                        true -> verify_calling_policy_diagnostic_twins(@resolved)
+                                                                    };
+                                                                    let spec_ok: bool8 = match diag_ok {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            verify_calling_policy_spec_twins(
+                                                                                @mutable ws_slots[0u64],
+                                                                                @mutable root_parsed,
+                                                                                @mutable scratch_parsed,
+                                                                                |packed|::prefix(|packed|::view(@additional), 0u64),
+                                                                                @mutable resolved,
+                                                                                @mutable typed,
+                                                                                @mutable prepared
+                                                                            )
+                                                                    };
+                                                                    spec_ok
+                                                                }
+                                                            };
+                                                            |pages|::release_plain::<|sources|::Workspace>(move ws_storage);
+                                                            inner_ok
+                                                        }
+                                                    };
+                                                    |packed|::block_release(move additional);
+                                                    step_ws
+                                                }
+                                            };
+                                            |syntax|::parsed_text_release(move scratch_parsed);
+                                            step_block
+                                        }
+                                    };
+                                    |syntax|::parsed_text_release(move root_parsed);
+                                    step_scratch
+                                }
+                            };
+                            |prepared_table|::prepared_syntax_side_table_release(move prepared);
+                            step_root
+                        }
+                    };
+                    |typed_table|::typed_syntax_side_table_release(move typed);
+                    step_prep
+                }
+            };
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            step_typed
+        }
+    };
+    check(passed);
 }
