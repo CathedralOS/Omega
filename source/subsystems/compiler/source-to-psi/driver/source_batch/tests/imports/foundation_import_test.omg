@@ -1718,6 +1718,199 @@ public machine test_dependent_arrow_definitions_need_a_proof_sort_03()
     );
 }
 
+public machine test_identity_applied_generic_carrier_region_shape()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data IntervalSet<CoordinateSpace> { start: u64; end: u64; } public data Region<AddressSpace> {} public data VacantRegionParts<AddressSpace> { left: Region<AddressSpace>; right: Region<AddressSpace>; } machine measure<AddressSpace>(region: @Region<AddressSpace>) -> IntervalSet<AddressSpace> { IntervalSet { start: 0u64, end: 0u64 } } let no_wrap(base: u64, length: u64): |proof|::Strict<0> = base <= length; machine split_vacant<AddressSpace>(region: Region<AddressSpace>, base: u64, length: u64) -> VacantRegionParts<AddressSpace> ensures no_wrap(base, length), |proof|::Identity::<IntervalSet<AddressSpace>>(measure(old(@region)), separate(measure(@result.left), measure(@result.right))) { let {} = region; VacantRegionParts { left: Region {}, right: Region {} } }",
+        |typed_side|::TYPE_REFUSAL_NONE
+    );
+}
+
+public machine test_identity_applied_generic_carrier_concrete_seq()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data Seq<T> { case Empty; case Cons(head: T, tail: Seq<T>); } machine keep_seq(items: Seq<u64>) -> Seq<u64> ensures |proof|::Identity::<Seq<u64>>(result, items) { items }",
+        |typed_side|::TYPE_REFUSAL_NONE
+    );
+}
+
+public machine test_identity_applied_generic_carrier_alias_expansion()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data IntervalSet<CoordinateSpace> { start: u64; end: u64; } data SpanSet<Space> = IntervalSet<Space>; machine preserve<AddressSpace>(left: IntervalSet<AddressSpace>, right: IntervalSet<AddressSpace>) ensures |proof|::Identity::<SpanSet<AddressSpace>>(left, right) {}",
+        |typed_side|::TYPE_REFUSAL_NONE
+    );
+}
+
+public machine test_identity_applied_generic_carrier_argument_mismatch_refused()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data IntervalSet<CoordinateSpace> { start: u64; end: u64; } machine bad(left: IntervalSet<u64>, right: IntervalSet<bool8>) ensures |proof|::Identity::<IntervalSet<u64>>(left, right) {}",
+        |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH
+    );
+}
+
+public machine test_identity_applied_generic_carrier_imported_measure_region_shape()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    let entry_source: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; use measure.omg as measure; public data Region<AddressSpace> [linear, erased] {} public domain<AddressSpace> Region<AddressSpace>::Backed; public machine Backed::measure<AddressSpace>(region: @Region<AddressSpace>) -> |measure|::IntervalSet<AddressSpace> { |measure|::IntervalSet { start: 0u64, end: 0u64 } } public data VacantRegionParts<AddressSpace> [linear, erased] { left [erased]: Region<AddressSpace> in Backed; right [erased]: Region<AddressSpace> in Backed; } let no_wrap(base: u64, length: u64): |proof|::Strict<0> = base <= length; machine split_vacant<AddressSpace>(region: Region<AddressSpace> in Backed, base: u64, length: u64) -> VacantRegionParts<AddressSpace> ensures no_wrap(base, length), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Backed::measure(old(@region)), separate(Backed::measure(@result.left), Backed::measure(@result.right))) { let {} = region; let left_raw: Region<AddressSpace> = Region {}; let right_raw: Region<AddressSpace> = Region {}; VacantRegionParts { left: left_raw as + Backed, right: right_raw as + Backed } }";
+    let measure_source: @[u8] = "public data IntervalSet<CoordinateSpace> { start: u64; end: u64; }";
+    mutable pool: [u8; 4096];
+    let entry_end: u64 = |source_text|::append_bytes(@mutable pool[..], 0, entry_source);
+    let foundation_path_end: u64 = |source_text|::append_bytes(@mutable pool[..], entry_end, "language/core/proof/foundation.omg");
+    let foundation_body_end: u64 = |source_text|::append_bytes(
+        @mutable pool[..],
+        foundation_path_end,
+        "// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n"
+    );
+    let measure_path_end: u64 = |source_text|::append_bytes(@mutable pool[..], foundation_body_end, "measure.omg");
+    let measure_body_end: u64 = |source_text|::append_bytes(@mutable pool[..], measure_path_end, measure_source);
+    |test_helpers|::require_true(entry_end == entry_source.length && foundation_path_end > entry_end && foundation_body_end > foundation_path_end
+        && measure_path_end > foundation_body_end && measure_body_end > measure_path_end && measure_body_end <= pool.length);
+    mutable files: [|custody|::SourceFile; 3] = [
+        |test_helpers|::source_file_span(0, 0, entry_end),
+        |test_helpers|::source_file_span(1, foundation_path_end, foundation_body_end - foundation_path_end),
+        |test_helpers|::source_file_span(2, measure_path_end, measure_body_end - measure_path_end)
+    ];
+    files[1].path = |custody|::TextSpan { start: entry_end, len: foundation_path_end - entry_end };
+    files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    files[2].path = |custody|::TextSpan {
+        start: foundation_body_end,
+        len: measure_path_end - foundation_body_end
+    };
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |typed_side|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
+    let imports: [|sources|::SourceImportBinding; 2] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0,
+            import_ordinal: 0,
+            declaration_source_id: 1
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 0,
+            import_ordinal: 1,
+            declaration_source_id: 2
+        }
+    ];
+    |test_helpers|::parse_selected_entry(@files[..], @pool[..measure_body_end], 1, @mutable pages, @mutable pages_entry);
+    |test_helpers|::expect_resolve_imported_entry(
+        entry_source,
+        files[0],
+        @pages_entry.roots,
+        @pool[..measure_body_end],
+        @pages,
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    );
+    let outcome: |type_batch|::ModuleResult = type_three_file_entry(
+        entry_source,
+        @pages_entry,
+        @first,
+        @pool[..measure_body_end],
+        @pages,
+        @bindings[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output
+    );
+    |test_helpers|::require_true(outcome in |type_batch|::ModuleResult::Complete);
+    |type_batch|::release_batch(move output);
+    |typed_side|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+    |syntax|::parsed_text_release(move pages_entry);
+    |packed|::block_release(move pages);
+
+    machine type_three_file_entry(
+        entry_source: @[u8],
+        pages_entry: @|syntax|::ParsedText,
+        first_page: @|resolve_batch|::ResolvedPage,
+        all_bytes: @[u8],
+        pages: @|packed|::Block,
+        dependency_pages: @[|resolve_batch|::ResolvedPage],
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_side|::TypedSyntaxSideTable,
+        output: @mutable |type_batch|::TypedBatch
+    ) -> |type_batch|::ModuleResult {
+        |type_batch|::type_with_entry(
+            entry_source,
+            @pages_entry.roots,
+            first_page,
+            all_bytes,
+            |packed|::tail(|packed|::view(pages)),
+            dependency_pages,
+            symbols,
+            typed,
+            output
+        )
+    }
+}
+
+public machine test_identity_applied_generic_carrier_wrong_arity_refused()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_resolve_refusal_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data IntervalSet<CoordinateSpace> { start: u64; end: u64; } machine bad(left: IntervalSet<u64>, right: IntervalSet<u64>) ensures |proof|::Identity::<IntervalSet<u64, bool8>>(left, right) {}",
+        |resolved_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION
+    );
+}
+
+public machine test_identity_applied_generic_carrier_unapplied_refused()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_resolve_refusal_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data IntervalSet<CoordinateSpace> { start: u64; end: u64; } machine bad(left: IntervalSet<u64>, right: IntervalSet<u64>) ensures |proof|::Identity::<IntervalSet>(left, right) {}",
+        |resolved_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION
+    );
+}
+
+public machine test_identity_applied_generic_carrier_const_arg_refused()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_resolve_refusal_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data IntervalSet<CoordinateSpace> { start: u64; end: u64; } machine bad(left: IntervalSet<u64>, right: IntervalSet<u64>) ensures |proof|::Identity::<IntervalSet<42>>(left, right) {}",
+        |resolved_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION
+    );
+}
+
+public machine test_identity_applied_generic_carrier_value_param_refused()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data IntervalSet<CoordinateSpace> { start: u64; end: u64; } machine bad<const N: u64>(left: IntervalSet<u64>, right: IntervalSet<u64>) ensures |proof|::Identity::<IntervalSet<N>>(left, right) {}",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+}
+
+public machine test_identity_applied_generic_carrier_trait_owner_refused()
+    satisfies DependentArrowMathTests::run
+    crashes? Trap
+{
+    proposition_case(
+        "use {omega}/language/core/proof/foundation.omg as proof; public trait Marker<T> {} machine bad(left: u64, right: u64) ensures |proof|::Identity::<Marker<u64>>(left, right) {}",
+        |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS
+    );
+}
+
 machine proposition_case(
     entry_source: @[u8],
     refusal_kind: u8
@@ -1804,6 +1997,81 @@ machine proposition_case(
             symbols,
             typed,
             output
+        )
+    }
+}
+
+machine proposition_resolve_refusal_case(
+    entry_source: @[u8],
+    refusal_kind: u8
+)
+    crashes? Trap
+{
+    mutable pool: [u8; 4096];
+    let entry_end: u64 = |source_text|::append_bytes(@mutable pool[..], 0, entry_source);
+    let path_end: u64 = |source_text|::append_bytes(@mutable pool[..], entry_end, "language/core/proof/foundation.omg");
+    let body_end: u64 = |source_text|::append_bytes(
+        @mutable pool[..],
+        path_end,
+        "// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n"
+    );
+    |test_helpers|::require_true(entry_end == entry_source.length && path_end > entry_end && body_end > path_end && body_end <= pool.length);
+    mutable files: [|custody|::SourceFile; 2] = [
+        |test_helpers|::source_file_span(0, 0, entry_end),
+        |test_helpers|::source_file_span(1, path_end, body_end - path_end)
+    ];
+    files[1].path = |custody|::TextSpan { start: entry_end, len: path_end - entry_end };
+    files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    |test_helpers|::parse_selected_entry(@files[..], @pool[..body_end], 1, @mutable pages, @mutable pages_entry);
+    let outcome: |resolve_batch|::ModuleResult = resolve_entry_with_pages(
+        entry_source,
+        files[0],
+        @pages_entry,
+        @pool[..body_end],
+        @pages,
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    );
+    match outcome {
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> |test_helpers|::require_true(source_id == 0 && refusal.kind == refusal_kind),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |resolved_table|::resolved_syntax_side_table_release(move symbols);
+    |syntax|::parsed_text_release(move pages_entry);
+    |packed|::block_release(move pages);
+
+    machine resolve_entry_with_pages(
+        entry_source: @[u8],
+        entry_file: |custody|::SourceFile,
+        pages_entry: @|syntax|::ParsedText,
+        all_bytes: @[u8],
+        pages: @|packed|::Block,
+        imports: @[|sources|::SourceImportBinding],
+        first_page: @mutable |resolve_batch|::ResolvedPage,
+        dependency_pages: @mutable [|resolve_batch|::ResolvedPage],
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable
+    ) -> |resolve_batch|::ModuleResult {
+        |resolve_batch|::resolve_imported_with_entry(
+            entry_source,
+            entry_file,
+            @pages_entry.roots,
+            all_bytes,
+            |packed|::tail(|packed|::view(pages)),
+            |sources|::SourceRoots { .. },
+            imports,
+            first_page,
+            dependency_pages,
+            symbols
         )
     }
 }

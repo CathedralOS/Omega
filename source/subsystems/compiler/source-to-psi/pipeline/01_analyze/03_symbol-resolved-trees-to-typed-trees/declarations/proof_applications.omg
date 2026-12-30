@@ -832,52 +832,6 @@ machine form_application(
         outcome
     }
 
-    machine plain_declaration(
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        symbol: u32
-    ) -> bool8 {
-        let index: u64 = symbol as u64;
-        let outcome: bool8 = match index > 0 && index <= resolved.data_lifetime_count.length && index <= resolved.type_parameters.length {
-            true ->
-                |resolved_syntax_side_table|::data_lifetime_count_get(resolved, index - 1) == 0 && |resolved_syntax_side_table|::type_parameters_get(
-                    resolved,
-                    index - 1
-                ).count == 0,
-            false -> false
-        };
-        outcome
-    }
-
-    machine unfold_plain_identity_target(
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        symbol: u32
-    ) -> u32 {
-        follow_plain(resolved, symbol, resolved.symbol_count)
-
-        machine follow_plain(
-            resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-            current: u32,
-            remaining: u32
-        ) -> u32
-            terminates by remaining
-        {
-            let current_slot: u64 = (current as u64) -| 1u64;
-            let outcome: u32 = match {
-                remaining == 0u32 || current == 0u32 || current > resolved.symbol_count || current_slot >= resolved.symbol_kind.length -> 0u32,
-                |type_declarations|::lookup_symbol_kind(resolved, current) != |resolved_syntax_side_table|::KIND_TYPE_ALIAS -> current,
-                !plain_declaration(resolved, current) || current_slot >= resolved.alias_targets.length -> 0u32,
-                _ -> {
-                    let next_symbol: u32 = |resolved_syntax_side_table|::alias_targets_get(resolved, current_slot).named_symbol;
-                    match next_symbol == 0u32 {
-                        true -> 0u32,
-                        false -> follow_plain(resolved, next_symbol, remaining - 1u32)
-                    }
-                }
-            };
-            outcome
-        }
-    }
-
     machine check_identity(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -899,28 +853,14 @@ machine form_application(
             index == 0 || index > typed.expr_types.length || index > typed.call_targets.length || head == 0 || head > resolved.expr_syms.length || |resolved_syntax_side_table|::expr_syms_get(resolved, head - 1) != symbol || argument == 0 || argument >(tables.expressions.static_count as u64) || argument > tables.expressions.static_arguments.length || argument > resolved.static_syms.length || argument > typed.static_types.length || first == 0 || first >= (tables.expressions.handle_count as u64) || first >= tables.expressions.expression_handles.length ->
                 |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
             _ -> {
-                // Plain data and builtin carriers live in Type 0. Do not
-                // erase a higher application to its base declaration.
-                let raw_owner: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, argument - 1);
-                let owner: u32 = unfold_plain_identity_target(resolved, raw_owner);
-                let kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, owner);
-                let plain_data: bool8 = kind == |resolved_syntax_side_table|::KIND_DATA && plain_declaration(resolved, owner);
-                let type_param: bool8 = kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && owner != 0u32 && (owner as u64) <= resolved.parameter_role.length
-                    && |resolved_syntax_side_table|::parameter_role_get(resolved, (owner as u64) - 1u64) == |resolved_syntax_side_table|::PARAMETER_TYPE;
-                let carrier: u32 = match |exprs|::expr_static_arguments_get(@tables.expressions, argument - 1) {
-                    |exprs|::StaticMachineArgument::Name { path, application } ->
-                        match {
-                            path.count == 0 || application.member.arena_index != 0 || |exprs|::has_application(application) || owner == 0u32 ->
-                                |typed_syntax_side_table|::TYPE_NONE,
-                            plain_data || kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE -> |type_declarations|::get_sym_type(typed, owner),
-                            type_param ->
-                                |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM, owner, 0, 0),
-                            _ -> |typed_syntax_side_table|::TYPE_NONE
-                        },
-                    _ -> |typed_syntax_side_table|::TYPE_NONE
-                };
+                // Plain data, applied generic data/alias carriers, builtin
+                // carriers, and type parameters live in Type 0. Never erase an
+                // unapplied generic declaration or admit non-type/bad-arity
+                // applications.
+                let carrier: u32 = lower_identity_carrier(tables, resolved, argument - 1u64, start, end, typed);
                 let universe: u32 = resolved.first_fixed_core +| (|builtin|::CORE_TYPE as u32);
                 match {
+                    !|typed_syntax_side_table|::is_ok(typed) -> {},
                     carrier == |typed_syntax_side_table|::TYPE_NONE || |type_declarations|::lookup_symbol_kind(resolved, universe) != |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION ->
                         |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, start, end, 0, 0),
                     _ -> {
@@ -960,6 +900,563 @@ machine form_application(
                 }
             }
         };
+    }
+}
+
+const INLINE_IDENTITY_CARRIER_WORK: u64 = 32u64;
+
+data IdentityCarrierWalk [copy] {
+    case Valid;
+    case Invalid;
+    case TableFull;
+}
+
+data IdentityCarrierPush [copy] {
+    case Ok(next_count: u64);
+    case Invalid;
+    case TableFull;
+}
+
+machine identity_plain_declaration(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    let index: u64 = symbol as u64;
+    let outcome: bool8 = match index > 0u64 && index <= resolved.data_lifetime_count.length && index <= resolved.type_parameters.length {
+        true ->
+            |resolved_syntax_side_table|::data_lifetime_count_get(resolved, index - 1u64) == 0u32 && |resolved_syntax_side_table|::type_parameters_get(
+                resolved,
+                index - 1u64
+            ).count == 0u32,
+        false -> false
+    };
+    outcome
+}
+
+machine identity_unfold_plain_target(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    follow_plain(resolved, symbol, resolved.symbol_count)
+
+    machine follow_plain(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        current: u32,
+        remaining: u32
+    ) -> u32
+        terminates by remaining
+    {
+        let current_slot: u64 = (current as u64) -| 1u64;
+        let outcome: u32 = match {
+            remaining == 0u32 || current == 0u32 || current > resolved.symbol_count || current_slot >= resolved.symbol_kind.length -> 0u32,
+            |type_declarations|::lookup_symbol_kind(resolved, current) != |resolved_syntax_side_table|::KIND_TYPE_ALIAS -> current,
+            !identity_plain_declaration(resolved, current) || current_slot >= resolved.alias_targets.length -> 0u32,
+            _ -> {
+                let next_symbol: u32 = |resolved_syntax_side_table|::alias_targets_get(resolved, current_slot).named_symbol;
+                match next_symbol == 0u32 {
+                    true -> 0u32,
+                    false -> follow_plain(resolved, next_symbol, remaining - 1u32)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine lower_identity_carrier(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    argument_slot: u64,
+    start: u64,
+    end: u64,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32
+    requires argument_slot < tables.expressions.static_arguments.length && argument_slot < resolved.static_syms.length
+{
+    let raw_owner: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, argument_slot);
+    let outcome: u32 = match |exprs|::expr_static_arguments_get(@tables.expressions, argument_slot) {
+        |exprs|::StaticMachineArgument::Name { path, application } ->
+            match {
+                path.count == 0u32 || application.member.arena_index != 0u32 || raw_owner == 0u32 -> |typed_syntax_side_table|::TYPE_NONE,
+                !|exprs|::has_application(application) -> lower_unapplied_identity_carrier(resolved, raw_owner, typed),
+                _ -> lower_applied_identity_carrier(tables, resolved, raw_owner, application, start, end, typed)
+            },
+        |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
+            let lowered: u32 = |type_declarations|::lower_type_reference(tables, resolved, type_reference, typed);
+            match |typed_syntax_side_table|::is_ok(typed) && valid_identity_carrier_type(resolved, typed, lowered) {
+                true -> lowered,
+                false -> |typed_syntax_side_table|::TYPE_NONE
+            }
+        },
+        |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> |typed_syntax_side_table|::TYPE_NONE,
+        |exprs|::StaticMachineArgument::ConstLiteral { .. } -> |typed_syntax_side_table|::TYPE_NONE
+    };
+    outcome
+}
+
+machine lower_unapplied_identity_carrier(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    raw_owner: u32,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
+    let owner: u32 = identity_unfold_plain_target(resolved, raw_owner);
+    let kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, owner);
+    let plain_data: bool8 = kind == |resolved_syntax_side_table|::KIND_DATA && identity_plain_declaration(resolved, owner);
+    let type_param: bool8 = kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && owner != 0u32 && (owner as u64) <= resolved.parameter_role.length
+        && |resolved_syntax_side_table|::parameter_role_get(resolved, (owner as u64) - 1u64) == |resolved_syntax_side_table|::PARAMETER_TYPE;
+    let outcome: u32 = match {
+        owner == 0u32 -> |typed_syntax_side_table|::TYPE_NONE,
+        plain_data || kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE -> |type_declarations|::get_sym_type(typed, owner),
+        type_param -> |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM, owner, 0u32, 0u32),
+        _ -> |typed_syntax_side_table|::TYPE_NONE
+    };
+    outcome
+}
+
+machine lower_applied_identity_carrier(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    raw_owner: u32,
+    application: |exprs|::StaticSymbolApplication,
+    start: u64,
+    end: u64,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
+    let raw_slot: u64 = (raw_owner as u64) -| 1u64;
+    let raw_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, raw_owner);
+    let in_bounds: bool8 = raw_owner != 0u32 && raw_owner <= resolved.symbol_count && raw_slot < resolved.data_lifetime_count.length && raw_slot < resolved.type_parameters.length;
+    let outcome: u32 = match {
+        !in_bounds -> |typed_syntax_side_table|::TYPE_NONE,
+        raw_kind == |resolved_syntax_side_table|::KIND_DATA -> {
+            let expected_lifetimes: u32 = |resolved_syntax_side_table|::data_lifetime_count_get(resolved, raw_slot);
+            let formals: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, raw_slot);
+            match {
+                expected_lifetimes != application.lifetime_arguments.count -> {
+                    |typed_syntax_side_table|::record_refusal(
+                        typed,
+                        |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH,
+                        start,
+                        end,
+                        expected_lifetimes,
+                        application.lifetime_arguments.count
+                    );
+                    |typed_syntax_side_table|::TYPE_NONE
+                },
+                formals.count != application.arguments.count -> {
+                    |typed_syntax_side_table|::record_refusal(
+                        typed,
+                        |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH,
+                        start,
+                        end,
+                        formals.count,
+                        application.arguments.count
+                    );
+                    |typed_syntax_side_table|::TYPE_NONE
+                },
+                _ -> {
+                    let lowered: u32 = |type_declarations|::lower_type_or_application(
+                        tables,
+                        resolved,
+                        |relocation|::PageHandle { .. },
+                        raw_owner,
+                        application.arguments,
+                        typed
+                    );
+                    match |typed_syntax_side_table|::is_ok(typed) && lowered != |typed_syntax_side_table|::TYPE_NONE {
+                        false -> |typed_syntax_side_table|::TYPE_NONE,
+                        true -> {
+                            match formals.count > 0u32 {
+                                true -> |type_declarations|::check_type_bounds(resolved, raw_owner, formals, lowered, 0u32, typed),
+                                false -> {}
+                            };
+                            match |typed_syntax_side_table|::is_ok(typed) && valid_identity_carrier_type(resolved, typed, lowered) {
+                                true -> lowered,
+                                false -> |typed_syntax_side_table|::TYPE_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        raw_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS -> {
+            let expected_lifetimes: u32 = |resolved_syntax_side_table|::data_lifetime_count_get(resolved, raw_slot);
+            let formals: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, raw_slot);
+            match {
+                expected_lifetimes != application.lifetime_arguments.count -> {
+                    |typed_syntax_side_table|::record_refusal(
+                        typed,
+                        |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH,
+                        start,
+                        end,
+                        expected_lifetimes,
+                        application.lifetime_arguments.count
+                    );
+                    |typed_syntax_side_table|::TYPE_NONE
+                },
+                formals.count != application.arguments.count -> {
+                    |typed_syntax_side_table|::record_refusal(
+                        typed,
+                        |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH,
+                        start,
+                        end,
+                        formals.count,
+                        application.arguments.count
+                    );
+                    |typed_syntax_side_table|::TYPE_NONE
+                },
+                application.arguments.count == 0u32 -> {
+                    let lowered: u32 = |type_declarations|::get_sym_type(typed, raw_owner);
+                    match valid_identity_carrier_type(resolved, typed, lowered) {
+                        true -> lowered,
+                        false -> |typed_syntax_side_table|::TYPE_NONE
+                    }
+                },
+                _ -> {
+                    let lowered: u32 = |type_declarations|::lower_type_or_application(
+                        tables,
+                        resolved,
+                        |relocation|::PageHandle { .. },
+                        raw_owner,
+                        application.arguments,
+                        typed
+                    );
+                    match |typed_syntax_side_table|::is_ok(typed) && valid_identity_carrier_type(resolved, typed, lowered) {
+                        true -> lowered,
+                        false -> |typed_syntax_side_table|::TYPE_NONE
+                    }
+                }
+            }
+        },
+        raw_kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE ->
+            match application.lifetime_arguments.count != 0u32 || application.arguments.count == 0u32 {
+                true -> |typed_syntax_side_table|::TYPE_NONE,
+                false -> {
+                    let lowered: u32 = |type_declarations|::lower_type_or_application(
+                        tables,
+                        resolved,
+                        |relocation|::PageHandle { .. },
+                        raw_owner,
+                        application.arguments,
+                        typed
+                    );
+                    match |typed_syntax_side_table|::is_ok(typed) && valid_identity_carrier_type(resolved, typed, lowered) {
+                        true -> lowered,
+                        false -> |typed_syntax_side_table|::TYPE_NONE
+                    }
+                }
+            },
+        _ -> |typed_syntax_side_table|::TYPE_NONE
+    };
+    outcome
+}
+
+machine is_scalar_family_builtin(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    let slot: u64 = (symbol as u64) -| 1u64;
+    let outcome: bool8 = match symbol != 0u32 && symbol <= resolved.symbol_count && slot < resolved.symbol_name.length && |type_declarations|::lookup_symbol_kind(
+            resolved,
+            symbol
+        ) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE {
+        false -> false,
+        true -> {
+            let name_id: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, slot);
+            |resolved_syntax_side_table|::name_equals(@resolved.names, name_id, "u") || |resolved_syntax_side_table|::name_equals(@resolved.names, name_id, "i")
+                || |resolved_syntax_side_table|::name_equals(@resolved.names, name_id, "bool")
+        }
+    };
+    outcome
+}
+
+machine valid_identity_value_argument(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    pool: @|typed_syntax_side_table|::TypePool,
+    argument_type: u32
+) -> bool8 {
+    let argument_kind: u8 = |typed_syntax_side_table|::type_kind(pool, argument_type);
+    let argument_symbol: u32 = |typed_syntax_side_table|::type_data_a(pool, argument_type);
+    let argument_slot: u64 = (argument_symbol as u64) -| 1u64;
+    let outcome: bool8 = match {
+        argument_type == |typed_syntax_side_table|::TYPE_NONE -> false,
+        argument_kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER || argument_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || argument_kind == |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION ->
+            true,
+        argument_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
+            argument_symbol != 0u32 && argument_slot < resolved.parameter_role.length && |type_declarations|::lookup_symbol_kind(resolved, argument_symbol) == |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+                && |resolved_syntax_side_table|::parameter_role_get(resolved, argument_slot) == |resolved_syntax_side_table|::PARAMETER_VALUE,
+        argument_kind == |typed_syntax_side_table|::TY_KIND_DATA ->
+            argument_symbol != 0u32 && |type_declarations|::lookup_symbol_kind(resolved, argument_symbol) == |resolved_syntax_side_table|::KIND_VARIANT,
+        _ -> false
+    };
+    outcome
+}
+
+machine valid_identity_carrier_type(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    root_type: u32
+) -> bool8 {
+    let fuel_budget: u64 = (typed.pool.count as u64) +| (typed.pool.args_count as u64) +| 1u64;
+    mutable inline_pending: [u32; INLINE_IDENTITY_CARRIER_WORK];
+    inline_pending[0] = root_type;
+    let outcome: bool8 = match walk_carrier(resolved, @typed.pool, @mutable inline_pending[..], 1u64, fuel_budget) {
+        IdentityCarrierWalk::Valid -> true,
+        IdentityCarrierWalk::Invalid -> false,
+        IdentityCarrierWalk::TableFull -> walk_carrier_dynamic(resolved, @typed.pool, root_type, fuel_budget)
+    };
+    outcome
+
+    machine walk_carrier_dynamic(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        pool: @|typed_syntax_side_table|::TypePool,
+        root_type: u32,
+        fuel_budget: u64
+    ) -> bool8 {
+        let needed: u64 = (pool.args_count as u64) +| (pool.count as u64) +| 1u64;
+        let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(needed) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as buffer_init } -> {
+                mutable pending_buffer: |dynamic_buffer|::DynamicBuffer<u32> = move buffer_init;
+                let view: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable pending_buffer);
+                let passed: bool8 = match view.length > 0u64 {
+                    false -> false,
+                    true -> {
+                        view[0] = root_type;
+                        match walk_carrier(resolved, pool, view, 1u64, fuel_budget) {
+                            IdentityCarrierWalk::Valid -> true,
+                            IdentityCarrierWalk::Invalid -> false,
+                            IdentityCarrierWalk::TableFull -> false
+                        }
+                    }
+                };
+                |dynamic_buffer|::release::<u32>(move pending_buffer);
+                passed
+            }
+        };
+        outcome
+    }
+
+    machine push_tuple_elements(
+        pool: @|typed_syntax_side_table|::TypePool,
+        element_start: u32,
+        element_count: u32,
+        element_offset: u32,
+        pending: @mutable [u32],
+        pending_count: u64
+    ) -> IdentityCarrierPush
+        requires element_offset <= element_count
+        terminates by element_count - element_offset
+    {
+        let outcome: IdentityCarrierPush = match element_offset == element_count {
+            true -> IdentityCarrierPush::Ok { next_count: pending_count },
+            false -> {
+                let pool_slot: u64 = (element_start as u64) + (element_offset as u64);
+                match {
+                    pool_slot >= (pool.args_count as u64) || pool_slot >= pool.args.length -> IdentityCarrierPush::Invalid,
+                    pending_count >= pending.length -> IdentityCarrierPush::TableFull,
+                    _ -> {
+                        pending[pending_count] = |typed_syntax_side_table|::pool_args_get(pool, pool_slot);
+                        push_tuple_elements(pool, element_start, element_count, element_offset + 1u32, pending, pending_count + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_instance_arguments(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        pool: @|typed_syntax_side_table|::TypePool,
+        instance_owner: u32,
+        formals: |relocation|::PageHandleSpan,
+        argument_start: u32,
+        argument_count: u32,
+        argument_offset: u32,
+        pending: @mutable [u32],
+        pending_count: u64
+    ) -> IdentityCarrierPush
+        requires argument_offset <= argument_count
+        terminates by argument_count - argument_offset
+    {
+        let outcome: IdentityCarrierPush = match argument_offset == argument_count {
+            true -> IdentityCarrierPush::Ok { next_count: pending_count },
+            false -> {
+                let pool_slot: u64 = (argument_start as u64) + (argument_offset as u64);
+                let formal_decl: u32 = (formals.start.arena_index -| 1u32) +| argument_offset;
+                let binder: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                    resolved,
+                    instance_owner,
+                    formal_decl,
+                    |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+                );
+                let binder_slot: u64 = (binder as u64) -| 1u64;
+                match {
+                    formals.start.arena_index == 0u32 || binder == 0u32 || binder_slot >= resolved.parameter_role.length || pool_slot >= (pool.args_count as u64) || pool_slot >= pool.args.length ->
+                        IdentityCarrierPush::Invalid,
+                    _ -> {
+                        let role: u8 = |resolved_syntax_side_table|::parameter_role_get(resolved, binder_slot);
+                        let argument_type: u32 = |typed_syntax_side_table|::pool_args_get(pool, pool_slot);
+                        match {
+                            argument_type == |typed_syntax_side_table|::TYPE_NONE -> IdentityCarrierPush::Invalid,
+                            role == |resolved_syntax_side_table|::PARAMETER_TYPE ->
+                                match pending_count >= pending.length {
+                                    true -> IdentityCarrierPush::TableFull,
+                                    false -> {
+                                        pending[pending_count] = argument_type;
+                                        push_instance_arguments(
+                                            resolved,
+                                            pool,
+                                            instance_owner,
+                                            formals,
+                                            argument_start,
+                                            argument_count,
+                                            argument_offset + 1u32,
+                                            pending,
+                                            pending_count + 1u64
+                                        )
+                                    }
+                                },
+                            role == |resolved_syntax_side_table|::PARAMETER_VALUE ->
+                                match valid_identity_value_argument(resolved, pool, argument_type) {
+                                    true ->
+                                        push_instance_arguments(
+                                            resolved,
+                                            pool,
+                                            instance_owner,
+                                            formals,
+                                            argument_start,
+                                            argument_count,
+                                            argument_offset + 1u32,
+                                            pending,
+                                            pending_count
+                                        ),
+                                    false -> IdentityCarrierPush::Invalid
+                                },
+                            _ -> IdentityCarrierPush::Invalid
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_carrier(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        pool: @|typed_syntax_side_table|::TypePool,
+        pending: @mutable [u32],
+        pending_count: u64,
+        remaining_steps: u64
+    ) -> IdentityCarrierWalk
+        terminates by remaining_steps
+    {
+        let outcome: IdentityCarrierWalk = match {
+            pending_count == 0u64 -> IdentityCarrierWalk::Valid,
+            remaining_steps == 0u64 || pending_count > pending.length -> IdentityCarrierWalk::Invalid,
+            _ -> {
+                let next_count: u64 = pending_count - 1u64;
+                let current_type: u32 = pending[next_count];
+                let current_kind: u8 = |typed_syntax_side_table|::type_kind(pool, current_type);
+                match {
+                    current_type == |typed_syntax_side_table|::TYPE_NONE -> IdentityCarrierWalk::Invalid,
+                    current_kind == |typed_syntax_side_table|::TY_KIND_UNIT || current_kind == |typed_syntax_side_table|::TY_KIND_BOOL || current_kind == |typed_syntax_side_table|::TY_KIND_STR || current_kind == |typed_syntax_side_table|::TY_KIND_INT || current_kind == |typed_syntax_side_table|::TY_KIND_FLOAT || current_kind == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER || current_kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER ->
+                        walk_carrier(resolved, pool, pending, next_count, remaining_steps - 1u64),
+                    current_kind == |typed_syntax_side_table|::TY_KIND_DATA -> {
+                        let symbol_id: u32 = |typed_syntax_side_table|::type_data_a(pool, current_type);
+                        let symbol_slot: u64 = (symbol_id as u64) -| 1u64;
+                        let valid_data: bool8 = symbol_id != 0u32 && symbol_slot < resolved.type_parameters.length && |type_declarations|::lookup_symbol_kind(
+                            resolved,
+                            symbol_id
+                        ) == |resolved_syntax_side_table|::KIND_DATA && |resolved_syntax_side_table|::type_parameters_get(resolved, symbol_slot).count == 0u32;
+                        match valid_data {
+                            true -> walk_carrier(resolved, pool, pending, next_count, remaining_steps - 1u64),
+                            false -> IdentityCarrierWalk::Invalid
+                        }
+                    },
+                    current_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM -> {
+                        let symbol_id: u32 = |typed_syntax_side_table|::type_data_a(pool, current_type);
+                        let symbol_slot: u64 = (symbol_id as u64) -| 1u64;
+                        let valid_param: bool8 = symbol_id != 0u32 && symbol_slot < resolved.parameter_role.length && |type_declarations|::lookup_symbol_kind(
+                            resolved,
+                            symbol_id
+                        ) == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && |resolved_syntax_side_table|::parameter_role_get(resolved, symbol_slot) == |resolved_syntax_side_table|::PARAMETER_TYPE;
+                        match valid_param {
+                            true -> walk_carrier(resolved, pool, pending, next_count, remaining_steps - 1u64),
+                            false -> IdentityCarrierWalk::Invalid
+                        }
+                    },
+                    current_kind == |typed_syntax_side_table|::TY_KIND_REFERENCE || current_kind == |typed_syntax_side_table|::TY_KIND_SLICE || current_kind == |typed_syntax_side_table|::TY_KIND_ARRAY || current_kind == |typed_syntax_side_table|::TY_KIND_ATOMIC -> {
+                        pending[next_count] = |typed_syntax_side_table|::type_data_a(pool, current_type);
+                        walk_carrier(resolved, pool, pending, next_count + 1u64, remaining_steps - 1u64)
+                    },
+                    current_kind == |typed_syntax_side_table|::TY_KIND_TUPLE -> {
+                        let element_start: u32 = |typed_syntax_side_table|::type_data_b(pool, current_type);
+                        let element_count: u32 = |typed_syntax_side_table|::type_data_c(pool, current_type);
+                        match push_tuple_elements(pool, element_start, element_count, 0u32, pending, next_count) {
+                            IdentityCarrierPush::Ok { next_count as pushed_count } ->
+                                walk_carrier(resolved, pool, pending, pushed_count, remaining_steps - 1u64),
+                            IdentityCarrierPush::Invalid -> IdentityCarrierWalk::Invalid,
+                            IdentityCarrierPush::TableFull -> IdentityCarrierWalk::TableFull
+                        }
+                    },
+                    current_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE -> {
+                        let instance_owner: u32 = |typed_syntax_side_table|::type_data_a(pool, current_type);
+                        let argument_start: u32 = |typed_syntax_side_table|::type_data_b(pool, current_type);
+                        let argument_count: u32 = |typed_syntax_side_table|::type_data_c(pool, current_type);
+                        let instance_slot: u64 = (instance_owner as u64) -| 1u64;
+                        let instance_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, instance_owner);
+                        match {
+                            instance_owner == 0u32 || instance_owner > resolved.symbol_count -> IdentityCarrierWalk::Invalid,
+                            instance_kind == |resolved_syntax_side_table|::KIND_DATA ->
+                                match instance_slot < resolved.data_lifetime_count.length && instance_slot < resolved.type_parameters.length {
+                                    false -> IdentityCarrierWalk::Invalid,
+                                    true -> {
+                                        let formals: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, instance_slot);
+                                        let has_lifetimes: bool8 = |resolved_syntax_side_table|::data_lifetime_count_get(resolved, instance_slot) > 0u32;
+                                        match {
+                                            formals.count != argument_count -> IdentityCarrierWalk::Invalid,
+                                            argument_count == 0u32 && !has_lifetimes -> IdentityCarrierWalk::Invalid,
+                                            _ ->
+                                                match push_instance_arguments(
+                                                        resolved,
+                                                        pool,
+                                                        instance_owner,
+                                                        formals,
+                                                        argument_start,
+                                                        argument_count,
+                                                        0u32,
+                                                        pending,
+                                                        next_count
+                                                    ) {
+                                                    IdentityCarrierPush::Ok { next_count as pushed_count } ->
+                                                        walk_carrier(resolved, pool, pending, pushed_count, remaining_steps - 1u64),
+                                                    IdentityCarrierPush::Invalid -> IdentityCarrierWalk::Invalid,
+                                                    IdentityCarrierPush::TableFull -> IdentityCarrierWalk::TableFull
+                                                }
+                                        }
+                                    }
+                                },
+                            instance_kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE -> {
+                                let width_slot: u64 = argument_start as u64;
+                                let valid_family: bool8 = argument_count == 1u32 && is_scalar_family_builtin(resolved, instance_owner) && width_slot < (pool.args_count as u64)
+                                    && width_slot < pool.args.length && valid_identity_value_argument(
+                                    resolved,
+                                    pool,
+                                    |typed_syntax_side_table|::pool_args_get(pool, width_slot)
+                                );
+                                match valid_family {
+                                    true -> walk_carrier(resolved, pool, pending, next_count, remaining_steps - 1u64),
+                                    false -> IdentityCarrierWalk::Invalid
+                                }
+                            },
+                            _ -> IdentityCarrierWalk::Invalid
+                        }
+                    },
+                    _ -> IdentityCarrierWalk::Invalid
+                }
+            }
+        };
+        outcome
     }
 }
 
