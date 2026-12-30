@@ -1432,10 +1432,7 @@ public machine test_alpha_entry_requires_the_root_callable(
     let missing: |entry|::StandaloneDispatchOutcome = response_for(@bufs.request_buffer[..imported], false, @mutable bufs.workspace, response_slice);
     require_ok(missing.encoded && missing.exit_code == |entry|::ALPHA_EXIT_REJECT && response_slice[9] == |standalone|::SPACE_CANONICAL_SOURCE
         && response_slice[12] == 90);
-    let unary: u64 = build_single_file_compiler_request(@mutable bufs.request_buffer[..], true, "machine main(value: u8) -> u8 { value }", "alpha_bootstrap");
-    let invalid: |entry|::StandaloneDispatchOutcome = response_for(@bufs.request_buffer[..unary], false, @mutable bufs.workspace, response_slice);
-    require_ok(invalid.encoded && invalid.exit_code == |entry|::ALPHA_EXIT_REJECT && response_slice[9] == |standalone|::SPACE_CANONICAL_SOURCE
-        && response_slice[12] == 90);
+    assert_alpha_check_refused(bufs, "machine main(value: u8) -> u8 { value }");
 }
 
 public machine test_alpha_entry_hosted_and_authored_e2e(

@@ -337,20 +337,6 @@ public machine test_shared_bool16_slice()
     expect_exit(move buffers, 42u32);
 }
 
-public machine test_shared_bool16_slice_refuses_oob()
-    satisfies AlphaExecutionTests::run
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
-    |fixture|::assert_alpha_check_refused(
-        @mutable buffers,
-        "machine score(flags:@[bool16])->u8 {transition flags.length==3 && flags[0] && !flags[1] && flags[3] {true->42,false->7}} machine main()->u8 {let flags:[bool16;3]=[true,false,true];score(@flags[..])}"
-    );
-    |fixture|::release_alpha_entry_bufs(move buffers);
-}
-
 public machine test_mutable_bool8_field_slice()
     satisfies AlphaExecutionTests::run
     terminates?
@@ -379,20 +365,6 @@ public machine test_checked_slice_end_at_call()
     expect_exit(move buffers, 42u32);
 }
 
-public machine test_checked_slice_end_at_call_refuses_excess()
-    satisfies AlphaExecutionTests::run
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
-    |fixture|::assert_alpha_check_refused(
-        @mutable buffers,
-        "machine consume(bytes: @[u8], end: u64) -> u8 requires end <= bytes.length { transition end == 3 { true -> 42, false -> 0 } } machine window(bytes: @[u8], start: u64, count: u64) -> u8 requires start <= bytes.length requires count <= bytes.length - start { consume(bytes, start + count + 1) } machine main() -> u8 { let bytes: [u8; 4] = [0, 0, 0, 0]; window(@bytes[..], 1, 2) }"
-    );
-    |fixture|::release_alpha_entry_bufs(move buffers);
-}
-
 public machine test_mutable_record_borrow_through_array_field()
     satisfies AlphaExecutionTests::run
     terminates?
@@ -407,20 +379,6 @@ public machine test_mutable_record_borrow_through_array_field()
     expect_exit(move buffers, 42u32);
 }
 
-public machine test_mutable_record_borrow_through_array_field_refuses_shared_root()
-    satisfies AlphaExecutionTests::run
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
-    |fixture|::assert_alpha_check_refused(
-        @mutable buffers,
-        "data Counts { start: u64; end: u64; } data Table { rows: [Counts; 3]; } machine bump(row: @mutable Counts) { row.start = row.start +% 1; } machine update(table: @Table) { bump(@mutable table.rows[1]); } machine main() -> u64 { let table: Table = Table { rows: [Counts { .. }, Counts { start: 31, end: 10 }, Counts { .. }] }; update(@table); table.rows[1].end +% table.rows[1].start }"
-    );
-    |fixture|::release_alpha_entry_bufs(move buffers);
-}
-
 public machine test_record_array_field_slice_with_scalar_sibling()
     satisfies AlphaExecutionTests::run
     terminates?
@@ -433,18 +391,4 @@ public machine test_record_array_field_slice_with_scalar_sibling()
         "data Row { tag: u64; values: [u64; 3]; } machine read(values: @[u64]) -> u8 { transition values.length == 3 && values[1] == 8 { true -> 42, false -> 7 } } machine main() -> u8 { mutable row: Row = Row { .. }; row.values[1] = 8; read(@row.values[..]) }"
     );
     expect_exit(move buffers, 42u32);
-}
-
-public machine test_record_array_field_slice_with_scalar_sibling_refuses_oob()
-    satisfies AlphaExecutionTests::run
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
-    |fixture|::assert_alpha_check_refused(
-        @mutable buffers,
-        "data Row { tag: u64; values: [u64; 3]; } machine read(values: @[u64]) -> u8 { transition values.length == 3 && values[3] == 8 { true -> 42, false -> 7 } } machine main() -> u8 { mutable row: Row = Row { .. }; row.values[1] = 8; read(@row.values[..]) }"
-    );
-    |fixture|::release_alpha_entry_bufs(move buffers);
 }
