@@ -196,3 +196,23 @@ fn code_signature_size_rejects_u32_and_usize_overflow() {
         assert!(max_err.message.contains("overflows"), "{max_err:?}");
     }
 }
+
+#[test]
+fn page_slots_match_serial_signing_with_partial_tail() {
+    for isa in [MachoIsa::X86_64, MachoIsa::Aarch64] {
+        let page_size = 1usize << isa.code_signature_page_power();
+        let mut code = vec![0; 34 * page_size + 127];
+        for (index, page) in code.chunks_mut(page_size).enumerate() {
+            page[0] = index as u8;
+        }
+        let sign = |workers| {
+            image::worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    macho_ad_hoc_code_signature_for_container(&code, code.len(), "omega", isa, true)
+                        .unwrap()
+                })
+        };
+        assert_eq!(sign(1), sign(16));
+    }
+}

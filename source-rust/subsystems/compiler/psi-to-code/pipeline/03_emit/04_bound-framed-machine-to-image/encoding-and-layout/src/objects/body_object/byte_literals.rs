@@ -35,7 +35,7 @@ fn effective_literal_alignment(byte_count: usize, declared_alignment: usize) -> 
 pub(super) fn place(
     source: &ObjectPublication,
     object: &mut ObjectPlan,
-    text_bytes: &mut Vec<u8>,
+    text_bytes: &mut std::borrow::Cow<'_, [u8]>,
 ) -> Result<Option<ObjectByteLiteralPool>, Error> {
     let Some((pool_bytes, addresses)) = pool_contents(source, text_bytes.len())? else {
         return Ok(None);
@@ -56,7 +56,7 @@ pub(super) fn place(
         size: pool_bytes.len(),
         kind: SymbolKind::Object,
     });
-    text_bytes.extend_from_slice(&pool_bytes);
+    append_pool(text_bytes, &pool_bytes)?;
     Ok(Some(ObjectByteLiteralPool {
         symbol,
         text_offset,
@@ -247,6 +247,40 @@ fn quoted_octets(
     place: semantic_vocabulary::PlaceId,
 ) -> Result<&[u8], Error> {
     Ok(quoted_literal(current, operation, place)?.bytes.as_ref())
+}
+
+fn append_pool(
+    text_bytes: &mut std::borrow::Cow<'_, [u8]>,
+    pool_bytes: &[u8],
+) -> Result<(), Error> {
+    let text_offset = text_bytes.len();
+    if !pool_bytes.is_empty() {
+        if let std::borrow::Cow::Borrowed(original) = text_bytes {
+            let mut combined = Vec::with_capacity(
+                text_offset
+                    .checked_add(pool_bytes.len())
+                    .ok_or(Error::Overflow)?,
+            );
+            combined.extend_from_slice(original);
+            *text_bytes = std::borrow::Cow::Owned(combined);
+        }
+        text_bytes.to_mut().extend_from_slice(pool_bytes);
+    }
+
+    Ok(())
+}
+
+#[test]
+fn literal_append_preserves_borrow_until_first_byte() {
+    use std::borrow::Cow;
+    let code = [0xc3; 16];
+    let mut text = Cow::Borrowed(&code[..]);
+    append_pool(&mut text, &[]).unwrap();
+    assert!(matches!(text, Cow::Borrowed(_)));
+    assert_eq!(text.as_ptr(), code.as_ptr());
+    append_pool(&mut text, b"literal!").unwrap();
+    assert_eq!(&text[..16], &code);
+    assert_eq!(&text[16..], b"literal!");
 }
 
 #[cfg(test)]

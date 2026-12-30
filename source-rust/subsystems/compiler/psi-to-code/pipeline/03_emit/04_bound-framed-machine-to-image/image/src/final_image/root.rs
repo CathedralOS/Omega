@@ -11,7 +11,7 @@ use crate::final_image::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalImage {
     pub target: NativeTarget,
-    pub memory: FinalImageMemory,
+    pub memory: FinalImageMemory<crate::SectionBytes>,
     pub import_program: machine_code::import_code::EncodedImportProgram, // Closed encoded import stubs; target must match `self.target`.
     pub symbol_table: FinalImageSymbolTable,
     pub relocation_table: FinalImageRelocationTable,
@@ -46,6 +46,29 @@ impl FinalImage {
     pub fn with_capacity(
         target: NativeTarget,
         memory: FinalImageMemory,
+        entry_symbol: FinalImageSymbolHandle,
+        symbol_capacity: usize,
+        import_capacity: usize,
+        relocation_capacity: usize,
+    ) -> Self {
+        Self::with_sections(
+            target,
+            FinalImageMemory {
+                text: memory.text.into(),
+                data: memory.data.into(),
+                bss_size: memory.bss_size,
+                bss_alignment: memory.bss_alignment,
+            },
+            entry_symbol,
+            symbol_capacity,
+            import_capacity,
+            relocation_capacity,
+        )
+    }
+
+    pub(crate) fn with_sections(
+        target: NativeTarget,
+        memory: FinalImageMemory<crate::SectionBytes>,
         entry_symbol: FinalImageSymbolHandle,
         symbol_capacity: usize,
         import_capacity: usize,

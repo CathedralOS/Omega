@@ -94,6 +94,8 @@ macro_rules! rejection_carrier {
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
+// Container writers share the invocation pool used by image layout.
+pub use worker_budget;
 #[path = "builder/builder.rs"]
 mod builder;
 #[path = "imports/import_code.rs"]
@@ -135,10 +137,11 @@ pub use final_image::{
     FinalImageSymbolHandle, FinalInitializedDataDigest, PlacedDataGapBytesDigest,
     PlacedDataRegionBytesDigest, PlacedDataRegionInventory, PlacedDataRegionInventoryDigest,
     PlacedExecutableGapBytesDigest, PlacedExecutableRegion, PlacedExecutableRegionBytesDigest,
-    PlacedExecutableRegionInventory, PlacedExecutableRegionInventoryDigest, SharedLibraryExport,
-    StateFootprintEvidenceDigest, final_image_symbol_digest, place_data_extent, place_data_regions,
-    place_executable_extent, place_executable_regions, validate_placed_data_region_inventory,
-    validate_placed_executable_region_inventory, validate_shared_library_exports,
+    PlacedExecutableRegionInventory, PlacedExecutableRegionInventoryDigest, SectionBytes,
+    SharedLibraryExport, StateFootprintEvidenceDigest, final_image_symbol_digest,
+    place_data_extent, place_data_regions, place_executable_extent, place_executable_regions,
+    validate_placed_data_region_inventory, validate_placed_executable_region_inventory,
+    validate_shared_library_exports,
 };
 pub use obj_verify::{
     ImageVerificationError, VerifiedImageFormat, VerifiedImageSummary, verify_binary_image,

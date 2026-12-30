@@ -108,6 +108,7 @@ pub(super) fn append_rows(
             begin,
             end,
             unwind: info,
+            parent_offset: parent.map(|_| xdata.len() - 4),
         });
         if rest.is_empty() {
             return Ok(());

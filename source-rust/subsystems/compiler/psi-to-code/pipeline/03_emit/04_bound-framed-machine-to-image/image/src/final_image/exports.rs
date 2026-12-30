@@ -156,8 +156,8 @@ mod tests {
 
     fn sample_image() -> (FinalImage, FinalImageSymbolHandle, FinalImageSymbolHandle) {
         let mut image = FinalImage::default();
-        image.memory.text = vec![0x90; 16];
-        image.memory.data = vec![1, 2, 3, 4, 5, 6, 7, 8];
+        image.memory.text = vec![0x90; 16].into();
+        image.memory.data = vec![1, 2, 3, 4, 5, 6, 7, 8].into();
         let fn_handle = image.symbol_table.symbols.insert(FinalImageSymbol {
             name: "alpha".into(),
             section: FinalImageSection::Text,

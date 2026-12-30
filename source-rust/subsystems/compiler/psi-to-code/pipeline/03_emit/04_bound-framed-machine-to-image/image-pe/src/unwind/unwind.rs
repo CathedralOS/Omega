@@ -122,22 +122,44 @@ pub(crate) fn build_unwind_tables(
         }
     }
 
-    let mut xdata = Vec::with_capacity(functions.len().saturating_mul(16));
-    let mut rows = Vec::with_capacity(functions.len());
-    match isa {
-        PeIsa::X86_64 => {
-            let mut slot_scratch = x64::X64SlotScratch::new();
-            for function in &functions {
-                x64::append_rows(function, base_rva, &mut xdata, &mut rows, &mut slot_scratch)?;
+    let workers = image::worker_budget::current_workers();
+    let (xdata, rows) = if functions.len() < 16 || workers <= 1 {
+        encode_ranges(&functions, isa, base_rva)?
+    } else {
+        use image::worker_budget::prelude::*;
+        let width = functions.len().div_ceil(workers);
+        let chunks: Vec<_> = functions
+            .par_chunks(width)
+            .map(|ranges| encode_ranges(ranges, isa, base_rva))
+            .collect();
+        let mut xdata = Vec::with_capacity(functions.len() * 16);
+        let mut rows = Vec::with_capacity(functions.len());
+        // Rebase each chunk by the exact byte prefix, including parent RVAs
+        // embedded in chained x64 records. Resolve failures in input order.
+        for (ranges, chunk) in functions.chunks(width).zip(chunks) {
+            let (mut bytes, mut records) = match chunk {
+                Ok(encoded) => encoded,
+                Err(error) => {
+                    // An earlier row in this failing chunk can overflow only at its
+                    // final RVA. Recover the exact serial diagnostic at that base.
+                    append_ranges(ranges, isa, base_rva, &mut xdata, &mut rows)?;
+                    return Err(error);
+                }
+            };
+            let prefix = xdata.len();
+            for record in &mut records {
+                record.unwind = rva(record.unwind, prefix)?;
+                if let Some(offset) = record.parent_offset {
+                    let field = &mut bytes[offset..offset + 4];
+                    let parent = u32::from_le_bytes(field[..].try_into().unwrap());
+                    field.copy_from_slice(&rva(parent, prefix)?.to_le_bytes());
+                }
             }
+            xdata.append(&mut bytes);
+            rows.append(&mut records);
         }
-        PeIsa::Aarch64 => {
-            let mut code_scratch = arm64::Arm64CodeBuffer::new();
-            for function in &functions {
-                arm64::append_rows(function, base_rva, &mut xdata, &mut rows, &mut code_scratch)?;
-            }
-        }
-    }
+        (xdata, rows)
+    };
     if rows.is_empty() {
         return Ok(PeUnwindTables {
             bytes: Vec::new(),
@@ -165,7 +187,43 @@ pub(crate) fn build_unwind_tables(
     })
 }
 
+fn encode_ranges(
+    functions: &[FunctionRange<'_>],
+    isa: PeIsa,
+    base_rva: u32,
+) -> Result<(Vec<u8>, Vec<PdataRow>), Diagnostic> {
+    let mut xdata = Vec::with_capacity(functions.len().saturating_mul(16));
+    let mut rows = Vec::with_capacity(functions.len());
+    append_ranges(functions, isa, base_rva, &mut xdata, &mut rows)?;
+    Ok((xdata, rows))
+}
+
+fn append_ranges(
+    functions: &[FunctionRange<'_>],
+    isa: PeIsa,
+    base_rva: u32,
+    xdata: &mut Vec<u8>,
+    rows: &mut Vec<PdataRow>,
+) -> Result<(), Diagnostic> {
+    match isa {
+        PeIsa::X86_64 => {
+            let mut slot_scratch = x64::X64SlotScratch::new();
+            for function in functions {
+                x64::append_rows(function, base_rva, xdata, rows, &mut slot_scratch)?;
+            }
+        }
+        PeIsa::Aarch64 => {
+            let mut code_scratch = arm64::Arm64CodeBuffer::new();
+            for function in functions {
+                arm64::append_rows(function, base_rva, xdata, rows, &mut code_scratch)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 struct PdataRow {
+    parent_offset: Option<usize>,
     begin: u32,  // Inclusive function (or chained region) start RVA.
     end: u32,    // Exclusive end RVA (omitted from 8-byte ARM64 `.pdata` rows).
     unwind: u32, // RVA of the `.xdata` unwind record.

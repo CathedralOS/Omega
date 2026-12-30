@@ -172,11 +172,7 @@ pub(crate) fn emit_dynamic_elf_image(
     interpreter: NormalizedElfInterpreterPlan,
 ) -> Result<DynamicElfImageEmission, Box<DynamicElfOrchestrationError>> {
     super::require_ordinary_image_root(artifact).map_err(production_bridge_error)?;
-    let prepared_entry =
-        crate::entries::hosted_unit_entry::prepare(artifact).map_err(hosted_entry_error)?;
-    let prepared =
-        crate::entries::hosted_unit_entry::prepared_parts(artifact, prepared_entry.as_ref());
-    let image = super::build_entry_image(artifact, &prepared).map_err(hosted_entry_error)?;
+    let image = super::prepare_entry_image(artifact).map_err(hosted_entry_error)?;
     let admitted = emit_elf_dynamic_executable(image, interpreter).map_err(|error| {
         Box::new(DynamicElfOrchestrationError::Elf(std::sync::Arc::from(
             error,
