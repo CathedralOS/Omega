@@ -4880,14 +4880,31 @@ public machine test_stage07_native_callback_member_args_and_disambiguation()
         require_ok(ws.input.boundary_machines[1].name_len == ws.input.boundary_machines[0].name_len +| 2u64);
         require_ok(ws.input.boundary_machines[1].source.path.start == ws.input.boundary_machines[1].name_start && ws.input.boundary_machines[1].source.path.len == ws.input.boundary_machines[1].name_len);
 
-        // Negative twin: unsupported plain-type member argument fails native_services::attach closed.
-        let bad_calls: [u32; 2] = [1u32, 3u32];
+        // Zero must never alias the first application, even on a later binding.
+        let missing_first: [u32; 2] = [0u32, 2u32];
+        let missing_second: [u32; 2] = [1u32, 0u32];
+        let unsupported_member: [u32; 2] = [1u32, 3u32];
+        require_rejected(resolved, typed, @missing_first[..], @bindings[..], @mutable ws);
+        require_rejected(resolved, typed, @missing_second[..], @bindings[..], @mutable ws);
+        require_rejected(resolved, typed, @unsupported_member[..], @bindings[..], @mutable ws);
+    }
+
+    machine require_rejected(
+        resolved: @|declarations|::Publication,
+        typed: @|facts|::LoweredTypes,
+        calls: @[u32],
+        bindings: @[|native|::Published],
+        ws: @mutable |publisher|::CanonicalPsiPublishWorkspace
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
         seed_two_boundaries(@mutable ws.input);
         require_ok(!|native_services|::attach(
             resolved,
             typed,
-            @bad_calls[..],
-            @bindings[..],
+            calls,
+            bindings,
             @mutable ws.input,
             @mutable ws.providers.encoded[..],
             @mutable ws.providers.surface_scratch
