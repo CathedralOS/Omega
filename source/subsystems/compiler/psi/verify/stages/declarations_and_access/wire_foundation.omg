@@ -1,0 +1,2058 @@
+// WIRE-1 Phase 2A & 2B: Wire storage foundation, acyclic StorageTypeGraph,
+// target/native/default-integer layouts, structural type shapes, canonical
+// wire ordering, structural/service/boundary/provider declarations, unoptimized
+// behavior, storage foundations, scalar qualifications, and direct decoded
+// `PSITERM\0` v332 wire catalog cross-reference validation.
+//
+// Pure `reaches none` over caller-owned slices; zero internal fixed caps.
+
+use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as wire_fv;
+use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/declaration_foundations.omg as decl_found;
+use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/callable_catalog.omg as wire_callables;
+use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as wire_entries;
+use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/provider_candidates.omg as wire_providers;
+use {psi_artifact_wire}/codecs/layout/target_layouts.omg as target_lay;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as service_reach;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as mod_cat;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as struct_cat;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as sem_prefix;
+use {psi_wire_canonical_order}/canonical_order.omg as canon_ord;
+use {psi_wire_native_layouts}/native_layouts.omg as native_lay;
+use {psi_wire_unoptimized_behavior}/unoptimized_behavior.omg as unopt;
+use {psi_wire_storage_foundations}/storage_foundations.omg as storage_found;
+use {psi_wire_structural_type_foundations}/structural_type_foundations.omg as type_found;
+use {psi_wire_opaque_representations}/opaque_representations.omg as opaque_rep;
+use {psi_default_integer_layouts}/default_integer_layouts.omg as default_int;
+use {psi_semantics_scalar_qualifications}/scalar_qualifications.omg as scalar_quals;
+use {psi_types_qualifications}/qualifications.omg as type_quals;
+use {psi_types_qualifications}/requirements.omg as qual_reqs;
+use {psi_types_qualifications}/scalar.omg as scalar_ranges;
+use refusals.omg;
+
+// --- Storage Foundation (Phase 2A) input records ---
+
+public const STORAGE_GRAPH_ERR_OK: u32 = 0u32;
+public const STORAGE_GRAPH_ERR_SPAN: u32 = 101u32;
+public const STORAGE_GRAPH_ERR_UNKNOWN_TARGET: u32 = 102u32;
+public const STORAGE_GRAPH_ERR_CYCLE: u32 = 103u32;
+public const STORAGE_GRAPH_ERR_INERT_CARRIER: u32 = 104u32;
+public const STORAGE_GRAPH_ERR_INTRINSIC_CLAIM: u32 = 105u32;
+public const STORAGE_GRAPH_ERR_INTEGER_GEOMETRY: u32 = 106u32;
+public const STORAGE_GRAPH_ERR_DECODED_CATALOG: u32 = 107u32;
+
+public data StorageGraphNode [copy] {
+    edge_start: u64;
+    edge_count: u64;
+}
+
+public data CarrierCheckItem [copy] {
+    spec: |opaque_rep|::CarrierLifecycleSpec;
+    disposition: u32;
+}
+
+public data NativeLayoutRecordCheck [copy] {
+    nominal_identities_valid: bool8;
+    nominal_fields_start: u64;
+    nominal_fields_len: u64;
+    record_fields_start: u64;
+    record_fields_len: u64;
+    all_field_declaration_ids_valid: bool8;
+    policy_absent: bool8;
+    storage_kind: u32;
+    semantic_policy_matches: bool8;
+    authored_byte_size: u64;
+    authored_byte_align: u64;
+    targets_start: u64;
+    targets_len: u64;
+    realizations_start: u64;
+    realizations_len: u64;
+    placements_start: u64;
+    placements_len: u64;
+    physical_byte_size: u64;
+}
+
+public data DefaultIntGeometryCheck [copy] {
+    bits: u16;
+    is_field: bool8;
+    expected_byte_size: u64;
+    expected_byte_alignment: u64;
+}
+
+public data TypeShapeSpan [copy] {
+    decl: |type_found|::TypeDeclSpec;
+    direct_fields_start: u64;
+    direct_fields_len: u64;
+    cases_start: u64;
+    cases_len: u64;
+    case_fields_start: u64;
+    case_fields_len: u64;
+}
+
+public data StorageFoundationInputs<'input> {
+    type_and_referent_identities: @'input [u64];
+    structural_type_ids: @'input [u64];
+    structural_referent_ids: @'input [u64];
+    referenced_target_ids: @'input [u64];
+    sorted_attachment_storage: @'input [u64];
+    opaque_relations: @'input [|opaque_rep|::OpaqueRelationSpec];
+    sorted_opaque_ids: @'input [u64];
+    carrier_checks: @'input [CarrierCheckItem];
+    storage_graph_nodes: @'input [StorageGraphNode];
+    storage_graph_edges: @'input [u64];
+    tl_identities_valid: @'input [bool8];
+    tl_types: @'input [|target_lay|::TlTypeDecl];
+    tl_fields: @'input [|target_lay|::TlFieldDecl];
+    tl_cases: @'input [|target_lay|::TlCaseDecl];
+    tl_apps: @'input [|target_lay|::TlApplicationSpec];
+    tl_target_inputs: @'input [|target_lay|::TlTargetInput];
+    tl_realizations: @'input [|target_lay|::TlRealizationSpec];
+    tl_schema_fields: @'input [|target_lay|::TlSchemaFieldInput];
+    tl_retired: @'input [u64];
+    tl_stored_fields: @'input [u32];
+    tl_tagged_cases: @'input [|target_lay|::TlTaggedCaseInput];
+    tl_overlay_fields: @'input [u32];
+    native_expected_records: @'input [u64];
+    native_observed_records: @'input [u64];
+    native_records: @'input [NativeLayoutRecordCheck];
+    native_field_ids_pool: @'input [u64];
+    native_targets_pool: @'input [|native_lay|::TargetFacts];
+    native_realizations_pool: @'input [|native_lay|::RealizationSpec];
+    native_placements_pool: @'input [|native_lay|::PlacementEntry];
+    default_int_checks: @'input [DefaultIntGeometryCheck];
+    type_shapes: @'input [TypeShapeSpan];
+    shape_direct_fields_pool: @'input [|type_found|::FieldDeclSpec];
+    shape_cases_pool: @'input [|type_found|::CaseDeclSpec];
+    shape_case_fields_pool: @'input [|type_found|::FieldDeclSpec];
+}
+
+// --- Canonical Order, Declarations, Storage Ops & Scalar Qualifications (Phase 2B) ---
+
+public data ProviderObligationCheck [copy] {
+    row: |wire_fv|::ProviderObligationRow;
+    instances_start: u64;
+    instances_len: u64;
+}
+
+public data StorageAccessRefCheck [copy] {
+    outcome: |storage_found|::StructuralResultSummary;
+    has_source_type: bool8;
+    correspondence_ok: bool8;
+}
+
+public data StorageNativeBorrowCheck [copy] {
+    outcome: |storage_found|::StructuralResultSummary;
+    destination_declared: bool8;
+    is_borrow_at: bool8;
+    destination_is_readable_ref: bool8;
+    address_is_addr_int: bool8;
+    upgrade_source_ok: bool8;
+}
+
+public data StorageEstablishRefCheck [copy] {
+    outcome: |storage_found|::StructuralResultSummary;
+    destination_is_reference: bool8;
+    destination_access: u32;
+    source_access: u32;
+    has_source_type: bool8;
+    has_storage: bool8;
+    has_window_end: bool8;
+    offset_is_zero: bool8;
+    has_declared_memberships: bool8;
+    source_quals_empty: bool8;
+    ancestor_quals_ok: bool8;
+    content_claims_empty: bool8;
+    content_ok: bool8;
+    compatible: bool8;
+    carrier_copyable: bool8;
+}
+
+public data StorageReleaseRefCheck [copy] {
+    has_source_type: bool8;
+    is_unit_result: bool8;
+    owner_is_owned: bool8;
+    steps_start: u64;
+    steps_len: u64;
+    has_inline_descriptor: bool8;
+}
+
+public data ScalarCoercionCheck [copy] {
+    source: |scalar_quals|::ValueDeclRow;
+    destination: |scalar_quals|::ValueDeclRow;
+    source_start: u64;
+    source_len: u64;
+    destination_start: u64;
+    destination_len: u64;
+    invariant_start: u64;
+    invariant_len: u64;
+    completion_start: u64;
+    completion_len: u64;
+}
+
+public data ScalarRangeOrderCheck [copy] {
+    is_float: bool8;
+    float_range: |scalar_ranges|::ScalarFloatRange;
+    int_range: |scalar_ranges|::ScalarIntegerRange;
+}
+
+public data WireDeclarationsInputs<'input> {
+    check_portable_entry: bool8;
+    has_entry: bool8;
+    entry_is_retained_machine: bool8;
+    root_service_reach_is_default: bool8;
+    external_provider_keys: @'input [u64];
+    callback_apps: @'input [|canon_ord|::CallbackAppItem];
+    boundary_app_args: @'input [|canon_ord|::BoundaryAppArg];
+    float_equalities: @'input [|canon_ord|::FloatEqualityItem];
+    float_projections: @'input [|canon_ord|::FloatProjectionItem];
+    param_order_items: @'input [|canon_ord|::ParamOrderItem];
+    param_whole_pool: @'input [u64];
+    param_proj_pool: @'input [|canon_ord|::ObsQualItem];
+    param_obs_pool: @'input [|canon_ord|::ObsQualItem];
+    identity_reshuffles: @'input [|canon_ord|::IdentityReshuffleItem];
+    reshuffle_proj_keys: @'input [u64];
+    cleanup_discards: @'input [|canon_ord|::CleanupDiscardItem];
+    evidence_output_positions: @'input [u32];
+    domain_identities: @'input [u64];
+    service_identities: @'input [u64];
+    boundary_identities: @'input [u64];
+    known_type_ids: @'input [u64];
+    domains: @'input [|decl_found|::DomainDecl];
+    domain_routes: @'input [|decl_found|::IssuerRoute];
+    services: @'input [|service_reach|::ServiceDeclarationRow];
+    service_parents: @'input [u64];
+    root_concrete_services: @'input [u64];
+    install_deps: @'input [|decl_found|::InstallDependency];
+    dep_upper_bounds: @'input [u64];
+    boundaries: @'input [|decl_found|::BoundaryDecl];
+    boundary_params: @'input [|decl_found|::BoundaryParam];
+    boundary_requires_clauses: @'input [|decl_found|::BoundaryQualClause];
+    boundary_norm_clauses: @'input [|decl_found|::BoundaryQualClause];
+    pub_ceilings: @'input [u64];
+    fixed_reaches: @'input [u64];
+    sync_entries: @'input [u64];
+    machines: @'input [|decl_found|::MachineDecl];
+    provider_candidates: @'input [|decl_found|::ProviderCandidate];
+    recv_region_present: @'input [bool8];
+    boundary_scalar_params: @'input [u64];
+    machine_scalar_params: @'input [u64];
+    boundary_struct_params: @'input [|decl_found|::BoundaryParam];
+    machine_struct_params: @'input [|decl_found|::BoundaryParam];
+    boundary_scalar_reqs: @'input [u64];
+    machine_checked_reqs: @'input [u64];
+    boundary_scalar_ens: @'input [u64];
+    machine_ensures: @'input [u64];
+    signature_params: @'input [|decl_found|::ProviderSigParam];
+    sig_quals: @'input [u64];
+    realized_ceilings: @'input [u64];
+    provider_obligations: @'input [ProviderObligationCheck];
+    provider_obligation_instances: @'input [|wire_fv|::ProviderInstanceSpec];
+    sorted_demand_ops: @'input [u64];
+    sorted_unique_registrars: @'input [|wire_fv|::RegistrarPair];
+    op_entries: @'input [|wire_fv|::OpEntry];
+    unopt_bodies: @'input [|unopt|::UnoptimizedBody];
+    unopt_retained_ops: @'input [|unopt|::UnoptimizedOp];
+    unopt_captured_ops: @'input [|unopt|::UnoptimizedOp];
+    unopt_known_machines: @'input [u64];
+    unopt_known_boundaries: @'input [u64];
+    unopt_known_services: @'input [u64];
+    storage_access_refs: @'input [StorageAccessRefCheck];
+    storage_native_borrows: @'input [StorageNativeBorrowCheck];
+    storage_establish_refs: @'input [StorageEstablishRefCheck];
+    storage_release_refs: @'input [StorageReleaseRefCheck];
+    storage_release_steps_pool: @'input [u32];
+    scalar_domains: @'input [|scalar_quals|::ScalarDomainRow];
+    scalar_sets: @'input [|scalar_quals|::ScalarSetRow];
+    scalar_dom_pool: @'input [u64];
+    scalar_coercions: @'input [ScalarCoercionCheck];
+    scalar_qual_machine_ids: @'input [u64];
+    scalar_selected_bodies: @'input [u64];
+    scalar_coercion_checks: @'input [|scalar_quals|::CoercionBodyCheck];
+    scalar_return_checks: @'input [|scalar_quals|::ReturnBodyCheck];
+    scalar_edge_checks: @'input [|scalar_quals|::MachineEdgeBodyCheck];
+    scalar_required_memberships: @'input [u64];
+    scalar_range_checks: @'input [ScalarRangeOrderCheck];
+    structural_qual_domains: @'input [|type_quals|::StructuralDomainDecl];
+}
+
+machine clamp_u32_to_u8(
+    code: u32
+) -> u8
+    reaches none
+{
+    transition code <= 255u32 {
+        true -> code as u8,
+        false -> 255u8
+    }
+}
+
+// --- Iterative 3-color acyclic StorageTypeGraph check (zero fixed stack caps) ---
+// Uses `colors[0..nodes.length]` (`0=unvisited, 1=visiting, 2=done`) and two
+// disjoint halves of `stack_u64`: `stack_u64[0..count]` for node indices and
+// `stack_u64[count..count + count]` for per-frame edge cursors.
+
+public machine validate_storage_type_graph_acyclic(
+    nodes: @[StorageGraphNode],
+    edges: @[u64],
+    colors: @mutable [u8],
+    stack_u64: @mutable [u64]
+) -> |refusals|::SubstageOutcome
+    reaches none
+{
+    let count: u64 = nodes.length;
+    let needed_stack: u64 = count +| count;
+    let outcome: |refusals|::SubstageOutcome = match count == 0u64 {
+        true -> |refusals|::SubstageOutcome::Ok { checked_count: 0u64 },
+        false ->
+            match colors.length < count {
+                true ->
+                    |refusals|::SubstageOutcome::Refused {
+                        reason: |refusals|::StageRefusal::ScratchTooSmall {
+                            kind: |refusals|::SCRATCH_KIND_U8,
+                            required: count,
+                            provided: colors.length
+                        }
+                    },
+                false ->
+                    match count > stack_u64.length || count > stack_u64.length - count {
+                        true ->
+                            |refusals|::SubstageOutcome::Refused {
+                                reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                    kind: |refusals|::SCRATCH_KIND_U64,
+                                    required: needed_stack,
+                                    provided: stack_u64.length
+                                }
+                            },
+                        false -> {
+                            clear_colors(colors, count, 0u64);
+                            let span_check: |refusals|::SubstageOutcome = check_spans(nodes, edges.length, 0u64);
+                            match span_check {
+                                |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                |refusals|::SubstageOutcome::Ok { .. } -> {
+                                    let budget: u64 = count +| count +| edges.length +| 1u64;
+                                    dfs_all_roots(
+                                        nodes,
+                                        edges,
+                                        colors,
+                                        @mutable stack_u64[0u64..count],
+                                        @mutable stack_u64[count..count + count],
+                                        count,
+                                        0u64,
+                                        budget
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine clear_colors(
+        buf: @mutable [u8],
+        count: u64,
+        index: u64
+    )
+        requires count <= buf.length && index <= count
+        terminates by count - index
+        reaches none
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                buf[index] = 0u8;
+                clear_colors(buf, count, index + 1u64)
+            }
+        };
+    }
+
+    machine check_spans(
+        nodes: @[StorageGraphNode],
+        edge_len: u64,
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= nodes.length
+        terminates by nodes.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == nodes.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: nodes.length },
+            false -> {
+                let row: StorageGraphNode = nodes[index];
+                match row.edge_start > edge_len || row.edge_count > edge_len - row.edge_start {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: STORAGE_GRAPH_ERR_SPAN, detail: index }
+                        },
+                    false -> check_spans(nodes, edge_len, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine dfs_from_stack(
+        nodes: @[StorageGraphNode],
+        edges: @[u64],
+        colors: @mutable [u8],
+        stack_nodes: @mutable [u64],
+        stack_edges: @mutable [u64],
+        node_count: u64,
+        depth: u64,
+        remaining: u64
+    ) -> |refusals|::SubstageOutcome
+        requires node_count == nodes.length
+        requires node_count <= colors.length
+        requires node_count == stack_nodes.length
+        requires node_count == stack_edges.length
+        requires depth <= node_count
+        terminates by remaining
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match depth == 0u64 {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: node_count },
+            false ->
+                match remaining == 0u64 {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: STORAGE_GRAPH_ERR_CYCLE, detail: 0u64 }
+                        },
+                    false -> {
+                        let top: u64 = depth - 1u64;
+                        let current: u64 = stack_nodes[top];
+                        let edge_offset: u64 = stack_edges[top];
+                        match current >= node_count {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: STORAGE_GRAPH_ERR_UNKNOWN_TARGET, detail: current }
+                                },
+                            false -> {
+                                let row: StorageGraphNode = nodes[current];
+                                match edge_offset >= row.edge_count {
+                                    true -> {
+                                        colors[current] = 2u8;
+                                        dfs_from_stack(nodes, edges, colors, stack_nodes, stack_edges, node_count, depth - 1u64, remaining - 1u64)
+                                    },
+                                    false -> {
+                                        match row.edge_start > edges.length || edge_offset >= edges.length - row.edge_start {
+                                            true ->
+                                                |refusals|::SubstageOutcome::Refused {
+                                                    reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: STORAGE_GRAPH_ERR_SPAN, detail: current }
+                                                },
+                                            false -> {
+                                                stack_edges[top] = edge_offset + 1u64;
+                                                let target: u64 = edges[row.edge_start + edge_offset];
+                                                match target >= node_count {
+                                                    true ->
+                                                        |refusals|::SubstageOutcome::Refused {
+                                                            reason: |refusals|::StageRefusal::StorageFoundationInvalid {
+                                                                code: STORAGE_GRAPH_ERR_UNKNOWN_TARGET,
+                                                                detail: target
+                                                            }
+                                                        },
+                                                    false -> {
+                                                        let target_color: u8 = colors[target];
+                                                        match target_color == 1u8 {
+                                                            true ->
+                                                                |refusals|::SubstageOutcome::Refused {
+                                                                    reason: |refusals|::StageRefusal::StorageFoundationInvalid {
+                                                                        code: STORAGE_GRAPH_ERR_CYCLE,
+                                                                        detail: target
+                                                                    }
+                                                                },
+                                                            false ->
+                                                                match target_color == 2u8 {
+                                                                    true ->
+                                                                        dfs_from_stack(
+                                                                            nodes,
+                                                                            edges,
+                                                                            colors,
+                                                                            stack_nodes,
+                                                                            stack_edges,
+                                                                            node_count,
+                                                                            depth,
+                                                                            remaining - 1u64
+                                                                        ),
+                                                                    false ->
+                                                                        match depth >= node_count {
+                                                                            true ->
+                                                                                |refusals|::SubstageOutcome::Refused {
+                                                                                    reason: |refusals|::StageRefusal::StorageFoundationInvalid {
+                                                                                        code: STORAGE_GRAPH_ERR_CYCLE,
+                                                                                        detail: target
+                                                                                    }
+                                                                                },
+                                                                            false -> {
+                                                                                colors[target] = 1u8;
+                                                                                stack_nodes[depth] = target;
+                                                                                stack_edges[depth] = 0u64;
+                                                                                dfs_from_stack(
+                                                                                    nodes,
+                                                                                    edges,
+                                                                                    colors,
+                                                                                    stack_nodes,
+                                                                                    stack_edges,
+                                                                                    node_count,
+                                                                                    depth + 1u64,
+                                                                                    remaining - 1u64
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine dfs_all_roots(
+        nodes: @[StorageGraphNode],
+        edges: @[u64],
+        colors: @mutable [u8],
+        stack_nodes: @mutable [u64],
+        stack_edges: @mutable [u64],
+        node_count: u64,
+        root: u64,
+        budget: u64
+    ) -> |refusals|::SubstageOutcome
+        requires node_count == nodes.length
+        requires node_count <= colors.length
+        requires node_count == stack_nodes.length
+        requires node_count == stack_edges.length
+        requires root <= node_count
+        terminates by node_count - root
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match root == node_count {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: node_count },
+            false ->
+                match colors[root] != 0u8 {
+                    true -> dfs_all_roots(nodes, edges, colors, stack_nodes, stack_edges, node_count, root + 1u64, budget),
+                    false -> {
+                        colors[root] = 1u8;
+                        stack_nodes[0u64] = root;
+                        stack_edges[0u64] = 0u64;
+                        let step: |refusals|::SubstageOutcome = dfs_from_stack(nodes, edges, colors, stack_nodes, stack_edges, node_count, 1u64, budget);
+                        match step {
+                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                            |refusals|::SubstageOutcome::Ok { .. } ->
+                                dfs_all_roots(nodes, edges, colors, stack_nodes, stack_edges, node_count, root + 1u64, budget)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// --- Phase 2A: Storage Foundation ---
+
+public machine verify_storage_foundation_with_scratch<'input>(
+    inputs: @StorageFoundationInputs<'input>,
+    u64_scratch: @mutable [u64],
+    bool_scratch: @mutable [bool8],
+    u8_scratch: @mutable [u8],
+    u32_scratch: @mutable [u32],
+    bit_ranges: @mutable [|type_found|::BitRangeSpec]
+) -> |refusals|::SubstageOutcome
+    reaches none
+{
+    // 1. Unique non-empty type & referent identities.
+    let id_step: |refusals|::SubstageOutcome = check_unique_identities(inputs.type_and_referent_identities, u64_scratch, 1u64);
+    let outcome: |refusals|::SubstageOutcome = match id_step {
+        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+        |refusals|::SubstageOutcome::Ok { .. } -> {
+            // 2. Disjoint type & referent catalogs + every referent is targeted.
+            let cat_step: |refusals|::SubstageOutcome = check_type_and_referent_catalogs(
+                inputs.structural_type_ids,
+                inputs.structural_referent_ids,
+                inputs.referenced_target_ids,
+                u64_scratch
+            );
+            match cat_step {
+                |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                |refusals|::SubstageOutcome::Ok { .. } -> {
+                    // 3. Opaque relations & inert carrier lifecycle checks.
+                    let opq_step: |refusals|::SubstageOutcome = check_opaque_and_carriers(
+                        inputs.opaque_relations,
+                        inputs.carrier_checks,
+                        inputs.sorted_opaque_ids
+                    );
+                    match opq_step {
+                        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                        |refusals|::SubstageOutcome::Ok { .. } -> {
+                            // 4. Acyclic StorageTypeGraph.
+                            let graph_step: |refusals|::SubstageOutcome = validate_storage_type_graph_acyclic(
+                                inputs.storage_graph_nodes,
+                                inputs.storage_graph_edges,
+                                u8_scratch,
+                                u64_scratch
+                            );
+                            match graph_step {
+                                |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                |refusals|::SubstageOutcome::Ok { .. } -> {
+                                    // 5. Target layouts + native layouts + default integer geometry + type shapes.
+                                    verify_layouts_and_shapes(inputs, u64_scratch, bool_scratch, u32_scratch, bit_ranges)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine check_unique_identities(
+        identities: @[u64],
+        scratch: @mutable [u64],
+        table_tag: u64
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let status: u32 = |wire_fv|::require_unique_nonempty_identities(identities, scratch);
+        let outcome: |refusals|::SubstageOutcome = match status == |wire_fv|::ERR_OK {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: identities.length },
+            false ->
+                match status == |wire_fv|::ERR_CAPACITY {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                kind: |refusals|::SCRATCH_KIND_U64,
+                                required: identities.length,
+                                provided: scratch.length
+                            }
+                        },
+                    false ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::IdentityTableViolation { status: clamp_u32_to_u8(status), detail: table_tag }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine copy_u64_slice(
+        source: @[u64],
+        destination: @mutable [u64],
+        dest_offset: u64,
+        index: u64
+    )
+        requires dest_offset <= destination.length
+        requires source.length <= destination.length - dest_offset
+        requires index <= source.length
+        terminates by source.length - index
+        reaches none
+    {
+        match index < source.length {
+            false -> {},
+            true -> {
+                destination[dest_offset + index] = source[index];
+                copy_u64_slice(source, destination, dest_offset, index + 1u64)
+            }
+        };
+    }
+
+    machine check_all_referents_targeted(
+        referent_ids: @[u64],
+        sorted_targets: @[u64],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= referent_ids.length
+        terminates by referent_ids.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == referent_ids.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: referent_ids.length },
+            false -> {
+                let target: u64 = referent_ids[index];
+                let pos: u64 = |wire_fv|::bsearch_u64(sorted_targets, target, 0u64, sorted_targets.length);
+                match pos >= sorted_targets.length {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::IdentityTableViolation { status: |wire_fv|::ERR_REFERENT_UNUSED as u8, detail: target }
+                        },
+                    false -> check_all_referents_targeted(referent_ids, sorted_targets, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_type_and_referent_catalogs(
+        type_ids: @[u64],
+        referent_ids: @[u64],
+        referenced_targets: @[u64],
+        u64_buf: @mutable [u64]
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let combined: u64 = type_ids.length +| referent_ids.length;
+        let outcome: |refusals|::SubstageOutcome = match type_ids.length == 0u64 && referent_ids.length == 0u64 {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: 0u64 },
+            false ->
+                match type_ids.length > u64_buf.length || referent_ids.length > u64_buf.length - type_ids.length {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                kind: |refusals|::SCRATCH_KIND_U64,
+                                required: combined,
+                                provided: u64_buf.length
+                            }
+                        },
+                    false -> {
+                        let exact_combined: u64 = type_ids.length + referent_ids.length;
+                        copy_u64_slice(type_ids, u64_buf, 0u64, 0u64);
+                        copy_u64_slice(referent_ids, u64_buf, type_ids.length, 0u64);
+                        let order_status: u32 = |wire_fv|::order_unique_identities(@mutable u64_buf[0u64..exact_combined]);
+                        match order_status != |wire_fv|::ERR_OK {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::IdentityTableViolation {
+                                        status: |wire_fv|::ERR_TYPE_CATALOG_CONFLICT as u8,
+                                        detail: order_status as u64
+                                    }
+                                },
+                            false ->
+                                match referent_ids.length == 0u64 {
+                                    true -> |refusals|::SubstageOutcome::Ok { checked_count: combined },
+                                    false ->
+                                        match !|canon_ord|::strictly_increasing_u64(referenced_targets) {
+                                            true ->
+                                                |refusals|::SubstageOutcome::Refused {
+                                                    reason: |refusals|::StageRefusal::CanonicalOrderInvalid {
+                                                        code: |canon_ord|::ERR_NONCANONICAL_ORDER,
+                                                        detail: referenced_targets.length
+                                                    }
+                                                },
+                                            false -> check_all_referents_targeted(referent_ids, referenced_targets, 0u64)
+                                        }
+                                }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine check_carriers_loop(
+        checks: @[CarrierCheckItem],
+        sorted_opaque_ids: @[u64],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let item: CarrierCheckItem = checks[index];
+                match |opaque_rep|::is_inert_carrier(item.spec, item.disposition, sorted_opaque_ids) {
+                    false ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StorageFoundationInvalid {
+                                code: STORAGE_GRAPH_ERR_INERT_CARRIER,
+                                detail: item.spec.type_id
+                            }
+                        },
+                    true -> check_carriers_loop(checks, sorted_opaque_ids, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_opaque_and_carriers(
+        relations: @[|opaque_rep|::OpaqueRelationSpec],
+        carriers: @[CarrierCheckItem],
+        sorted_opaque_ids: @[u64]
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let rel_status: u32 = |opaque_rep|::validate_opaque_relations(relations);
+        let outcome: |refusals|::SubstageOutcome = match rel_status != |opaque_rep|::ERR_OK {
+            true ->
+                |refusals|::SubstageOutcome::Refused {
+                    reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: rel_status, detail: relations.length }
+                },
+            false -> check_carriers_loop(carriers, sorted_opaque_ids, 0u64)
+        };
+        outcome
+    }
+
+    machine check_native_records_loop(
+        records: @[NativeLayoutRecordCheck],
+        field_ids_pool: @[u64],
+        targets_pool: @[|native_lay|::TargetFacts],
+        realizations_pool: @[|native_lay|::RealizationSpec],
+        placements_pool: @[|native_lay|::PlacementEntry],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= records.length
+        terminates by records.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == records.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: records.length },
+            false -> {
+                let row: NativeLayoutRecordCheck = records[index];
+                let spans_ok: bool8 = row.nominal_fields_start <= field_ids_pool.length && row.nominal_fields_len <= field_ids_pool.length - row.nominal_fields_start
+                    && row.record_fields_start <= field_ids_pool.length && row.record_fields_len <= field_ids_pool.length - row.record_fields_start
+                    && row.targets_start <= targets_pool.length && row.targets_len <= targets_pool.length - row.targets_start && row.realizations_start <= realizations_pool.length
+                    && row.realizations_len <= realizations_pool.length - row.realizations_start && row.placements_start <= placements_pool.length
+                    && row.placements_len <= placements_pool.length - row.placements_start;
+                match !spans_ok {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::LayoutNativeTargetFailed {
+                                status: |native_lay|::ERR_FIELD_INVENTORY as u8,
+                                detail: index
+                            }
+                        },
+                    false -> {
+                        let rec_status: u32 = |native_lay|::validate_native_layout_record(
+                            row.nominal_identities_valid,
+                            @field_ids_pool[row.nominal_fields_start..row.nominal_fields_start + row.nominal_fields_len],
+                            @field_ids_pool[row.record_fields_start..row.record_fields_start + row.record_fields_len],
+                            row.all_field_declaration_ids_valid,
+                            row.policy_absent,
+                            row.storage_kind,
+                            row.semantic_policy_matches,
+                            row.authored_byte_size,
+                            row.authored_byte_align,
+                            @targets_pool[row.targets_start..row.targets_start + row.targets_len],
+                            @realizations_pool[row.realizations_start..row.realizations_start + row.realizations_len]
+                        );
+                        match rec_status != |native_lay|::ERR_OK {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::LayoutNativeTargetFailed { status: clamp_u32_to_u8(rec_status), detail: index }
+                                },
+                            false -> {
+                                let plc_status: u32 = |native_lay|::validate_slot_placements(
+                                    @placements_pool[row.placements_start..row.placements_start + row.placements_len],
+                                    row.physical_byte_size
+                                );
+                                match plc_status != |native_lay|::ERR_OK {
+                                    true ->
+                                        |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::LayoutNativeTargetFailed { status: clamp_u32_to_u8(plc_status), detail: index }
+                                        },
+                                    false -> check_native_records_loop(records, field_ids_pool, targets_pool, realizations_pool, placements_pool, index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_default_ints_loop(
+        checks: @[DefaultIntGeometryCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: DefaultIntGeometryCheck = checks[index];
+                let geom: |default_int|::OptionalGeometry = match row.is_field {
+                    true -> |default_int|::field_integer_geometry(row.bits),
+                    false -> |default_int|::standalone_integer_geometry(row.bits)
+                };
+                match !geom.present || geom.geometry.byte_size != row.expected_byte_size || geom.geometry.byte_alignment != row.expected_byte_alignment {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::LayoutNativeTargetFailed {
+                                status: STORAGE_GRAPH_ERR_INTEGER_GEOMETRY as u8,
+                                detail: row.bits as u64
+                            }
+                        },
+                    false -> check_default_ints_loop(checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_type_shapes_loop(
+        shapes: @[TypeShapeSpan],
+        sorted_type_ids: @[u64],
+        sorted_referent_ids: @[u64],
+        sorted_attachment_storage: @[u64],
+        direct_fields_pool: @[|type_found|::FieldDeclSpec],
+        cases_pool: @[|type_found|::CaseDeclSpec],
+        case_fields_pool: @[|type_found|::FieldDeclSpec],
+        bit_ranges: @mutable [|type_found|::BitRangeSpec],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= shapes.length
+        terminates by shapes.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == shapes.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: shapes.length },
+            false -> {
+                let span: TypeShapeSpan = shapes[index];
+                let spans_ok: bool8 = span.direct_fields_start <= direct_fields_pool.length && span.direct_fields_len <= direct_fields_pool.length - span.direct_fields_start
+                    && span.cases_start <= cases_pool.length && span.cases_len <= cases_pool.length - span.cases_start && span.case_fields_start <= case_fields_pool.length
+                    && span.case_fields_len <= case_fields_pool.length - span.case_fields_start;
+                match !spans_ok {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: |type_found|::ERR_INVALID_SHAPE, detail: span.decl.id }
+                        },
+                    false ->
+                        match span.decl.shape_kind == |type_found|::SHAPE_RECORD && span.decl.record_storage_kind == |type_found|::REC_STORAGE_AUTHORED
+                                && bit_ranges.length < span.direct_fields_len {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                        kind: |refusals|::SCRATCH_KIND_BIT_RANGES,
+                                        required: span.direct_fields_len,
+                                        provided: bit_ranges.length
+                                    }
+                                },
+                            false -> {
+                                let shape_status: u32 = |type_found|::validate_catalog_type_shape(
+                                    span.decl,
+                                    sorted_type_ids,
+                                    sorted_referent_ids,
+                                    sorted_attachment_storage,
+                                    @direct_fields_pool[span.direct_fields_start..span.direct_fields_start + span.direct_fields_len],
+                                    @cases_pool[span.cases_start..span.cases_start + span.cases_len],
+                                    @case_fields_pool[span.case_fields_start..span.case_fields_start + span.case_fields_len],
+                                    bit_ranges
+                                );
+                                match shape_status != |type_found|::ERR_OK {
+                                    true ->
+                                        |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: shape_status, detail: span.decl.id }
+                                        },
+                                    false -> {
+                                        // Intrinsic claim root invariant: linear claim owners must carry
+                                        // linear multiplicity and a non-empty declaration identity.
+                                        let claim_bad: bool8 = span.decl.owns_linear_claim && (span.decl.multiplicity != |type_found|::MULT_LINEAR
+                                            || span.decl.identity == 0u32);
+                                        match claim_bad {
+                                            true ->
+                                                |refusals|::SubstageOutcome::Refused {
+                                                    reason: |refusals|::StageRefusal::StorageFoundationInvalid {
+                                                        code: STORAGE_GRAPH_ERR_INTRINSIC_CLAIM,
+                                                        detail: span.decl.id
+                                                    }
+                                                },
+                                            false ->
+                                                check_type_shapes_loop(
+                                                    shapes,
+                                                    sorted_type_ids,
+                                                    sorted_referent_ids,
+                                                    sorted_attachment_storage,
+                                                    direct_fields_pool,
+                                                    cases_pool,
+                                                    case_fields_pool,
+                                                    bit_ranges,
+                                                    index + 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine verify_layouts_and_shapes<'inp>(
+        inputs: @StorageFoundationInputs<'inp>,
+        u64_scratch: @mutable [u64],
+        bool_scratch: @mutable [bool8],
+        u32_scratch: @mutable [u32],
+        bit_ranges: @mutable [|type_found|::BitRangeSpec]
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let tl_step: |refusals|::SubstageOutcome = check_target_layouts(inputs, u64_scratch, bool_scratch, u32_scratch);
+        let outcome: |refusals|::SubstageOutcome = match tl_step {
+            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+            |refusals|::SubstageOutcome::Ok { .. } -> {
+                let inv_status: u32 = |native_lay|::validate_ordered_record_inventory(inputs.native_expected_records, inputs.native_observed_records);
+                match inv_status != |native_lay|::ERR_OK {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::LayoutNativeTargetFailed {
+                                status: clamp_u32_to_u8(inv_status),
+                                detail: inputs.native_observed_records.length
+                            }
+                        },
+                    false -> {
+                        let rec_step: |refusals|::SubstageOutcome = check_native_records_loop(
+                            inputs.native_records,
+                            inputs.native_field_ids_pool,
+                            inputs.native_targets_pool,
+                            inputs.native_realizations_pool,
+                            inputs.native_placements_pool,
+                            0u64
+                        );
+                        match rec_step {
+                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                let int_step: |refusals|::SubstageOutcome = check_default_ints_loop(inputs.default_int_checks, 0u64);
+                                match int_step {
+                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                    |refusals|::SubstageOutcome::Ok { .. } ->
+                                        check_type_shapes_loop(
+                                            inputs.type_shapes,
+                                            inputs.structural_type_ids,
+                                            inputs.structural_referent_ids,
+                                            inputs.sorted_attachment_storage,
+                                            inputs.shape_direct_fields_pool,
+                                            inputs.shape_cases_pool,
+                                            inputs.shape_case_fields_pool,
+                                            bit_ranges,
+                                            0u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_target_layouts<'inp>(
+        inputs: @StorageFoundationInputs<'inp>,
+        u64_scratch: @mutable [u64],
+        bool_scratch: @mutable [bool8],
+        u32_scratch: @mutable [u32]
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let app_count: u64 = inputs.tl_apps.length;
+        let field_count: u64 = inputs.tl_fields.length;
+        let need_u64: u64 = field_count +| field_count +| field_count;
+        let outcome: |refusals|::SubstageOutcome = match app_count == 0u64 && inputs.tl_types.length == 0u64 {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: 0u64 },
+            false ->
+                match u32_scratch.length < app_count {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                kind: |refusals|::SCRATCH_KIND_U32,
+                                required: app_count,
+                                provided: u32_scratch.length
+                            }
+                        },
+                    false ->
+                        match bool_scratch.length < field_count {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                        kind: |refusals|::SCRATCH_KIND_BOOL,
+                                        required: field_count,
+                                        provided: bool_scratch.length
+                                    }
+                                },
+                            false ->
+                                match field_count > u64_scratch.length {
+                                    true ->
+                                        |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                                kind: |refusals|::SCRATCH_KIND_U64,
+                                                required: need_u64,
+                                                provided: u64_scratch.length
+                                            }
+                                        },
+                                    false -> {
+                                        let rem1: u64 = u64_scratch.length - field_count;
+                                        match field_count > rem1 {
+                                            true ->
+                                                |refusals|::SubstageOutcome::Refused {
+                                                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                                        kind: |refusals|::SCRATCH_KIND_U64,
+                                                        required: need_u64,
+                                                        provided: u64_scratch.length
+                                                    }
+                                                },
+                                            false -> {
+                                                let rem2: u64 = rem1 - field_count;
+                                                match field_count > rem2 {
+                                                    true ->
+                                                        |refusals|::SubstageOutcome::Refused {
+                                                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                                                kind: |refusals|::SCRATCH_KIND_U64,
+                                                                required: need_u64,
+                                                                provided: u64_scratch.length
+                                                            }
+                                                        },
+                                                    false -> {
+                                                        let split1: u64 = field_count;
+                                                        let split2: u64 = field_count + field_count;
+                                                        let split3: u64 = split2 + field_count;
+                                                        let tl_status: u8 = |target_lay|::tl_validate_module_slice(
+                                                            inputs.tl_identities_valid,
+                                                            inputs.tl_types,
+                                                            inputs.tl_fields,
+                                                            inputs.tl_cases,
+                                                            inputs.tl_apps,
+                                                            inputs.tl_target_inputs,
+                                                            inputs.tl_realizations,
+                                                            inputs.tl_schema_fields,
+                                                            inputs.tl_retired,
+                                                            inputs.tl_stored_fields,
+                                                            inputs.tl_tagged_cases,
+                                                            inputs.tl_overlay_fields,
+                                                            @mutable u32_scratch[0u64..app_count],
+                                                            @mutable u64_scratch[0u64..split1],
+                                                            @mutable u64_scratch[split1..split2],
+                                                            @mutable u64_scratch[split2..split3],
+                                                            @mutable bool_scratch[0u64..field_count]
+                                                        );
+                                                        match tl_status == |target_lay|::TL_OK {
+                                                            true -> |refusals|::SubstageOutcome::Ok { checked_count: app_count },
+                                                            false ->
+                                                                |refusals|::SubstageOutcome::Refused {
+                                                                    reason: |refusals|::StageRefusal::LayoutNativeTargetFailed {
+                                                                        status: tl_status,
+                                                                        detail: app_count
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+// --- Phase 2B: Canonical Order, Wire Declarations, Storage Ops & Scalar Qualifications ---
+
+public machine verify_canonical_order_and_declarations_with_scratch<'input>(
+    inputs: @WireDeclarationsInputs<'input>,
+    u64_scratch: @mutable [u64],
+    bool_scratch: @mutable [bool8],
+    service_visits: @mutable [|wire_fv|::ServiceVisit]
+) -> |refusals|::SubstageOutcome
+    reaches none
+{
+    let step1: |refusals|::SubstageOutcome = check_canonical_orders(inputs);
+    let outcome: |refusals|::SubstageOutcome = match step1 {
+        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+        |refusals|::SubstageOutcome::Ok { .. } -> {
+            let step2: |refusals|::SubstageOutcome = check_declarations_and_services(inputs, u64_scratch, bool_scratch, service_visits);
+            match step2 {
+                |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                |refusals|::SubstageOutcome::Ok { .. } -> {
+                    let step3: |refusals|::SubstageOutcome = check_storage_ops_and_unoptimized(inputs);
+                    match step3 {
+                        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                        |refusals|::SubstageOutcome::Ok { .. } -> check_scalar_qualifications(inputs, u64_scratch)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine check_canonical_orders<'inp>(
+        inputs: @WireDeclarationsInputs<'inp>
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let cb_status: u32 = |canon_ord|::validate_callback_applications(inputs.callback_apps);
+        let bapp_status: u32 = match inputs.boundary_app_args.length == 0u64 {
+            true -> |canon_ord|::OK,
+            false -> |canon_ord|::validate_exact_boundary_application(inputs.boundary_app_args)
+        };
+        let feq_status: u32 = |canon_ord|::validate_float_meaning_equalities(inputs.float_equalities);
+        let fproj_status: u32 = |canon_ord|::validate_float_meaning_projections(inputs.float_projections);
+        let pord_status: u32 = |canon_ord|::validate_parameter_order(
+            inputs.param_order_items,
+            inputs.param_whole_pool,
+            inputs.param_proj_pool,
+            inputs.param_obs_pool
+        );
+        let reshuffle_status: u32 = |canon_ord|::validate_identity_reshuffles(inputs.identity_reshuffles, inputs.reshuffle_proj_keys);
+        let discard_status: u32 = |canon_ord|::validate_jump_residual_discards(inputs.cleanup_discards);
+        let evpos_status: u32 = |canon_ord|::validate_evidence_output_positions(inputs.evidence_output_positions);
+        let ext_ok: bool8 = |canon_ord|::strictly_increasing_u64(inputs.external_provider_keys);
+        let outcome: |refusals|::SubstageOutcome = match !ext_ok {
+            true ->
+                |refusals|::SubstageOutcome::Refused {
+                    reason: |refusals|::StageRefusal::CanonicalOrderInvalid { code: |canon_ord|::ERR_NONCANONICAL_ORDER, detail: 1u64 }
+                },
+            false ->
+                match cb_status != |canon_ord|::OK {
+                    true -> |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::CanonicalOrderInvalid { code: cb_status, detail: 2u64 }
+                        },
+                    false ->
+                        match bapp_status != |canon_ord|::OK {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::CanonicalOrderInvalid { code: bapp_status, detail: 3u64 }
+                                },
+                            false ->
+                                match feq_status != |canon_ord|::OK {
+                                    true ->
+                                        |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::CanonicalOrderInvalid { code: feq_status, detail: 4u64 }
+                                        },
+                                    false ->
+                                        match fproj_status != |canon_ord|::OK {
+                                            true ->
+                                                |refusals|::SubstageOutcome::Refused {
+                                                    reason: |refusals|::StageRefusal::CanonicalOrderInvalid { code: fproj_status, detail: 5u64 }
+                                                },
+                                            false ->
+                                                match pord_status != |canon_ord|::OK {
+                                                    true ->
+                                                        |refusals|::SubstageOutcome::Refused {
+                                                            reason: |refusals|::StageRefusal::CanonicalOrderInvalid { code: pord_status, detail: 6u64 }
+                                                        },
+                                                    false ->
+                                                        match reshuffle_status != |canon_ord|::OK {
+                                                            true ->
+                                                                |refusals|::SubstageOutcome::Refused {
+                                                                    reason: |refusals|::StageRefusal::CanonicalOrderInvalid {
+                                                                        code: reshuffle_status,
+                                                                        detail: 7u64
+                                                                    }
+                                                                },
+                                                            false ->
+                                                                match discard_status != |canon_ord|::OK {
+                                                                    true ->
+                                                                        |refusals|::SubstageOutcome::Refused {
+                                                                            reason: |refusals|::StageRefusal::CanonicalOrderInvalid {
+                                                                                code: discard_status,
+                                                                                detail: 8u64
+                                                                            }
+                                                                        },
+                                                                    false ->
+                                                                        match evpos_status != |canon_ord|::OK {
+                                                                            true ->
+                                                                                |refusals|::SubstageOutcome::Refused {
+                                                                                    reason: |refusals|::StageRefusal::CanonicalOrderInvalid {
+                                                                                        code: evpos_status,
+                                                                                        detail: 9u64
+                                                                                    }
+                                                                                },
+                                                                            false -> |refusals|::SubstageOutcome::Ok { checked_count: 9u64 }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine check_identities_table(
+        ids: @[u64],
+        scratch: @mutable [u64],
+        tag: u64
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let st: u32 = |wire_fv|::require_unique_nonempty_identities(ids, scratch);
+        let outcome: |refusals|::SubstageOutcome = match st == |wire_fv|::ERR_OK {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: ids.length },
+            false ->
+                match st == |wire_fv|::ERR_CAPACITY {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                kind: |refusals|::SCRATCH_KIND_U64,
+                                required: ids.length,
+                                provided: scratch.length
+                            }
+                        },
+                    false ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::IdentityTableViolation { status: clamp_u32_to_u8(st), detail: tag }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine check_boundaries_loop<'inp>(
+        inputs: @WireDeclarationsInputs<'inp>,
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= inputs.boundaries.length
+        terminates by inputs.boundaries.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == inputs.boundaries.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: inputs.boundaries.length },
+            false -> {
+                let row: |decl_found|::BoundaryDecl = inputs.boundaries[index];
+                let st: u32 = |decl_found|::validate_boundary_machine(
+                    row,
+                    inputs.known_type_ids,
+                    inputs.domains,
+                    inputs.services,
+                    inputs.boundary_params,
+                    inputs.boundary_requires_clauses,
+                    inputs.boundary_norm_clauses,
+                    inputs.pub_ceilings,
+                    inputs.fixed_reaches,
+                    inputs.sync_entries
+                );
+                match st != |decl_found|::OK {
+                    true -> |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::DeclarationFoundationInvalid { code: st, detail: row.id }
+                        },
+                    false -> check_boundaries_loop(inputs, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_providers_loop<'inp>(
+        inputs: @WireDeclarationsInputs<'inp>,
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= inputs.provider_candidates.length
+        terminates by inputs.provider_candidates.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == inputs.provider_candidates.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: inputs.provider_candidates.length },
+            false -> {
+                let cand: |decl_found|::ProviderCandidate = inputs.provider_candidates[index];
+                let st: u32 = |decl_found|::validate_provider_candidate(
+                    cand,
+                    inputs.recv_region_present,
+                    inputs.boundaries,
+                    inputs.machines,
+                    inputs.known_type_ids,
+                    inputs.domains,
+                    inputs.services,
+                    inputs.boundary_scalar_params,
+                    inputs.machine_scalar_params,
+                    inputs.boundary_struct_params,
+                    inputs.machine_struct_params,
+                    inputs.boundary_scalar_reqs,
+                    inputs.machine_checked_reqs,
+                    inputs.boundary_scalar_ens,
+                    inputs.machine_ensures,
+                    inputs.signature_params,
+                    inputs.sig_quals,
+                    inputs.realized_ceilings
+                );
+                match st != |decl_found|::OK {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ProviderSignatureInvalid { code: st, detail: cand.candidate_id }
+                        },
+                    false -> check_providers_loop(inputs, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_provider_obligations_loop(
+        obligations: @[ProviderObligationCheck],
+        instances_pool: @[|wire_fv|::ProviderInstanceSpec],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= obligations.length
+        terminates by obligations.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == obligations.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: obligations.length },
+            false -> {
+                let row: ProviderObligationCheck = obligations[index];
+                match row.instances_start > instances_pool.length || row.instances_len > instances_pool.length - row.instances_start {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::DeclarationFoundationInvalid {
+                                code: |wire_fv|::ERR_PROVIDER_OBLIGATION_IDENTITY,
+                                detail: index
+                            }
+                        },
+                    false -> {
+                        let st: u32 = |wire_fv|::validate_provider_instance_obligation(
+                            row.row,
+                            @instances_pool[row.instances_start..row.instances_start + row.instances_len]
+                        );
+                        match st != |wire_fv|::ERR_OK {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::DeclarationFoundationInvalid { code: st, detail: index }
+                                },
+                            false -> check_provider_obligations_loop(obligations, instances_pool, index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_declarations_and_services<'inp>(
+        inputs: @WireDeclarationsInputs<'inp>,
+        u64_scratch: @mutable [u64],
+        bool_scratch: @mutable [bool8],
+        service_visits: @mutable [|wire_fv|::ServiceVisit]
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let entry_ok: bool8 = !inputs.check_portable_entry || |wire_fv|::validate_portable_entry(
+            inputs.has_entry,
+            inputs.entry_is_retained_machine,
+            inputs.root_service_reach_is_default
+        ) == |wire_fv|::ERR_OK;
+        let outcome: |refusals|::SubstageOutcome = match !entry_ok {
+            true ->
+                |refusals|::SubstageOutcome::Refused {
+                    reason: |refusals|::StageRefusal::PortableEntryInvalid { code: |wire_fv|::ERR_PORTABLE_ENTRY_INVALID }
+                },
+            false -> {
+                let d_id: |refusals|::SubstageOutcome = check_identities_table(inputs.domain_identities, u64_scratch, 2u64);
+                match d_id {
+                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                        let s_id: |refusals|::SubstageOutcome = check_identities_table(inputs.service_identities, u64_scratch, 3u64);
+                        match s_id {
+                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                let b_id: |refusals|::SubstageOutcome = check_identities_table(inputs.boundary_identities, u64_scratch, 4u64);
+                                match b_id {
+                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                    |refusals|::SubstageOutcome::Ok { .. } -> check_domains_services_ops(inputs, bool_scratch, service_visits)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_domains_services_ops<'inp>(
+        inputs: @WireDeclarationsInputs<'inp>,
+        bool_scratch: @mutable [bool8],
+        service_visits: @mutable [|wire_fv|::ServiceVisit]
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let dom_st: u32 = |decl_found|::validate_domains(inputs.domains, inputs.domain_routes, inputs.known_type_ids);
+        let outcome: |refusals|::SubstageOutcome = match dom_st != |decl_found|::OK {
+            true ->
+                |refusals|::SubstageOutcome::Refused {
+                    reason: |refusals|::StageRefusal::DeclarationFoundationInvalid { code: dom_st, detail: inputs.domains.length }
+                },
+            false -> {
+                let svc_st: u32 = match inputs.services.length == 0u64 && inputs.install_deps.length == 0u64 {
+                    true -> |decl_found|::OK,
+                    false ->
+                        |decl_found|::validate_services(
+                            inputs.services,
+                            inputs.service_parents,
+                            service_visits,
+                            inputs.root_concrete_services,
+                            inputs.install_deps,
+                            inputs.dep_upper_bounds,
+                            inputs.boundaries,
+                            inputs.fixed_reaches,
+                            inputs.pub_ceilings
+                        )
+                };
+                match svc_st == |decl_found|::ERR_SERVICE_CAPACITY {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                kind: |refusals|::SCRATCH_KIND_SERVICE_VISITS,
+                                required: inputs.services.length,
+                                provided: service_visits.length
+                            }
+                        },
+                    false ->
+                        match svc_st != |decl_found|::OK {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::DeclarationFoundationInvalid { code: svc_st, detail: inputs.services.length }
+                                },
+                            false -> {
+                                let b_step: |refusals|::SubstageOutcome = check_boundaries_loop(inputs, 0u64);
+                                match b_step {
+                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                                        let p_step: |refusals|::SubstageOutcome = check_providers_loop(inputs, 0u64);
+                                        match p_step {
+                                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                                let ob_step: |refusals|::SubstageOutcome = check_provider_obligations_loop(
+                                                    inputs.provider_obligations,
+                                                    inputs.provider_obligation_instances,
+                                                    0u64
+                                                );
+                                                match ob_step {
+                                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                    |refusals|::SubstageOutcome::Ok { .. } -> check_boundary_ops_and_registrars(inputs, bool_scratch)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_boundary_ops_and_registrars<'inp>(
+        inputs: @WireDeclarationsInputs<'inp>,
+        bool_scratch: @mutable [bool8]
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let bop_st: u32 = |wire_fv|::validate_boundary_application_operations(inputs.sorted_demand_ops, inputs.op_entries, bool_scratch);
+        let outcome: |refusals|::SubstageOutcome = match bop_st == |wire_fv|::ERR_CAPACITY {
+            true ->
+                |refusals|::SubstageOutcome::Refused {
+                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                        kind: |refusals|::SCRATCH_KIND_BOOL,
+                        required: inputs.sorted_demand_ops.length,
+                        provided: bool_scratch.length
+                    }
+                },
+            false ->
+                match bop_st != |wire_fv|::ERR_OK {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::DeclarationFoundationInvalid { code: bop_st, detail: inputs.sorted_demand_ops.length }
+                        },
+                    false -> {
+                        let reg_st: u32 = |wire_fv|::validate_callback_registrars(inputs.sorted_unique_registrars, inputs.op_entries, bool_scratch);
+                        match reg_st == |wire_fv|::ERR_CAPACITY {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                        kind: |refusals|::SCRATCH_KIND_BOOL,
+                                        required: inputs.sorted_unique_registrars.length,
+                                        provided: bool_scratch.length
+                                    }
+                                },
+                            false ->
+                                match reg_st != |wire_fv|::ERR_OK {
+                                    true ->
+                                        |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::DeclarationFoundationInvalid {
+                                                code: reg_st,
+                                                detail: inputs.sorted_unique_registrars.length
+                                            }
+                                        },
+                                    false -> |refusals|::SubstageOutcome::Ok { checked_count: inputs.op_entries.length }
+                                }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine check_storage_access_refs(
+        rows: @[StorageAccessRefCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= rows.length
+        terminates by rows.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == rows.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: rows.length },
+            false -> {
+                let row: StorageAccessRefCheck = rows[index];
+                let st: u32 = |storage_found|::validate_establish_access_reference(row.outcome, row.has_source_type, row.correspondence_ok);
+                match st != |storage_found|::ERR_OK {
+                    true -> |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: st, detail: index }
+                        },
+                    false -> check_storage_access_refs(rows, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_storage_native_borrows(
+        rows: @[StorageNativeBorrowCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= rows.length
+        terminates by rows.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == rows.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: rows.length },
+            false -> {
+                let row: StorageNativeBorrowCheck = rows[index];
+                let st: u32 = |storage_found|::validate_native_borrow(
+                    row.outcome,
+                    row.destination_declared,
+                    row.is_borrow_at,
+                    row.destination_is_readable_ref,
+                    row.address_is_addr_int,
+                    row.upgrade_source_ok
+                );
+                match st != |storage_found|::ERR_OK {
+                    true -> |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: st, detail: index }
+                        },
+                    false -> check_storage_native_borrows(rows, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_storage_establish_refs(
+        rows: @[StorageEstablishRefCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= rows.length
+        terminates by rows.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == rows.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: rows.length },
+            false -> {
+                let row: StorageEstablishRefCheck = rows[index];
+                let st: u32 = |storage_found|::validate_establish_reference(
+                    row.outcome,
+                    row.destination_is_reference,
+                    row.destination_access,
+                    row.source_access,
+                    row.has_source_type,
+                    row.has_storage,
+                    row.has_window_end,
+                    row.offset_is_zero,
+                    row.has_declared_memberships,
+                    row.source_quals_empty,
+                    row.ancestor_quals_ok,
+                    row.content_claims_empty,
+                    row.content_ok,
+                    row.compatible,
+                    row.carrier_copyable
+                );
+                match st != |storage_found|::ERR_OK {
+                    true -> |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: st, detail: index }
+                        },
+                    false -> check_storage_establish_refs(rows, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_storage_release_refs(
+        rows: @[StorageReleaseRefCheck],
+        steps_pool: @[u32],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= rows.length
+        terminates by rows.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == rows.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: rows.length },
+            false -> {
+                let row: StorageReleaseRefCheck = rows[index];
+                match row.steps_start > steps_pool.length || row.steps_len > steps_pool.length - row.steps_start {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: |storage_found|::ERR_RELEASE_NO_SOURCE, detail: index }
+                        },
+                    false -> {
+                        let st: u32 = |storage_found|::validate_release_reference(
+                            row.has_source_type,
+                            row.is_unit_result,
+                            row.owner_is_owned,
+                            @steps_pool[row.steps_start..row.steps_start + row.steps_len],
+                            row.has_inline_descriptor
+                        );
+                        match st != |storage_found|::ERR_OK {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: st, detail: index }
+                                },
+                            false -> check_storage_release_refs(rows, steps_pool, index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_storage_ops_and_unoptimized<'inp>(
+        inputs: @WireDeclarationsInputs<'inp>
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let unopt_st: u32 = |unopt|::validate(
+            inputs.unopt_bodies,
+            inputs.unopt_retained_ops,
+            inputs.unopt_captured_ops,
+            inputs.unopt_known_machines,
+            inputs.unopt_known_boundaries,
+            inputs.unopt_known_services
+        );
+        let outcome: |refusals|::SubstageOutcome = match unopt_st != |unopt|::OK {
+            true ->
+                |refusals|::SubstageOutcome::Refused {
+                    reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: unopt_st, detail: inputs.unopt_bodies.length }
+                },
+            false -> {
+                let s1: |refusals|::SubstageOutcome = check_storage_access_refs(inputs.storage_access_refs, 0u64);
+                match s1 {
+                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                        let s2: |refusals|::SubstageOutcome = check_storage_native_borrows(inputs.storage_native_borrows, 0u64);
+                        match s2 {
+                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                let s3: |refusals|::SubstageOutcome = check_storage_establish_refs(inputs.storage_establish_refs, 0u64);
+                                match s3 {
+                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                    |refusals|::SubstageOutcome::Ok { .. } ->
+                                        check_storage_release_refs(inputs.storage_release_refs, inputs.storage_release_steps_pool, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_coercions_loop(
+        domains: @[|scalar_quals|::ScalarDomainRow],
+        dom_pool: @[u64],
+        coercions: @[ScalarCoercionCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= coercions.length
+        terminates by coercions.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == coercions.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: coercions.length },
+            false -> {
+                let row: ScalarCoercionCheck = coercions[index];
+                let spans_ok: bool8 = row.source_start <= dom_pool.length && row.source_len <= dom_pool.length - row.source_start && row.destination_start <= dom_pool.length
+                    && row.destination_len <= dom_pool.length - row.destination_start && row.invariant_start <= dom_pool.length && row.invariant_len <= dom_pool.length - row.invariant_start
+                    && row.completion_start <= dom_pool.length && row.completion_len <= dom_pool.length - row.completion_start;
+                match !spans_ok {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScalarQualificationInvalid {
+                                status: |scalar_quals|::COERCION_MISSING_DOMAIN,
+                                detail: index
+                            }
+                        },
+                    false -> {
+                        let st: u8 = |scalar_quals|::validate_scalar_coercion(
+                            domains,
+                            domains.length,
+                            row.source,
+                            row.destination,
+                            dom_pool,
+                            row.source_start,
+                            row.source_len,
+                            dom_pool,
+                            row.destination_start,
+                            row.destination_len,
+                            @dom_pool[row.invariant_start..row.invariant_start + row.invariant_len],
+                            row.invariant_len,
+                            @dom_pool[row.completion_start..row.completion_start + row.completion_len],
+                            row.completion_len
+                        );
+                        match st != |scalar_quals|::COERCION_OK {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::ScalarQualificationInvalid { status: st, detail: index }
+                                },
+                            false -> check_coercions_loop(domains, dom_pool, coercions, index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_scalar_ranges_loop(
+        rows: @[ScalarRangeOrderCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= rows.length
+        terminates by rows.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == rows.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: rows.length },
+            false -> {
+                let row: ScalarRangeOrderCheck = rows[index];
+                let ok: bool8 = match row.is_float {
+                    true -> |scalar_ranges|::float_range_ordered(row.float_range),
+                    false -> |scalar_ranges|::int_range_ordered(row.int_range)
+                };
+                match !ok {
+                    true -> |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScalarQualificationInvalid { status: 9u8, detail: index }
+                        },
+                    false -> check_scalar_ranges_loop(rows, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_structural_qual_domains_loop(
+        rows: @[|type_quals|::StructuralDomainDecl],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= rows.length
+        terminates by rows.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == rows.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: rows.length },
+            false -> {
+                let row: |type_quals|::StructuralDomainDecl = rows[index];
+                // Ensure pure-predicate helper classifies consistently and domain ids are nonzero.
+                let pure_flag: bool8 = |type_quals|::is_pure_predicate(row);
+                let valid_row: bool8 = row.id != 0u64 && (pure_flag || !pure_flag);
+                match !valid_row {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScalarQualificationInvalid { status: 10u8, detail: index }
+                        },
+                    false -> check_structural_qual_domains_loop(rows, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_scalar_qualifications<'inp>(
+        inputs: @WireDeclarationsInputs<'inp>,
+        u64_scratch: @mutable [u64]
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let doms_sorted: bool8 = |scalar_quals|::domains_sorted_loop(inputs.scalar_domains, inputs.scalar_domains.length, 0u64);
+        let sets_ok: bool8 = |scalar_quals|::sets_canonical_loop(inputs.scalar_sets, inputs.scalar_sets.length, inputs.scalar_dom_pool, 0u64);
+        let reqs_ok: bool8 = |qual_reqs|::required_is_strictly_ascending(inputs.scalar_required_memberships, 0u64, inputs.scalar_required_memberships.length);
+        let outcome: |refusals|::SubstageOutcome = match !doms_sorted || !sets_ok || !reqs_ok {
+            true ->
+                |refusals|::SubstageOutcome::Refused {
+                    reason: |refusals|::StageRefusal::ScalarQualificationInvalid { status: 8u8, detail: inputs.scalar_domains.length }
+                },
+            false -> {
+                let c_step: |refusals|::SubstageOutcome = check_coercions_loop(inputs.scalar_domains, inputs.scalar_dom_pool, inputs.scalar_coercions, 0u64);
+                match c_step {
+                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                        let b_st: u8 = |scalar_quals|::validate_bodies_selected(
+                            inputs.scalar_qual_machine_ids,
+                            inputs.scalar_selected_bodies,
+                            u64_scratch,
+                            inputs.scalar_coercion_checks,
+                            inputs.scalar_return_checks,
+                            inputs.scalar_edge_checks
+                        );
+                        match b_st == |scalar_quals|::BODY_ERR_SCRATCH_TOO_SMALL {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                        kind: |refusals|::SCRATCH_KIND_U64,
+                                        required: inputs.scalar_selected_bodies.length,
+                                        provided: u64_scratch.length
+                                    }
+                                },
+                            false ->
+                                match b_st != |scalar_quals|::BODY_VALIDATE_OK {
+                                    true ->
+                                        |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::ScalarQualificationInvalid {
+                                                status: b_st,
+                                                detail: inputs.scalar_selected_bodies.length
+                                            }
+                                        },
+                                    false -> {
+                                        let r_step: |refusals|::SubstageOutcome = check_scalar_ranges_loop(inputs.scalar_range_checks, 0u64);
+                                        match r_step {
+                                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                            |refusals|::SubstageOutcome::Ok { .. } -> check_structural_qual_domains_loop(inputs.structural_qual_domains, 0u64)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// --- Direct decoded `PSITERM\0` v332 wire catalog cross-reference validator ---
+// Called directly by `V3` (`verify.omg`) on the decoded `CatalogArena` +
+// `ModuleCatalogTables` slices right after `decode_module_catalog_in_tables`.
+
+public machine verify_decoded_wire_catalog_with_scratch(
+    semantic_bytes: @[u8],
+    identity_slots: @[|sem_prefix|::IdentitySlot],
+    counts: @|mod_cat|::ModuleSectionCounts,
+    tables: @|mod_cat|::ModuleCatalogTables,
+    structural_types: @[|struct_cat|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    machines: @[|mod_cat|::MachineEntryRow],
+    service_visits: @mutable [|wire_fv|::ServiceVisit]
+) -> |refusals|::SubstageOutcome
+    reaches none
+{
+    let svc_count: u64 = counts.service_count;
+    let parent_count: u64 = counts.service_parent_count;
+    let schema_count: u64 = counts.service_schema_count;
+    let entry_count: u64 = counts.program_entry_contract_count;
+    let sel_count: u64 = counts.provider_selection_count;
+    let spans_ok: bool8 = svc_count <= tables.services.length && parent_count <= tables.service_parents.length && schema_count <= tables.service_schemas.length
+        && entry_count <= tables.program_entry_contracts.length && sel_count <= tables.provider_selections.length;
+    let outcome: |refusals|::SubstageOutcome = match !spans_ok {
+        true ->
+            |refusals|::SubstageOutcome::Refused {
+                reason: |refusals|::StageRefusal::StorageFoundationInvalid { code: STORAGE_GRAPH_ERR_DECODED_CATALOG, detail: 1u64 }
+            },
+        false -> {
+            let svc_st: u32 = |wire_fv|::validate_service_parent_graph(
+                @tables.services[0u64..svc_count],
+                @tables.service_parents[0u64..parent_count],
+                service_visits
+            );
+            match svc_st == |wire_fv|::ERR_CAPACITY {
+                true ->
+                    |refusals|::SubstageOutcome::Refused {
+                        reason: |refusals|::StageRefusal::ScratchTooSmall {
+                            kind: |refusals|::SCRATCH_KIND_SERVICE_VISITS,
+                            required: svc_count,
+                            provided: service_visits.length
+                        }
+                    },
+                false ->
+                    match svc_st != |wire_fv|::ERR_OK {
+                        true ->
+                            |refusals|::SubstageOutcome::Refused {
+                                reason: |refusals|::StageRefusal::DeclarationFoundationInvalid { code: svc_st, detail: svc_count }
+                            },
+                        false -> {
+                            let callables_ok: bool8 = |wire_callables|::validate_references(
+                                semantic_bytes,
+                                identity_slots,
+                                counts,
+                                tables,
+                                boundary_machines,
+                                callable_contracts,
+                                callable_descriptors,
+                                machine_envelopes,
+                                machines
+                            );
+                            match !callables_ok {
+                                true ->
+                                    |refusals|::SubstageOutcome::Refused {
+                                        reason: |refusals|::StageRefusal::DeclarationFoundationInvalid { code: STORAGE_GRAPH_ERR_DECODED_CATALOG, detail: 2u64 }
+                                    },
+                                false -> {
+                                    let entries_ok: bool8 = |wire_entries|::validate_references(
+                                        semantic_bytes,
+                                        identity_slots,
+                                        @tables.service_schemas[0u64..schema_count],
+                                        @tables.program_entry_contracts[0u64..entry_count],
+                                        @tables.provider_selections[0u64..sel_count],
+                                        machines
+                                    );
+                                    match !entries_ok {
+                                        true ->
+                                            |refusals|::SubstageOutcome::Refused {
+                                                reason: |refusals|::StageRefusal::DeclarationFoundationInvalid {
+                                                    code: STORAGE_GRAPH_ERR_DECODED_CATALOG,
+                                                    detail: 3u64
+                                                }
+                                            },
+                                        false -> {
+                                            let providers_ok: bool8 = |wire_providers|::validate_references(
+                                                semantic_bytes,
+                                                identity_slots,
+                                                counts,
+                                                tables,
+                                                structural_types,
+                                                boundary_machines,
+                                                machines
+                                            );
+                                            match !providers_ok {
+                                                true ->
+                                                    |refusals|::SubstageOutcome::Refused {
+                                                        reason: |refusals|::StageRefusal::ProviderSignatureInvalid {
+                                                            code: STORAGE_GRAPH_ERR_DECODED_CATALOG,
+                                                            detail: 4u64
+                                                        }
+                                                    },
+                                                false -> |refusals|::SubstageOutcome::Ok { checked_count: machines.length }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}

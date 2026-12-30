@@ -1,0 +1,1148 @@
+// WIRE-1 Phase 2C, 2D & 2E: Module analyses (`build_machine_slots`,
+// `descriptor_closure`, reusable-analysis compatibility, reference-end
+// affected-machine propagation), proof inhabitation (`inhabitation_extend_with_scratch`
+// and `external_result_is_erased_with_scratch` from V1-B), and structural
+// projection/window/path-carrier validation.
+//
+// Pure `reaches none` over caller-owned scratch slices; zero fixed caps.
+
+use {psi_semantics_module_analyses}/machine_slots.omg as slots;
+use {psi_semantics_module_analyses}/module_analyses.omg as mod_analyses;
+use {psi_semantics_proofs}/inhabitation.omg as inhab;
+use {psi_semantics_structural_projections}/projections.omg as proj;
+use {psi_semantics_structural_projections}/static_path.omg as spath;
+use {psi_semantics_structural_projections}/record_field_and_storage.omg as rec_storage;
+use {psi_semantics_structural_projections}/structural_window.omg as swindow;
+use {psi_access_capabilities}/capabilities.omg as caps;
+use refusals.omg;
+
+// --- Phase 2C: Module Analyses inputs ---
+
+public const MOD_ERR_REUSABLE_INCOMPATIBLE: u8 = 1u8;
+public const MOD_ERR_SLOTS_UNSORTED: u8 = 2u8;
+public const MOD_ERR_CLOSURE_RECOMPUTE: u8 = 3u8;
+public const MOD_ERR_CLOSURE_ROW_ERROR: u8 = 4u8;
+public const MOD_ERR_CLOSURE_MISSING: u8 = 5u8;
+public const MOD_ERR_CLOSURE_INCOMPLETE: u8 = 6u8;
+public const MOD_ERR_AFFECTED_INEXACT: u8 = 7u8;
+public const MOD_ERR_SPAN: u8 = 8u8;
+
+public data ClosureQuery [copy] {
+    roots_start: u64;
+    roots_len: u64;
+    rows_start: u64;
+    rows_len: u64;
+}
+
+public data ModuleAnalysesInputs<'input> {
+    check_reusable: bool8;
+    carried_machines_len: u64;
+    module_types_len: u64;
+    carried_types_len: u64;
+    machine_ids: @'input [u64];
+    closure_queries: @'input [ClosureQuery];
+    closure_roots_pool: @'input [u64];
+    descriptor_rows_pool: @'input [|mod_analyses|::DescriptorRow];
+    callee_pool: @'input [u64];
+    check_affected: bool8;
+    local_only_affected: @'input [u64];
+    summary_changed: @'input [u64];
+    has_dynamic_slots: bool8;
+    affected_rows_start: u64;
+    has_blocks_and_borrowed: @'input [bool8];
+}
+
+public data ModuleAnalysesResult [copy] {
+    outcome: |refusals|::SubstageOutcome;
+    slot_count: u64;
+    dense_len: u64;
+    closures_checked: u64;
+}
+
+// --- Phase 2D: Proof Inhabitation inputs ---
+
+public const INHAB_CHECK_ERR_MUST_BE_INHABITED: u8 = 20u8;
+public const INHAB_CHECK_ERR_CASE_MUST_BE_INHABITED: u8 = 21u8;
+public const INHAB_CHECK_ERR_PATH_MUST_BE_INHABITED: u8 = 22u8;
+public const INHAB_CHECK_ERR_EXTERNAL_ERASURE_MISMATCH: u8 = 23u8;
+public const INHAB_CHECK_ERR_SPAN: u8 = 24u8;
+
+public data InhabitationTypeQuery [copy] {
+    type_id: u64;
+    must_be_inhabited: bool8;
+}
+
+public data InhabitationCaseQuery [copy] {
+    owner_id: u64;
+    case_index: u64;
+    must_be_inhabited: bool8;
+}
+
+public data InhabitationPathQuery [copy] {
+    root_type_id: u64;
+    path_start: u64;
+    path_len: u64;
+    must_be_inhabited: bool8;
+}
+
+public data ExternalErasureQuery [copy] {
+    completion: u8;
+    has_result: bool8;
+    result_type_id: u64;
+    expected_erased: bool8;
+}
+
+public data InhabitationInputs<'input> {
+    decls: @'input [|inhab|::StructuralTypeDecl];
+    fields: @'input [|inhab|::StructuralFieldDecl];
+    cases: @'input [|inhab|::StructuralCaseDecl];
+    pred_nodes: @'input [|inhab|::PredNode];
+    pred_children: @'input [u32];
+    require_roots: @'input [u32];
+    subject_root: u64;
+    max_pred_steps: u64;
+    type_queries: @'input [InhabitationTypeQuery];
+    case_queries: @'input [InhabitationCaseQuery];
+    path_queries: @'input [InhabitationPathQuery];
+    path_segments_pool: @'input [|inhab|::PathSegment];
+    external_queries: @'input [ExternalErasureQuery];
+}
+
+public data InhabitationVerifyResult [copy] {
+    outcome: |refusals|::SubstageOutcome;
+    type_count: u64;
+    case_count: u64;
+}
+
+// --- Phase 2E: Structural Projections inputs ---
+
+public const PROJ_ERR_INVALID_RUNTIME_PATH: u8 = 1u8;
+public const PROJ_ERR_CARRIER_MISMATCH: u8 = 2u8;
+public const PROJ_ERR_WRITE_OVERLAP: u8 = 3u8;
+public const PROJ_ERR_WINDOW_ORIGINS: u8 = 4u8;
+public const PROJ_ERR_WINDOW_STEP: u8 = 5u8;
+public const PROJ_ERR_BYTE_CARRIER: u8 = 6u8;
+public const PROJ_ERR_SEQUENCE_OBSERVATION: u8 = 7u8;
+public const PROJ_ERR_SPAN: u8 = 8u8;
+
+public data RuntimePathCheck [copy] {
+    span: |spath|::PathSpan;
+    resident: bool8;
+}
+
+public data CarrierPathCheck [copy] {
+    root_type_id: u64;
+    path_start: u64;
+    path_len: u64;
+    expected_carrier_type_id: u64;
+}
+
+public data MembershipWriteCheck [copy] {
+    has_whole_memberships: bool8;
+    projected_start: u64;
+    projected_len: u64;
+    written: |spath|::PathSpan;
+}
+
+public data WindowOriginCheck [copy] {
+    params_start: u64;
+    params_len: u64;
+    origins_start: u64;
+    origins_len: u64;
+    required_access: |caps|::StructuralAccess;
+}
+
+public data WindowStepCheck [copy] {
+    segment_kind: u8;
+    current_shape: u8;
+    has_literal_length: bool8;
+}
+
+public data ByteCarrierCheck [copy] {
+    field: |rec_storage|::ByteCarrierSpec;
+    declared: |rec_storage|::ByteCarrierSpec;
+}
+
+public data SequenceObsCheck [copy] {
+    is_sequence_or_view: bool8;
+    access: u64;
+    observation: u64;
+}
+
+public data StructuralProjectionInputs<'input> {
+    types: @'input [|spath|::StructuralTypeRow];
+    fields: @'input [|spath|::StructuralFieldRow];
+    cases: @'input [|spath|::StructuralCaseRow];
+    segments: @'input [|spath|::PathSegment];
+    path_spans: @'input [|spath|::PathSpan];
+    runtime_path_checks: @'input [RuntimePathCheck];
+    carrier_path_checks: @'input [CarrierPathCheck];
+    membership_write_checks: @'input [MembershipWriteCheck];
+    window_params: @'input [|swindow|::WindowParameter];
+    window_origins: @'input [|swindow|::WindowOrigin];
+    window_origin_checks: @'input [WindowOriginCheck];
+    window_step_checks: @'input [WindowStepCheck];
+    byte_carrier_checks: @'input [ByteCarrierCheck];
+    sequence_obs_checks: @'input [SequenceObsCheck];
+}
+
+// --- Phase 2C Implementation ---
+
+public machine verify_module_analyses_with_scratch<'input>(
+    inputs: @ModuleAnalysesInputs<'input>,
+    by_id: @mutable [|slots|::MachineSlotEntry],
+    dense_handles: @mutable [u32],
+    seen_scratch: @mutable [bool8],
+    reached_scratch: @mutable [u64],
+    caller_slots: @mutable [|mod_analyses|::CallerSlot],
+    caller_links: @mutable [|mod_analyses|::CallerLink]
+) -> ModuleAnalysesResult
+    reaches none
+{
+    let machine_count: u64 = inputs.machine_ids.length;
+    let reusable_ok: bool8 = !inputs.check_reusable || |mod_analyses|::reusable_analyses_compatible(
+        machine_count,
+        inputs.carried_machines_len,
+        inputs.module_types_len,
+        inputs.carried_types_len
+    );
+    let outcome: ModuleAnalysesResult = match !reusable_ok {
+        true ->
+            ModuleAnalysesResult {
+                outcome: |refusals|::SubstageOutcome::Refused {
+                    reason: |refusals|::StageRefusal::ModuleAnalysisInvalid { code: MOD_ERR_REUSABLE_INCOMPATIBLE, detail: machine_count }
+                },
+                slot_count: 0u64,
+                dense_len: 0u64,
+                closures_checked: 0u64
+            },
+        false -> {
+            let built: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(inputs.machine_ids, by_id, dense_handles);
+            match built.status == |slots|::BUILD_CAPACITY_EXCEEDED {
+                true ->
+                    ModuleAnalysesResult {
+                        outcome: |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                kind: |refusals|::SCRATCH_KIND_MACHINE_SLOTS,
+                                required: machine_count,
+                                provided: by_id.length
+                            }
+                        },
+                        slot_count: 0u64,
+                        dense_len: 0u64,
+                        closures_checked: 0u64
+                    },
+                false ->
+                    match built.status == |slots|::BUILD_DUPLICATE {
+                        true ->
+                            ModuleAnalysesResult {
+                                outcome: |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::IdentityTableViolation { status: |slots|::BUILD_DUPLICATE, detail: built.duplicate_id }
+                                },
+                                slot_count: 0u64,
+                                dense_len: 0u64,
+                                closures_checked: 0u64
+                            },
+                        false -> {
+                            let sorted_ok: bool8 = |slots|::entries_strictly_sorted(@by_id[0u64..built.count], built.count);
+                            match !sorted_ok {
+                                true ->
+                                    ModuleAnalysesResult {
+                                        outcome: |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::ModuleAnalysisInvalid { code: MOD_ERR_SLOTS_UNSORTED, detail: built.count }
+                                        },
+                                        slot_count: 0u64,
+                                        dense_len: 0u64,
+                                        closures_checked: 0u64
+                                    },
+                                false -> {
+                                    let c_res: |refusals|::SubstageOutcome = check_closures_loop(
+                                        inputs.closure_queries,
+                                        inputs.closure_roots_pool,
+                                        inputs.descriptor_rows_pool,
+                                        inputs.callee_pool,
+                                        @by_id[0u64..built.count],
+                                        @dense_handles[0u64..built.dense_len],
+                                        seen_scratch,
+                                        reached_scratch,
+                                        0u64
+                                    );
+                                    match c_res {
+                                        |refusals|::SubstageOutcome::Refused { reason } ->
+                                            ModuleAnalysesResult {
+                                                outcome: |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                slot_count: built.count,
+                                                dense_len: built.dense_len,
+                                                closures_checked: 0u64
+                                            },
+                                        |refusals|::SubstageOutcome::Ok { checked_count } -> {
+                                            let aff_res: |refusals|::SubstageOutcome = check_affected_machines(
+                                                inputs,
+                                                @by_id[0u64..built.count],
+                                                built.count,
+                                                @dense_handles[0u64..built.dense_len],
+                                                caller_slots,
+                                                caller_links,
+                                                reached_scratch
+                                            );
+                                            ModuleAnalysesResult {
+                                                outcome: aff_res,
+                                                slot_count: built.count,
+                                                dense_len: built.dense_len,
+                                                closures_checked: checked_count
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine check_closures_loop(
+        queries: @[ClosureQuery],
+        roots_pool: @[u64],
+        rows_pool: @[|mod_analyses|::DescriptorRow],
+        callee_pool: @[u64],
+        by_id: @[|slots|::MachineSlotEntry],
+        dense: @[u32],
+        seen: @mutable [bool8],
+        reached: @mutable [u64],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= queries.length
+        terminates by queries.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == queries.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: queries.length },
+            false -> {
+                let q: ClosureQuery = queries[index];
+                let spans_ok: bool8 = q.roots_start <= roots_pool.length && q.roots_len <= roots_pool.length - q.roots_start && q.rows_start <= rows_pool.length
+                    && q.rows_len <= rows_pool.length - q.rows_start;
+                match !spans_ok {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ModuleAnalysisInvalid { code: MOD_ERR_SPAN, detail: index }
+                        },
+                    false ->
+                        match seen.length < q.rows_len {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                        kind: |refusals|::SCRATCH_KIND_BOOL,
+                                        required: q.rows_len,
+                                        provided: seen.length
+                                    }
+                                },
+                            false ->
+                                match reached.length < q.rows_len {
+                                    true ->
+                                        |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                                kind: |refusals|::SCRATCH_KIND_U64,
+                                                required: q.rows_len,
+                                                provided: reached.length
+                                            }
+                                        },
+                                    false -> {
+                                        let c_out: |mod_analyses|::ClosureOutcome = |mod_analyses|::descriptor_closure(
+                                            @roots_pool[q.roots_start..q.roots_start + q.roots_len],
+                                            by_id,
+                                            dense,
+                                            @rows_pool[q.rows_start..q.rows_start + q.rows_len],
+                                            callee_pool,
+                                            seen,
+                                            reached
+                                        );
+                                        match c_out {
+                                            |mod_analyses|::ClosureOutcome::Members { .. } ->
+                                                check_closures_loop(queries, roots_pool, rows_pool, callee_pool, by_id, dense, seen, reached, index + 1u64),
+                                            |mod_analyses|::ClosureOutcome::Recompute ->
+                                                |refusals|::SubstageOutcome::Refused {
+                                                    reason: |refusals|::StageRefusal::ModuleAnalysisInvalid { code: MOD_ERR_CLOSURE_RECOMPUTE, detail: index }
+                                                },
+                                            |mod_analyses|::ClosureOutcome::RowError { slot,.. } ->
+                                                |refusals|::SubstageOutcome::Refused {
+                                                    reason: |refusals|::StageRefusal::ModuleAnalysisInvalid { code: MOD_ERR_CLOSURE_ROW_ERROR, detail: slot }
+                                                },
+                                            |mod_analyses|::ClosureOutcome::Missing { machine_id } ->
+                                                |refusals|::SubstageOutcome::Refused {
+                                                    reason: |refusals|::StageRefusal::ModuleAnalysisInvalid {
+                                                        code: MOD_ERR_CLOSURE_MISSING,
+                                                        detail: machine_id
+                                                    }
+                                                },
+                                            |mod_analyses|::ClosureOutcome::Incomplete ->
+                                                |refusals|::SubstageOutcome::Refused {
+                                                    reason: |refusals|::StageRefusal::ModuleAnalysisInvalid { code: MOD_ERR_CLOSURE_INCOMPLETE, detail: index }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_affected_machines<'inp>(
+        inputs: @ModuleAnalysesInputs<'inp>,
+        by_id: @[|slots|::MachineSlotEntry],
+        slot_count: u64,
+        dense: @[u32],
+        caller_slots: @mutable [|mod_analyses|::CallerSlot],
+        caller_links: @mutable [|mod_analyses|::CallerLink],
+        affected_out: @mutable [u64]
+    ) -> |refusals|::SubstageOutcome
+        requires slot_count <= by_id.length
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match !inputs.check_affected {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: slot_count },
+            false -> {
+                let rows_ok: bool8 = inputs.affected_rows_start <= inputs.descriptor_rows_pool.length && slot_count <= inputs.descriptor_rows_pool.length - inputs.affected_rows_start
+                    && slot_count <= inputs.has_blocks_and_borrowed.length;
+                match !rows_ok {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ModuleAnalysisInvalid { code: MOD_ERR_SPAN, detail: slot_count }
+                        },
+                    false ->
+                        match caller_slots.length < slot_count {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                        kind: |refusals|::SCRATCH_KIND_CALLER_SLOTS,
+                                        required: slot_count,
+                                        provided: caller_slots.length
+                                    }
+                                },
+                            false ->
+                                match affected_out.length < slot_count {
+                                    true ->
+                                        |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                                kind: |refusals|::SCRATCH_KIND_U64,
+                                                required: slot_count,
+                                                provided: affected_out.length
+                                            }
+                                        },
+                                    false -> {
+                                        let rows_slice: @[|mod_analyses|::DescriptorRow] = @inputs.descriptor_rows_pool[inputs.affected_rows_start..inputs.affected_rows_start + slot_count];
+                                        let aff: |mod_analyses|::AffectedMachinesOutcome = |mod_analyses|::reference_end_affected_machines(
+                                            inputs.local_only_affected,
+                                            inputs.local_only_affected.length,
+                                            inputs.summary_changed,
+                                            inputs.summary_changed.length,
+                                            inputs.has_dynamic_slots,
+                                            by_id,
+                                            slot_count,
+                                            dense,
+                                            rows_slice,
+                                            inputs.has_blocks_and_borrowed,
+                                            inputs.callee_pool,
+                                            caller_slots,
+                                            caller_links,
+                                            affected_out
+                                        );
+                                        match aff.exact {
+                                            true -> |refusals|::SubstageOutcome::Ok { checked_count: aff.count },
+                                            false ->
+                                                |refusals|::SubstageOutcome::Refused {
+                                                    reason: |refusals|::StageRefusal::ModuleAnalysisInvalid {
+                                                        code: MOD_ERR_AFFECTED_INEXACT,
+                                                        detail: aff.count
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// --- Phase 2D Implementation (using V1-B `*_with_scratch` entrypoints!) ---
+
+public machine verify_inhabitation_with_scratch<'input>(
+    inputs: @InhabitationInputs<'input>,
+    sparse_ids: @mutable [u64],
+    type_entries: @mutable [|inhab|::TypeEntry],
+    case_owners: @mutable [u64],
+    heads: @mutable [u64],
+    links: @mutable [|inhab|::ReverseLink],
+    queue: @mutable [u64],
+    pred_stack: @mutable [|inhab|::EvalPredFrame]
+) -> InhabitationVerifyResult
+    reaches none
+{
+    let outcome: InhabitationVerifyResult = match inputs.decls.length == 0u64 && inputs.external_queries.length == 0u64 {
+        true -> InhabitationVerifyResult {
+                outcome: |refusals|::SubstageOutcome::Ok { checked_count: 0u64 },
+                type_count: 0u64,
+                case_count: 0u64
+            },
+        false -> run_inhabitation(inputs, sparse_ids, type_entries, case_owners, heads, links, queue, pred_stack)
+    };
+    outcome
+
+    machine map_inhab_error(
+        err: |inhab|::InhabitationError,
+        decl_count: u64,
+        type_entries_len: u64
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        transition err.code == |inhab|::INHAB_ERR_CAPACITY {
+            true ->
+                |refusals|::SubstageOutcome::Refused {
+                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                        kind: |refusals|::SCRATCH_KIND_INHAB_TYPE_ENTRIES,
+                        required: decl_count,
+                        provided: type_entries_len
+                    }
+                },
+            false ->
+                |refusals|::SubstageOutcome::Refused {
+                    reason: |refusals|::StageRefusal::InhabitationInvalid {
+                        code: err.code,
+                        type_id: err.type_id,
+                        case_index: err.case_index
+                    }
+                }
+        }
+    }
+
+    machine check_type_queries_loop(
+        state: @|inhab|::InhabitationState,
+        sparse_ids: @[u64],
+        type_entries: @[|inhab|::TypeEntry],
+        queries: @[InhabitationTypeQuery],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= queries.length
+        terminates by queries.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == queries.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: queries.length },
+            false -> {
+                let q: InhabitationTypeQuery = queries[index];
+                let st: u8 = |inhab|::inhabitation_status(state, sparse_ids, type_entries, q.type_id);
+                match q.must_be_inhabited && st == |inhab|::STATUS_PROVED_EMPTY {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::InhabitationInvalid {
+                                code: INHAB_CHECK_ERR_MUST_BE_INHABITED,
+                                type_id: q.type_id,
+                                case_index: 0u64
+                            }
+                        },
+                    false -> check_type_queries_loop(state, sparse_ids, type_entries, queries, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_case_queries_loop(
+        state: @|inhab|::InhabitationState,
+        sparse_ids: @[u64],
+        type_entries: @[|inhab|::TypeEntry],
+        case_owners: @[u64],
+        queries: @[InhabitationCaseQuery],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= queries.length
+        terminates by queries.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == queries.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: queries.length },
+            false -> {
+                let q: InhabitationCaseQuery = queries[index];
+                let st: u8 = |inhab|::inhabitation_case_status(state, sparse_ids, type_entries, case_owners, q.owner_id, q.case_index);
+                match q.must_be_inhabited && st == |inhab|::STATUS_PROVED_EMPTY {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::InhabitationInvalid {
+                                code: INHAB_CHECK_ERR_CASE_MUST_BE_INHABITED,
+                                type_id: q.owner_id,
+                                case_index: q.case_index
+                            }
+                        },
+                    false -> check_case_queries_loop(state, sparse_ids, type_entries, case_owners, queries, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_path_queries_loop(
+        state: @|inhab|::InhabitationState,
+        sparse_ids: @[u64],
+        type_entries: @[|inhab|::TypeEntry],
+        case_owners: @[u64],
+        decls: @[|inhab|::StructuralTypeDecl],
+        fields: @[|inhab|::StructuralFieldDecl],
+        cases: @[|inhab|::StructuralCaseDecl],
+        queries: @[InhabitationPathQuery],
+        segments_pool: @[|inhab|::PathSegment],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= queries.length
+        terminates by queries.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == queries.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: queries.length },
+            false -> {
+                let q: InhabitationPathQuery = queries[index];
+                match q.path_start > segments_pool.length || q.path_len > segments_pool.length - q.path_start {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::InhabitationInvalid {
+                                code: INHAB_CHECK_ERR_SPAN,
+                                type_id: q.root_type_id,
+                                case_index: index
+                            }
+                        },
+                    false -> {
+                        let st: u8 = |inhab|::inhabitation_declared_path_status(
+                            state,
+                            sparse_ids,
+                            type_entries,
+                            case_owners,
+                            decls,
+                            fields,
+                            cases,
+                            q.root_type_id,
+                            @segments_pool[q.path_start..q.path_start + q.path_len]
+                        );
+                        match q.must_be_inhabited && st == |inhab|::STATUS_PROVED_EMPTY {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::InhabitationInvalid {
+                                        code: INHAB_CHECK_ERR_PATH_MUST_BE_INHABITED,
+                                        type_id: q.root_type_id,
+                                        case_index: index
+                                    }
+                                },
+                            false ->
+                                check_path_queries_loop(
+                                    state,
+                                    sparse_ids,
+                                    type_entries,
+                                    case_owners,
+                                    decls,
+                                    fields,
+                                    cases,
+                                    queries,
+                                    segments_pool,
+                                    index + 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_external_queries_loop<'inp>(
+        inputs: @InhabitationInputs<'inp>,
+        sparse_ids: @mutable [u64],
+        type_entries: @mutable [|inhab|::TypeEntry],
+        case_owners: @mutable [u64],
+        heads: @mutable [u64],
+        links: @mutable [|inhab|::ReverseLink],
+        queue: @mutable [u64],
+        pred_stack: @mutable [|inhab|::EvalPredFrame],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= inputs.external_queries.length
+        terminates by inputs.external_queries.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == inputs.external_queries.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: inputs.external_queries.length },
+            false -> {
+                let q: ExternalErasureQuery = inputs.external_queries[index];
+                let res: |inhab|::ExternalResultCheck = |inhab|::external_result_is_erased_with_scratch(
+                    q.completion,
+                    q.has_result,
+                    q.result_type_id,
+                    inputs.decls,
+                    inputs.fields,
+                    inputs.cases,
+                    inputs.pred_nodes,
+                    inputs.pred_children,
+                    inputs.require_roots,
+                    inputs.subject_root,
+                    inputs.max_pred_steps,
+                    sparse_ids,
+                    type_entries,
+                    case_owners,
+                    heads,
+                    links,
+                    queue,
+                    pred_stack
+                );
+                match !res.ok {
+                    true ->
+                        match res.error_code == |inhab|::INHAB_ERR_CAPACITY {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                        kind: |refusals|::SCRATCH_KIND_INHAB_TYPE_ENTRIES,
+                                        required: inputs.decls.length,
+                                        provided: type_entries.length
+                                    }
+                                },
+                            false ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::InhabitationInvalid {
+                                        code: res.error_code,
+                                        type_id: q.result_type_id,
+                                        case_index: index
+                                    }
+                                }
+                        },
+                    false ->
+                        match res.erased != q.expected_erased {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::InhabitationInvalid {
+                                        code: INHAB_CHECK_ERR_EXTERNAL_ERASURE_MISMATCH,
+                                        type_id: q.result_type_id,
+                                        case_index: index
+                                    }
+                                },
+                            false -> check_external_queries_loop(inputs, sparse_ids, type_entries, case_owners, heads, links, queue, pred_stack, index + 1u64)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_inhabitation<'inp>(
+        inputs: @InhabitationInputs<'inp>,
+        sparse_ids: @mutable [u64],
+        type_entries: @mutable [|inhab|::TypeEntry],
+        case_owners: @mutable [u64],
+        heads: @mutable [u64],
+        links: @mutable [|inhab|::ReverseLink],
+        queue: @mutable [u64],
+        pred_stack: @mutable [|inhab|::EvalPredFrame]
+    ) -> InhabitationVerifyResult
+        reaches none
+    {
+        mutable state: |inhab|::InhabitationState = |inhab|::InhabitationState {
+            dense_count: 0u64,
+            sparse_count: 0u64,
+            type_count: 0u64,
+            case_count: 0u64
+        };
+        |inhab|::inhabitation_init(@mutable state);
+        let ext_err: |inhab|::InhabitationError = |inhab|::inhabitation_extend_with_scratch(
+            @mutable state,
+            inputs.decls,
+            inputs.fields,
+            inputs.cases,
+            inputs.pred_nodes,
+            inputs.pred_children,
+            inputs.require_roots,
+            inputs.subject_root,
+            inputs.max_pred_steps,
+            sparse_ids,
+            type_entries,
+            case_owners,
+            heads,
+            links,
+            queue,
+            pred_stack
+        );
+        let outcome: InhabitationVerifyResult = match ext_err.code != |inhab|::INHAB_OK {
+            true ->
+                InhabitationVerifyResult {
+                    outcome: map_inhab_error(ext_err, inputs.decls.length, type_entries.length),
+                    type_count: state.type_count,
+                    case_count: state.case_count
+                },
+            false -> {
+                let q1: |refusals|::SubstageOutcome = check_type_queries_loop(@state, @sparse_ids[..], @type_entries[..], inputs.type_queries, 0u64);
+                match q1 {
+                    |refusals|::SubstageOutcome::Refused { reason } ->
+                        InhabitationVerifyResult {
+                            outcome: |refusals|::SubstageOutcome::Refused { reason: reason },
+                            type_count: state.type_count,
+                            case_count: state.case_count
+                        },
+                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                        let q2: |refusals|::SubstageOutcome = check_case_queries_loop(
+                            @state,
+                            @sparse_ids[..],
+                            @type_entries[..],
+                            @case_owners[..],
+                            inputs.case_queries,
+                            0u64
+                        );
+                        match q2 {
+                            |refusals|::SubstageOutcome::Refused { reason } ->
+                                InhabitationVerifyResult {
+                                    outcome: |refusals|::SubstageOutcome::Refused { reason: reason },
+                                    type_count: state.type_count,
+                                    case_count: state.case_count
+                                },
+                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                let q3: |refusals|::SubstageOutcome = check_path_queries_loop(
+                                    @state,
+                                    @sparse_ids[..],
+                                    @type_entries[..],
+                                    @case_owners[..],
+                                    inputs.decls,
+                                    inputs.fields,
+                                    inputs.cases,
+                                    inputs.path_queries,
+                                    inputs.path_segments_pool,
+                                    0u64
+                                );
+                                match q3 {
+                                    |refusals|::SubstageOutcome::Refused { reason } ->
+                                        InhabitationVerifyResult {
+                                            outcome: |refusals|::SubstageOutcome::Refused { reason: reason },
+                                            type_count: state.type_count,
+                                            case_count: state.case_count
+                                        },
+                                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                                        let q4: |refusals|::SubstageOutcome = check_external_queries_loop(
+                                            inputs,
+                                            sparse_ids,
+                                            type_entries,
+                                            case_owners,
+                                            heads,
+                                            links,
+                                            queue,
+                                            pred_stack,
+                                            0u64
+                                        );
+                                        InhabitationVerifyResult {
+                                            outcome: q4,
+                                            type_count: state.type_count,
+                                            case_count: state.case_count
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// --- Phase 2E Implementation: Structural Projections ---
+
+public machine verify_structural_projections<'input>(
+    inputs: @StructuralProjectionInputs<'input>
+) -> |refusals|::SubstageOutcome
+    reaches none
+{
+    let s1: |refusals|::SubstageOutcome = check_runtime_paths(inputs.segments, inputs.runtime_path_checks, 0u64);
+    let outcome: |refusals|::SubstageOutcome = match s1 {
+        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+        |refusals|::SubstageOutcome::Ok { .. } -> {
+            let c1: u64 = |refusals|::substage_checked_count(s1);
+            let s2: |refusals|::SubstageOutcome = check_carrier_paths(
+                inputs.types,
+                inputs.fields,
+                inputs.cases,
+                inputs.segments,
+                inputs.carrier_path_checks,
+                0u64
+            );
+            match s2 {
+                |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                |refusals|::SubstageOutcome::Ok { .. } -> {
+                    let c2: u64 = |refusals|::substage_checked_count(s2);
+                    let s3: |refusals|::SubstageOutcome = check_membership_writes(inputs.segments, inputs.path_spans, inputs.membership_write_checks, 0u64);
+                    match s3 {
+                        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                        |refusals|::SubstageOutcome::Ok { .. } -> {
+                            let c3: u64 = |refusals|::substage_checked_count(s3);
+                            let s4: |refusals|::SubstageOutcome = check_window_origins(
+                                inputs.window_params,
+                                inputs.window_origins,
+                                inputs.window_origin_checks,
+                                0u64
+                            );
+                            match s4 {
+                                |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                |refusals|::SubstageOutcome::Ok { .. } -> {
+                                    let c4: u64 = |refusals|::substage_checked_count(s4);
+                                    let s5: |refusals|::SubstageOutcome = check_window_steps(inputs.window_step_checks, 0u64);
+                                    match s5 {
+                                        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                        |refusals|::SubstageOutcome::Ok { .. } -> {
+                                            let c5: u64 = |refusals|::substage_checked_count(s5);
+                                            let s6: |refusals|::SubstageOutcome = check_byte_carriers(inputs.byte_carrier_checks, 0u64);
+                                            match s6 {
+                                                |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                |refusals|::SubstageOutcome::Ok { .. } -> {
+                                                    let c6: u64 = |refusals|::substage_checked_count(s6);
+                                                    let s7: |refusals|::SubstageOutcome = check_sequence_obs(inputs.sequence_obs_checks, 0u64);
+                                                    match s7 {
+                                                        |refusals|::SubstageOutcome::Refused { reason } ->
+                                                            |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                        |refusals|::SubstageOutcome::Ok { .. } ->
+                                                            |refusals|::SubstageOutcome::Ok {
+                                                                checked_count: c1 +| c2 +| c3 +| c4 +| c5 +| c6 +| |refusals|::substage_checked_count(s7)
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine check_runtime_paths(
+        segments: @[|spath|::PathSegment],
+        checks: @[RuntimePathCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: RuntimePathCheck = checks[index];
+                match !|spath|::valid_runtime_path(segments, row.span, row.resident) {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StructuralProjectionInvalid { code: PROJ_ERR_INVALID_RUNTIME_PATH, detail: index }
+                        },
+                    false -> check_runtime_paths(segments, checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_carrier_paths(
+        types: @[|spath|::StructuralTypeRow],
+        fields: @[|spath|::StructuralFieldRow],
+        cases: @[|spath|::StructuralCaseRow],
+        segments: @[|spath|::PathSegment],
+        checks: @[CarrierPathCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: CarrierPathCheck = checks[index];
+                match row.path_start > segments.length || row.path_len > segments.length - row.path_start {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StructuralProjectionInvalid { code: PROJ_ERR_SPAN, detail: index }
+                        },
+                    false -> {
+                        let resolved: u64 = |spath|::qualification_path_carrier(
+                            types,
+                            fields,
+                            cases,
+                            row.root_type_id,
+                            @segments[row.path_start..row.path_start + row.path_len]
+                        );
+                        match resolved == 0u64 || resolved != row.expected_carrier_type_id {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::StructuralProjectionInvalid { code: PROJ_ERR_CARRIER_MISMATCH, detail: resolved }
+                                },
+                            false -> check_carrier_paths(types, fields, cases, segments, checks, index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_membership_writes(
+        segments: @[|spath|::PathSegment],
+        spans: @[|spath|::PathSpan],
+        checks: @[MembershipWriteCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: MembershipWriteCheck = checks[index];
+                match row.projected_start > spans.length || row.projected_len > spans.length - row.projected_start {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StructuralProjectionInvalid { code: PROJ_ERR_SPAN, detail: index }
+                        },
+                    false -> {
+                        let disjoint: bool8 = |spath|::structural_memberships_disjoint_from_write(
+                            row.has_whole_memberships,
+                            segments,
+                            @spans[row.projected_start..row.projected_start + row.projected_len],
+                            row.projected_len,
+                            row.written
+                        );
+                        match !disjoint {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::StructuralProjectionInvalid { code: PROJ_ERR_WRITE_OVERLAP, detail: index }
+                                },
+                            false -> check_membership_writes(segments, spans, checks, index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_window_origins(
+        params: @[|swindow|::WindowParameter],
+        origins: @[|swindow|::WindowOrigin],
+        checks: @[WindowOriginCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: WindowOriginCheck = checks[index];
+                let ok_spans: bool8 = row.params_start <= params.length && row.params_len <= params.length - row.params_start && row.origins_start <= origins.length
+                    && row.origins_len <= origins.length - row.origins_start;
+                match !ok_spans {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StructuralProjectionInvalid { code: PROJ_ERR_SPAN, detail: index }
+                        },
+                    false -> {
+                        let admitted: bool8 = |swindow|::structural_window_origins(
+                            @params[row.params_start..row.params_start + row.params_len],
+                            @origins[row.origins_start..row.origins_start + row.origins_len],
+                            row.required_access
+                        );
+                        match !admitted {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::StructuralProjectionInvalid { code: PROJ_ERR_WINDOW_ORIGINS, detail: index }
+                                },
+                            false -> check_window_origins(params, origins, checks, index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_window_steps(
+        checks: @[WindowStepCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: WindowStepCheck = checks[index];
+                match !|swindow|::structural_window_step_admitted(row.segment_kind, row.current_shape, row.has_literal_length) {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StructuralProjectionInvalid { code: PROJ_ERR_WINDOW_STEP, detail: index }
+                        },
+                    false -> check_window_steps(checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_byte_carriers(
+        checks: @[ByteCarrierCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: ByteCarrierCheck = checks[index];
+                match !|proj|::proj_byte_carrier_geometry_matches(row.field, row.declared) {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StructuralProjectionInvalid { code: PROJ_ERR_BYTE_CARRIER, detail: index }
+                        },
+                    false -> check_byte_carriers(checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_sequence_obs(
+        checks: @[SequenceObsCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: SequenceObsCheck = checks[index];
+                match !|rec_storage|::sequence_field_allows_observation(row.is_sequence_or_view, row.access, row.observation) {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::StructuralProjectionInvalid { code: PROJ_ERR_SEQUENCE_OBSERVATION, detail: index }
+                        },
+                    false -> check_sequence_obs(checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}

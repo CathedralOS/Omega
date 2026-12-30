@@ -1,0 +1,1709 @@
+// WIRE-1 Phase 2F: Access semantics verification across all five
+// `psi/semantics/access/**` subpackages:
+//   1. `boundary-access-permissions`
+//   2. `lifecycles` (plans, 3-color content graph, storage roles, result contract)
+//   3. `referent` (referent paths, input parameters, RAM resident resolution)
+//   4. `view-plans` (input order, lifecycle key match, leaf/accessor/carrier checks)
+//   5. `ram` (access ref gate, plan correspondence, descriptor prefix, origin chain)
+//
+// Pure `reaches none` over caller-owned scratch slices; zero fixed stack caps.
+
+use {psi_semantics_boundary_access_permissions}/boundary_access_permissions.omg as bap;
+use {psi_semantics_boundary_access_permissions}/boundary_access_rules.omg as bap_rules;
+use {psi_semantics_boundary_access_permissions}/isolated_exposure_and_tables.omg as iso_tables;
+use {psi_semantics_boundary_access_permissions}/operation_permission_checks.omg as op_perm;
+use {psi_semantics_access_lifecycles}/access_lifecycles.omg as lifecycles;
+use {psi_semantics_access_lifecycles}/result_contract.omg as res_contract;
+use {access_referent}/access_referent.omg as referent;
+use {access_view_plans}/access_view_plans.omg as view_plans;
+use {psi_semantics_access_ram}/access_ram_correspondence.omg as ram_corr;
+use {psi_semantics_access_ram}/access_ram_origins.omg as ram_orig;
+use {psi_semantics_access_ram}/flat_origin_index.omg as ram_index;
+use refusals.omg;
+
+// --- Refusal detail codes for access sub-checks ---
+
+public const BAP_ERR_INLINE_DATA: u8 = 1u8;
+public const BAP_ERR_INLINE_VIEW_ELEMENTS: u8 = 2u8;
+public const BAP_ERR_CLOSED_BOUNDARY_ARG: u8 = 3u8;
+public const BAP_ERR_PROVIDER_ARG_REJECTED: u8 = 4u8;
+public const BAP_ERR_ISOLATED_EXPOSURE_COUNT: u8 = 5u8;
+public const BAP_ERR_SPAN: u8 = 6u8;
+
+public const LC_ERR_PLAN_ORDER: u8 = 1u8;
+public const LC_ERR_OP_SIGNATURE: u8 = 2u8;
+public const LC_ERR_VIEW_CONTENT: u8 = 3u8;
+public const LC_ERR_STORAGE_ROLES: u8 = 4u8;
+public const LC_ERR_BACKING_QUAL: u8 = 5u8;
+public const LC_ERR_TARGET_REALIZATION: u8 = 6u8;
+public const LC_ERR_RESULT_REF_SLOT: u8 = 7u8;
+public const LC_ERR_FAILURE_CASES: u8 = 8u8;
+public const LC_ERR_STORAGE_QUALS: u8 = 9u8;
+public const LC_ERR_RESULT_SHAPE: u8 = 10u8;
+public const LC_ERR_SPAN: u8 = 11u8;
+
+public const REF_ERR_BORROW_DENIED: u8 = 20u8;
+public const REF_ERR_SCALAR_DESC: u8 = 21u8;
+public const REF_ERR_RAM_RESIDENT: u8 = 22u8;
+public const REF_ERR_SPAN: u8 = 23u8;
+
+public const VP_ERR_INPUT_ORDER: u8 = 1u8;
+public const VP_ERR_LIFECYCLE_MISMATCH: u8 = 2u8;
+public const VP_ERR_FIELD_LEAF: u8 = 3u8;
+public const VP_ERR_ACCESSOR_CHAIN: u8 = 4u8;
+public const VP_ERR_ACCESSOR_SIG: u8 = 5u8;
+public const VP_ERR_ACCESS_CARRIER: u8 = 6u8;
+public const VP_ERR_SPAN: u8 = 7u8;
+
+public const RAM_ERR_REF_GATE: u8 = 1u8;
+public const RAM_ERR_CORRESPONDENCE: u8 = 2u8;
+public const RAM_ERR_DESCRIPTOR_PREFIX: u8 = 3u8;
+public const RAM_ERR_ORIGIN_CHAIN: u8 = 4u8;
+public const RAM_ERR_CANONICAL_ORIGINS: u8 = 5u8;
+public const RAM_ERR_SPAN: u8 = 6u8;
+
+// --- Sub-check input records ---
+
+public data InlineDataCheck [copy] {
+    root_type_id: u64;
+}
+
+public data InlineViewElementCheck [copy] {
+    is_element_view: bool8;
+    view_has_declared_access: bool8;
+    descriptor_value_access_known: bool8;
+    descriptor_value_access: u64;
+    formal_access: u64;
+    formal_multiplicity: u64;
+    element_type_id: u64;
+    element_shared_mutation_is_none: bool8;
+    has_query: bool8;
+    target_access: u64;
+}
+
+public data ClosedBoundaryArgCheck [copy] {
+    formal_access: u64;
+    argument_shape_kind: u64;
+    has_shared_mutation: bool8;
+}
+
+public data IsolatedExposureCheck [copy] {
+    seeds_start: u64;
+    seeds_len: u64;
+    edges_start: u64;
+    edges_len: u64;
+    candidates_start: u64;
+    candidates_len: u64;
+    expected_remaining: u64;
+}
+
+public data LifecycleOpSigCheck [copy] {
+    operation: u8;
+    has_profile: bool8;
+    parameter_count: u64;
+    p0_access: u8;
+    p1_access: u8;
+    profile_matches: bool8;
+}
+
+public data LifecycleStorageRoleCheck [copy] {
+    operation: u8;
+    granted: u32;
+    storage_carrier: u32;
+    has_region_field: bool8;
+    region_carrier: u32;
+}
+
+public data LifecycleBackingQualCheck [copy] {
+    extracting: bool8;
+    backing_field_identity: u64;
+    has_region_field: bool8;
+    region_field_identity: u64;
+    granted: u32;
+    root_quals_start: u64;
+    root_quals_len: u64;
+    proj_quals_start: u64;
+    proj_quals_len: u64;
+}
+
+public data LifecycleTargetResolveCheck [copy] {
+    has_target: bool8;
+    target_id: u32;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool8;
+}
+
+public data LifecycleResultContractCheck [copy] {
+    result_type: u32;
+    reason_type: u32;
+    quals_start: u64;
+    quals_len: u64;
+    descendants_length: u64;
+    granted: u32;
+    content: u32;
+    operation: u8;
+    multiplicity_is_affine: bool8;
+    root_quals_empty: bool8;
+    case_count: u64;
+    ready_field_count: u64;
+    rejected_field_count: u64;
+    ready_ref_access: u8;
+    storage_access: u8;
+    returned_empty_non_linear: bool8;
+    projected_quals_empty: bool8;
+}
+
+public data ReferentPathCheck [copy] {
+    structural_type: u64;
+    path_start: u64;
+    path_len: u64;
+    quals_start: u64;
+    quals_len: u64;
+}
+
+public data ReferentBorrowCheck [copy] {
+    result_access: u8;
+    source_access: u8;
+}
+
+public data RamScalarDescCheck [copy] {
+    source_byte_offset: u64;
+    source_byte_width: u64;
+    fragment_count: u64;
+    container_byte_offset: u64;
+    transfer_width_bits: u64;
+    layout_bit_offset: u64;
+    source_bit_offset: u64;
+    fragment_width_bits: u64;
+}
+
+public data RamResidentCheck [copy] {
+    start_type: u64;
+    is_stable_observation: bool8;
+}
+
+public data ViewLifecycleMatchCheck [copy] {
+    view: |view_plans|::LifecyclePlanKey;
+    lifecycle: |view_plans|::LifecyclePlanKey;
+}
+
+public data ViewFieldLeafCheck [copy] {
+    value: |view_plans|::FieldType;
+    accessor: u64;
+}
+
+public data ViewAccessorChainCheck [copy] {
+    root: u64;
+    query: |view_plans|::AccessorQuery;
+    check_signature: bool8;
+    boundary: |view_plans|::BoundarySigDesc;
+    kind: u32;
+    leaf: |view_plans|::FieldType;
+}
+
+public data ViewCarrierCheck [copy] {
+    root_id: u64;
+    forbid_carrier: bool8;
+}
+
+public data RamRefGateCheck [copy] {
+    ref_type: |ram_corr|::AccessTypeRow;
+    source_access: u8;
+}
+
+public data RamPlanCorrCheck [copy] {
+    plan_schema: u64;
+    source_schema: u64;
+    source_contains_access_carrier: bool8;
+    schema_fields_start: u64;
+    schema_fields_len: u64;
+    plan_fields_start: u64;
+    plan_fields_len: u64;
+}
+
+public data RamPrefixCheck [copy] {
+    steps_start: u64;
+    steps_len: u64;
+    field_accessor: u64;
+    formal_type: u64;
+}
+
+public data RamOriginChainCheck [copy] {
+    start_index: u64;
+    entry_machine: u64;
+    expected_carrier: u64;
+}
+
+public data AccessInputs<'input> {
+    // 1. Boundary access permissions
+    inline_type_decls: @'input [|bap_rules|::InlineTypeDecl];
+    inline_data_checks: @'input [InlineDataCheck];
+    inline_view_checks: @'input [InlineViewElementCheck];
+    closed_boundary_arg_checks: @'input [ClosedBoundaryArgCheck];
+    provider_arg_checks: @'input [|op_perm|::ProviderArgCheck];
+    isolated_seeds_pool: @'input [u64];
+    isolated_edges_pool: @'input [|iso_tables|::FlowEdge];
+    isolated_candidates_pool: @'input [|iso_tables|::CandidateRow];
+    isolated_checks: @'input [IsolatedExposureCheck];
+    // 2. Access lifecycles
+    lifecycle_plan_keys: @'input [|lifecycles|::PlanOrderKey];
+    lifecycle_op_sig_checks: @'input [LifecycleOpSigCheck];
+    lifecycle_vc_types: @'input [|lifecycles|::ViewContentTypeRow];
+    lifecycle_vc_fields: @'input [|lifecycles|::ViewContentFieldRow];
+    lifecycle_vc_schema_ids: @'input [u32];
+    lifecycle_domains: @'input [|lifecycles|::DomainDeclRow];
+    lifecycle_storage_role_checks: @'input [LifecycleStorageRoleCheck];
+    lifecycle_root_quals_pool: @'input [u32];
+    lifecycle_proj_quals_pool: @'input [|lifecycles|::StorageProjectedQualRow];
+    lifecycle_backing_qual_checks: @'input [LifecycleBackingQualCheck];
+    lifecycle_target_rows: @'input [|lifecycles|::TargetRealizationRow];
+    lifecycle_target_checks: @'input [LifecycleTargetResolveCheck];
+    rc_types: @'input [|res_contract|::RcTypeRow];
+    rc_cases: @'input [|res_contract|::RcCaseRow];
+    rc_fields: @'input [|res_contract|::RcFieldRow];
+    rc_checks: @'input [LifecycleResultContractCheck];
+    // 3. Access referent
+    referent_types: @'input [|referent|::StructuralTypeRow];
+    referent_fields: @'input [|referent|::StructuralFieldRow];
+    referent_domains: @'input [|referent|::DomainRow];
+    referent_path_pool: @'input [|referent|::PathSegment];
+    referent_quals_pool: @'input [u64];
+    referent_path_checks: @'input [ReferentPathCheck];
+    referent_params: @'input [|referent|::ParameterRow];
+    referent_input_rows: @'input [|referent|::AccessViewInputRow];
+    referent_borrow_checks: @'input [ReferentBorrowCheck];
+    ram_scalar_desc_checks: @'input [RamScalarDescCheck];
+    ram_resident_checks: @'input [RamResidentCheck];
+    // 4. Access view plans
+    view_plan_input_keys: @'input [|view_plans|::AccessViewInputKey];
+    view_lifecycle_matches: @'input [ViewLifecycleMatchCheck];
+    view_plan_types: @'input [|view_plans|::TypeDecl];
+    view_plan_children: @'input [u64];
+    view_plan_carriers: @'input [bool8];
+    view_field_leaf_checks: @'input [ViewFieldLeafCheck];
+    view_accessor_checks: @'input [ViewAccessorChainCheck];
+    view_carrier_checks: @'input [ViewCarrierCheck];
+    // 5. Access RAM
+    ram_types: @'input [|ram_corr|::AccessTypeRow];
+    ram_schema_fields: @'input [|ram_corr|::SchemaFieldRow];
+    ram_plan_fields: @'input [|ram_corr|::PlanFieldRow];
+    ram_ref_gate_checks: @'input [RamRefGateCheck];
+    ram_plan_corr_checks: @'input [RamPlanCorrCheck];
+    ram_prefix_steps: @'input [|ram_orig|::PrefixStep];
+    ram_prefix_checks: @'input [RamPrefixCheck];
+    ram_origin_nodes: @'input [|ram_orig|::OriginNode];
+    ram_origin_checks: @'input [RamOriginChainCheck];
+}
+
+// --- Top-level Phase 2F access verifier ---
+
+public machine verify_access_semantics_with_scratch<'input>(
+    inputs: @AccessInputs<'input>,
+    u64_scratch: @mutable [u64],
+    bool_scratch: @mutable [bool8],
+    u8_scratch: @mutable [u8],
+    vc_frames: @mutable [|lifecycles|::VcFrame],
+    ram_corr_out: @mutable [|ram_corr|::FieldCorrRow],
+    isolated_candidates: @mutable [|iso_tables|::CandidateRow]
+) -> |refusals|::SubstageOutcome
+    reaches none
+{
+    let s1: |refusals|::SubstageOutcome = verify_boundary_access(inputs, u64_scratch, isolated_candidates);
+    let outcome: |refusals|::SubstageOutcome = match s1 {
+        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+        |refusals|::SubstageOutcome::Ok { .. } -> {
+            let c1: u64 = |refusals|::substage_checked_count(s1);
+            let s2: |refusals|::SubstageOutcome = verify_access_lifecycles(inputs, u8_scratch, vc_frames);
+            match s2 {
+                |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                |refusals|::SubstageOutcome::Ok { .. } -> {
+                    let c2: u64 = |refusals|::substage_checked_count(s2);
+                    let s3: |refusals|::SubstageOutcome = verify_access_referent(inputs, bool_scratch);
+                    match s3 {
+                        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                        |refusals|::SubstageOutcome::Ok { .. } -> {
+                            let c3: u64 = |refusals|::substage_checked_count(s3);
+                            let s4: |refusals|::SubstageOutcome = verify_access_view_plans(inputs, u64_scratch, bool_scratch);
+                            match s4 {
+                                |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                |refusals|::SubstageOutcome::Ok { .. } -> {
+                                    let c4: u64 = |refusals|::substage_checked_count(s4);
+                                    let s5: |refusals|::SubstageOutcome = verify_access_ram(inputs, ram_corr_out);
+                                    match s5 {
+                                        |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                        |refusals|::SubstageOutcome::Ok { .. } ->
+                                            |refusals|::SubstageOutcome::Ok {
+                                                checked_count: c1 +| c2 +| c3 +| c4 +| |refusals|::substage_checked_count(s5)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    // --- 1. Boundary Access Permissions ---
+
+    machine check_inline_data_loop(
+        decls: @[|bap_rules|::InlineTypeDecl],
+        checks: @[InlineDataCheck],
+        scheduled: @mutable [u64],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false ->
+                match scheduled.length < decls.length {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                kind: |refusals|::SCRATCH_KIND_U64,
+                                required: decls.length,
+                                provided: scheduled.length
+                            }
+                        },
+                    false -> {
+                        let root: u64 = checks[index].root_type_id;
+                        match !|bap|::boundary_access_inline_data_with_scratch(decls, root, scheduled) {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::AccessPermissionDenied { code: BAP_ERR_INLINE_DATA, detail: root }
+                                },
+                            false -> check_inline_data_loop(decls, checks, scheduled, index + 1u64)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine check_inline_views_loop(
+        decls: @[|bap_rules|::InlineTypeDecl],
+        checks: @[InlineViewElementCheck],
+        scheduled: @mutable [u64],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false ->
+                match scheduled.length < decls.length {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                kind: |refusals|::SCRATCH_KIND_U64,
+                                required: decls.length,
+                                provided: scheduled.length
+                            }
+                        },
+                    false -> {
+                        let row: InlineViewElementCheck = checks[index];
+                        let ok: bool8 = |bap|::boundary_access_inline_view_elements_admitted_with_scratch(
+                            decls,
+                            row.is_element_view,
+                            row.view_has_declared_access,
+                            row.descriptor_value_access_known,
+                            row.descriptor_value_access,
+                            row.formal_access,
+                            row.formal_multiplicity,
+                            row.element_type_id,
+                            row.element_shared_mutation_is_none,
+                            row.has_query,
+                            row.target_access,
+                            scheduled
+                        );
+                        match !ok {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::AccessPermissionDenied {
+                                        code: BAP_ERR_INLINE_VIEW_ELEMENTS,
+                                        detail: row.element_type_id
+                                    }
+                                },
+                            false -> check_inline_views_loop(decls, checks, scheduled, index + 1u64)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine check_closed_boundary_args_loop(
+        checks: @[ClosedBoundaryArgCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: ClosedBoundaryArgCheck = checks[index];
+                let classified: |bap_rules|::ClassifiedBoundaryAccess = |bap_rules|::classify_closed_boundary_arg_access(
+                    row.formal_access,
+                    row.argument_shape_kind,
+                    row.has_shared_mutation
+                );
+                match !classified.ok {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessPermissionDenied { code: BAP_ERR_CLOSED_BOUNDARY_ARG, detail: index }
+                        },
+                    false -> check_closed_boundary_args_loop(checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_provider_args_loop(
+        decls: @[|bap_rules|::InlineTypeDecl],
+        checks: @[|op_perm|::ProviderArgCheck],
+        scheduled: @mutable [u64],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false ->
+                match scheduled.length < decls.length {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                kind: |refusals|::SCRATCH_KIND_U64,
+                                required: decls.length,
+                                provided: scheduled.length
+                            }
+                        },
+                    false -> {
+                        let res: |op_perm|::ProviderArgCheckOutcome = |op_perm|::classify_provider_argument_origin_check(checks[index], decls, scheduled);
+                        match !res.admitted || res.route == |op_perm|::PROVIDER_ARG_REJECTED {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::AccessPermissionDenied { code: BAP_ERR_PROVIDER_ARG_REJECTED, detail: index }
+                                },
+                            false -> check_provider_args_loop(decls, checks, scheduled, index + 1u64)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine copy_candidates(
+        src: @[|iso_tables|::CandidateRow],
+        dst: @mutable [|iso_tables|::CandidateRow],
+        index: u64
+    )
+        requires src.length <= dst.length && index <= src.length
+        terminates by src.length - index
+        reaches none
+    {
+        match index < src.length {
+            false -> {},
+            true -> {
+                dst[index] = src[index];
+                copy_candidates(src, dst, index + 1u64)
+            }
+        };
+    }
+
+    machine check_isolated_loop(
+        seeds_pool: @[u64],
+        edges_pool: @[|iso_tables|::FlowEdge],
+        candidates_pool: @[|iso_tables|::CandidateRow],
+        checks: @[IsolatedExposureCheck],
+        positions_scratch: @mutable [u64],
+        candidates_scratch: @mutable [|iso_tables|::CandidateRow],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: IsolatedExposureCheck = checks[index];
+                let spans_ok: bool8 = row.seeds_start <= seeds_pool.length && row.seeds_len <= seeds_pool.length - row.seeds_start && row.edges_start <= edges_pool.length
+                    && row.edges_len <= edges_pool.length - row.edges_start && row.candidates_start <= candidates_pool.length && row.candidates_len <= candidates_pool.length - row.candidates_start;
+                let need_positions: u64 = row.seeds_len +| row.edges_len;
+                match !spans_ok {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessPermissionDenied { code: BAP_ERR_SPAN, detail: index }
+                        },
+                    false ->
+                        match candidates_scratch.length < row.candidates_len {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                        kind: |refusals|::SCRATCH_KIND_ISOLATED_CANDIDATES,
+                                        required: row.candidates_len,
+                                        provided: candidates_scratch.length
+                                    }
+                                },
+                            false ->
+                                match positions_scratch.length < need_positions {
+                                    true ->
+                                        |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                                kind: |refusals|::SCRATCH_KIND_U64,
+                                                required: need_positions,
+                                                provided: positions_scratch.length
+                                            }
+                                        },
+                                    false -> {
+                                        copy_candidates(
+                                            @candidates_pool[row.candidates_start..row.candidates_start + row.candidates_len],
+                                            candidates_scratch,
+                                            0u64
+                                        );
+                                        let kept: u64 = |bap|::boundary_access_filter_isolated_with_scratch(
+                                            @seeds_pool[row.seeds_start..row.seeds_start + row.seeds_len],
+                                            @edges_pool[row.edges_start..row.edges_start + row.edges_len],
+                                            candidates_scratch,
+                                            row.candidates_len,
+                                            positions_scratch
+                                        );
+                                        match kept != row.expected_remaining {
+                                            true ->
+                                                |refusals|::SubstageOutcome::Refused {
+                                                    reason: |refusals|::StageRefusal::AccessPermissionDenied {
+                                                        code: BAP_ERR_ISOLATED_EXPOSURE_COUNT,
+                                                        detail: kept
+                                                    }
+                                                },
+                                            false ->
+                                                check_isolated_loop(
+                                                    seeds_pool,
+                                                    edges_pool,
+                                                    candidates_pool,
+                                                    checks,
+                                                    positions_scratch,
+                                                    candidates_scratch,
+                                                    index + 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine verify_boundary_access<'inp>(
+        inputs: @AccessInputs<'inp>,
+        u64_scratch: @mutable [u64],
+        isolated_candidates: @mutable [|iso_tables|::CandidateRow]
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let r1: |refusals|::SubstageOutcome = check_inline_data_loop(inputs.inline_type_decls, inputs.inline_data_checks, u64_scratch, 0u64);
+        let outcome: |refusals|::SubstageOutcome = match r1 {
+            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+            |refusals|::SubstageOutcome::Ok { .. } -> {
+                let c1: u64 = |refusals|::substage_checked_count(r1);
+                let r2: |refusals|::SubstageOutcome = check_inline_views_loop(inputs.inline_type_decls, inputs.inline_view_checks, u64_scratch, 0u64);
+                match r2 {
+                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                        let c2: u64 = |refusals|::substage_checked_count(r2);
+                        let r3: |refusals|::SubstageOutcome = check_closed_boundary_args_loop(inputs.closed_boundary_arg_checks, 0u64);
+                        match r3 {
+                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                let c3: u64 = |refusals|::substage_checked_count(r3);
+                                let r4: |refusals|::SubstageOutcome = check_provider_args_loop(
+                                    inputs.inline_type_decls,
+                                    inputs.provider_arg_checks,
+                                    u64_scratch,
+                                    0u64
+                                );
+                                match r4 {
+                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                                        let c4: u64 = |refusals|::substage_checked_count(r4);
+                                        let r5: |refusals|::SubstageOutcome = check_isolated_loop(
+                                            inputs.isolated_seeds_pool,
+                                            inputs.isolated_edges_pool,
+                                            inputs.isolated_candidates_pool,
+                                            inputs.isolated_checks,
+                                            u64_scratch,
+                                            isolated_candidates,
+                                            0u64
+                                        );
+                                        match r5 {
+                                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                            |refusals|::SubstageOutcome::Ok { .. } ->
+                                                |refusals|::SubstageOutcome::Ok {
+                                                    checked_count: c1 +| c2 +| c3 +| c4 +| |refusals|::substage_checked_count(r5)
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    // --- 2. Access Lifecycles ---
+
+    machine check_lc_op_sigs(
+        checks: @[LifecycleOpSigCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: LifecycleOpSigCheck = checks[index];
+                match !|lifecycles|::validate_operation_signature(
+                        row.operation,
+                        row.has_profile,
+                        row.parameter_count,
+                        row.p0_access,
+                        row.p1_access,
+                        row.profile_matches
+                    ) {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessLifecycleInvalid { code: LC_ERR_OP_SIGNATURE, detail: index }
+                        },
+                    false -> check_lc_op_sigs(checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_lc_view_contents(
+        types: @[|lifecycles|::ViewContentTypeRow],
+        fields: @[|lifecycles|::ViewContentFieldRow],
+        schemas: @[u32],
+        stack: @mutable [|lifecycles|::VcFrame],
+        marks: @mutable [u8],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= schemas.length
+        terminates by schemas.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == schemas.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: schemas.length },
+            false ->
+                match marks.length < types.length {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                kind: |refusals|::SCRATCH_KIND_U8,
+                                required: types.length,
+                                provided: marks.length
+                            }
+                        },
+                    false ->
+                        match stack.length < types.length {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                        kind: |refusals|::SCRATCH_KIND_VC_FRAMES,
+                                        required: types.length,
+                                        provided: stack.length
+                                    }
+                                },
+                            false -> {
+                                let schema_id: u32 = schemas[index];
+                                let st: u8 = |lifecycles|::validate_access_view_content(types, fields, schema_id, stack, marks);
+                                match st == |lifecycles|::VC_ERR_SCRATCH {
+                                    true ->
+                                        |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                                kind: |refusals|::SCRATCH_KIND_VC_FRAMES,
+                                                required: types.length,
+                                                provided: stack.length
+                                            }
+                                        },
+                                    false ->
+                                        match st != |lifecycles|::VC_OK {
+                                            true ->
+                                                |refusals|::SubstageOutcome::Refused {
+                                                    reason: |refusals|::StageRefusal::AccessLifecycleInvalid { code: st, detail: schema_id as u64 }
+                                                },
+                                            false -> check_lc_view_contents(types, fields, schemas, stack, marks, index + 1u64)
+                                        }
+                                }
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine check_lc_storage_roles(
+        domains: @[|lifecycles|::DomainDeclRow],
+        checks: @[LifecycleStorageRoleCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: LifecycleStorageRoleCheck = checks[index];
+                match !|lifecycles|::validate_storage_roles(row.operation, row.granted, row.storage_carrier, row.has_region_field, row.region_carrier, domains) {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessLifecycleInvalid { code: LC_ERR_STORAGE_ROLES, detail: index }
+                        },
+                    false -> check_lc_storage_roles(domains, checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_lc_backing_quals(
+        root_pool: @[u32],
+        proj_pool: @[|lifecycles|::StorageProjectedQualRow],
+        checks: @[LifecycleBackingQualCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: LifecycleBackingQualCheck = checks[index];
+                let spans_ok: bool8 = row.root_quals_start <= root_pool.length && row.root_quals_len <= root_pool.length - row.root_quals_start
+                    && row.proj_quals_start <= proj_pool.length && row.proj_quals_len <= proj_pool.length - row.proj_quals_start;
+                match !spans_ok {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessLifecycleInvalid { code: LC_ERR_SPAN, detail: index }
+                        },
+                    false -> {
+                        let ok: bool8 = |lifecycles|::validate_storage_backing_qualification(
+                            row.extracting,
+                            row.backing_field_identity,
+                            row.has_region_field,
+                            row.region_field_identity,
+                            row.granted,
+                            @root_pool[row.root_quals_start..row.root_quals_start + row.root_quals_len],
+                            @proj_pool[row.proj_quals_start..row.proj_quals_start + row.proj_quals_len]
+                        );
+                        match !ok {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::AccessLifecycleInvalid { code: LC_ERR_BACKING_QUAL, detail: index }
+                                },
+                            false -> check_lc_backing_quals(root_pool, proj_pool, checks, index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_lc_targets(
+        rows: @[|lifecycles|::TargetRealizationRow],
+        checks: @[LifecycleTargetResolveCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: LifecycleTargetResolveCheck = checks[index];
+                let pos: u64 = |lifecycles|::resolve_target_realization(
+                    rows,
+                    row.has_target,
+                    row.target_id,
+                    row.pointer_size,
+                    row.pointer_alignment,
+                    row.case_tag_size,
+                    row.case_tag_alignment,
+                    row.little_endian
+                );
+                match pos >= rows.length {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessLifecycleInvalid { code: LC_ERR_TARGET_REALIZATION, detail: index }
+                        },
+                    false -> check_lc_targets(rows, checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_rc_contracts(
+        types: @[|res_contract|::RcTypeRow],
+        cases: @[|res_contract|::RcCaseRow],
+        fields: @[|res_contract|::RcFieldRow],
+        quals_pool: @[u32],
+        checks: @[LifecycleResultContractCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: LifecycleResultContractCheck = checks[index];
+                match row.quals_start > quals_pool.length || row.quals_len > quals_pool.length - row.quals_start {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessLifecycleInvalid { code: LC_ERR_SPAN, detail: index }
+                        },
+                    false -> {
+                        let ref_slot: |res_contract|::ViewRefSlotResult = |res_contract|::access_view_reference_slot(types, cases, fields, row.result_type);
+                        match !ref_slot.found {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::AccessLifecycleInvalid { code: LC_ERR_RESULT_REF_SLOT, detail: row.result_type as u64 }
+                                },
+                            false -> {
+                                let fails_ok: bool8 = |res_contract|::validate_failure_cases(types, cases, fields, row.reason_type);
+                                match !fails_ok {
+                                    true ->
+                                        |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::AccessLifecycleInvalid {
+                                                code: LC_ERR_FAILURE_CASES,
+                                                detail: row.reason_type as u64
+                                            }
+                                        },
+                                    false -> {
+                                        let squals_ok: bool8 = |res_contract|::validate_storage_qualifications(
+                                            @quals_pool[row.quals_start..row.quals_start + row.quals_len],
+                                            row.descendants_length,
+                                            row.granted,
+                                            row.content
+                                        );
+                                        match !squals_ok {
+                                            true ->
+                                                |refusals|::SubstageOutcome::Refused {
+                                                    reason: |refusals|::StageRefusal::AccessLifecycleInvalid { code: LC_ERR_STORAGE_QUALS, detail: index }
+                                                },
+                                            false -> {
+                                                let shape_ok: bool8 = |res_contract|::validate_result_contract_shape(
+                                                    row.operation,
+                                                    row.multiplicity_is_affine,
+                                                    row.root_quals_empty,
+                                                    row.case_count,
+                                                    row.ready_field_count,
+                                                    row.rejected_field_count,
+                                                    row.ready_ref_access,
+                                                    row.storage_access,
+                                                    row.returned_empty_non_linear,
+                                                    row.projected_quals_empty,
+                                                    fails_ok
+                                                );
+                                                match !shape_ok {
+                                                    true ->
+                                                        |refusals|::SubstageOutcome::Refused {
+                                                            reason: |refusals|::StageRefusal::AccessLifecycleInvalid {
+                                                                code: LC_ERR_RESULT_SHAPE,
+                                                                detail: index
+                                                            }
+                                                        },
+                                                    false -> check_rc_contracts(types, cases, fields, quals_pool, checks, index + 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine verify_access_lifecycles<'inp>(
+        inputs: @AccessInputs<'inp>,
+        u8_scratch: @mutable [u8],
+        vc_frames: @mutable [|lifecycles|::VcFrame]
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let order_ok: bool8 = |lifecycles|::validate_plan_ordering(inputs.lifecycle_plan_keys);
+        let outcome: |refusals|::SubstageOutcome = match !order_ok {
+            true ->
+                |refusals|::SubstageOutcome::Refused {
+                    reason: |refusals|::StageRefusal::AccessLifecycleInvalid {
+                        code: LC_ERR_PLAN_ORDER,
+                        detail: inputs.lifecycle_plan_keys.length
+                    }
+                },
+            false -> {
+                let r1: |refusals|::SubstageOutcome = check_lc_op_sigs(inputs.lifecycle_op_sig_checks, 0u64);
+                match r1 {
+                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                        let c1: u64 = |refusals|::substage_checked_count(r1);
+                        let r2: |refusals|::SubstageOutcome = check_lc_view_contents(
+                            inputs.lifecycle_vc_types,
+                            inputs.lifecycle_vc_fields,
+                            inputs.lifecycle_vc_schema_ids,
+                            vc_frames,
+                            u8_scratch,
+                            0u64
+                        );
+                        match r2 {
+                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                let c2: u64 = |refusals|::substage_checked_count(r2);
+                                let r3: |refusals|::SubstageOutcome = check_lc_storage_roles(
+                                    inputs.lifecycle_domains,
+                                    inputs.lifecycle_storage_role_checks,
+                                    0u64
+                                );
+                                match r3 {
+                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                                        let c3: u64 = |refusals|::substage_checked_count(r3);
+                                        let r4: |refusals|::SubstageOutcome = check_lc_backing_quals(
+                                            inputs.lifecycle_root_quals_pool,
+                                            inputs.lifecycle_proj_quals_pool,
+                                            inputs.lifecycle_backing_qual_checks,
+                                            0u64
+                                        );
+                                        match r4 {
+                                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                                let c4: u64 = |refusals|::substage_checked_count(r4);
+                                                let r5: |refusals|::SubstageOutcome = check_lc_targets(
+                                                    inputs.lifecycle_target_rows,
+                                                    inputs.lifecycle_target_checks,
+                                                    0u64
+                                                );
+                                                match r5 {
+                                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                                                        let c5: u64 = |refusals|::substage_checked_count(r5);
+                                                        let r6: |refusals|::SubstageOutcome = check_rc_contracts(
+                                                            inputs.rc_types,
+                                                            inputs.rc_cases,
+                                                            inputs.rc_fields,
+                                                            inputs.lifecycle_root_quals_pool,
+                                                            inputs.rc_checks,
+                                                            0u64
+                                                        );
+                                                        match r6 {
+                                                            |refusals|::SubstageOutcome::Refused { reason } ->
+                                                                |refusals|::SubstageOutcome::Refused { reason: reason },
+                                                            |refusals|::SubstageOutcome::Ok { .. } ->
+                                                                |refusals|::SubstageOutcome::Ok {
+                                                                    checked_count: inputs.lifecycle_plan_keys.length +| c1 +| c2 +| c3 +| c4 +| c5 +| |refusals|::substage_checked_count(r6)
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    // --- 3. Access Referent ---
+
+    machine check_referent_paths(
+        decls: @[|referent|::StructuralTypeRow],
+        fields: @[|referent|::StructuralFieldRow],
+        domains: @[|referent|::DomainRow],
+        path_pool: @[|referent|::PathSegment],
+        quals_pool: @[u64],
+        checks: @[ReferentPathCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: ReferentPathCheck = checks[index];
+                let spans_ok: bool8 = row.path_start <= path_pool.length && row.path_len <= path_pool.length - row.path_start && row.quals_start <= quals_pool.length
+                    && row.quals_len <= quals_pool.length - row.quals_start;
+                match !spans_ok {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessReferentInvalid { status: REF_ERR_SPAN, detail: index }
+                        },
+                    false -> {
+                        let st: u8 = |referent|::validate_access_view_referent(
+                            decls,
+                            fields,
+                            domains,
+                            row.structural_type,
+                            @path_pool[row.path_start..row.path_start + row.path_len],
+                            @quals_pool[row.quals_start..row.quals_start + row.quals_len]
+                        );
+                        match st != |referent|::ERR_OK {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::AccessReferentInvalid { status: st, detail: row.structural_type }
+                                },
+                            false -> check_referent_paths(decls, fields, domains, path_pool, quals_pool, checks, index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_referent_inputs(
+        decls: @[|referent|::StructuralTypeRow],
+        params: @[|referent|::ParameterRow],
+        rows: @[|referent|::AccessViewInputRow],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= rows.length
+        terminates by rows.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == rows.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: rows.length },
+            false -> {
+                let st: u8 = |referent|::validate_access_view_input_parameter(decls, params, rows[index]);
+                match st != |referent|::INPUT_OK {
+                    true -> |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessReferentInvalid { status: st, detail: index }
+                        },
+                    false -> check_referent_inputs(decls, params, rows, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_referent_borrows(
+        checks: @[ReferentBorrowCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: ReferentBorrowCheck = checks[index];
+                match !|referent|::access_reference_admits(row.result_access, row.source_access) {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessReferentInvalid { status: REF_ERR_BORROW_DENIED, detail: index }
+                        },
+                    false -> check_referent_borrows(checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_ram_scalar_descs(
+        checks: @[RamScalarDescCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: RamScalarDescCheck = checks[index];
+                let ok: bool8 = |referent|::validate_ram_scalar_descriptor(
+                    row.source_byte_offset,
+                    row.source_byte_width,
+                    row.fragment_count,
+                    row.container_byte_offset,
+                    row.transfer_width_bits,
+                    row.layout_bit_offset,
+                    row.source_bit_offset,
+                    row.fragment_width_bits
+                );
+                match !ok {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessReferentInvalid { status: REF_ERR_SCALAR_DESC, detail: index }
+                        },
+                    false -> check_ram_scalar_descs(checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_ram_residents(
+        decls: @[|referent|::StructuralTypeRow],
+        checks: @[RamResidentCheck],
+        visited: @mutable [bool8],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false ->
+                match visited.length < decls.length {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                kind: |refusals|::SCRATCH_KIND_BOOL,
+                                required: decls.length,
+                                provided: visited.length
+                            }
+                        },
+                    false -> {
+                        let row: RamResidentCheck = checks[index];
+                        let res: |referent|::ResidentResolution = |referent|::resolve_ram_region_resident_with_scratch(
+                            decls,
+                            row.start_type,
+                            row.is_stable_observation,
+                            visited
+                        );
+                        match res.kind == |referent|::RESIDENT_INVALID {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::AccessReferentInvalid { status: REF_ERR_RAM_RESIDENT, detail: row.start_type }
+                                },
+                            false -> check_ram_residents(decls, checks, visited, index + 1u64)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine verify_access_referent<'inp>(
+        inputs: @AccessInputs<'inp>,
+        bool_scratch: @mutable [bool8]
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let r1: |refusals|::SubstageOutcome = check_referent_paths(
+            inputs.referent_types,
+            inputs.referent_fields,
+            inputs.referent_domains,
+            inputs.referent_path_pool,
+            inputs.referent_quals_pool,
+            inputs.referent_path_checks,
+            0u64
+        );
+        let outcome: |refusals|::SubstageOutcome = match r1 {
+            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+            |refusals|::SubstageOutcome::Ok { .. } -> {
+                let c1: u64 = |refusals|::substage_checked_count(r1);
+                let r2: |refusals|::SubstageOutcome = check_referent_inputs(inputs.referent_types, inputs.referent_params, inputs.referent_input_rows, 0u64);
+                match r2 {
+                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                        let c2: u64 = |refusals|::substage_checked_count(r2);
+                        let r3: |refusals|::SubstageOutcome = check_referent_borrows(inputs.referent_borrow_checks, 0u64);
+                        match r3 {
+                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                let c3: u64 = |refusals|::substage_checked_count(r3);
+                                let r4: |refusals|::SubstageOutcome = check_ram_scalar_descs(inputs.ram_scalar_desc_checks, 0u64);
+                                match r4 {
+                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                                        let c4: u64 = |refusals|::substage_checked_count(r4);
+                                        let r5: |refusals|::SubstageOutcome = check_ram_residents(
+                                            inputs.referent_types,
+                                            inputs.ram_resident_checks,
+                                            bool_scratch,
+                                            0u64
+                                        );
+                                        match r5 {
+                                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                            |refusals|::SubstageOutcome::Ok { .. } ->
+                                                |refusals|::SubstageOutcome::Ok {
+                                                    checked_count: c1 +| c2 +| c3 +| c4 +| |refusals|::substage_checked_count(r5)
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    // --- 4. Access View Plans ---
+
+    machine check_vp_lifecycle_matches(
+        checks: @[ViewLifecycleMatchCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: ViewLifecycleMatchCheck = checks[index];
+                match !|view_plans|::access_view_matches_lifecycle(row.view, row.lifecycle) {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessViewPlanInvalid { code: VP_ERR_LIFECYCLE_MISMATCH, detail: index }
+                        },
+                    false -> check_vp_lifecycle_matches(checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_vp_field_leaves(
+        types: @[|view_plans|::TypeDecl],
+        checks: @[ViewFieldLeafCheck],
+        visited: @mutable [bool8],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false ->
+                match visited.length < types.length {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                kind: |refusals|::SCRATCH_KIND_BOOL,
+                                required: types.length,
+                                provided: visited.length
+                            }
+                        },
+                    false -> {
+                        let row: ViewFieldLeafCheck = checks[index];
+                        let leaf: |view_plans|::FieldLeafResult = |view_plans|::access_field_leaf(types, row.value, row.accessor, visited);
+                        match leaf {
+                            |view_plans|::FieldLeafResult::Leaf { .. } -> check_vp_field_leaves(types, checks, visited, index + 1u64),
+                            |view_plans|::FieldLeafResult::AccessorMissing ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::AccessViewPlanInvalid { code: VP_ERR_FIELD_LEAF, detail: index }
+                                },
+                            |view_plans|::FieldLeafResult::SchemaMismatch ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::AccessViewPlanInvalid { code: VP_ERR_FIELD_LEAF, detail: index }
+                                }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine check_vp_accessors(
+        types: @[|view_plans|::TypeDecl],
+        checks: @[ViewAccessorChainCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: ViewAccessorChainCheck = checks[index];
+                match !|view_plans|::check_accessor_chain(types, row.root, row.query) {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessViewPlanInvalid { code: VP_ERR_ACCESSOR_CHAIN, detail: row.root }
+                        },
+                    false ->
+                        match row.check_signature && !|view_plans|::accessor_signature_matches(types, row.boundary, row.kind, row.leaf) {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::AccessViewPlanInvalid { code: VP_ERR_ACCESSOR_SIG, detail: row.root }
+                                },
+                            false -> check_vp_accessors(types, checks, index + 1u64)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_vp_carriers(
+        types: @[|view_plans|::TypeDecl],
+        children: @[u64],
+        plan_carriers: @[bool8],
+        checks: @[ViewCarrierCheck],
+        stack: @mutable [u64],
+        visited: @mutable [bool8],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false ->
+                match stack.length < types.length {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                kind: |refusals|::SCRATCH_KIND_U64,
+                                required: types.length,
+                                provided: stack.length
+                            }
+                        },
+                    false ->
+                        match visited.length < types.length {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                        kind: |refusals|::SCRATCH_KIND_BOOL,
+                                        required: types.length,
+                                        provided: visited.length
+                                    }
+                                },
+                            false -> {
+                                let row: ViewCarrierCheck = checks[index];
+                                let has_carrier: bool8 = |view_plans|::contains_access_carrier(types, children, plan_carriers, row.root_id, stack, visited);
+                                match row.forbid_carrier && has_carrier {
+                                    true ->
+                                        |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::AccessViewPlanInvalid { code: VP_ERR_ACCESS_CARRIER, detail: row.root_id }
+                                        },
+                                    false -> check_vp_carriers(types, children, plan_carriers, checks, stack, visited, index + 1u64)
+                                }
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine verify_access_view_plans<'inp>(
+        inputs: @AccessInputs<'inp>,
+        u64_scratch: @mutable [u64],
+        bool_scratch: @mutable [bool8]
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let order_ok: bool8 = |view_plans|::validate_input_order(inputs.view_plan_input_keys);
+        let outcome: |refusals|::SubstageOutcome = match !order_ok {
+            true ->
+                |refusals|::SubstageOutcome::Refused {
+                    reason: |refusals|::StageRefusal::AccessViewPlanInvalid {
+                        code: VP_ERR_INPUT_ORDER,
+                        detail: inputs.view_plan_input_keys.length
+                    }
+                },
+            false -> {
+                let r1: |refusals|::SubstageOutcome = check_vp_lifecycle_matches(inputs.view_lifecycle_matches, 0u64);
+                match r1 {
+                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                        let c1: u64 = |refusals|::substage_checked_count(r1);
+                        let r2: |refusals|::SubstageOutcome = check_vp_field_leaves(inputs.view_plan_types, inputs.view_field_leaf_checks, bool_scratch, 0u64);
+                        match r2 {
+                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                let c2: u64 = |refusals|::substage_checked_count(r2);
+                                let r3: |refusals|::SubstageOutcome = check_vp_accessors(inputs.view_plan_types, inputs.view_accessor_checks, 0u64);
+                                match r3 {
+                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                                        let c3: u64 = |refusals|::substage_checked_count(r3);
+                                        let r4: |refusals|::SubstageOutcome = check_vp_carriers(
+                                            inputs.view_plan_types,
+                                            inputs.view_plan_children,
+                                            inputs.view_plan_carriers,
+                                            inputs.view_carrier_checks,
+                                            u64_scratch,
+                                            bool_scratch,
+                                            0u64
+                                        );
+                                        match r4 {
+                                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                            |refusals|::SubstageOutcome::Ok { .. } ->
+                                                |refusals|::SubstageOutcome::Ok {
+                                                    checked_count: inputs.view_plan_input_keys.length +| c1 +| c2 +| c3 +| |refusals|::substage_checked_count(r4)
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    // --- 5. Access RAM ---
+
+    machine check_ram_ref_gates(
+        checks: @[RamRefGateCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: RamRefGateCheck = checks[index];
+                let st: u8 = |ram_corr|::check_access_reference_gate(row.ref_type, row.source_access);
+                match st != |ram_corr|::CORR_OK {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessRamInvalid { code: st, detail: row.ref_type.type_id }
+                        },
+                    false -> check_ram_ref_gates(checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_ram_plan_corrs(
+        types: @[|ram_corr|::AccessTypeRow],
+        schema_fields: @[|ram_corr|::SchemaFieldRow],
+        plan_fields: @[|ram_corr|::PlanFieldRow],
+        checks: @[RamPlanCorrCheck],
+        output: @mutable [|ram_corr|::FieldCorrRow],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: RamPlanCorrCheck = checks[index];
+                let spans_ok: bool8 = row.schema_fields_start <= schema_fields.length && row.schema_fields_len <= schema_fields.length - row.schema_fields_start
+                    && row.plan_fields_start <= plan_fields.length && row.plan_fields_len <= plan_fields.length - row.plan_fields_start;
+                match !spans_ok {
+                    true -> |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessRamInvalid { code: RAM_ERR_SPAN, detail: index }
+                        },
+                    false ->
+                        match output.length < row.plan_fields_len {
+                            true ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::ScratchTooSmall {
+                                        kind: |refusals|::SCRATCH_KIND_RAM_CORRESPONDENCE,
+                                        required: row.plan_fields_len,
+                                        provided: output.length
+                                    }
+                                },
+                            false -> {
+                                let res: |ram_corr|::PlanCorrResult = |ram_corr|::access_ram_plan_correspondence(
+                                    row.plan_schema,
+                                    row.source_schema,
+                                    row.source_contains_access_carrier,
+                                    types,
+                                    @schema_fields[row.schema_fields_start..row.schema_fields_start + row.schema_fields_len],
+                                    @plan_fields[row.plan_fields_start..row.plan_fields_start + row.plan_fields_len],
+                                    output
+                                );
+                                match res.status != |ram_corr|::CORR_OK {
+                                    true ->
+                                        |refusals|::SubstageOutcome::Refused {
+                                            reason: |refusals|::StageRefusal::AccessRamInvalid { code: res.status, detail: row.plan_schema }
+                                        },
+                                    false -> check_ram_plan_corrs(types, schema_fields, plan_fields, checks, output, index + 1u64)
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_ram_prefixes(
+        steps: @[|ram_orig|::PrefixStep],
+        checks: @[RamPrefixCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: RamPrefixCheck = checks[index];
+                match row.steps_start > steps.length || row.steps_len > steps.length - row.steps_start {
+                    true -> |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessRamInvalid { code: RAM_ERR_SPAN, detail: index }
+                        },
+                    false -> {
+                        let matched: |ram_orig|::PrefixMatch = |ram_orig|::select_descriptor_prefix(
+                            @steps[row.steps_start..row.steps_start + row.steps_len],
+                            row.field_accessor,
+                            row.formal_type
+                        );
+                        match matched {
+                            |ram_orig|::PrefixMatch::Invalid ->
+                                |refusals|::SubstageOutcome::Refused {
+                                    reason: |refusals|::StageRefusal::AccessRamInvalid { code: RAM_ERR_DESCRIPTOR_PREFIX, detail: row.field_accessor }
+                                },
+                            |ram_orig|::PrefixMatch::Selected { .. } -> check_ram_prefixes(steps, checks, index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_ram_origins(
+        nodes: @[|ram_orig|::OriginNode],
+        checks: @[RamOriginChainCheck],
+        index: u64
+    ) -> |refusals|::SubstageOutcome
+        requires index <= checks.length
+        terminates by checks.length - index
+        reaches none
+    {
+        let outcome: |refusals|::SubstageOutcome = match index == checks.length {
+            true -> |refusals|::SubstageOutcome::Ok { checked_count: checks.length },
+            false -> {
+                let row: RamOriginChainCheck = checks[index];
+                let res: |ram_orig|::OriginResolveResult = |ram_orig|::resolve_origin_chain(nodes, row.start_index, row.entry_machine, row.expected_carrier);
+                match res.status != |ram_orig|::ORIGIN_OK {
+                    true ->
+                        |refusals|::SubstageOutcome::Refused {
+                            reason: |refusals|::StageRefusal::AccessRamInvalid { code: res.status, detail: row.start_index }
+                        },
+                    false -> check_ram_origins(nodes, checks, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine verify_access_ram<'inp>(
+        inputs: @AccessInputs<'inp>,
+        ram_corr_out: @mutable [|ram_corr|::FieldCorrRow]
+    ) -> |refusals|::SubstageOutcome
+        reaches none
+    {
+        let r1: |refusals|::SubstageOutcome = check_ram_ref_gates(inputs.ram_ref_gate_checks, 0u64);
+        let outcome: |refusals|::SubstageOutcome = match r1 {
+            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+            |refusals|::SubstageOutcome::Ok { .. } -> {
+                let c1: u64 = |refusals|::substage_checked_count(r1);
+                let r2: |refusals|::SubstageOutcome = check_ram_plan_corrs(
+                    inputs.ram_types,
+                    inputs.ram_schema_fields,
+                    inputs.ram_plan_fields,
+                    inputs.ram_plan_corr_checks,
+                    ram_corr_out,
+                    0u64
+                );
+                match r2 {
+                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                    |refusals|::SubstageOutcome::Ok { .. } -> {
+                        let c2: u64 = |refusals|::substage_checked_count(r2);
+                        let r3: |refusals|::SubstageOutcome = check_ram_prefixes(inputs.ram_prefix_steps, inputs.ram_prefix_checks, 0u64);
+                        match r3 {
+                            |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                            |refusals|::SubstageOutcome::Ok { .. } -> {
+                                let c3: u64 = |refusals|::substage_checked_count(r3);
+                                let r4: |refusals|::SubstageOutcome = check_ram_origins(inputs.ram_origin_nodes, inputs.ram_origin_checks, 0u64);
+                                match r4 {
+                                    |refusals|::SubstageOutcome::Refused { reason } -> |refusals|::SubstageOutcome::Refused { reason: reason },
+                                    |refusals|::SubstageOutcome::Ok { .. } ->
+                                        |refusals|::SubstageOutcome::Ok {
+                                            checked_count: c1 +| c2 +| c3 +| |refusals|::substage_checked_count(r4)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Standalone in-place canonicalization helper for callers holding a mutable
+// `FlatAccessOrigin` buffer (maps cleanly into `AccessRamInvalid` on failure).
+public machine verify_canonical_access_origins_in_place(
+    rows: @mutable [|ram_index|::FlatAccessOrigin],
+    row_count: u64,
+    expected_carrier: u64
+) -> |refusals|::SubstageOutcome
+    requires row_count <= rows.length
+    reaches none
+{
+    let res: |ram_index|::CanonicalOriginsResult = |ram_index|::canonicalize_access_origins(rows, row_count, expected_carrier);
+    transition res.valid {
+        true -> |refusals|::SubstageOutcome::Ok { checked_count: res.unique_count },
+        false ->
+            |refusals|::SubstageOutcome::Refused {
+                reason: |refusals|::StageRefusal::AccessRamInvalid { code: RAM_ERR_CANONICAL_ORIGINS, detail: expected_carrier }
+            }
+    }
+}
