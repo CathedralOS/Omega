@@ -376,15 +376,29 @@ machine omega_hetero8_chunk_offset(index: i32) -> i32 {
     }
 }
 
-machine OmegaScalarCompiler::emit_slab_stmt_call(
-    @mutable self, kind: OmegaVmCallKind, call: OmegaCallStatementSyntax
+// Only a whole mapping returns to the allocator. An empty run owns no
+// bytes and may share its address with a live sibling after a split.
+machine OmegaScalarCompiler::emit_slab_release(
+    @mutable self, kind: OmegaVmCallKind, first_argument: i32
 ) -> i32 {
     transition kind {
-        OmegaVmCallKind::SlabRetireEmpty -> self.emit_value(self.parser.call_arguments[call.first_argument])
-        OmegaVmCallKind::SlabReleaseHetero8 -> self.emit_value(self.parser.call_arguments[call.first_argument])
-        OmegaVmCallKind::SlabDeallocateExtent -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
-            (self.emit_value(self.parser.call_arguments[call.first_argument + 1]) == 1)
+        OmegaVmCallKind::SlabRetireEmpty -> (self.emit_value(self.parser.call_arguments[first_argument]) == 1) &&
+            (self.tape.emit_imm(0, 0, 0) == 1)
+        OmegaVmCallKind::SlabReleaseHetero8 -> release_hetero()
+        OmegaVmCallKind::SlabDeallocateExtent -> (self.emit_value(self.parser.call_arguments[first_argument]) == 1) &&
+            (self.emit_value(self.parser.call_arguments[first_argument + 1]) == 1) && (self.emit_vm_release(8) == 1)
         _ -> 0
+    }
+    // PageHetero8 (without the outcome tag): tail length +16, tree base
+    // +24 and tree length +32. Include the tail exactly once.
+    machine release_hetero() {
+        return (self.emit_value(self.parser.call_arguments[first_argument]) == 1) &&
+            (self.tape.emit_imm(1, 16, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 1) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.tape.emit_imm(1, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 1) == 1) &&
+            (self.emit_vm_call_pages() == 1);
     }
 }
 
@@ -403,10 +417,9 @@ machine OmegaScalarCompiler::emit_slab_intrinsic(
         OmegaVmCallKind::SlabSplit -> emit_split_run(plan.element_stride)
         OmegaVmCallKind::SlabAllocZeroedSlab -> emit_alloc_zeroed_slab()
         OmegaVmCallKind::SlabAllocHetero8 -> self.emit_slab_alloc_hetero8(call, cell, self.slab_hetero_strides[plan.element_stride])
-        OmegaVmCallKind::SlabRetireEmpty -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) && (self.tape.emit_imm(0, 0, 0) == 1)
-        OmegaVmCallKind::SlabReleaseHetero8 -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) && (self.tape.emit_imm(0, 0, 0) == 1)
-        OmegaVmCallKind::SlabDeallocateExtent -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
-            (self.emit_value(self.parser.call_arguments[call.first_argument + 1]) == 1) && (self.tape.emit_imm(0, 0, 0) == 1)
+        OmegaVmCallKind::SlabRetireEmpty -> self.emit_slab_release(plan.kind, call.first_argument)
+        OmegaVmCallKind::SlabReleaseHetero8 -> self.emit_slab_release(plan.kind, call.first_argument)
+        OmegaVmCallKind::SlabDeallocateExtent -> self.emit_slab_release(plan.kind, call.first_argument)
         _ -> self.emit_simd_kernel_intrinsic(plan, call, cell)
     }
     machine emit_forget_zeroed() {
