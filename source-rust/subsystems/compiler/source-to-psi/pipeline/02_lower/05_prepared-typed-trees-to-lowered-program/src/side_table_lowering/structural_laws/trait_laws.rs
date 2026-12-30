@@ -40,14 +40,17 @@ pub(super) fn inherited_trait_law<'syntax>(
         else {
             return None;
         };
-        let req_signature = syntax
-            .items
-            .state_signatures(trait_def.machines)
-            .iter()
-            .find_map(|&sig_handle| {
-                let sig = syntax.items.state_signature(sig_handle);
-                (sig.name.as_str(syntax) == req_name).then_some(sig)
-            })?;
+        let hierarchy = collect_trait_hierarchy(context, trait_symbol.raw(), trait_def);
+        let req_signature = hierarchy.iter().find_map(|&(_, current_trait)| {
+            syntax
+                .items
+                .state_signatures(current_trait.machines)
+                .iter()
+                .find_map(|&sig_handle| {
+                    let sig = syntax.items.state_signature(sig_handle);
+                    (sig.name.as_str(syntax) == req_name).then_some(sig)
+                })
+        })?;
         let has_ensures = syntax
             .items
             .capability_contracts(req_signature.contracts)
@@ -79,10 +82,10 @@ pub(super) fn inherited_trait_law<'syntax>(
                 {
                     continue;
                 }
-                if context
+                if let Some(satisfied_sym) = context
                     .resolved
                     .satisfied_trait(candidate_clause.trait_name.source_span())
-                    == Some(trait_symbol)
+                    && hierarchy.iter().any(|&(sym, _)| sym == satisfied_sym.raw())
                 {
                     sibling_ops.push((
                         candidate_requirement.as_str(syntax).to_owned(),
@@ -96,9 +99,75 @@ pub(super) fn inherited_trait_law<'syntax>(
     None
 }
 
+fn collect_trait_hierarchy<'syntax>(
+    context: &SideTableContext<'syntax>,
+    root_symbol: u32,
+    root_def: &'syntax syntax_trees::item::TraitDefinition,
+) -> Vec<(u32, &'syntax syntax_trees::item::TraitDefinition)> {
+    let syntax = context.syntax;
+    let mut hierarchy = Vec::new();
+    let mut stack = vec![(root_symbol, root_def)];
+    while let Some((sym, def)) = stack.pop() {
+        if hierarchy.iter().any(|&(seen, _)| seen == sym) {
+            continue;
+        }
+        hierarchy.push((sym, def));
+        let child_tparams = syntax.items.type_parameters(def.type_parameters);
+        let child_carrier_name = child_tparams.first().map(|tp| tp.name.as_str(syntax));
+        for &parent_ref in syntax.type_references.type_reference_handles(def.parents) {
+            let Some(parent_sym) = context
+                .resolved
+                .type_symbol(context.dense_index, parent_ref)
+                .map(|s| s.raw())
+                .or_else(|| data_symbol(context, parent_ref))
+            else {
+                continue;
+            };
+            let Some(parent_item) = context.item_for_symbol(parent_sym) else {
+                continue;
+            };
+            let Item::Trait(parent_def) = syntax.items.item(parent_item) else {
+                continue;
+            };
+            if parent_def.is_boundary {
+                continue;
+            }
+            let parent_tparams = syntax.items.type_parameters(parent_def.type_parameters);
+            if parent_tparams.len() != 1 {
+                continue;
+            }
+            // Verify parent trait is instantiated with the child trait's carrier parameter.
+            if let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+                syntax.type_references.type_reference(parent_ref)
+            {
+                let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+                if arg_handles.len() != 1 {
+                    continue;
+                }
+                let matches_carrier = matches!(
+                    syntax.type_references.type_reference(arg_handles[0]),
+                    syntax_trees::types::TypeReferenceNode::Named(ident)
+                        if Some(ident.as_str(syntax)) == child_carrier_name
+                );
+                if !matches_carrier {
+                    continue;
+                }
+            } else {
+                continue;
+            }
+            stack.push((parent_sym, parent_def));
+        }
+    }
+    hierarchy
+}
+
 struct AbstractTraitLawInfo<'syntax> {
     carrier_param_name: &'syntax str,
-    trait_params: Vec<(&'syntax str, &'syntax syntax_trees::item::TraitDefinition)>,
+    trait_params: Vec<(
+        &'syntax str,
+        u32,
+        &'syntax syntax_trees::item::TraitDefinition,
+    )>,
     state: &'syntax State,
     facts: Vec<(CapabilityContractKind, ExpressionHandle)>,
 }
@@ -120,8 +189,12 @@ fn abstract_trait_law_info<'syntax>(
         return None;
     }
     let mut carrier_param_name: Option<&'syntax str> = None;
-    let mut trait_params: Vec<(&'syntax str, &'syntax syntax_trees::item::TraitDefinition)> =
-        Vec::new();
+    let mut trait_params: Vec<(
+        &'syntax str,
+        u32,
+        &'syntax syntax_trees::item::TraitDefinition,
+        TypeReferenceHandle,
+    )> = Vec::new();
     for type_param in type_parameters {
         match type_param.kind {
             syntax_trees::item::TypeParameterKind::Type => {
@@ -140,19 +213,54 @@ fn abstract_trait_law_info<'syntax>(
                 let Item::Trait(trait_def) = syntax.items.item(item_handle) else {
                     return None;
                 };
+                if trait_def.is_boundary {
+                    return None;
+                }
                 let trait_tparams = syntax.items.type_parameters(trait_def.type_parameters);
                 if trait_tparams.len() != 1 {
                     return None;
                 }
-                trait_params.push((type_param.name.as_str(syntax), trait_def));
+                trait_params.push((
+                    type_param.name.as_str(syntax),
+                    bound_sym_raw,
+                    trait_def,
+                    type_reference,
+                ));
             }
-            _ => return None,
+            syntax_trees::item::TypeParameterKind::Implementation
+            | syntax_trees::item::TypeParameterKind::Value { .. }
+            | syntax_trees::item::TypeParameterKind::Proof { .. }
+            | syntax_trees::item::TypeParameterKind::Machine { .. }
+            | syntax_trees::item::TypeParameterKind::Proposition { .. }
+            | syntax_trees::item::TypeParameterKind::SomeType => return None,
         }
     }
     let carrier_param_name = carrier_param_name?;
     if trait_params.is_empty() {
         return None;
     }
+    let mut validated_trait_params = Vec::with_capacity(trait_params.len());
+    for (param_name, bound_sym_raw, trait_def, type_reference) in trait_params {
+        let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+            syntax.type_references.type_reference(type_reference)
+        else {
+            return None;
+        };
+        let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+        let [arg_handle] = arg_handles else {
+            return None;
+        };
+        let matches_carrier = matches!(
+            syntax.type_references.type_reference(*arg_handle),
+            syntax_trees::types::TypeReferenceNode::Named(ident)
+                if ident.as_str(syntax) == carrier_param_name
+        );
+        if !matches_carrier {
+            return None;
+        }
+        validated_trait_params.push((param_name, bound_sym_raw, trait_def));
+    }
+    let trait_params = validated_trait_params;
     for &param_handle in syntax.items.state_parameters(state.parameters) {
         let parameter = syntax.items.state_parameter(param_handle);
         if parameter.is_mutable {
@@ -226,7 +334,9 @@ fn lower_abstract_trait_term(
     signature: &mut MathematicalSignature,
     expression: ExpressionHandle,
     formal_names: &[String],
+    local_aliases: &[(String, TermHandle)],
     op_decls: &[(String, String, u32, usize)],
+    trait_alias_map: &[(&str, &str)],
     default_trait_parameter: Option<&str>,
 ) -> Option<TermHandle> {
     let count = formal_names.len();
@@ -237,6 +347,10 @@ fn lower_abstract_trait_term(
                 return None;
             };
             let name = ident.as_str(syntax);
+            if let Some(&(_, aliased)) = local_aliases.iter().rev().find(|(alias, _)| alias == name)
+            {
+                return Some(aliased);
+            }
             let slot = formal_names.iter().position(|formal| formal == name)?;
             Some(
                 signature
@@ -245,8 +359,13 @@ fn lower_abstract_trait_term(
             )
         }
         ExpressionNode::Call(call) => {
-            let (qualifier, method_name) =
+            let (raw_qualifier, method_name) =
                 trait_call_members(syntax, call, default_trait_parameter)?;
+            let qualifier = trait_alias_map
+                .iter()
+                .find(|&&(from, _)| from == raw_qualifier)
+                .map(|&(_, to)| to)
+                .unwrap_or(raw_qualifier);
             let &(_, _, decl_index, arity) =
                 op_decls.iter().find(|(trait_param, method, _, _)| {
                     trait_param == qualifier && method == method_name
@@ -265,7 +384,9 @@ fn lower_abstract_trait_term(
                     signature,
                     arg_handle,
                     formal_names,
+                    local_aliases,
                     op_decls,
+                    trait_alias_map,
                     default_trait_parameter,
                 )?;
                 result = signature.arena.insert(Term::Apply {
@@ -277,6 +398,31 @@ fn lower_abstract_trait_term(
         }
         _ => None,
     }
+}
+
+fn static_argument_single_ident<'syntax>(
+    syntax: &'syntax syntax_trees::SyntaxTrees,
+    argument: &'syntax syntax_trees::expression::StaticMachineArgument,
+) -> Option<&'syntax str> {
+    if argument.application.is_some()
+        || argument.evidence_projection.is_some()
+        || argument.const_literal.is_some()
+    {
+        return None;
+    }
+    if argument.type_reference.is_valid() {
+        return match syntax
+            .type_references
+            .type_reference(argument.type_reference)
+        {
+            syntax_trees::types::TypeReferenceNode::Named(ident) => Some(ident.as_str(syntax)),
+            _ => None,
+        };
+    }
+    let [ident] = argument.path.as_ref() else {
+        return None;
+    };
+    Some(ident.as_str(syntax))
 }
 
 pub(super) fn append_abstract_trait_law(
@@ -311,196 +457,246 @@ pub(super) fn append_abstract_trait_law(
         levels: Vec::new(),
     });
 
-    // Declare every trait operation (`Ring::add : T -> T -> T`) as an abstract function constant.
-    let mut op_decls: Vec<(String, String, u32, usize)> = Vec::new();
-    for &(trait_param_name, trait_def) in &info.trait_params {
-        let trait_tparam_name = syntax
-            .items
-            .type_parameters(trait_def.type_parameters)
-            .first()
-            .map(|tp| tp.name.as_str(syntax))
-            .unwrap_or(info.carrier_param_name);
-        for &sig_handle in syntax.items.state_signatures(trait_def.machines) {
-            let sig = syntax.items.state_signature(sig_handle);
-            let is_carrier_ref = |ty_ref: TypeReferenceHandle| -> bool {
-                ty_ref.is_valid()
-                    && matches!(
-                        syntax.type_references.type_reference(ty_ref),
-                        syntax_trees::types::TypeReferenceNode::Named(ident)
-                            if ident.as_str(syntax) == trait_tparam_name
-                    )
-            };
-            if !is_carrier_ref(sig.return_type) {
-                continue;
-            }
-            let parameters = syntax.items.state_parameters(sig.parameters);
-            if !parameters.iter().all(|&param_handle| {
-                is_carrier_ref(syntax.items.state_parameter(param_handle).type_reference)
-            }) {
-                continue;
-            }
-            let mut function_type = carrier_type;
-            for _ in 0..parameters.len() {
-                function_type = signature.arena.insert(Term::Pi {
-                    domain: carrier_type,
-                    codomain: function_type,
-                });
-            }
-            let op_name = sig.name.as_str(syntax);
-            let declaration_index = signature.declarations.len() as u32;
-            signature.entries.push(SignatureEntry {
-                kind: SignatureEntryKind::Function {
-                    machine: SymbolHandle::from_parts(owner, 1),
-                    cases: None,
-                },
-                name: format!("{trait_param_name}::{op_name}").into_boxed_str(),
-            });
-            signature
-                .declarations
-                .push(Declaration::assumption(0, function_type));
-            op_decls.push((
-                trait_param_name.to_owned(),
-                op_name.to_owned(),
-                declaration_index,
-                parameters.len(),
-            ));
-        }
-    }
+    // Collect each trait parameter's full transitive super-trait hierarchy.
+    let trait_hierarchies: Vec<(&str, Vec<(u32, &syntax_trees::item::TraitDefinition)>)> = info
+        .trait_params
+        .iter()
+        .map(|&(trait_param_name, trait_sym, trait_def)| {
+            (
+                trait_param_name,
+                collect_trait_hierarchy(context, trait_sym, trait_def),
+            )
+        })
+        .collect();
 
-    // Declare every trait law (`Ring::add_comm`) as an assumed statement in the signature.
-    let mut law_decls: Vec<(String, String, u32, usize)> = Vec::new();
-    for &(trait_param_name, trait_def) in &info.trait_params {
-        let trait_tparam_name = syntax
-            .items
-            .type_parameters(trait_def.type_parameters)
-            .first()
-            .map(|tp| tp.name.as_str(syntax))
-            .unwrap_or(info.carrier_param_name);
-        for &sig_handle in syntax.items.state_signatures(trait_def.machines) {
-            let sig = syntax.items.state_signature(sig_handle);
-            if sig.return_type.is_valid() {
-                continue;
-            }
-            let parameters = syntax.items.state_parameters(sig.parameters);
-            let mut signature_formal_names = Vec::with_capacity(parameters.len());
-            let mut all_carrier = true;
-            for &param_h in parameters {
-                let parameter = syntax.items.state_parameter(param_h);
-                if matches!(
-                    syntax.type_references.type_reference(parameter.type_reference),
-                    syntax_trees::types::TypeReferenceNode::Named(ident)
-                        if ident.as_str(syntax) == trait_tparam_name
-                ) {
-                    signature_formal_names.push(parameter.name.as_str(syntax).to_owned());
-                } else {
-                    all_carrier = false;
-                    break;
+    // Declare every total trait operation (`Ring::add : T -> T -> T`), including
+    // operations inherited from super-traits, as an abstract function constant.
+    let mut op_decls: Vec<(String, String, u32, usize)> = Vec::new();
+    for &(trait_param_name, ref hierarchy) in &trait_hierarchies {
+        for &(_, trait_def) in hierarchy {
+            let trait_tparam_name = syntax
+                .items
+                .type_parameters(trait_def.type_parameters)
+                .first()
+                .map(|tp| tp.name.as_str(syntax))
+                .unwrap_or(info.carrier_param_name);
+            for &sig_handle in syntax.items.state_signatures(trait_def.machines) {
+                let sig = syntax.items.state_signature(sig_handle);
+                let is_carrier_ref = |ty_ref: TypeReferenceHandle| -> bool {
+                    ty_ref.is_valid()
+                        && matches!(
+                            syntax.type_references.type_reference(ty_ref),
+                            syntax_trees::types::TypeReferenceNode::Named(ident)
+                                if ident.as_str(syntax) == trait_tparam_name
+                        )
+                };
+                if !is_carrier_ref(sig.return_type) {
+                    continue;
                 }
-            }
-            if !all_carrier {
-                continue;
-            }
-            let mut signature_premises = Vec::new();
-            let mut signature_goals = Vec::new();
-            let mut supported = true;
-            for contract in syntax.items.capability_contracts(sig.contracts) {
-                for fact in syntax.items.proof_facts(contract.facts) {
-                    let ProofFact::Expression(expr_h) = fact else {
-                        supported = false;
-                        break;
-                    };
-                    let Some(call) = syntax.expressions.call_if_present(*expr_h) else {
-                        supported = false;
-                        break;
-                    };
-                    if !(super::super::contracts::is_identity(context, *expr_h, call)) {
-                        supported = false;
-                        break;
-                    }
-                    let [left_h, right_h] = syntax.expressions.expression_handles(call.arguments)
-                    else {
-                        supported = false;
-                        break;
-                    };
-                    let (Some(left_term), Some(right_term)) = (
-                        lower_abstract_trait_term(
-                            syntax,
-                            signature,
-                            *left_h,
-                            &signature_formal_names,
-                            &op_decls,
-                            Some(trait_param_name),
-                        ),
-                        lower_abstract_trait_term(
-                            syntax,
-                            signature,
-                            *right_h,
-                            &signature_formal_names,
-                            &op_decls,
-                            Some(trait_param_name),
-                        ),
-                    ) else {
-                        supported = false;
-                        break;
-                    };
-                    let eq = signature.arena.insert(Term::Id {
-                        ty: carrier_type,
-                        left: left_term,
-                        right: right_term,
+                // Skip partial operations guarded by `requires` clauses.
+                let has_requires =
+                    syntax
+                        .items
+                        .capability_contracts(sig.contracts)
+                        .iter()
+                        .any(|contract| {
+                            contract.kind == CapabilityContractKind::Requires
+                                && !syntax.items.proof_facts(contract.facts).is_empty()
+                        });
+                if has_requires {
+                    continue;
+                }
+                let parameters = syntax.items.state_parameters(sig.parameters);
+                if !parameters.iter().all(|&param_handle| {
+                    is_carrier_ref(syntax.items.state_parameter(param_handle).type_reference)
+                }) {
+                    continue;
+                }
+                let op_name = sig.name.as_str(syntax);
+                if op_decls
+                    .iter()
+                    .any(|(tp, name, _, _)| tp == trait_param_name && name == op_name)
+                {
+                    continue;
+                }
+                let mut function_type = carrier_type;
+                for _ in 0..parameters.len() {
+                    function_type = signature.arena.insert(Term::Pi {
+                        domain: carrier_type,
+                        codomain: function_type,
                     });
-                    match contract.kind {
-                        CapabilityContractKind::Requires => signature_premises.push(eq),
-                        CapabilityContractKind::Ensures => signature_goals.push(eq),
-                        CapabilityContractKind::EnsuresForResultCase { .. }
-                        | CapabilityContractKind::Crashes { .. }
-                        | CapabilityContractKind::CallbackDelegation { .. } => {}
-                    }
                 }
-                if !supported {
-                    break;
-                }
-            }
-            if !supported || signature_goals.is_empty() {
-                continue;
-            }
-            let signature_formals = vec![carrier_type; signature_formal_names.len()];
-            let law_name = sig.name.as_str(syntax);
-            for (clause_index, goal) in signature_goals.into_iter().enumerate() {
-                let proposition =
-                    statement(signature, &signature_formals, &signature_premises, goal);
-                let statement_position = signature.declarations.len() as u32;
-                let law_index = signature.laws.len() as u32;
+                let declaration_index = signature.declarations.len() as u32;
                 signature.entries.push(SignatureEntry {
-                    kind: SignatureEntryKind::Statement { law: law_index },
-                    name: format!("{trait_param_name}::{law_name}").into_boxed_str(),
+                    kind: SignatureEntryKind::Function {
+                        machine: SymbolHandle::from_parts(owner, 1),
+                        cases: None,
+                    },
+                    name: format!("{trait_param_name}::{op_name}").into_boxed_str(),
                 });
                 signature
                     .declarations
-                    .push(Declaration::assumption(0, proposition));
-                signature.laws.push(Law {
-                    machine: SymbolHandle::from_parts(owner, 1),
-                    clause: clause_index as u32,
-                    statement: statement_position,
-                    formals: signature_formals.clone(),
-                    premises: signature_premises.clone(),
-                    goal,
-                    declared: None,
-                    proof: LawProof::Assumed,
-                    formal_names: signature_formal_names
-                        .iter()
-                        .map(|name| Box::from(name.as_str()))
-                        .collect(),
-                    machine_name: format!("{trait_param_name}::{law_name}").into_boxed_str(),
-                    text: Box::from(""),
-                    source: Some(sig.name.source_span()),
-                });
-                if clause_index == 0 {
-                    law_decls.push((
-                        trait_param_name.to_owned(),
-                        law_name.to_owned(),
-                        statement_position,
-                        signature_formal_names.len(),
-                    ));
+                    .push(Declaration::assumption(0, function_type));
+                op_decls.push((
+                    trait_param_name.to_owned(),
+                    op_name.to_owned(),
+                    declaration_index,
+                    parameters.len(),
+                ));
+            }
+        }
+    }
+
+    // Declare every trait law (`Ring::add_comm`), including super-trait laws, as an assumed statement.
+    let mut law_decls: Vec<(String, String, u32, usize)> = Vec::new();
+    for &(trait_param_name, ref hierarchy) in &trait_hierarchies {
+        for &(_, trait_def) in hierarchy {
+            let trait_tparam_name = syntax
+                .items
+                .type_parameters(trait_def.type_parameters)
+                .first()
+                .map(|tp| tp.name.as_str(syntax))
+                .unwrap_or(info.carrier_param_name);
+            for &sig_handle in syntax.items.state_signatures(trait_def.machines) {
+                let sig = syntax.items.state_signature(sig_handle);
+                if sig.return_type.is_valid() {
+                    continue;
+                }
+                let law_name = sig.name.as_str(syntax);
+                if law_decls
+                    .iter()
+                    .any(|(tp, name, _, _)| tp == trait_param_name && name == law_name)
+                {
+                    continue;
+                }
+                let parameters = syntax.items.state_parameters(sig.parameters);
+                let mut signature_formal_names = Vec::with_capacity(parameters.len());
+                let mut all_carrier = true;
+                for &param_h in parameters {
+                    let parameter = syntax.items.state_parameter(param_h);
+                    if matches!(
+                        syntax.type_references.type_reference(parameter.type_reference),
+                        syntax_trees::types::TypeReferenceNode::Named(ident)
+                            if ident.as_str(syntax) == trait_tparam_name
+                    ) {
+                        signature_formal_names.push(parameter.name.as_str(syntax).to_owned());
+                    } else {
+                        all_carrier = false;
+                        break;
+                    }
+                }
+                if !all_carrier {
+                    continue;
+                }
+                let mut signature_premises = Vec::new();
+                let mut signature_goals = Vec::new();
+                let mut supported = true;
+                for contract in syntax.items.capability_contracts(sig.contracts) {
+                    for fact in syntax.items.proof_facts(contract.facts) {
+                        let ProofFact::Expression(expr_h) = fact else {
+                            supported = false;
+                            break;
+                        };
+                        let Some(call) = syntax.expressions.call_if_present(*expr_h) else {
+                            supported = false;
+                            break;
+                        };
+                        if !(super::super::contracts::is_identity(context, *expr_h, call)) {
+                            supported = false;
+                            break;
+                        }
+                        let [left_h, right_h] =
+                            syntax.expressions.expression_handles(call.arguments)
+                        else {
+                            supported = false;
+                            break;
+                        };
+                        let (Some(left_term), Some(right_term)) = (
+                            lower_abstract_trait_term(
+                                syntax,
+                                signature,
+                                *left_h,
+                                &signature_formal_names,
+                                &[],
+                                &op_decls,
+                                &[],
+                                Some(trait_param_name),
+                            ),
+                            lower_abstract_trait_term(
+                                syntax,
+                                signature,
+                                *right_h,
+                                &signature_formal_names,
+                                &[],
+                                &op_decls,
+                                &[],
+                                Some(trait_param_name),
+                            ),
+                        ) else {
+                            supported = false;
+                            break;
+                        };
+                        let eq = signature.arena.insert(Term::Id {
+                            ty: carrier_type,
+                            left: left_term,
+                            right: right_term,
+                        });
+                        match contract.kind {
+                            CapabilityContractKind::Requires => signature_premises.push(eq),
+                            CapabilityContractKind::Ensures => signature_goals.push(eq),
+                            CapabilityContractKind::EnsuresForResultCase { .. }
+                            | CapabilityContractKind::Crashes { .. }
+                            | CapabilityContractKind::CallbackDelegation { .. } => {
+                                supported = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !supported {
+                        break;
+                    }
+                }
+                if !supported || signature_goals.is_empty() {
+                    continue;
+                }
+                let signature_formals = vec![carrier_type; signature_formal_names.len()];
+                for (clause_index, goal) in signature_goals.into_iter().enumerate() {
+                    let proposition =
+                        statement(signature, &signature_formals, &signature_premises, goal);
+                    let statement_position = signature.declarations.len() as u32;
+                    let law_index = signature.laws.len() as u32;
+                    signature.entries.push(SignatureEntry {
+                        kind: SignatureEntryKind::Statement { law: law_index },
+                        name: format!("{trait_param_name}::{law_name}").into_boxed_str(),
+                    });
+                    signature
+                        .declarations
+                        .push(Declaration::assumption(0, proposition));
+                    signature.laws.push(Law {
+                        machine: SymbolHandle::from_parts(owner, 1),
+                        clause: clause_index as u32,
+                        statement: statement_position,
+                        formals: signature_formals.clone(),
+                        premises: signature_premises.clone(),
+                        goal,
+                        declared: None,
+                        proof: LawProof::Assumed,
+                        formal_names: signature_formal_names
+                            .iter()
+                            .map(|name| Box::from(name.as_str()))
+                            .collect(),
+                        machine_name: format!("{trait_param_name}::{law_name}").into_boxed_str(),
+                        text: Box::from(""),
+                        source: Some(sig.name.source_span()),
+                    });
+                    if clause_index == 0 {
+                        law_decls.push((
+                            trait_param_name.to_owned(),
+                            law_name.to_owned(),
+                            statement_position,
+                            signature_formal_names.len(),
+                        ));
+                    }
                 }
             }
         }
@@ -533,12 +729,28 @@ pub(super) fn append_abstract_trait_law(
         let [left_h, right_h] = syntax.expressions.expression_handles(call.arguments) else {
             return Err(invalid());
         };
-        let left_term =
-            lower_abstract_trait_term(syntax, signature, *left_h, &formal_names, &op_decls, None)
-                .ok_or_else(invalid)?;
-        let right_term =
-            lower_abstract_trait_term(syntax, signature, *right_h, &formal_names, &op_decls, None)
-                .ok_or_else(invalid)?;
+        let left_term = lower_abstract_trait_term(
+            syntax,
+            signature,
+            *left_h,
+            &formal_names,
+            &[],
+            &op_decls,
+            &[],
+            None,
+        )
+        .ok_or_else(invalid)?;
+        let right_term = lower_abstract_trait_term(
+            syntax,
+            signature,
+            *right_h,
+            &formal_names,
+            &[],
+            &op_decls,
+            &[],
+            None,
+        )
+        .ok_or_else(invalid)?;
         let eq = signature.arena.insert(Term::Id {
             ty: carrier_type,
             left: left_term,
@@ -549,13 +761,34 @@ pub(super) fn append_abstract_trait_law(
             CapabilityContractKind::Ensures => conclusions.push((eq, expr_h)),
             CapabilityContractKind::EnsuresForResultCase { .. }
             | CapabilityContractKind::Crashes { .. }
-            | CapabilityContractKind::CallbackDelegation { .. } => {}
+            | CapabilityContractKind::CallbackDelegation { .. } => return Err(invalid()),
         }
     }
 
+    let mut local_aliases: Vec<(String, TermHandle)> = Vec::new();
+    let mut helper_statements: Vec<(u32, Vec<String>, Vec<u32>, usize)> = Vec::new();
     let mut citations = Vec::new();
     for &stmt_h in syntax.items.statements(info.state.statements) {
         let call_expression = match syntax.statements.statement(stmt_h) {
+            StatementNode::LocalData(local_h) => {
+                let local = syntax.statements.local_data(*local_h);
+                if local.is_mutable || !local.initial_value.is_valid() {
+                    return Err(invalid());
+                }
+                let aliased = lower_abstract_trait_term(
+                    syntax,
+                    signature,
+                    local.initial_value,
+                    &formal_names,
+                    &local_aliases,
+                    &op_decls,
+                    &[],
+                    None,
+                )
+                .ok_or_else(invalid)?;
+                local_aliases.push((local.name.as_str(syntax).to_owned(), aliased));
+                continue;
+            }
             StatementNode::Call(call) => call.expression,
             StatementNode::Expression(expr) => *expr,
             _ => return Err(invalid()),
@@ -563,28 +796,247 @@ pub(super) fn append_abstract_trait_law(
         let Some(call) = syntax.expressions.call_if_present(call_expression) else {
             return Err(invalid());
         };
-        let (qualifier, method_name) =
-            trait_call_members(syntax, call, None).ok_or_else(invalid)?;
         let argument_handles = syntax.expressions.expression_handles(call.arguments);
-        let &(_, _, statement_position, arity) = law_decls
-            .iter()
-            .find(|(trait_param, law, _, _)| trait_param == qualifier && law == method_name)
+        if let Some((qualifier, method_name)) = trait_call_members(syntax, call, None)
+            && let Some(&(_, _, statement_position, arity)) = law_decls
+                .iter()
+                .find(|(trait_param, law, _, _)| trait_param == qualifier && law == method_name)
+        {
+            if argument_handles.len() != arity {
+                return Err(invalid());
+            }
+            let mut arguments = Vec::with_capacity(arity);
+            for &arg_h in argument_handles {
+                arguments.push(
+                    lower_abstract_trait_term(
+                        syntax,
+                        signature,
+                        arg_h,
+                        &formal_names,
+                        &local_aliases,
+                        &op_decls,
+                        &[],
+                        None,
+                    )
+                    .ok_or_else(invalid)?,
+                );
+            }
+            citations.push(Citation {
+                evidence: Evidence::Statement(statement_position),
+                arguments,
+                descent: None,
+            });
+            continue;
+        }
+
+        // Otherwise, allow citing a previously lowered proved abstract trait law
+        // whose own proof Stage 06 verifies in this compilation unit.
+        let helper_sym = context
+            .resolved
+            .expression_symbol(context.dense_index, call_expression)
+            .or_else(|| {
+                call.callee
+                    .is_valid()
+                    .then(|| {
+                        context
+                            .resolved
+                            .expression_symbol(context.dense_index, call.callee)
+                    })
+                    .flatten()
+            })
             .ok_or_else(invalid)?;
-        if argument_handles.len() != arity {
+        let helper_handle = SymbolHandle::from_parts(helper_sym.raw(), 1);
+        let helper_previously_proved = signature
+            .laws
+            .iter()
+            .any(|law| law.machine == helper_handle && matches!(law.proof, LawProof::Direct(_)));
+        if helper_sym.raw() == owner || !helper_previously_proved {
             return Err(invalid());
         }
-        let mut arguments = Vec::with_capacity(arity);
+        let helper_item = context
+            .item_for_symbol(helper_sym.raw())
+            .ok_or_else(invalid)?;
+        let Item::Machine(helper_machine) = syntax.items.item(helper_item) else {
+            return Err(invalid());
+        };
+        let helper_info = abstract_trait_law_info(context, helper_machine).ok_or_else(invalid)?;
+        let helper_type_params = syntax.items.type_parameters(helper_machine.type_parameters);
+        if call.machine_arguments.len() != helper_type_params.len() {
+            return Err(invalid());
+        }
+        let mut trait_alias_map: Vec<(&str, &str)> = Vec::new();
+        let mut binding_key: Vec<String> = Vec::new();
+        for (helper_tp, static_arg) in helper_type_params.iter().zip(call.machine_arguments.iter())
+        {
+            let arg_name = static_argument_single_ident(syntax, static_arg).ok_or_else(invalid)?;
+            match helper_tp.kind {
+                syntax_trees::item::TypeParameterKind::Type => {
+                    if arg_name != info.carrier_param_name {
+                        return Err(invalid());
+                    }
+                }
+                syntax_trees::item::TypeParameterKind::Const { .. } => {
+                    let helper_tp_name = helper_tp.name.as_str(syntax);
+                    let &(_, required_trait_sym, _) = helper_info
+                        .trait_params
+                        .iter()
+                        .find(|&&(name, _, _)| name == helper_tp_name)
+                        .ok_or_else(invalid)?;
+                    let (_, caller_hierarchy) = trait_hierarchies
+                        .iter()
+                        .find(|&&(caller_name, _)| caller_name == arg_name)
+                        .ok_or_else(invalid)?;
+                    if !caller_hierarchy
+                        .iter()
+                        .any(|&(sym, _)| sym == required_trait_sym)
+                    {
+                        return Err(invalid());
+                    }
+                    trait_alias_map.push((helper_tp_name, arg_name));
+                    binding_key.push(arg_name.to_owned());
+                }
+                syntax_trees::item::TypeParameterKind::Implementation
+                | syntax_trees::item::TypeParameterKind::Value { .. }
+                | syntax_trees::item::TypeParameterKind::Proof { .. }
+                | syntax_trees::item::TypeParameterKind::Machine { .. }
+                | syntax_trees::item::TypeParameterKind::Proposition { .. }
+                | syntax_trees::item::TypeParameterKind::SomeType => return Err(invalid()),
+            }
+        }
+        let (positions, helper_arity) = if let Some((_, _, existing_positions, arity)) =
+            helper_statements
+                .iter()
+                .find(|(sym, key, _, _)| *sym == helper_sym.raw() && *key == binding_key)
+        {
+            (existing_positions.clone(), *arity)
+        } else {
+            let helper_formal_names: Vec<String> = syntax
+                .items
+                .state_parameters(helper_info.state.parameters)
+                .iter()
+                .map(|&param_handle| {
+                    syntax
+                        .items
+                        .state_parameter(param_handle)
+                        .name
+                        .as_str(syntax)
+                        .to_owned()
+                })
+                .collect();
+            let helper_formals = vec![carrier_type; helper_formal_names.len()];
+            let mut helper_premises = Vec::new();
+            let mut helper_goals = Vec::new();
+            for (kind, expr_h) in &helper_info.facts {
+                let Some(fact_call) = syntax.expressions.call_if_present(*expr_h) else {
+                    return Err(invalid());
+                };
+                if !(super::super::contracts::is_identity(context, *expr_h, fact_call)) {
+                    return Err(invalid());
+                }
+                let [left_h, right_h] = syntax.expressions.expression_handles(fact_call.arguments)
+                else {
+                    return Err(invalid());
+                };
+                let left_term = lower_abstract_trait_term(
+                    syntax,
+                    signature,
+                    *left_h,
+                    &helper_formal_names,
+                    &[],
+                    &op_decls,
+                    &trait_alias_map,
+                    None,
+                )
+                .ok_or_else(invalid)?;
+                let right_term = lower_abstract_trait_term(
+                    syntax,
+                    signature,
+                    *right_h,
+                    &helper_formal_names,
+                    &[],
+                    &op_decls,
+                    &trait_alias_map,
+                    None,
+                )
+                .ok_or_else(invalid)?;
+                let eq = signature.arena.insert(Term::Id {
+                    ty: carrier_type,
+                    left: left_term,
+                    right: right_term,
+                });
+                match kind {
+                    CapabilityContractKind::Requires => helper_premises.push(eq),
+                    CapabilityContractKind::Ensures => helper_goals.push(eq),
+                    CapabilityContractKind::EnsuresForResultCase { .. }
+                    | CapabilityContractKind::Crashes { .. }
+                    | CapabilityContractKind::CallbackDelegation { .. } => return Err(invalid()),
+                }
+            }
+            if helper_goals.is_empty() {
+                return Err(invalid());
+            }
+            let helper_name = helper_machine.name.as_str(syntax);
+            let mut new_positions = Vec::with_capacity(helper_goals.len());
+            for (clause_index, goal) in helper_goals.into_iter().enumerate() {
+                let proposition = statement(signature, &helper_formals, &helper_premises, goal);
+                let statement_position = signature.declarations.len() as u32;
+                let law_index = signature.laws.len() as u32;
+                signature.entries.push(SignatureEntry {
+                    kind: SignatureEntryKind::Statement { law: law_index },
+                    name: Box::from(helper_name),
+                });
+                signature
+                    .declarations
+                    .push(Declaration::assumption(0, proposition));
+                signature.laws.push(Law {
+                    machine: SymbolHandle::from_parts(owner, 1),
+                    clause: clause_index as u32,
+                    statement: statement_position,
+                    formals: helper_formals.clone(),
+                    premises: helper_premises.clone(),
+                    goal,
+                    declared: None,
+                    proof: LawProof::Assumed,
+                    formal_names: helper_formal_names
+                        .iter()
+                        .map(|name| Box::from(name.as_str()))
+                        .collect(),
+                    machine_name: Box::from(helper_name),
+                    text: Box::from(""),
+                    source: Some(helper_machine.name.source_span()),
+                });
+                new_positions.push(statement_position);
+            }
+            let arity = helper_formal_names.len();
+            helper_statements.push((helper_sym.raw(), binding_key, new_positions.clone(), arity));
+            (new_positions, arity)
+        };
+        if argument_handles.len() != helper_arity {
+            return Err(invalid());
+        }
+        let mut arguments = Vec::with_capacity(helper_arity);
         for &arg_h in argument_handles {
             arguments.push(
-                lower_abstract_trait_term(syntax, signature, arg_h, &formal_names, &op_decls, None)
-                    .ok_or_else(invalid)?,
+                lower_abstract_trait_term(
+                    syntax,
+                    signature,
+                    arg_h,
+                    &formal_names,
+                    &local_aliases,
+                    &op_decls,
+                    &[],
+                    None,
+                )
+                .ok_or_else(invalid)?,
             );
         }
-        citations.push(Citation {
-            evidence: Evidence::Statement(statement_position),
-            arguments,
-            descent: None,
-        });
+        for statement_position in positions {
+            citations.push(Citation {
+                evidence: Evidence::Statement(statement_position),
+                arguments: arguments.clone(),
+                descent: None,
+            });
+        }
     }
 
     let machine_name: Box<str> = Box::from(machine.name.as_str(syntax));
