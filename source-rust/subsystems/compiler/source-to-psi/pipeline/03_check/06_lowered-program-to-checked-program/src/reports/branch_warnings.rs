@@ -2479,6 +2479,194 @@ fn eval_proposition_partial(
     }
 }
 
+#[derive(Clone, Copy)]
+enum ArmComparison {
+    Equal,
+    Less,
+    LessOrEqual,
+}
+
+// Compare only like domains. Bias signed endpoints so their unsigned keys
+// preserve order even at i128::MIN and i128::MAX.
+fn scalar_interval(term: &ScalarTerm, vars: &[ModelVar<'_>]) -> Option<(u8, u128, u128)> {
+    let signed_key = |value: i128| (value as u128) ^ (1 << 127);
+    if let Some(value) = eval_scalar_term(term, vars) {
+        let (domain, key) = match value {
+            ConcreteValue::Bool(flag) => (0, u128::from(flag)),
+            ConcreteValue::Signed(number) => (1, signed_key(number)),
+            ConcreteValue::Unsigned(number) => (2, number),
+        };
+        return Some((domain, key, key));
+    }
+    let var = &vars[find_atom_var(vars, term)?];
+    use semantic_vocabulary::{IntegerSign, ScalarType};
+    match var.scalar_type {
+        ScalarType::BooleanBits(_) => Some((0, 0, 1)),
+        ScalarType::Integer(integer) => match integer.sign() {
+            IntegerSign::Signed => {
+                Some((1, signed_key(var.min_signed), signed_key(var.max_signed)))
+            }
+            IntegerSign::Unsigned => Some((2, var.min_unsigned, var.max_unsigned)),
+        },
+        ScalarType::Callable(_) | ScalarType::IeeeFloat(_) => None,
+    }
+}
+
+fn compare_intervals(
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+    comparison: ArmComparison,
+    vars: &[ModelVar<'_>],
+) -> Option<bool> {
+    let (domain, low, high) = scalar_interval(left, vars)?;
+    let (other, minimum, maximum) = scalar_interval(right, vars)?;
+    if domain != other || (domain == 0 && !matches!(comparison, ArmComparison::Equal)) {
+        return None;
+    }
+    let (holds, impossible) = match comparison {
+        ArmComparison::Equal => (
+            low == high && low == minimum && low == maximum,
+            high < minimum || maximum < low,
+        ),
+        ArmComparison::Less => (high < minimum, low >= maximum),
+        ArmComparison::LessOrEqual => (high <= minimum, low > maximum),
+    };
+    (holds || impossible).then_some(holds)
+}
+
+fn forward_equality(prop: &Proposition, vars: &mut [ModelVar<'_>]) -> bool {
+    let Proposition::Equal(left, right) = prop else {
+        return true;
+    };
+    for (target, expression) in [(left, right), (right, left)] {
+        let Some(index) = find_atom_var(vars, target) else {
+            continue;
+        };
+        let value = eval_scalar_term(expression, vars).or_else(|| {
+            let (inner, positive) = unwrap_boolean_term(expression, true);
+            let (left, right, comparison) =
+                if let ScalarTerm::IntegerEqual { left, right, .. } = inner {
+                    (left, right, ArmComparison::Equal)
+                } else if let ScalarTerm::IntegerLessThan { left, right, .. } = inner {
+                    (left, right, ArmComparison::Less)
+                } else if let ScalarTerm::IntegerLessOrEqual { left, right, .. } = inner {
+                    (left, right, ArmComparison::LessOrEqual)
+                } else {
+                    return None;
+                };
+            Some(ConcreteValue::Bool(
+                compare_intervals(left, right, comparison, vars)? == positive,
+            ))
+        });
+        if let Some(value) = value {
+            if vars[index]
+                .assigned
+                .is_some_and(|assigned| assigned != value)
+            {
+                return false;
+            }
+            vars[index].assigned = Some(value);
+        }
+    }
+    true
+}
+
+fn eval_arm_feasible_partial(
+    prop: &Proposition,
+    vars: &[ModelVar<'_>],
+    cases: &[CaseVar<'_>],
+    relations: &[VarRelation],
+) -> Option<bool> {
+    match prop {
+        Proposition::Conjunction(parts) => {
+            // Local pins are hints only. Overflow leaves later pins unknown.
+            let mut pins = [(usize::MAX, ConcreteValue::Bool(false)); 8];
+            let mut used = 0;
+            let mut complete = true;
+            for part in parts {
+                match eval_arm_feasible_partial(part, vars, cases, relations) {
+                    Some(false) => return Some(false),
+                    Some(true) => continue,
+                    None => complete = false,
+                }
+                if let Proposition::Equal(left, right) = part {
+                    for (target, source) in [(left, right), (right, left)] {
+                        if let Some(index) = find_atom_var(vars, target)
+                            && let Some(value) = eval_scalar_term(source, vars)
+                        {
+                            if pins[..used]
+                                .iter()
+                                .any(|&(slot, previous)| slot == index && value != previous)
+                            {
+                                return Some(false);
+                            }
+                            if used < pins.len() {
+                                pins[used] = (index, value);
+                                used += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            complete.then_some(true)
+        }
+        Proposition::Equal(left, right) => {
+            if let Some(result) = compare_intervals(left, right, ArmComparison::Equal, vars) {
+                return Some(result);
+            }
+            let first = find_atom_var(vars, left);
+            let second = find_atom_var(vars, right);
+            if let (Some(first), Some(second)) = (first, second) {
+                for relation in relations {
+                    if let VarRelation::Equal { left, right } | VarRelation::NotEqual { left, right } = *relation
+                        && ((first, second) == (left, right) || (first, second) == (right, left))
+                    {
+                        return Some(matches!(relation, VarRelation::Equal { .. }));
+                    }
+                }
+            } else if let Some((index, value)) = first
+                .zip(literal_value(right))
+                .or_else(|| second.zip(literal_value(left)))
+                && relations.iter().any(|relation| {
+                    matches!(*relation, VarRelation::NotLiteral { var, literal } if var == index && literal == value)
+                })
+            {
+                return Some(false);
+            }
+            None
+        }
+        Proposition::LessThan(left, right) => {
+            compare_intervals(left, right, ArmComparison::Less, vars)
+        }
+        Proposition::LessOrEqual(left, right) => {
+            compare_intervals(left, right, ArmComparison::LessOrEqual, vars)
+        }
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. }
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. } => eval_proposition_partial(prop, vars, cases),
+    }
+}
+
 fn tighten_var_bound(
     var: &mut ModelVar<'_>,
     literal: ConcreteValue,
@@ -2901,7 +3089,7 @@ impl<'a> ModelWatches<'a> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ArmState {
     Open(usize),
     Chosen(usize),
@@ -5615,6 +5803,17 @@ fn scalar_model(
             }
             break;
         }
+        let join_flags: Vec<_> = base_vars
+            .iter()
+            .map(|var| {
+                var.assigned.is_none()
+                    && matches!(
+                        var.scalar_type,
+                        semantic_vocabulary::ScalarType::BooleanBits(_)
+                    )
+                    && var.id.is_some_and(|id| values.is_block_parameter(id))
+            })
+            .collect();
         let saved_candidate = candidate.clone();
         // Changing a case also changes the flags defined by its match arms.
         // Derive only direct consequences, then validate every original formula.
@@ -5623,6 +5822,7 @@ fn scalar_model(
             for (index, var) in candidate.iter_mut().enumerate() {
                 if base_vars[index].assigned.is_none()
                     && (is_defined[index]
+                        || join_flags[index]
                         || matches!(var.opaque, Some(OpaqueAtom::ClauseApp { .. })))
                 {
                     var.assigned = None;
@@ -5664,6 +5864,35 @@ fn scalar_model(
                 }
             }
             propagate_definitions(&mut candidate, &flat_conjuncts, &relations);
+            // In join order, recover only flags forced by a unique surviving arm.
+            for arms in &disjunctions {
+                let mut surviving = arms.iter().copied().filter(|arm| {
+                    eval_arm_feasible_partial(arm, &candidate, cases, &relations) != Some(false)
+                });
+                let arm = surviving.next()?;
+                if surviving.next().is_some() {
+                    continue;
+                }
+                let parts = if let Proposition::Conjunction(parts) = arm {
+                    parts.as_slice()
+                } else {
+                    std::slice::from_ref(arm)
+                };
+                for part in parts {
+                    if let Proposition::Equal(left, right) = part {
+                        for (target, source) in [(left, right), (right, left)] {
+                            if let Some(index) = find_atom_var(&candidate, target)
+                                && join_flags[index]
+                                && candidate[index].assigned.is_none()
+                                && let Some(value @ ConcreteValue::Bool(_)) =
+                                    eval_scalar_term(source, &candidate)
+                            {
+                                candidate[index].assigned = Some(value);
+                            }
+                        }
+                    }
+                }
+            }
             for index in 0..candidate.len() {
                 if candidate[index].assigned.is_none() {
                     let _ = assign_neighbor_aware(&mut candidate, &relations, index, 0);
@@ -5698,10 +5927,25 @@ fn scalar_model(
                 return Some(witness);
             }
         }
-        // Include comparisons under pinned boolean definitions as well as
-        // direct guards. Test the boundary and its immediate neighbours.
+        // Only probe boundaries relevant to a seed or a violated formula.
         let mut guards = Vec::new();
-        for &prop in &flat_conjuncts {
+        let mut pending: Vec<_> = flat_conjuncts
+            .iter()
+            .copied()
+            .filter(|prop| {
+                eval_proposition(prop, &saved_candidate, &candidate_cases) == Some(false)
+            })
+            .collect();
+        pending.extend(
+            seed_positions
+                .iter()
+                .filter_map(|&index| assumptions.get(index).copied()),
+        );
+        while let Some(prop) = pending.pop() {
+            if let Proposition::Conjunction(parts) | Proposition::Disjunction(parts) = prop {
+                pending.extend(parts);
+                continue;
+            }
             if let Proposition::LessThan(left, right)
             | Proposition::LessOrEqual(left, right)
             | Proposition::Equal(left, right) = prop
@@ -5718,7 +5962,9 @@ fn scalar_model(
                 }
             }
         }
-        for (left, right) in guards {
+        let mut attempted = [None; 8];
+        let mut attempts = 0;
+        'guards: for (left, right) in guards {
             for (term, other) in [(left, right), (right, left)] {
                 let Some(index) = find_atom_var(&base_vars, term) else {
                     continue;
@@ -5740,9 +5986,16 @@ fn scalar_model(
                 for value in values {
                     if saved_candidate[index].assigned != Some(value)
                         && value_admitted(&base_vars[index], value)
-                        && let Some(witness) = repair(Some((index, value)), &candidate_cases)
+                        && !attempted[..attempts].contains(&Some((index, value)))
                     {
-                        return Some(witness);
+                        attempted[attempts] = Some((index, value));
+                        attempts += 1;
+                        if let Some(witness) = repair(Some((index, value)), &candidate_cases) {
+                            return Some(witness);
+                        }
+                        if attempts == attempted.len() {
+                            break 'guards;
+                        }
                     }
                 }
             }
@@ -5751,7 +6004,13 @@ fn scalar_model(
 
     // Keep seeds 0..8 pure (no implication mutation) and try implication-guided
     // seeds 8..10 only if all 8 pure seeds fail.
-    let max_seeds: u8 = if implications.is_empty() { 8 } else { 10 };
+    let max_seeds: u8 = if goal.is_some() {
+        2
+    } else if implications.is_empty() {
+        8
+    } else {
+        10
+    };
     let mut seed_relations: Vec<VarRelation> = Vec::new();
     let mut seed_conjuncts: Vec<&Proposition> = Vec::new();
     let mut seed_defined: Vec<bool> = Vec::new();
@@ -5822,18 +6081,14 @@ fn scalar_model(
                         }
                     };
                     for (task, watch) in graph.tasks.iter().enumerate() {
-                        if matches!(
-                            watch,
-                            Watch::Disjunction(_)
-                                | Watch::Conjunct(Proposition::Implication { .. })
-                        ) {
+                        if matches!(watch, Watch::Disjunction(_) | Watch::Conjunct(_)) {
                             enqueue(task, &mut queue, &mut queued);
                         }
                     }
                     let mut budget = if seed == 0 { 64 } else { 32 };
                     // Bound cyclic interval tightening even for inconsistent
                     // strict orders over very wide integer domains.
-                    let mut work = graph.tasks.len().saturating_mul(128);
+                    let mut work = graph.tasks.len().saturating_mul(16).clamp(256, 8192);
                     loop {
                         let mut conflict = false;
                         while let Some(task) = queue.pop() {
@@ -5854,10 +6109,11 @@ fn scalar_model(
                                     if !active[start + position] {
                                         continue;
                                     }
-                                    match eval_proposition_partial(
+                                    match eval_arm_feasible_partial(
                                         arm,
                                         &candidate,
                                         &candidate_cases,
+                                        &seed_relations,
                                     ) {
                                         Some(true) => {
                                             satisfied = true;
@@ -5871,8 +6127,7 @@ fn scalar_model(
                                         None => last = position,
                                     }
                                 }
-                                state_log.push((index, states[index]));
-                                states[index] = if satisfied {
+                                let new_state = if satisfied {
                                     ArmState::Satisfied
                                 } else if count == 0 {
                                     conflict = true;
@@ -5883,6 +6138,10 @@ fn scalar_model(
                                 } else {
                                     ArmState::Open(count)
                                 };
+                                if new_state != states[index] {
+                                    state_log.push((index, states[index]));
+                                    states[index] = new_state;
+                                }
                                 continue;
                             }
                             if let Watch::Arm(index, position, _) = watch
@@ -5975,6 +6234,9 @@ fn scalar_model(
                             // inputs cover both endpoints, so a change triggers
                             // just that task again, including after backtracking.
                             if conflict
+                                || !leaves
+                                    .iter()
+                                    .all(|item| forward_equality(item, &mut candidate))
                                 || !extract_boolean_constraints(
                                     &leaves,
                                     &mut candidate,
@@ -5999,20 +6261,38 @@ fn scalar_model(
                                     seed_conjuncts.extend_from_slice(&leaves);
                                 }
                             }
-                            for &(slot, previous, _) in &scalar_log[scalar_start..] {
-                                if !candidate[slot].same_state(&previous) {
+                            // Keep only changed slots since the last decision. Before
+                            // the first decision no task needs to be undone.
+                            let mut retained = scalar_start;
+                            for position in scalar_start..scalar_log.len() {
+                                let (slot, previous, defined) = scalar_log[position];
+                                if !candidate[slot].same_state(&previous)
+                                    || defined != seed_defined[slot]
+                                {
+                                    if !decisions.is_empty() {
+                                        scalar_log[retained] = scalar_log[position];
+                                        retained += 1;
+                                    }
                                     for &next in graph.watchers.row(slot) {
                                         enqueue(next, &mut queue, &mut queued);
                                     }
                                 }
                             }
-                            for &(index, previous) in &case_log[case_start..] {
+                            scalar_log.truncate(retained);
+                            let mut retained = case_start;
+                            for position in case_start..case_log.len() {
+                                let (index, previous) = case_log[position];
                                 if candidate_cases[index].assigned != previous {
+                                    if !decisions.is_empty() {
+                                        case_log[retained] = case_log[position];
+                                        retained += 1;
+                                    }
                                     for &next in graph.watchers.row(candidate.len() + index) {
                                         enqueue(next, &mut queue, &mut queued);
                                     }
                                 }
                             }
+                            case_log.truncate(retained);
                         }
                         if !conflict {
                             let Some((disjunction, _)) = states
@@ -6025,7 +6305,23 @@ fn scalar_model(
                                         None
                                     }
                                 })
-                                .min_by_key(|&(_, count)| count)
+                                .min_by_key(|&(index, count)| {
+                                    let assigned = graph
+                                        .inputs
+                                        .row(graph.arm_starts[index] - 1)
+                                        .iter()
+                                        .filter(|&&slot| {
+                                            if slot < candidate.len() {
+                                                candidate[slot].assigned.is_some()
+                                            } else {
+                                                candidate_cases[slot - candidate.len()]
+                                                    .assigned
+                                                    .is_some()
+                                            }
+                                        })
+                                        .count();
+                                    (count, std::cmp::Reverse((assigned, index)))
+                                })
                             else {
                                 return true;
                             };
@@ -7176,6 +7472,183 @@ mod model_checker_tests {
     };
     use terminal_check_tables::MachineTables;
 
+    fn flag(raw: u64) -> ScalarTerm {
+        ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Boolean)
+    }
+
+    #[test]
+    fn forward_definitions_propagate_before_branching() {
+        use super::{ConcreteValue, ModelVar, forward_equality};
+        let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let mut vars = [1, 2, 3, 4].map(|raw| ModelVar {
+            id: ValueId::new(raw),
+            opaque: None,
+            scalar_type: if raw == 3 {
+                ScalarType::Integer(integer)
+            } else {
+                ScalarType::Boolean
+            },
+            assigned: None,
+            min_signed: 0,
+            max_signed: 0,
+            min_unsigned: 0,
+            max_unsigned: 255,
+        });
+        vars[0].assigned = Some(ConcreteValue::Bool(false));
+        let negated = Proposition::Equal(
+            flag(2),
+            ScalarTerm::BooleanNot {
+                operand: Box::new(flag(1)),
+            },
+        );
+        let comparison = Proposition::Equal(
+            flag(4),
+            ScalarTerm::IntegerEqual {
+                scalar_type: integer,
+                left: Box::new(ScalarTerm::value(
+                    ValueId::new(3).unwrap(),
+                    ScalarType::Integer(integer),
+                )),
+                right: Box::new(ScalarTerm::Integer {
+                    scalar_type: integer,
+                    value: IntegerValue::Unsigned(1),
+                }),
+            },
+        );
+        assert!(forward_equality(&negated, &mut vars));
+        assert!(vars[1].assigned == Some(ConcreteValue::Bool(true)));
+        vars[2].assigned = Some(ConcreteValue::Unsigned(1));
+        assert!(forward_equality(&comparison, &mut vars));
+        assert!(vars[3].assigned == Some(ConcreteValue::Bool(true)));
+        vars[2].assigned = None;
+        vars[2].min_unsigned = 2;
+        assert!(!forward_equality(&comparison, &mut vars));
+        vars[3].assigned = None;
+        assert!(forward_equality(&comparison, &mut vars));
+        assert!(vars[3].assigned == Some(ConcreteValue::Bool(false)));
+    }
+
+    #[test]
+    fn arm_lookahead_checks_signed_endpoints_and_local_equalities() {
+        use super::{ConcreteValue, ModelVar, VarRelation, eval_arm_feasible_partial};
+        let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+        let input =
+            |raw| ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Integer(integer));
+        let literal = |number| ScalarTerm::Integer {
+            scalar_type: integer,
+            value: IntegerValue::Signed(number),
+        };
+        let mut vars = [1, 2, 3].map(|raw| ModelVar {
+            id: ValueId::new(raw),
+            opaque: None,
+            scalar_type: ScalarType::Integer(integer),
+            assigned: None,
+            min_signed: -10,
+            max_signed: -1,
+            min_unsigned: 0,
+            max_unsigned: 0,
+        });
+        vars[1].min_signed = 0;
+        vars[1].max_signed = 10;
+        vars[2].assigned = Some(ConcreteValue::Signed(-5));
+        let evaluate = |prop| eval_arm_feasible_partial(&prop, &vars, &[], &[]);
+        assert_eq!(
+            evaluate(Proposition::LessThan(input(1), input(2))),
+            Some(true)
+        );
+        assert_eq!(
+            evaluate(Proposition::LessOrEqual(input(2), input(1))),
+            Some(false)
+        );
+        assert_eq!(
+            evaluate(Proposition::Equal(input(1), input(2))),
+            Some(false)
+        );
+        assert_eq!(
+            evaluate(Proposition::LessThan(literal(-1), input(1))),
+            Some(false)
+        );
+        assert_eq!(evaluate(Proposition::Equal(literal(-1), input(1))), None);
+        let equality = Proposition::Equal(input(1), input(3));
+        assert_eq!(
+            eval_arm_feasible_partial(
+                &equality,
+                &vars,
+                &[],
+                &[VarRelation::NotEqual { left: 0, right: 2 }]
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            evaluate(Proposition::Conjunction(vec![
+                equality,
+                Proposition::Equal(input(1), literal(-6))
+            ])),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn chained_short_circuit_guards_find_a_witness_before_advisory_search() {
+        let tables = MachineTables::default();
+        let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let input = ScalarTerm::value(ValueId::new(40).unwrap(), ScalarType::Integer(integer));
+        let literal = ScalarTerm::Integer {
+            scalar_type: integer,
+            value: IntegerValue::Unsigned(1),
+        };
+        let pin = |raw, value| Proposition::Equal(flag(raw), ScalarTerm::Boolean(value));
+        let mut formulas = vec![
+            Proposition::Equal(input.clone(), literal.clone()),
+            Proposition::Equal(
+                flag(1),
+                ScalarTerm::IntegerEqual {
+                    scalar_type: integer,
+                    left: Box::new(input),
+                    right: Box::new(literal),
+                },
+            ),
+            Proposition::Equal(
+                flag(2),
+                ScalarTerm::BooleanNot {
+                    operand: Box::new(flag(1)),
+                },
+            ),
+        ];
+        for index in 0..25 {
+            let short = index % 2 == 1;
+            let previous = index + 2;
+            formulas.push(Proposition::Disjunction(vec![
+                Proposition::Conjunction(vec![pin(previous, short), pin(previous + 1, short)]),
+                Proposition::Conjunction(vec![
+                    pin(previous, !short),
+                    Proposition::Equal(flag(previous + 1), flag(if short { 2 } else { 1 })),
+                ]),
+            ]));
+        }
+        let reachable = pin(27, false);
+        let impossible = pin(27, true);
+        let mut hypotheses: Vec<_> = formulas.iter().collect();
+        hypotheses.push(&reachable);
+        let started = std::time::Instant::now();
+        assert!(
+            super::find_concrete_scalar_model(
+                &tables,
+                &hypotheses,
+                &[],
+                &[hypotheses.len() - 1],
+                None
+            )
+            .is_some()
+        );
+        let elapsed = started.elapsed();
+        eprintln!("25 joins in {elapsed:?}");
+        assert!(elapsed < std::time::Duration::from_millis(5));
+        hypotheses.pop();
+        hypotheses.push(&impossible);
+        assert!(!has_concrete_scalar_model(&tables, &hypotheses, &[]));
+    }
+
     #[test]
     fn concrete_scalar_model_accepts_reachable_and_rejects_contradictions() {
         let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
@@ -7757,6 +8230,26 @@ machine entry(mode: Mode, flag: u64) -> u64 {
                 &mut crate::ProofSearchActivity::default(),
             );
         warnings.len()
+    }
+
+    #[test]
+    fn chained_guards_warn_only_on_the_repeated_arm() {
+        use std::fmt::Write;
+        let mut source = String::from(
+            "machine entry(group: u64, scoped: bool8) -> u64 { let guard0: bool8 = !scoped;",
+        );
+        for index in 0..25 {
+            let operator = if index % 2 == 0 { "||" } else { "&&" };
+            writeln!(
+                source,
+                "let guard{}: bool8 = guard{index} {operator} (group < {}u64);",
+                index + 1,
+                index + 1
+            )
+            .unwrap();
+        }
+        source.push_str("transition { guard25 -> 1u64, guard25 -> 2u64, _ -> 0u64 } }");
+        assert_eq!(warning_count(&source), 1);
     }
 
     #[test]
