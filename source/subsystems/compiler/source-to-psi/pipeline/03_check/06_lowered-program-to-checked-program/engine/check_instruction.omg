@@ -5297,8 +5297,8 @@ machine call_normal_binary_range(
 {
     let operation_code: u8 = equation.op;
     let suffix: u64 = equation.imm_u64;
-    let operands_valid: bool8 = operation_code != |lowered_program|::OP_CALL && bit_width > 0u32 && bit_width <= 64u32 && equation.arg_a > 0u32
-        && equation.arg_b > 0u32 && ((equation.arg_a - 1u32) as u64) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && ((equation.arg_b - 1u32) as u64) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT;
+    let operands_valid: bool8 = operation_code != |lowered_program|::OP_CALL && bit_width > 0u32 && (bit_width <= 64u32 || bit_width == 128u32)
+        && equation.arg_a > 0u32 && equation.arg_b > 0u32 && ((equation.arg_a - 1u32) as u64) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && ((equation.arg_b - 1u32) as u64) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT;
     let outcome: |cverdict|::Interval = match !operands_valid {
         true -> |cverdict|::Interval { .. },
         false -> {
@@ -5326,6 +5326,9 @@ machine call_normal_binary_range(
                             )
                     };
                     match {
+                        bit_width == 128u32 && suffix == 0u64 ->
+                            |integer_bounds|::exact(operation_code, left_range, right_range, relation, bit_width, is_signed),
+                        bit_width == 128u32 -> |cverdict|::Interval { .. },
                         suffix == 0u64 || suffix == 3u64 ->
                             |integer_bounds|::trapping_normal_arithmetic(operation_code, left_range, right_range, relation, bit_width, is_signed),
                         suffix == 1u64 || suffix == 2u64 ->
@@ -5336,21 +5339,29 @@ machine call_normal_binary_range(
                 (operation_code == |lowered_program|::OP_DIV || operation_code == |lowered_program|::OP_MOD) && suffix <= 3u64 ->
                     |integer_bounds|::division(operation_code, suffix, left_range, right_range, carrier),
                 (operation_code == |lowered_program|::OP_BIT_AND || operation_code == |lowered_program|::OP_BIT_OR || operation_code == |lowered_program|::OP_BIT_XOR) && suffix == 0u64 -> {
-                    let left_kb: |s6_kb|::KnownBits = normalize_bitwise_kb_width(
-                        |scalar_facts|::get_value_kb_with_range(workspace, verdict, equation.arg_a, bit_width),
-                        bit_width
-                    );
-                    let right_kb: |s6_kb|::KnownBits = normalize_bitwise_kb_width(
-                        |scalar_facts|::get_value_kb_with_range(workspace, verdict, equation.arg_b, bit_width),
-                        bit_width
-                    );
-                    let result_kb: |s6_kb|::KnownBits = match {
-                        operation_code == |lowered_program|::OP_BIT_AND -> |s6_kb|::kb_bit_and(left_kb, right_kb),
-                        operation_code == |lowered_program|::OP_BIT_OR -> |s6_kb|::kb_bit_or(left_kb, right_kb),
-                        _ -> |s6_kb|::kb_bit_xor(left_kb, right_kb)
+                    match bit_width <= 64u32 {
+                        true -> {
+                            let left_kb: |s6_kb|::KnownBits = normalize_bitwise_kb_width(
+                                |scalar_facts|::get_value_kb_with_range(workspace, verdict, equation.arg_a, bit_width),
+                                bit_width
+                            );
+                            let right_kb: |s6_kb|::KnownBits = normalize_bitwise_kb_width(
+                                |scalar_facts|::get_value_kb_with_range(workspace, verdict, equation.arg_b, bit_width),
+                                bit_width
+                            );
+                            let result_kb: |s6_kb|::KnownBits = match {
+                                operation_code == |lowered_program|::OP_BIT_AND -> |s6_kb|::kb_bit_and(left_kb, right_kb),
+                                operation_code == |lowered_program|::OP_BIT_OR -> |s6_kb|::kb_bit_or(left_kb, right_kb),
+                                _ -> |s6_kb|::kb_bit_xor(left_kb, right_kb)
+                            };
+                            |scalar_facts|::store_value_kb(workspace, verdict, instruction_id, result_kb, true, is_signed);
+                        },
+                        false -> {}
                     };
-                    |scalar_facts|::store_value_kb(workspace, verdict, instruction_id, result_kb, true, is_signed);
-                    let kb_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, inst_slot);
+                    let kb_range: |cverdict|::Interval = match bit_width <= 64u32 {
+                        true -> |cverdict|::value_range_at(verdict, inst_slot),
+                        false -> |cverdict|::Interval { .. }
+                    };
                     match operation_code == |lowered_program|::OP_BIT_AND && !is_signed {
                         true -> {
                             let has_left: bool8 = left_range.known && left_range.minimum >= 0i128 && left_range.maximum >= 0i128;
@@ -5391,7 +5402,7 @@ machine call_normal_binary_range(
                                 true -> |integer_bounds|::shift_image(operation_code, left_range, right_range, bit_width, is_signed),
                                 false -> |integer_bounds|::policy_shift_image(operation_code, suffix, left_range, right_range, bit_width, is_signed)
                             };
-                            let exact_kb_shift: bool8 = (suffix == 0u64 || suffix == 1u64 || suffix == 3u64) && right_range.minimum == right_range.maximum;
+                            let exact_kb_shift: bool8 = bit_width <= 64u32 && (suffix == 0u64 || suffix == 1u64 || suffix == 3u64) && right_range.minimum == right_range.maximum;
                             match exact_kb_shift {
                                 true -> {
                                     let shift_word: u64 = |integer_bounds|::low_word(right_range.maximum);
@@ -5797,8 +5808,8 @@ machine check_instruction(
             match machine_slot > 0 && machine_slot <= program.machines.length && block > 0 && block <= program.blocks.length && block_idx != |lowered_program|::machines_at(
                     program,
                     machine_slot - 1
-                ).entry_block && inst_slot == |lowered_program|::blocks_at(program, block - 1).inst_start as u64 && ((bit_width > 0 && bit_width <= 64)
-                    || is_bool_param || is_float_param || is_untyped_int_param) && start < end && end <= 8589934588u64 {
+                ).entry_block && inst_slot == |lowered_program|::blocks_at(program, block - 1).inst_start as u64 && ((bit_width > 0 && (bit_width <= 64
+                    || bit_width == 128)) || is_bool_param || is_float_param || is_untyped_int_param) && start < end && end <= 8589934588u64 {
                 true -> {
                     let argument_facts: |block_arguments|::ArgumentFacts = |block_arguments|::argument_bounds(
                         program,
@@ -5812,11 +5823,16 @@ machine check_instruction(
                         |block_arguments|::ArgumentFacts { .. }
                     );
                     let range: |cverdict|::Interval = argument_facts.range;
-                    match range.known && parameter_carrier.known && range.minimum >= parameter_carrier.minimum && range.minimum <= range.maximum
-                            && range.maximum <= parameter_carrier.maximum {
+                    let range_admissible: bool8 = match {
+                        !range.known || range.minimum > range.maximum -> false,
+                        parameter_carrier.known -> range.minimum >= parameter_carrier.minimum && range.maximum <= parameter_carrier.maximum,
+                        bit_width == 128u32 && !is_signed -> range.minimum >= 0i128,
+                        _ -> false
+                    };
+                    match range_admissible {
                         true -> {
                             |cverdict|::set_value_range(verdict, instruction_id, range);
-                            match bit_width > 0 && argument_facts.bits.width == bit_width && argument_facts.bits.mask != 0 {
+                            match bit_width > 0 && bit_width <= 64 && argument_facts.bits.width == bit_width && argument_facts.bits.mask != 0 {
                                 true -> |scalar_facts|::store_value_kb(workspace, verdict, instruction_id, argument_facts.bits, false, is_signed),
                                 false -> {}
                             };
@@ -6012,7 +6028,24 @@ machine check_instruction(
                                         true -> tighten_param_from_record_field_guard(program, facts, machine_idx, instruction.arg_a, carrier, base_local_iv),
                                         false -> base_local_iv
                                     };
-                                    |cverdict|::set_value_range(verdict, instruction_id, tightened_local);
+                                    let final_local: |cverdict|::Interval = match bit_width == 128u32 && !is_signed && !|lowered_program|::locals_at(
+                                            program,
+                                            local_slot
+                                        ).is_mutable && tightened_local.known {
+                                        true ->
+                                            |branch_bounds|::narrow_local_by_dominators(
+                                                program,
+                                                facts,
+                                                verdict,
+                                                |check_workspace|::branches_slice(workspace),
+                                                @current.positive,
+                                                @current.negative,
+                                                instruction.arg_a as u64,
+                                                tightened_local
+                                            ),
+                                        false -> tightened_local
+                                    };
+                                    |cverdict|::set_value_range(verdict, instruction_id, final_local);
                                 }
                             };
                         }
