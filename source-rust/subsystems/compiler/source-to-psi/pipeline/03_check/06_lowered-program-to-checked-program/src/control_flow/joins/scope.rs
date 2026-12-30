@@ -48,8 +48,17 @@ pub(crate) struct BlockPredicates<'a> {
     edge_arm_hints: Vec<(EdgeId, BlockId, u32)>, // Sorted by EdgeId: exact disjunct index produced for an incoming edge.
     edge_arm_hints_sorted: bool,
     // Only the ranked head reached directly from machine entry can
-    // propose ordered result bounds. Keep its exact pre-trial predicate.
-    recurrence_trial: Option<(BlockId, PropId, PropId)>,
+    // propose ordered result bounds. Keep its exact pre-trial predicate
+    // and the individual candidate bounds so multi-bound trials can drop
+    // only failed bounds without losing any pre-trial facts.
+    recurrence_trial: Option<RecurrenceTrial>,
+}
+
+struct RecurrenceTrial {
+    head: BlockId,
+    trial: PropId,
+    previous: PropId,
+    bounds: Vec<Proposition>,
 }
 
 #[derive(Clone, Default)]
@@ -98,13 +107,24 @@ impl<'a> BlockPredicates<'a> {
             .propositions
             .get(previous)
             .expect("interned join predicate");
-        let combined = connective(vec![base, bounds], true);
+        let combined = connective(vec![base, bounds.clone()], true);
         if proof_admission::check_predicate_evaluation_size([&combined]).is_err() {
             return false;
         }
         let trial = tables.propositions.intern(combined);
         if trial == previous {
             return false;
+        }
+        let mut raw_bounds = Vec::new();
+        crate::proofs::conjuncts::append(&bounds, &mut raw_bounds);
+        let mut bound_clauses: Vec<Proposition> = raw_bounds
+            .into_iter()
+            .filter(|clause| **clause != Proposition::Truth)
+            .cloned()
+            .collect();
+        if bound_clauses.len() > 1 {
+            bound_clauses.sort_unstable();
+            bound_clauses.dedup();
         }
         if let Some(row) = row {
             tables
@@ -115,17 +135,49 @@ impl<'a> BlockPredicates<'a> {
         } else {
             self.append(tables, head, trial);
         }
-        self.recurrence_trial = Some((head, trial, previous));
+        self.recurrence_trial = Some(RecurrenceTrial {
+            head,
+            trial,
+            previous,
+            bounds: bound_clauses,
+        });
         true
     }
 
-    pub(super) fn before_recurrence_bounds(
+    pub(super) fn recurrence_trial_info(
         &self,
         block: BlockId,
         current: PropId,
+    ) -> Option<(PropId, &[Proposition])> {
+        let trial = self.recurrence_trial.as_ref()?;
+        (trial.head == block && trial.trial == current)
+            .then_some((trial.previous, trial.bounds.as_slice()))
+    }
+
+    pub(super) fn narrow_recurrence_trial(
+        &mut self,
+        tables: &mut MachineTables,
+        head: BlockId,
+        previous: PropId,
+        kept_bounds: Vec<Proposition>,
     ) -> Option<PropId> {
-        let (head, trial, previous) = self.recurrence_trial?;
-        (head == block && current == trial).then_some(previous)
+        let base = tables.propositions.get(previous)?;
+        let narrowed_bounds = connective(kept_bounds.clone(), true);
+        let combined = connective(vec![base, narrowed_bounds], true);
+        if proof_admission::check_predicate_evaluation_size([&combined]).is_err() {
+            return None;
+        }
+        let next_trial = tables.propositions.intern(combined);
+        if next_trial == previous {
+            return None;
+        }
+        self.recurrence_trial = Some(RecurrenceTrial {
+            head,
+            trial: next_trial,
+            previous,
+            bounds: kept_bounds,
+        });
+        Some(next_trial)
     }
 
     pub(super) fn record_edge_arm_hint(&mut self, edge: EdgeId, block: BlockId, arm_index: u32) {

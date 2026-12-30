@@ -1547,6 +1547,240 @@ terminates by remaining
     }
 
     #[test]
+    fn record_field_postcondition_preserves_entry_bounds_across_recursive_cursor_advance() {
+        let cursor_repro = r#"
+public data Row [copy] {
+    next: u64;
+}
+
+public machine entry(
+    input: @[u8],
+    i: u64,
+    start: u64
+) -> Row
+    requires start <= i, i <= input.length
+    ensures start <= result.next, result.next <= input.length
+    terminates by input.length - i
+    reaches none
+{
+    transition {
+        i == input.length -> Row { next: start },
+        i > 2 -> Row { next: i },
+        _ -> entry(input, i + 1, i)
+    }
+}
+"#;
+        let multi_field_both_bounds = r#"
+public data Span [copy] {
+    next: u64;
+    limit: u64;
+}
+
+public machine entry(
+    input: @[u8],
+    cursor: u64,
+    start: u64,
+    end: u64
+) -> Span
+    requires start <= cursor, cursor <= end, end <= input.length
+    ensures start <= result.next, result.next <= result.limit, result.limit <= end
+    terminates by end - cursor
+    reaches none
+{
+    transition {
+        cursor == end -> Span { next: start, limit: end },
+        cursor > 2 && cursor < end -> Span { next: cursor, limit: end },
+        cursor + 1 == end -> Span { next: cursor, limit: end },
+        _ -> entry(input, cursor + 1, cursor, end - 1)
+    }
+}
+"#;
+        let nested_record = r#"
+public data Inner [copy] {
+    next: u64;
+}
+
+public data Outer [copy] {
+    inner: Inner;
+}
+
+public machine entry(
+    input: @[u8],
+    i: u64,
+    start: u64
+) -> Outer
+    requires start <= i, i <= input.length
+    ensures start <= result.inner.next, result.inner.next <= input.length
+    terminates by input.length - i
+    reaches none
+{
+    transition {
+        i == input.length -> Outer { inner: Inner { next: start } },
+        i > 2 -> Outer { inner: Inner { next: i } },
+        _ -> entry(input, i + 1, i)
+    }
+}
+"#;
+        let guarded_postcondition = r#"
+public data Scan [copy] {
+    found: bool8;
+    next: u64;
+}
+
+public machine entry(
+    input: @[u8],
+    i: u64,
+    start: u64
+) -> Scan
+    requires start <= i, i <= input.length
+    ensures !result.found || start <= result.next, result.next <= input.length
+    terminates by input.length - i
+    reaches none
+{
+    transition {
+        i == input.length -> Scan { found: false, next: 0 },
+        i > 2 -> Scan { found: true, next: i },
+        _ -> entry(input, i + 1, i)
+    }
+}
+"#;
+        let partial_survival = r#"
+public data Pair [copy] {
+    next: u64;
+    cap: u64;
+}
+
+public machine entry(
+    input: @[u8],
+    i: u64,
+    start: u64,
+    other: u64
+) -> Pair
+    requires start <= i, i <= input.length, other <= input.length
+    ensures start <= result.next, other <= result.cap, result.next <= input.length
+    terminates by input.length - i
+    reaches none
+{
+    transition {
+        i == input.length -> Pair { next: start, cap: input.length },
+        i > 2 -> Pair { next: i, cap: input.length },
+        _ -> entry(input, i + 1, i, 0)
+    }
+}
+"#;
+        let computed_field = r#"
+public data Row [copy] {
+    next: u64;
+}
+
+public machine entry(
+    input: @[u8],
+    i: u64,
+    start: u64
+) -> Row
+    requires start <= i, i <= input.length, input.length < 1000
+    ensures start <= result.next + 1, result.next <= input.length
+    terminates by input.length - i
+    reaches none
+{
+    transition {
+        i == input.length -> Row { next: start },
+        i > 2 -> Row { next: i },
+        _ -> entry(input, i + 1, i)
+    }
+}
+"#;
+        for (label, source) in [
+            ("cursor_repro", cursor_repro),
+            ("multi_field_both_bounds", multi_field_both_bounds),
+            ("nested_record", nested_record),
+            ("guarded_postcondition", guarded_postcondition),
+            ("partial_survival", partial_survival),
+            ("computed_field", computed_field),
+        ] {
+            let verdict = crate::judge(Ok(lower_entry(source))).expect("judge record bound");
+            assert!(
+                matches!(verdict, RouteVerdict::Accepted(_)),
+                "positive case `{label}` must verify: {verdict:?}"
+            );
+        }
+
+        // Negative twins: returning a lower value, lowering `start` across a recursive
+        // edge, claiming a strict inequality, or violating an upper bound must all fail
+        // at the exit postcondition obligation.
+        let invalid_return_zero =
+            cursor_repro.replace("i > 2 -> Row { next: i }", "i > 2 -> Row { next: 0 }");
+        let invalid_reset_start =
+            cursor_repro.replace("entry(input, i + 1, i)", "entry(input, i + 1, 0)");
+        let invalid_decrement_start = r#"
+public data Row [copy] {
+    next: u64;
+}
+
+public machine entry(
+    input: @[u8],
+    i: u64,
+    start: u64
+) -> Row
+    requires start <= i, i <= input.length
+    ensures start <= result.next, result.next <= input.length
+    terminates by input.length - i
+    reaches none
+{
+    transition {
+        i == input.length -> Row { next: start },
+        start > 0 -> entry(input, i + 1, start - 1),
+        _ -> entry(input, i + 1, i)
+    }
+}
+"#;
+        let invalid_strict_bound =
+            cursor_repro.replace("start <= result.next", "start < result.next");
+        let invalid_upper_bound = r#"
+public data Span [copy] {
+    next: u64;
+    limit: u64;
+}
+
+public machine entry(
+    input: @[u8],
+    cursor: u64,
+    start: u64,
+    end: u64
+) -> Span
+    requires start <= cursor, cursor <= end, end < 1000, end <= input.length
+    ensures start <= result.next, result.limit <= end
+    terminates by end - cursor
+    reaches none
+{
+    transition {
+        cursor == end -> Span { next: start, limit: end + 1 },
+        cursor > 2 -> Span { next: cursor, limit: end },
+        _ -> entry(input, cursor + 1, cursor, end)
+    }
+}
+"#;
+        for (label, source) in [
+            ("invalid_return_zero", invalid_return_zero.as_str()),
+            ("invalid_reset_start", invalid_reset_start.as_str()),
+            ("invalid_decrement_start", invalid_decrement_start),
+            ("invalid_strict_bound", invalid_strict_bound.as_str()),
+            ("invalid_upper_bound", invalid_upper_bound),
+        ] {
+            let verdict =
+                crate::judge(Ok(lower_entry(source))).expect("judge invalid record bound");
+            assert!(
+                matches!(
+                    verdict,
+                    RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|row|
+                        matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
+                ),
+                "negative twin `{label}` must reject at NormalGuarantee: {verdict:?}"
+            );
+        }
+    }
+
+    #[test]
     fn recurrence_bounds_leave_the_existing_predicate_intact_when_over_budget() {
         use semantic_vocabulary::{BlockId, Proposition, PropositionId};
         let mut tables = terminal_check_tables::MachineTables::default();

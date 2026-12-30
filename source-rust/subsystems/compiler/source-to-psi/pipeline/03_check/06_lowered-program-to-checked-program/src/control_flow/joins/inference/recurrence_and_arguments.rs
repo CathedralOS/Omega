@@ -59,12 +59,6 @@ pub(super) fn recurrence_input_invariant(
             ));
         }
     }
-    let integer_result = machine
-        .result
-        .scalar()
-        .filter(|result| matches!(result.scalar_type, ScalarType::Integer(_)))
-        .map(|result| ScalarTerm::value(result.id, result.scalar_type));
-    let mut parts = Vec::new();
     let mut bounds = Vec::new();
     for clause in &machine.ensures {
         // Strip reflexive `a == a` call-argument premises before proposing bounds.
@@ -105,21 +99,13 @@ pub(super) fn recurrence_input_invariant(
             };
             if !terms
                 .iter()
-                .all(|term| matches!(term, Proposition::Equal(a, b) if a == b))
+                .all(|term| matches!(term, Proposition::Equal(left, right) if left == right))
             {
                 break;
             }
             candidate = conclusion;
         }
-        if let Some(output) = &integer_result {
-            parts.clear();
-            crate::proofs::conjuncts::append(candidate, &mut parts);
-            for &part in &parts {
-                if let Some(bound) = ordered_input_bound(part, output, arguments, head) {
-                    bounds.push(bound);
-                }
-            }
-        }
+        collect_ordered_input_bounds(candidate, &machine.result, arguments, head, &mut bounds);
         let Proposition::Equal(left, right) = candidate else {
             continue;
         };
@@ -206,41 +192,277 @@ pub(super) fn recurrence_input_invariant(
     (!candidates.is_empty()).then(|| connective(candidates, true))
 }
 
-/// If the result is bounded by an input, try the same bound on its
-/// loop parameter. This covers jumps to an endpoint or a helper's return
-/// value that arithmetic alone cannot classify. The comparison is non-strict
-/// at entry, and the ordinary arrival check must prove it on every edge.
-fn ordered_input_bound(
-    clause: &Proposition,
-    output: &ScalarTerm,
+/// Whether `term` is (or computes an integer from) the machine's scalar result
+/// or an integer projection of its structural result (record/sum field, nested
+/// field, runtime-indexed read, or view extent).
+fn mentions_result_integer_term(
+    term: &ScalarTerm,
+    result: &terminal_psi::TerminalMachineResult,
+) -> bool {
+    match result {
+        terminal_psi::TerminalMachineResult::Unit => false,
+        terminal_psi::TerminalMachineResult::Scalar(scalar) => {
+            if !matches!(scalar.scalar_type, ScalarType::Integer(_)) {
+                return false;
+            }
+            match term {
+                ScalarTerm::Value { id, scalar_type } => {
+                    *id == scalar.id && *scalar_type == scalar.scalar_type
+                }
+                ScalarTerm::IntegerWiden { operand, .. }
+                | ScalarTerm::IntegerExactCast { operand, .. } => {
+                    mentions_result_integer_term(operand, result)
+                }
+                ScalarTerm::ExactIntegerAdd { left, right, .. }
+                | ScalarTerm::ExactIntegerSubtract { left, right, .. }
+                | ScalarTerm::ExactIntegerMultiply { left, right, .. }
+                | ScalarTerm::ExactIntegerDivide { left, right, .. }
+                | ScalarTerm::ExactIntegerRemainder { left, right, .. }
+                | ScalarTerm::ExactIntegerShiftLeft {
+                    value: left,
+                    count: right,
+                    ..
+                }
+                | ScalarTerm::ExactIntegerShiftRight {
+                    value: left,
+                    count: right,
+                    ..
+                } => {
+                    mentions_result_integer_term(left, result)
+                        || mentions_result_integer_term(right, result)
+                }
+                ScalarTerm::DeclarationApplication { .. }
+                | ScalarTerm::Application { .. }
+                | ScalarTerm::StructuralRead { .. }
+                | ScalarTerm::IeeeFloatLiteral(_)
+                | ScalarTerm::BooleanField { .. }
+                | ScalarTerm::IntegerField { .. }
+                | ScalarTerm::IeeeFloatField { .. }
+                | ScalarTerm::ViewExtent { .. }
+                | ScalarTerm::Boolean(_)
+                | ScalarTerm::BooleanNot { .. }
+                | ScalarTerm::BooleanEqual { .. }
+                | ScalarTerm::IntegerEqual { .. }
+                | ScalarTerm::IntegerLessThan { .. }
+                | ScalarTerm::IntegerLessOrEqual { .. }
+                | ScalarTerm::IntegerBitwiseAnd { .. }
+                | ScalarTerm::IntegerBitwiseNot { .. }
+                | ScalarTerm::IntegerBitwiseOr { .. }
+                | ScalarTerm::IntegerBitwiseXor { .. }
+                | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                | ScalarTerm::WrappingIntegerShiftRight { .. }
+                | ScalarTerm::WrappingIntegerDivide { .. }
+                | ScalarTerm::WrappingIntegerRemainder { .. }
+                | ScalarTerm::SaturatingIntegerDivide { .. }
+                | ScalarTerm::SaturatingIntegerRemainder { .. }
+                | ScalarTerm::Integer { .. }
+                | ScalarTerm::WrappingIntegerAdd { .. }
+                | ScalarTerm::SaturatingIntegerAdd { .. }
+                | ScalarTerm::WrappingIntegerSubtract { .. }
+                | ScalarTerm::SaturatingIntegerSubtract { .. }
+                | ScalarTerm::WrappingIntegerMultiply { .. }
+                | ScalarTerm::SaturatingIntegerMultiply { .. }
+                | ScalarTerm::ByteSequencePredicate { .. }
+                | ScalarTerm::WideInteger { .. }
+                | ScalarTerm::IeeeFloatBits { .. } => false,
+            }
+        }
+        terminal_psi::TerminalMachineResult::Structural(structural) => match term {
+            ScalarTerm::IntegerField { root, .. } | ScalarTerm::ViewExtent { root, .. } => {
+                *root == structural.place
+            }
+            ScalarTerm::StructuralRead {
+                root, scalar_type, ..
+            } => *root == structural.place && matches!(scalar_type, ScalarType::Integer(_)),
+            ScalarTerm::IntegerWiden { operand, .. }
+            | ScalarTerm::IntegerExactCast { operand, .. } => {
+                mentions_result_integer_term(operand, result)
+            }
+            ScalarTerm::ExactIntegerAdd { left, right, .. }
+            | ScalarTerm::ExactIntegerSubtract { left, right, .. }
+            | ScalarTerm::ExactIntegerMultiply { left, right, .. }
+            | ScalarTerm::ExactIntegerDivide { left, right, .. }
+            | ScalarTerm::ExactIntegerRemainder { left, right, .. }
+            | ScalarTerm::ExactIntegerShiftLeft {
+                value: left,
+                count: right,
+                ..
+            }
+            | ScalarTerm::ExactIntegerShiftRight {
+                value: left,
+                count: right,
+                ..
+            } => {
+                mentions_result_integer_term(left, result)
+                    || mentions_result_integer_term(right, result)
+            }
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => false,
+        },
+    }
+}
+
+fn math_term_mentions_result(
+    term: &semantic_vocabulary::IntegerMathTerm,
+    result: &terminal_psi::TerminalMachineResult,
+) -> bool {
+    use semantic_vocabulary::IntegerMathTerm;
+    match term {
+        IntegerMathTerm::Embed(scalar) => mentions_result_integer_term(scalar, result),
+        IntegerMathTerm::Add(left, right)
+        | IntegerMathTerm::Subtract(left, right)
+        | IntegerMathTerm::Multiply(left, right)
+        | IntegerMathTerm::Quotient(left, right)
+        | IntegerMathTerm::Remainder(left, right) => {
+            math_term_mentions_result(left, result) || math_term_mentions_result(right, result)
+        }
+        IntegerMathTerm::ShiftLeft { value, count } => {
+            math_term_mentions_result(value, result) || math_term_mentions_result(count, result)
+        }
+        IntegerMathTerm::IntegerLiteral(_) | IntegerMathTerm::MathValue { .. } => false,
+    }
+}
+
+fn math_term_scalar_input(term: &semantic_vocabulary::IntegerMathTerm) -> Option<ScalarTerm> {
+    use semantic_vocabulary::IntegerMathTerm;
+    match term {
+        IntegerMathTerm::Embed(scalar) => Some(scalar.as_ref().clone()),
+        IntegerMathTerm::MathValue { source_type, value } => {
+            Some(ScalarTerm::value(*value, ScalarType::Integer(*source_type)))
+        }
+        IntegerMathTerm::IntegerLiteral(_)
+        | IntegerMathTerm::Add(..)
+        | IntegerMathTerm::Subtract(..)
+        | IntegerMathTerm::Multiply(..)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..) => None,
+    }
+}
+
+fn push_ordered_input_bounds_for_value(
+    input: &ScalarTerm,
+    forward: bool,
     arguments: &[ValueId],
     head: &terminal_psi::Block,
-) -> Option<Proposition> {
-    let (Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right)) = clause
-    else {
-        return None;
-    };
-    let (input, forward) = if right == output {
-        (left, true)
-    } else if left == output {
-        (right, false)
-    } else {
-        return None;
-    };
+    bounds: &mut Vec<Proposition>,
+) {
     let ScalarTerm::Value { id, scalar_type } = input else {
-        return None;
+        return;
     };
-    let position = arguments.iter().position(|argument| argument == id)?;
-    let current = head.parameters.get(position)?;
-    if current.id == *id || current.scalar_type != *scalar_type {
-        return None;
+    if !matches!(scalar_type, ScalarType::Integer(_)) {
+        return;
     }
-    let parameter = ScalarTerm::value(current.id, current.scalar_type);
-    Some(if forward {
-        Proposition::LessOrEqual(input.clone(), parameter)
-    } else {
-        Proposition::LessOrEqual(parameter, input.clone())
-    })
+    for (position, argument) in arguments.iter().enumerate() {
+        if argument != id {
+            continue;
+        }
+        let Some(current) = head.parameters.get(position) else {
+            continue;
+        };
+        if current.id == *id || current.scalar_type != *scalar_type {
+            continue;
+        }
+        let parameter = ScalarTerm::value(current.id, current.scalar_type);
+        bounds.push(if forward {
+            Proposition::LessOrEqual(input.clone(), parameter)
+        } else {
+            Proposition::LessOrEqual(parameter, input.clone())
+        });
+    }
+}
+
+/// If the result (or a projected integer field/extent of a structural result) is
+/// bounded by an input in a positive-polarity `ensures` clause, propose the same
+/// non-strict bound on that input's loop parameter. The entry edge starts at
+/// equality, and the ordinary arrival check must independently prove the bound on
+/// every incoming edge.
+fn collect_ordered_input_bounds(
+    proposition: &Proposition,
+    result: &terminal_psi::TerminalMachineResult,
+    arguments: &[ValueId],
+    head: &terminal_psi::Block,
+    bounds: &mut Vec<Proposition>,
+) {
+    match proposition {
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+            for part in parts {
+                collect_ordered_input_bounds(part, result, arguments, head, bounds);
+            }
+        }
+        Proposition::Implication { conclusion, .. } => {
+            collect_ordered_input_bounds(conclusion, result, arguments, head, bounds);
+        }
+        Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right) => {
+            if mentions_result_integer_term(right, result) {
+                push_ordered_input_bounds_for_value(left, true, arguments, head, bounds);
+            } else if mentions_result_integer_term(left, result) {
+                push_ordered_input_bounds_for_value(right, false, arguments, head, bounds);
+            }
+        }
+        Proposition::IntegerMathLessOrEqual(left, right)
+        | Proposition::IntegerMathLessThan(left, right) => {
+            if math_term_mentions_result(right, result) {
+                if let Some(input) = math_term_scalar_input(left) {
+                    push_ordered_input_bounds_for_value(&input, true, arguments, head, bounds);
+                }
+            } else if math_term_mentions_result(left, result)
+                && let Some(input) = math_term_scalar_input(right)
+            {
+                push_ordered_input_bounds_for_value(&input, false, arguments, head, bounds);
+            }
+        }
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {}
+    }
 }
 
 pub(super) type LiteralBoundPair = (
