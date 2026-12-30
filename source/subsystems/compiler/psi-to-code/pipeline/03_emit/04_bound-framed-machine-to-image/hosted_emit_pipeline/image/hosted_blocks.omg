@@ -34,7 +34,7 @@ public machine compute_function_frame_bytes(
     is_entry_function: bool8,
     function: @|bound_ir|::BoundFunctionEntry
 ) -> u64
-    requires function.spill_slot_count <= |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT
+    requires function.spill_slot_count <= |bound_ir|::ALPHA_FRAME_SLOTS_LIMIT
 {
     let lr_slots: u64 = match target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && function.has_calls {
         true -> 1u64,
@@ -65,15 +65,15 @@ public machine compute_function_frame_bytes(
     };
     let needs_x86_call_alignment: bool8 = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && (!is_entry_function || profile != |target_profile_mod|::PROFILE_LINUX_X64)
         && function.has_calls;
-    let overflow_sentinel: u64 = |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT + 8u64;
+    let overflow_sentinel: u64 = |bound_ir|::max_frame_bytes_for_arch(target_arch) + 8u64;
     let outcome: u64 = match needs_x86_call_alignment {
         true ->
-            match aligned_frame > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || (aligned_frame | 8u64) > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT {
+            match aligned_frame > |bound_ir|::max_frame_bytes_for_arch(target_arch) || (aligned_frame | 8u64) > |bound_ir|::max_frame_bytes_for_arch(target_arch) {
                 true -> overflow_sentinel,
                 false -> aligned_frame | 8u64
             },
         false ->
-            match aligned_frame > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT {
+            match aligned_frame > |bound_ir|::max_frame_bytes_for_arch(target_arch) {
                 true -> overflow_sentinel,
                 false -> aligned_frame
             }
@@ -98,11 +98,11 @@ public machine compute_pe_unwind_step_budget(
         true -> total_steps,
         false -> {
             let function: @|bound_ir|::BoundFunctionEntry = @bound_functions[function_index];
-            match function.spill_slot_count > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
+            match function.spill_slot_count > |bound_ir|::max_frame_slots_for_arch(target_arch) {
                 true -> 18446744073709551615u64,
                 false -> {
                     let frame_bytes: u64 = compute_function_frame_bytes(target_arch, profile, function.machine_id == entry_machine_id, function);
-                    let need: u64 = match frame_bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT {
+                    let need: u64 = match frame_bytes > |bound_ir|::max_frame_bytes_for_arch(target_arch) {
                         true -> 18446744073709551615u64,
                         false ->
                             |frames|::count_prologue_step_budget(

@@ -1,9 +1,9 @@
 // Positive and fail-closed negative twin tests for WC-E5:
 // - E2: `prepare_result_address` `> 510`-slot / `> 512`-byte `sret` indirect calls
-//   up to `FRAME_HOME_SLOTS_U16_LIMIT` / `FRAME_HOME_BYTES_U16_LIMIT`
+//   up to `X86_FRAME_SLOTS_LIMIT` / `X86_FRAME_BYTES_LIMIT`
 // - E3: AArch64 `arm64_stack_parameter` large-frame (`>= 4 KiB` .. `>= 32 KiB`)
 //   `ADD X17, SP, #hi_pages, LSL #12` materialization and x86-64 `aligned_frame | 8`
-//   overflow guard at `spill_slot_count == 65408`
+//   overflow guard at `the signed displacement limit`
 // - E7b: Float (`f32`/`f64`) `OP_CALL_EXTERNAL` ABI argument and return marshaling
 //   across SysV x86-64 (`XMM0..7`), Windows x64 (`XMM0..3` + paired GPRs), and
 //   AArch64 (`D0..7`/`S0..7`).
@@ -156,6 +156,8 @@ machine seed_external_import_symbol(
         library_len: library.length as u32,
         symbol_start: symbol_start as u32,
         symbol_len: symbol.length as u32,
+        version_start: 0u32,
+        version_len: 0u32,
         param_start: 0u32,
         param_count: 0u32,
         is_process_exit: false,
@@ -165,8 +167,8 @@ machine seed_external_import_symbol(
 }
 
 // E2: Large-frame `> 510`-slot indirect-result (`sret`) calls on x86-64 and
-// AArch64, plus fail-closed overflow twins beyond `FRAME_HOME_SLOTS_U16_LIMIT`
-// and `FRAME_HOME_BYTES_U16_LIMIT`.
+// AArch64, plus fail-closed overflow twins beyond `X86_FRAME_SLOTS_LIMIT`
+// and `X86_FRAME_BYTES_LIMIT`.
 public machine test_large_frame_indirect_result_sret_with_twins(
     bufs: @mutable |pipeline_test|::EmitTestBuffers
 )
@@ -220,7 +222,7 @@ public machine test_large_frame_indirect_result_sret_with_twins(
     let linux_arm64: |emitter|::EmittedNativeImage = |pipeline_test|::emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_ARM64);
     |test_support|::require_ok(linux_arm64.admitted && linux_arm64.status == |emitter|::EMIT_OK);
 
-    // 3. Direct boundary check at exact `FRAME_HOME_SLOTS_U16_LIMIT` (65,408 slots) + negative twins.
+    // 3. Direct boundary check at exact `X86_FRAME_SLOTS_LIMIT` + negative twins.
     let direct_call: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_CALL_DIRECT,
         result_storage_bytes: 24u16,
@@ -236,35 +238,36 @@ public machine test_large_frame_indirect_result_sret_with_twins(
         registers: [7u8, 6u8, 2u8, 1u8, 8u8, 9u8, 0u8, 0u8],
         shadow_bytes: 0u16
     };
-    bufs.workspace.hosted_state.current_outgoing_bytes = 523240u64; // 523,240 + 24 == 523,264 == FRAME_HOME_BYTES_U16_LIMIT
+    bufs.workspace.hosted_state.current_outgoing_bytes = |bound_ir|::ARM64_FRAME_BYTES_LIMIT - 24u64;
     let max_arm_end: u64 = |calls|::prepare_result_address(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_AARCH64,
         arm_layout,
         @direct_call,
-        |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT,
+        (|bound_ir|::ARM64_FRAME_BYTES_LIMIT >> 3u64),
         0u64,
         @mutable bufs.workspace.hosted_state
     );
     |test_support|::require_ok(max_arm_end == 8u64);
+    bufs.workspace.hosted_state.current_outgoing_bytes = |bound_ir|::X86_FRAME_BYTES_LIMIT - 24u64;
     let max_x64_end: u64 = |calls|::prepare_result_address(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_X86_64,
         x64_layout,
         @direct_call,
-        |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT,
+        |bound_ir|::X86_FRAME_SLOTS_LIMIT,
         0u64,
         @mutable bufs.workspace.hosted_state
     );
     |test_support|::require_ok(max_x64_end == 8u64);
 
-    // Negative twin 1: `slots == FRAME_HOME_SLOTS_U16_LIMIT + 1` fails closed on both arches.
+    // Negative twin 1: `slots == X86_FRAME_SLOTS_LIMIT + 1` fails closed on both arches.
     |test_support|::require_ok(|calls|::prepare_result_address(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_AARCH64,
         arm_layout,
         @direct_call,
-        |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT + 1u64,
+        (|bound_ir|::ARM64_FRAME_BYTES_LIMIT >> 3u64) + 1u64,
         0u64,
         @mutable bufs.workspace.hosted_state
     ) == |text|::INVALID_OFFSET);
@@ -273,31 +276,31 @@ public machine test_large_frame_indirect_result_sret_with_twins(
         |bound_ir|::BOUND_ARCH_X86_64,
         x64_layout,
         @direct_call,
-        |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT + 1u64,
+        |bound_ir|::X86_FRAME_SLOTS_LIMIT + 1u64,
         0u64,
         @mutable bufs.workspace.hosted_state
     ) == |text|::INVALID_OFFSET);
 
-    // Negative twin 2: `out_bytes > FRAME_HOME_BYTES_U16_LIMIT` fails closed.
-    bufs.workspace.hosted_state.current_outgoing_bytes = |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT + 8u64;
+    // Negative twin 2: `out_bytes > X86_FRAME_BYTES_LIMIT` fails closed.
+    bufs.workspace.hosted_state.current_outgoing_bytes = |bound_ir|::X86_FRAME_BYTES_LIMIT + 8u64;
     |test_support|::require_ok(|calls|::prepare_result_address(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_AARCH64,
         arm_layout,
         @direct_call,
-        |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT,
+        (|bound_ir|::ARM64_FRAME_BYTES_LIMIT >> 3u64),
         0u64,
         @mutable bufs.workspace.hosted_state
     ) == |text|::INVALID_OFFSET);
 
     // Negative twin 3: `result_storage_bytes + shadow + out_bytes > slots * 8` fails closed.
-    bufs.workspace.hosted_state.current_outgoing_bytes = 523248u64; // 523,248 + 24 == 523,272 > 523,264
+    bufs.workspace.hosted_state.current_outgoing_bytes = |bound_ir|::X86_FRAME_BYTES_LIMIT - 16u64;
     |test_support|::require_ok(|calls|::prepare_result_address(
         @mutable bufs.workspace.text_bytes[..],
         |bound_ir|::BOUND_ARCH_X86_64,
         x64_layout,
         @direct_call,
-        |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT,
+        |bound_ir|::X86_FRAME_SLOTS_LIMIT,
         0u64,
         @mutable bufs.workspace.hosted_state
     ) == |text|::INVALID_OFFSET);
@@ -305,7 +308,7 @@ public machine test_large_frame_indirect_result_sret_with_twins(
 
 // E3: AArch64 `> 8`-arg functions with large frames (`>= 4,096 B` byte/half/word
 // and `>= 32,768 B` 64-bit stack parameters) + `hosted_blocks.omg` x86-64
-// `aligned_frame | 8u64` overflow guard at `spill_slot_count == 65408`.
+// `aligned_frame | 8u64` overflow guard at `the signed displacement limit`.
 public machine test_arm64_large_frame_stack_parameters_and_x64_align_overflow_with_twins(
     bufs: @mutable |pipeline_test|::EmitTestBuffers
 )
@@ -395,7 +398,7 @@ public machine test_arm64_large_frame_stack_parameters_and_x64_align_overflow_wi
         carrier: u64_carrier,
         source: |bound_ir|::PHYS_REG_NONE,
         destination: |bound_ir|::PHYS_REG_NONE,
-        spill_slot: 5000u16
+        spill_slot: 5000u32
     };
     let mac_40k: |emitter|::EmittedNativeImage = |pipeline_test|::emit_program(bufs, |target_profile_mod|::PROFILE_MACOS_ARM64);
     |test_support|::require_ok(mac_40k.admitted && mac_40k.status == |emitter|::EMIT_OK);
@@ -476,7 +479,7 @@ public machine test_arm64_large_frame_stack_parameters_and_x64_align_overflow_wi
         @mutable bufs.workspace.hosted_state
     ) == |text|::INVALID_OFFSET);
 
-    // Negative twin 2: frame_bytes > FRAME_HOME_BYTES_U16_LIMIT fails closed.
+    // Negative twin 2: frame_bytes > ARM64_FRAME_BYTES_LIMIT fails closed.
     let ok_u64: |bound_ir|::ParameterMove = |bound_ir|::ParameterMove {
         parameter_index: 8u16,
         stack_offset: 0u16,
@@ -490,7 +493,7 @@ public machine test_arm64_large_frame_stack_parameters_and_x64_align_overflow_wi
         @mutable bufs.workspace.text_bytes[..],
         ok_u64,
         frame_entry,
-        |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT + 16u64,
+        |bound_ir|::ARM64_FRAME_BYTES_LIMIT + 16u64,
         0u64,
         @mutable bufs.workspace.hosted_state
     ) == |text|::INVALID_OFFSET);
@@ -515,37 +518,37 @@ public machine test_arm64_large_frame_stack_parameters_and_x64_align_overflow_wi
     ) == |text|::INVALID_OFFSET);
 
     // 4. Positive + Negative twins for `hosted_blocks.omg` `aligned_frame | 8u64` guard
-    //    at `spill_slot_count == FRAME_HOME_SLOTS_U16_LIMIT` (65,408).
+    //    at `spill_slot_count == X86_FRAME_SLOTS_LIMIT`.
     let leaf_max: |bound_ir|::BoundFunctionEntry = |bound_ir|::BoundFunctionEntry {
-        spill_slot_count: |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT,
+        spill_slot_count: |bound_ir|::X86_FRAME_SLOTS_LIMIT - 1,
         has_calls: false,
         callee_saved_mask: 0u32,
         ..
     };
     let caller_max: |bound_ir|::BoundFunctionEntry = |bound_ir|::BoundFunctionEntry {
-        spill_slot_count: |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT,
+        spill_slot_count: |bound_ir|::X86_FRAME_SLOTS_LIMIT,
         has_calls: true,
         callee_saved_mask: 0u32,
         ..
     };
-    |test_support|::require_ok(|blocks|::compute_function_frame_bytes(|bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, false, @leaf_max) == |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT);
+    |test_support|::require_ok(|blocks|::compute_function_frame_bytes(|bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, false, @leaf_max) == |bound_ir|::X86_FRAME_BYTES_LIMIT - 8);
     |test_support|::require_ok(|blocks|::compute_function_frame_bytes(
         |bound_ir|::BOUND_ARCH_X86_64,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         false,
         @caller_max
-    ) > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT);
+    ) > |bound_ir|::X86_FRAME_BYTES_LIMIT);
 
-    // End-to-end emission: leaf function at 65,408 spill slots succeeds on Linux x64;
-    // non-entry caller at 65,408 spill slots (`523,264 | 8 == 523,272 > 523,264`) fails closed on Linux x64 and Windows x64.
+    // A large leaf fits. Rounding the last signed slot to 16 bytes must fail.
     |pipeline_test|::seed_call_program(bufs, |bound_ir|::BOUND_ARCH_X86_64);
-    bufs.bf_functions[1].spill_slot_count = |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT;
-    bufs.bf_functions[1].frame_size_bytes = |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT;
+    bufs.bf_functions[1].spill_slot_count = 135872u64;
+    bufs.bf_functions[1].frame_size_bytes = 1086976u64;
     bufs.bf_functions[1].has_calls = false;
     bufs.bf_functions[1].callee_saved_mask = 0u32;
     |test_support|::require_ok(|pipeline_test|::emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64).admitted);
 
     bufs.bf_functions[1].has_calls = true;
+    bufs.bf_functions[1].spill_slot_count = |bound_ir|::X86_FRAME_SLOTS_LIMIT;
     let x64_linux_overflow: |emitter|::EmittedNativeImage = |pipeline_test|::emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
     |test_support|::require_ok(!x64_linux_overflow.admitted && x64_linux_overflow.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
     let x64_win_overflow: |emitter|::EmittedNativeImage = |pipeline_test|::emit_program(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
@@ -596,7 +599,7 @@ public machine test_external_float_call_abi_marshaling_with_twins(
             bytes: 4u8
         },
         preg: |bound_ir|::PHYS_REG_NONE,
-        spill_slot: 1u16 // [rsp + 0] -> xmm1 (f32)
+        spill_slot: 1u32 // [rsp + 0] -> xmm1 (f32)
     };
     bufs.bf_arg_rows[3] = |bound_ir|::CallArgument {
         target: |bound_ir|::ScalarInput { register: 6u8, offset: 0u16, bytes: 8u8 },
@@ -692,7 +695,7 @@ public machine test_external_float_call_win64_abi(
     bufs.bf_instructions[0] = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_CALL_EXTERNAL,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
-        destination_spill_slot: 6u16,
+        destination_spill_slot: 6u32,
         call_target_id: 0u64,
         call_arg_start: 0u16,
         call_arg_count: 5u16,

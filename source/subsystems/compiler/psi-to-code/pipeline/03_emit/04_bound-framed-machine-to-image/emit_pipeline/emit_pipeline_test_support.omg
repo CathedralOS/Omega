@@ -333,7 +333,7 @@ public machine return_register(
 }
 
 public machine return_spill_slot(
-    spill_slot: u16
+    spill_slot: u32
 ) -> |bound_program|::BoundTerminatorEntry {
     |bound_program|::BoundTerminatorEntry {
         terminator_kind: |machine_opcodes|::TERM_RETURN_VALUE,

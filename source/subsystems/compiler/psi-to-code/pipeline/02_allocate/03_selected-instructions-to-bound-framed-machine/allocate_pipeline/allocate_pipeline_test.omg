@@ -346,7 +346,7 @@ public machine test_frame_homes_keep_their_full_extents(
         @bufs.bound,
         @bufs.bf_functions[..]
     ));
-    bufs.si_instructions[1].local_storage_bytes = (|bound_framed_machine_program|::FRAME_HOME_BYTES_U16_LIMIT - 8192u64) as u32;
+    bufs.si_instructions[1].local_storage_bytes = (|bound_framed_machine_program|::ARM64_FRAME_BYTES_LIMIT - 8192u64) as u32;
     let overflow_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_AAPCS64);
     |allocate_pipeline_test_support|::require_true(overflow_status != |bound_framed_machine_program|::ALLOC_OK && !bufs.bound.admitted);
 }
@@ -785,7 +785,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
         && consecutive_moves(@bufs.bf_parameter_moves[..8u64], 0u64));
     |allocate_pipeline_test_support|::require_true(bufs.bf_parameter_moves[4].carrier.bits == 16);
     |allocate_pipeline_test_support|::require_true(bufs.bound.spilled_vreg_count == 4u64 && bufs.bound.callee_saved_count == 4u64);
-    |allocate_pipeline_test_support|::require_true(bufs.bf_parameter_moves[4].spill_slot != 0u16 && bufs.bf_parameter_moves[4].spill_slot != bufs.bf_parameter_moves[7].spill_slot);
+    |allocate_pipeline_test_support|::require_true(bufs.bf_parameter_moves[4].spill_slot != 0u32 && bufs.bf_parameter_moves[4].spill_slot != bufs.bf_parameter_moves[7].spill_slot);
     |allocate_pipeline_test_support|::require_true(bufs.bf_instructions[5].source_right_spill_slot == bufs.bf_parameter_moves[4].spill_slot);
 
     // A fixed arithmetic form still needs the same argument reload.
@@ -796,7 +796,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
         carrier: |arithmetic|::SAT_U64
     };
     let fixed_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_AAPCS64);
-    |allocate_pipeline_test_support|::require_true(fixed_status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_parameter_moves[4].spill_slot != 0u16);
+    |allocate_pipeline_test_support|::require_true(fixed_status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_parameter_moves[4].spill_slot != 0u32);
     |allocate_pipeline_test_support|::require_true(bufs.bf_instructions[5].source_right_spill_slot == bufs.bf_parameter_moves[4].spill_slot);
 
     machine accumulate(
@@ -1571,7 +1571,7 @@ public machine test_linear_fast_path_small_multiblock_x64_and_arm64(
     |allocate_pipeline_test_support|::require_true(|bound_framed_machine_program|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
 }
 
-public machine test_alpha_large_frame_above_64kib_and_hosted_ceiling(
+public machine test_large_local_then_high_address_and_signed_displacement_limit(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
@@ -1579,18 +1579,22 @@ public machine test_alpha_large_frame_above_64kib_and_hosted_ceiling(
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_instruction_program|::SEL_ARCH_ALPHA);
-    bufs.si_instructions[0] = |allocate_pipeline_test_support|::frame_address(3u16, 655360u32);
+    bufs.si_instructions[0] = |allocate_pipeline_test_support|::frame_address(3u16, 1086976u32);
     bufs.si_instructions[1] = |allocate_pipeline_test_support|::frame_address(4u16, 16u32);
     let alpha_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_ALPHA);
     |allocate_pipeline_test_support|::require_true(alpha_status == |bound_framed_machine_program|::ALLOC_OK && bufs.bound.admitted);
-    |allocate_pipeline_test_support|::require_true(bufs.bf_instructions[1].memory_offset == bufs.bf_instructions[0].memory_offset +| 655360u32);
-    |allocate_pipeline_test_support|::require_true(bufs.bf_functions[0].frame_size_bytes >= 655376u64 && |bound_framed_machine_program|::bound_program_frames_aligned_16(
+    |allocate_pipeline_test_support|::require_true(bufs.bf_instructions[1].memory_offset == bufs.bf_instructions[0].memory_offset +| 1086976u32);
+    |allocate_pipeline_test_support|::require_true(bufs.bf_functions[0].frame_size_bytes >= 1086992u64 && |bound_framed_machine_program|::bound_program_frames_aligned_16(
         @bufs.bound,
         @bufs.bf_functions[..]
     ));
 
-    // Negative twin: hosted x86-64 preserves the FRAME_HOME_BYTES_U16_LIMIT (523,264 B) per-frame ceiling.
     bufs.selected.target_arch = |selected_instruction_program|::SEL_ARCH_X86_64;
+    let hosted: u32 = allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64);
+    |allocate_pipeline_test_support|::require_true(hosted == |bound_framed_machine_program|::ALLOC_OK && bufs.bound.admitted);
+    |allocate_pipeline_test_support|::require_true(bufs.bf_instructions[1].memory_offset == bufs.bf_instructions[0].memory_offset +| 1086976u32);
+    |allocate_pipeline_test_support|::require_true(bufs.bf_functions[0].spill_slot_count >= 135874u64);
+    bufs.si_instructions[0].local_storage_bytes = 0x80000000u32;
     let hosted_overflow: u32 = allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64);
     |allocate_pipeline_test_support|::require_true(hosted_overflow != |bound_framed_machine_program|::ALLOC_OK && !bufs.bound.admitted);
 }

@@ -1,3 +1,4 @@
+use {native_abstract_operations}/operations/calls.omg;
 use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 // End-to-end Native PCC verification tests across all 6 hosted x86-64 / AArch64 targets
 // plus fail-closed tamper tests directly over real compiler-emitted `.text` and `PSINWIT\0`.
@@ -2292,6 +2293,8 @@ machine wc_e1_seed_external_call_admitted(
         library_len: library_name.length as u32,
         symbol_start: symbol_start as u32,
         symbol_len: symbol_name.length as u32,
+        version_start: 0u32,
+        version_len: 0u32,
         param_start: 0u32,
         param_count: argument_count as u32,
         is_process_exit: false,
@@ -2299,6 +2302,7 @@ machine wc_e1_seed_external_call_admitted(
         syscall_number: 64u32
     };
     buffers.input_program.arguments.count = argument_count;
+    buffers.input_program.scalar_types.count = argument_count;
     fill_const_args(buffers, argument_count, 0u64);
     buffers.admitted_operations[argument_count] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_EXTERNAL,
@@ -2307,6 +2311,7 @@ machine wc_e1_seed_external_call_admitted(
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 0u64,
+        external_parameter_types: |calls|::ScalarTypeSpan { start: 0u32, count: argument_count as u32 },
         arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: argument_count as u32 },
         ..
     };
@@ -2345,6 +2350,7 @@ machine wc_e1_seed_external_call_admitted(
                 let value_id: u64 = index + 1u64;
                 target_buffers.admitted_operations[index] = wc_e1_const_u64_op(value_id, 100u64 + value_id);
                 target_buffers.admitted_arguments[index] = value_id as u32;
+                target_buffers.admitted_types[index] = |abstract_ir|::SCALAR_TYPE_U64;
             }
         };
         transition index < count {
@@ -2394,6 +2400,8 @@ machine wc_e1_verify_direct_a64_external_call_bounds(
         library_len: library_name.length as u32,
         symbol_start: symbol_start as u32,
         symbol_len: symbol_name.length as u32,
+        version_start: 0u32,
+        version_len: 0u32,
         param_start: 0u32,
         param_count: 10u32,
         is_process_exit: false,
@@ -2460,6 +2468,8 @@ machine wc_e1_verify_direct_a64_external_call_bounds(
 
     // Negative 5: Linux AArch64 syscall with >6 args (7 reg args or 10 stacked args) must fail closed.
     buffers.import_entries[0u64].is_linux_syscall = true;
+    buffers.import_entries[0u64].library_len = 0u32;
+    buffers.import_entries[0u64].symbol_len = 0u32;
     buffers.import_entries[0u64].syscall_number = 64u32;
     buffers.bf_instructions[0u64].call_arg_count = 7u16;
     buffers.bf_instructions[0u64].outgoing_bytes = 0u16;
@@ -3097,6 +3107,8 @@ machine wc_e6b_seed_live_vec_across_call(
         library_len: library_name.length as u32,
         symbol_start: sym_start as u32,
         symbol_len: symbol_name.length as u32,
+        version_start: 0u32,
+        version_len: 0u32,
         param_start: 0u32,
         param_count: 1u32,
         is_process_exit: false,

@@ -116,15 +116,15 @@ machine append_x86_gpr_to_xmm(
 machine append_x86_spill_to_xmm(
     text_store: @mutable [u8],
     xmm_register: u8,
-    spill_slot: u16,
+    spill_slot: u32,
     is_f64: bool8,
     text_length: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
-    let outcome: u64 = match text_length > |text|::REL32_SPAN || xmm_register >= 8u8 || spill_slot == |bound_ir|::SPILL_SLOT_NONE || (spill_slot as u64) > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
+    let outcome: u64 = match text_length > |text|::REL32_SPAN || xmm_register >= 8u8 || spill_slot == |bound_ir|::SPILL_SLOT_NONE || spill_slot > 0x10000000u32 {
         true -> |text|::INVALID_OFFSET,
         false -> {
-            let displacement: u32 = ((spill_slot - 1u16) as u32) * 8u32;
+            let displacement: u32 = ((spill_slot - 1u32) as u32) * 8u32;
             let prefix_byte: u8 = match is_f64 {
                 true -> 0xF2u8,
                 false -> 0xF3u8
@@ -227,16 +227,19 @@ machine x86_push_call_args_loop(
                 true -> |frames|::emit_x86_adjust_rsp(text_store, false, 8, text_length),
                 false -> {
                     let source_preg: u8 = arguments[source_index].preg;
-                    let source_spill: u16 = arguments[source_index].spill_slot;
+                    let source_spill: u32 = arguments[source_index].spill_slot;
                     match {
                         source_preg < 16u8 -> append_x86_push_pop_reg(text_store, source_preg, false, text_length, workspace),
-                        source_preg == |bound_ir|::PHYS_REG_NONE && source_spill != |bound_ir|::SPILL_SLOT_NONE && (source_spill as u64) <= spill_slot_count -> {
+                        source_preg == |bound_ir|::PHYS_REG_NONE && source_spill != |bound_ir|::SPILL_SLOT_NONE && (source_spill as u64) <= spill_slot_count && (source_spill as u64) +| argument_index <= 0x10000000u64 -> {
                             // PUSH [rsp + disp] reads before updating rsp. A temporary
                             // register could hold an argument still waiting to be pushed.
-                            let slot: u32 = ((source_spill - 1u16) as u32) + (argument_index as u32);
+                            let slot: u64 = (source_spill as u64) +| argument_index;
                             let opcode: [u8; 1] = [255];
                             let after_opcode: u64 = |text|::append_text_slice(@opcode[..], 1, text_length, text_store);
-                            |x86_bytes|::append_x86_mem_modrm_disp32(text_store, 6, 4, slot << 3, after_opcode, workspace)
+                            match slot > 0 && slot <= 0x10000000u64 {
+                                true -> |x86_bytes|::append_x86_mem_modrm_disp32(text_store, 6, 4, ((slot - 1) as u32) * 8u32, after_opcode, workspace),
+                                false -> |text|::INVALID_OFFSET
+                            }
                         },
                         _ -> |text|::INVALID_OFFSET
                     }
@@ -293,7 +296,7 @@ machine x86_store_reg_stack_args_loop(
                 true -> {
                     let dst_slot: u64 = shadow_slots + (index - bank) + 1u64;
                     match dst_slot <= 65535u64 {
-                        true -> |frames|::emit_spill_store(text_store, |bound_ir|::BOUND_ARCH_X86_64, arg.preg, dst_slot as u16, text_len, workspace),
+                        true -> |frames|::emit_spill_store(text_store, |bound_ir|::BOUND_ARCH_X86_64, arg.preg, dst_slot as u32, text_len, workspace),
                         false -> |text|::INVALID_OFFSET
                     }
                 },
@@ -331,7 +334,7 @@ machine x86_store_spill_stack_args_loop(
                     let loaded: u64 = |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_X86_64, 10u8, arg.spill_slot, text_len, workspace);
                     let dst_slot: u64 = shadow_slots + (index - bank) + 1u64;
                     match dst_slot <= 65535u64 {
-                        true -> |frames|::emit_spill_store(text_store, |bound_ir|::BOUND_ARCH_X86_64, 10u8, dst_slot as u16, loaded, workspace),
+                        true -> |frames|::emit_spill_store(text_store, |bound_ir|::BOUND_ARCH_X86_64, 10u8, dst_slot as u32, loaded, workspace),
                         false -> |text|::INVALID_OFFSET
                     }
                 },
@@ -585,13 +588,13 @@ machine x86_sysv_store_reg_stack_args_loop(
                     let next_length: u64 = match argument.preg < 16u8 {
                         true -> {
                             let destination_slot: u64 = stack_slot_index + 1u64;
-                            match destination_slot <= |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
+                            match destination_slot <= |bound_ir|::max_frame_slots_for_arch(|bound_ir|::BOUND_ARCH_X86_64) {
                                 true ->
                                     |frames|::emit_spill_store(
                                         text_store,
                                         |bound_ir|::BOUND_ARCH_X86_64,
                                         argument.preg,
-                                        destination_slot as u16,
+                                        destination_slot as u32,
                                         text_length,
                                         workspace
                                     ),
@@ -632,11 +635,15 @@ machine x86_sysv_push_int_reg_args_loop(
                         false -> {
                             let next_length: u64 = match {
                                 argument.preg < 16u8 -> append_x86_push_pop_reg(text_store, argument.preg, false, text_length, workspace),
-                                argument.preg == |bound_ir|::PHYS_REG_NONE && argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (argument.spill_slot as u64) <= spill_slot_count -> {
-                                    let slot: u32 = ((argument.spill_slot - 1u16) as u32) + (pushed_count as u32);
+                                argument.preg == |bound_ir|::PHYS_REG_NONE && argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (argument.spill_slot as u64) <= spill_slot_count && (argument.spill_slot as u64) +| pushed_count <= 0x10000000u64 -> {
+                                    let slot: u64 = (argument.spill_slot as u64) +| pushed_count;
                                     let opcode: [u8; 1] = [255u8];
                                     let after_opcode: u64 = |text|::append_text_slice(@opcode[..], 1u64, text_length, text_store);
-                                    |x86_bytes|::append_x86_mem_modrm_disp32(text_store, 6u8, 4u8, slot << 3u32, after_opcode, workspace)
+                                    match slot > 0 && slot <= 0x10000000u64 {
+                                        true ->
+                                            |x86_bytes|::append_x86_mem_modrm_disp32(text_store, 6u8, 4u8, ((slot - 1) as u32) * 8u32, after_opcode, workspace),
+                                        false -> |text|::INVALID_OFFSET
+                                    }
                                 },
                                 _ -> |text|::INVALID_OFFSET
                             };
@@ -697,8 +704,8 @@ machine x86_sysv_store_spill_stack_args_loop(
                                 workspace
                             );
                             let destination_slot: u64 = stack_slot_index + 1u64;
-                            match destination_slot <= |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
-                                true -> |frames|::emit_spill_store(text_store, |bound_ir|::BOUND_ARCH_X86_64, 10u8, destination_slot as u16, loaded, workspace),
+                            match destination_slot <= |bound_ir|::max_frame_slots_for_arch(|bound_ir|::BOUND_ARCH_X86_64) {
+                                true -> |frames|::emit_spill_store(text_store, |bound_ir|::BOUND_ARCH_X86_64, 10u8, destination_slot as u32, loaded, workspace),
                                 false -> |text|::INVALID_OFFSET
                             }
                         },
@@ -784,7 +791,7 @@ machine arm64_store_call_args_loop(
         false -> {
             let argument: |bound_ir|::CallArgument = arguments[index];
             let stacked: bool8 = argument.target.register == |bound_ir|::PHYS_REG_NONE;
-            let slot: u32 = (argument.spill_slot as u32) + ((prefix as u32) >> 3);
+            let slot: u32 = argument.spill_slot +| ((prefix as u32) >> 3);
             let offset: u32 = (prefix as u32) + (argument.target.offset as u32);
             let register_id: u8 = match argument.preg == |bound_ir|::PHYS_REG_NONE {
                 true -> 14,
@@ -792,8 +799,8 @@ machine arm64_store_call_args_loop(
             };
             let loaded: u64 = match {
                 argument.preg <= 30 -> position,
-                argument.preg == |bound_ir|::PHYS_REG_NONE && argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (argument.spill_slot as u64) <= spill_slot_count && slot <= (|bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT as u32) ->
-                    |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_AARCH64, register_id, slot as u16, position, workspace),
+                argument.preg == |bound_ir|::PHYS_REG_NONE && argument.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (argument.spill_slot as u64) <= spill_slot_count && slot <= (|bound_ir|::max_frame_slots_for_arch(|bound_ir|::BOUND_ARCH_AARCH64) as u32) ->
+                    |frames|::emit_spill_load(text_store, |bound_ir|::BOUND_ARCH_AARCH64, register_id, slot as u32, position, workspace),
                 _ -> |text|::INVALID_OFFSET
             };
             let next: u64 = match {
@@ -868,8 +875,9 @@ machine frame_address(
     position: u64,
     scratch: @mutable |pipeline|::EmitScratch
 ) -> u64 {
+    let limit: u64 = |bound_ir|::max_frame_bytes_for_arch(arch);
     transition {
-        position > |text|::REL32_SPAN || offset > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT -> |text|::INVALID_OFFSET,
+        position > |text|::REL32_SPAN || offset > limit || offset > 2147483647u64 -> |text|::INVALID_OFFSET,
         arch == |bound_ir|::BOUND_ARCH_X86_64 && destination < 16 -> |x86_bytes|::append_x86_lea_disp(text, destination, 4, offset, false, position, scratch),
         arch == |bound_ir|::BOUND_ARCH_AARCH64 && destination < 31 ->
             |frames|::arm64_stack_immediate(text, |opcodes|::ARM64_OPC_ADD_X_IMM, destination, offset, position),
@@ -891,9 +899,9 @@ public machine prepare_result_address(
     let out_bytes: u64 = scratch.current_outgoing_bytes;
     let outcome: u64 = match {
         position > |text|::REL32_SPAN || instruction.opcode != |machine_forms|::OP_CALL_DIRECT || instruction.high_result.present -> |text|::INVALID_OFFSET,
-        shadow > 32u64 || out_bytes > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT || slots > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT || instruction.result_storage_bytes == 0 || (instruction.result_storage_bytes as u64) + shadow + out_bytes > slots * 8u64 ->
+        shadow > 32u64 || out_bytes > |bound_ir|::max_frame_bytes_for_arch(arch) || slots > |bound_ir|::max_frame_slots_for_arch(arch) || instruction.result_storage_bytes == 0 || (instruction.result_storage_bytes as u64) + shadow + out_bytes > slots * 8u64 ->
             |text|::INVALID_OFFSET,
-        arch == |bound_ir|::BOUND_ARCH_X86_64 && hidden < 16 && shadow <= 32 -> frame_address(text, arch, hidden, shadow + out_bytes, position, scratch),
+        arch == |bound_ir|::BOUND_ARCH_X86_64 && hidden < 16 && shadow <= 32 -> frame_address(text, arch, hidden, shadow +| out_bytes, position, scratch),
         arch == |bound_ir|::BOUND_ARCH_AARCH64 && hidden < 31 && shadow == 0 -> frame_address(text, arch, hidden, out_bytes, position, scratch),
         _ -> |text|::INVALID_OFFSET
     };

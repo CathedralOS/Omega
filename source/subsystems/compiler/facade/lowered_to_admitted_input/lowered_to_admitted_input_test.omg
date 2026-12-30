@@ -1007,6 +1007,7 @@ public machine test_cfg_calls_boundaries_native_bindings_and_process_exit(
 
     let lib_start: u32 = push_native_binding_bytes(@mutable prog, "libc.so.6");
     let sym_start: u32 = push_native_binding_bytes(@mutable prog, "custom_probe");
+    let version_start: u32 = push_native_binding_bytes(@mutable prog, "GLIBC_2.2.5");
     require_ok(|dynamic_buffer|::push_in_place::<|lowered_ir|::NativeBinding>(
         @mutable prog.native_bindings,
         |lowered_ir|::NativeBinding {
@@ -1017,6 +1018,9 @@ public machine test_cfg_calls_boundaries_native_bindings_and_process_exit(
             object_len: 9u32,
             symbol_start: sym_start,
             symbol_len: 12u32,
+            import_kind: 2u8,
+            version_start: version_start,
+            version_len: 11u32,
             ..
         }
     ));
@@ -1129,6 +1133,7 @@ public machine test_cfg_calls_boundaries_native_bindings_and_process_exit(
     require_ok(|bridge|::lower_program_to_admitted(@prog, 1u64, |target_profile|::PROFILE_LINUX_X64, @mutable hosted_tables) == |bridge|::BRIDGE_OK);
     // Verify NativeBinding + complete_imports_dynamic process_exit wired cleanly!
     require_ok(hosted_tables.program.external_imports.count == 2u64);
+    require_ok(hosted_tables.program.external_imports.name_len == 32u64);
     require_ok(hosted_tables.program.external_imports.has_process_exit);
     require_ok(hosted_tables.program.external_imports.process_exit_import_index == 1u64);
     require_ok(hosted_tables.program.bindings.count == 2u64); // 2 incoming edges to b_join

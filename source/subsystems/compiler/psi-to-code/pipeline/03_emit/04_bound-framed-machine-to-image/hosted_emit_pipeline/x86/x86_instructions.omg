@@ -1483,7 +1483,14 @@ public machine encode_x86_64_instruction(
                                 cursor.text_len,
                                 workspace
                             ),
-                        false -> |text|::append_text_slice(@call_sequence[..], 6u64, cursor.text_len, text_store)
+                        false ->
+                            match import_entries[import_index].version_len > 0 {
+                                true -> {
+                                    let direct: [u8; 5] = [0xe8, 0, 0, 0, 0];
+                                    |text|::append_text_slice(@direct[..], 5, cursor.text_len, text_store)
+                                },
+                                false -> |text|::append_text_slice(@call_sequence[..], 6u64, cursor.text_len, text_store)
+                            }
                     };
                     let after_call: u64 = returned;
                     match after_call > |text|::REL32_SPAN || (!linux && iat_slot < slot_calls.length && (call_site_offset > 4294967295u64 || import_index > 4294967295u64)) {
@@ -2230,7 +2237,7 @@ machine append_x86_bse_stage_to_work(
     text_store: @mutable [u8],
     argument_spilled: bool8,
     argument_preg: u8,
-    argument_slot: u16,
+    argument_slot: u32,
     target_work_gpr: u8,
     start: u64,
     scratch: @mutable |pipeline|::EmitScratch
@@ -2240,10 +2247,10 @@ machine append_x86_bse_stage_to_work(
         false ->
             match argument_spilled {
                 true ->
-                    match argument_slot == 0u16 || (argument_slot as u64) > |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT {
+                    match argument_slot == 0u32 || argument_slot > 0x10000000u32 {
                         true -> |text|::INVALID_OFFSET,
                         false -> {
-                            let slot_displacement: u32 = ((argument_slot - 1u16) as u32) * 8u32;
+                            let slot_displacement: u32 = ((argument_slot - 1u32) as u32) * 8u32;
                             let rex: u8 = 72u8 | (
                                 match target_work_gpr >= 8u8 {
                                     true -> 4u8,
@@ -2324,7 +2331,7 @@ public machine encode_x86_64_byte_sequence_equal(
             let save_r8: u64 = append_x86_movq_xmm_from_gpr(text_store, 3u8, 8u8, save_rdx);
             let save_r9: u64 = append_x86_movq_xmm_from_gpr(text_store, 4u8, 9u8, save_r8);
             let save_r10: u64 = append_x86_movq_xmm_from_gpr(text_store, 5u8, 10u8, save_r9);
-            let staged_left_base: u64 = append_x86_bse_stage_to_work(text_store, false, left_operand, 0u16, 8u8, save_r10, scratch);
+            let staged_left_base: u64 = append_x86_bse_stage_to_work(text_store, false, left_operand, 0u32, 8u8, save_r10, scratch);
             let staged_left_count: u64 = append_x86_bse_stage_to_work(
                 text_store,
                 left_count_spilled,
@@ -2334,7 +2341,7 @@ public machine encode_x86_64_byte_sequence_equal(
                 staged_left_base,
                 scratch
             );
-            let staged_right_base: u64 = append_x86_bse_stage_to_work(text_store, false, right_operand, 0u16, 10u8, staged_left_count, scratch);
+            let staged_right_base: u64 = append_x86_bse_stage_to_work(text_store, false, right_operand, 0u32, 10u8, staged_left_count, scratch);
             let staged_right_count: u64 = append_x86_bse_stage_to_work(
                 text_store,
                 right_count_spilled,

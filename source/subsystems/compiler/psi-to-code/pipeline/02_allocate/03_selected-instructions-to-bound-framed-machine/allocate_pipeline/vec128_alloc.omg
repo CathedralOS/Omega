@@ -228,7 +228,8 @@ public machine validate_selected_instruction_shape(
                 _ -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG
             },
         inst.source_third_vreg != 0u16 -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG,
-        _ -> |bound_ir|::ALLOC_OK
+        opc <= |machine_forms|::OP_BYTE_SEQUENCE_EQUAL || opc == |machine_forms|::OP_CPU_PAUSE || opc == |machine_forms|::OP_CPU_NOP -> |bound_ir|::ALLOC_OK,
+        _ -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG
     };
     outcome
 }
@@ -404,7 +405,7 @@ data Vec128Scratch [linear] {
     dom_to_vreg: |dynamic_buffer|::DynamicBuffer<u32>;
     dom_crossing: |dynamic_buffer|::DynamicBuffer<bool8>;
     dom_slot: |dynamic_buffer|::DynamicBuffer<u8>;
-    dom_spill: |dynamic_buffer|::DynamicBuffer<u16>;
+    dom_spill: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 data Vec128ScratchOutcome {
@@ -425,7 +426,7 @@ machine release_vec_scratch(
         dom_slot,
         dom_spill
     } = move scratch;
-    |dynamic_buffer|::release::<u16>(move dom_spill);
+    |dynamic_buffer|::release::<u32>(move dom_spill);
     |dynamic_buffer|::release::<u8>(move dom_slot);
     |dynamic_buffer|::release::<bool8>(move dom_crossing);
     |dynamic_buffer|::release::<u32>(move dom_to_vreg);
@@ -488,7 +489,7 @@ machine alloc_vec_scratch(
                         Vec128ScratchOutcome::Failed
                     },
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as slot } ->
-                        match |dynamic_buffer|::allocate_zeroed::<u16>(cap) {
+                        match |dynamic_buffer|::allocate_zeroed::<u32>(cap) {
                             |dynamic_buffer|::CreateOutcome::Failed -> {
                                 |dynamic_buffer|::release::<u8>(move slot);
                                 |dynamic_buffer|::release::<bool8>(move cross);
@@ -1526,14 +1527,14 @@ machine run_vec_coloring(
     dom_crossing: @[bool8],
     conflicts: @[u64],
     dom_slot: @mutable [u8],
-    dom_spill: @mutable [u16]
+    dom_spill: @mutable [u32]
 ) -> ColorPassResult {
     clear_assignments(dom_slot, dom_spill, vec_count, 0u64);
     color_loop(pool, vec_count, words, reserve_scratch, dom_crossing, conflicts, dom_slot, dom_spill, 0u64, false, 0u64, 0u64, 0u32, 0u64)
 
     machine clear_assignments(
         slots: @mutable [u8],
-        spills: @mutable [u16],
+        spills: @mutable [u32],
         count: u64,
         idx: u64
     )
@@ -1621,7 +1622,7 @@ machine run_vec_coloring(
         dom_crossing: @[bool8],
         conflicts: @[u64],
         dom_slot: @mutable [u8],
-        dom_spill: @mutable [u16],
+        dom_spill: @mutable [u32],
         d: u64,
         any_spilled: bool8,
         spill_count: u64,
@@ -1685,10 +1686,10 @@ machine run_vec_coloring(
                                 )
                             },
                             false ->
-                                match spill_count >= 65535u64 {
+                                match spill_count >= |bound_ir|::ALPHA_FRAME_BYTES_LIMIT / 16u64 {
                                     true -> ColorPassResult { ok: false, .. },
                                     false -> {
-                                        let next_slot: u16 = (spill_count + 1u64) as u16;
+                                        let next_slot: u32 = (spill_count + 1u64) as u32;
                                         dom_slot[d] = NO_VEC_SLOT;
                                         dom_spill[d] = next_slot;
                                         color_loop(
@@ -1722,10 +1723,10 @@ machine commit_vec_homes(
     vec_count: u64,
     dom_to_vreg: @[u32],
     dom_slot: @[u8],
-    dom_spill: @[u16],
+    dom_spill: @[u32],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     d: u64
 ) -> bool8
     requires d <= vec_count
@@ -1776,7 +1777,7 @@ public machine allocate_vec128_for_function(
     vreg_limit: u64,
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16]
+    b_assigned_spill: @mutable [u32]
 ) -> Vec128AllocationResult
     reaches |vm|::OsPageMemory
 {
@@ -1837,7 +1838,7 @@ public machine allocate_vec128_for_function(
         sc: @mutable Vec128Scratch,
         b_defined: @mutable [bool8],
         b_assigned_preg: @mutable [u8],
-        b_assigned_spill: @mutable [u16]
+        b_assigned_spill: @mutable [u32]
     ) -> Vec128AllocationResult
         requires bstart <= selected_blocks.length && bcount <= selected_blocks.length - bstart && selected_terminators.length == selected_blocks.length
         reaches |vm|::OsPageMemory
@@ -1880,7 +1881,7 @@ public machine allocate_vec128_for_function(
                         let cf: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable flow.conflicts);
                         let cross: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable sc.dom_crossing);
                         let dslot: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable sc.dom_slot);
-                        let dspill: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable sc.dom_spill);
+                        let dspill: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable sc.dom_spill);
                         let res: Vec128AllocationResult = match bu.length < bcount *| words || bd.length < bcount *| words {
                             true -> fail_vec128(|bound_ir|::ALLOC_REFUSAL_CAPACITY, bstart),
                             false -> {

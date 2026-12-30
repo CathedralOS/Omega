@@ -459,8 +459,8 @@ public machine test_wired_all_isa_alpha_entrypoints()
     mutable function_entry: |bound|::BoundFunctionEntry;
     function_entry.frame_size_bytes = 16u64;
     function_entry.spill_slot_count = 1u64;
-    |support|::require_true(|isa_alpha|::alpha_read_home(@mutable target_tape, @mutable output_bytes[..], @function_entry, 16u8, 0u16, 0u8));
-    |support|::require_true(!|isa_alpha|::alpha_read_home(@mutable target_tape, @mutable output_bytes[..], @function_entry, |bound|::PHYS_REG_NONE, 2u16, 0u8));
+    |support|::require_true(|isa_alpha|::alpha_read_home(@mutable target_tape, @mutable output_bytes[..], @function_entry, 16u8, 0u32, 0u8));
+    |support|::require_true(!|isa_alpha|::alpha_read_home(@mutable target_tape, @mutable output_bytes[..], @function_entry, |bound|::PHYS_REG_NONE, 2u32, 0u8));
 
     // 4. operands.omg
     let empty_code: [|binding|::AlphaInst; 0] = [];

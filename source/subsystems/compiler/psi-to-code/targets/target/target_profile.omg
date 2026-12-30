@@ -1698,3 +1698,13 @@ public machine validate_application_identifier(
         outcome
     }
 }
+
+public machine declared_elf_interpreter_default_path(
+    target: u8
+) -> @[u8] {
+    transition target {
+        2u8 -> "/lib64/ld-linux-x86-64.so.2",
+        1u8 -> "/lib/ld-linux-aarch64.so.1",
+        _ -> ""
+    }
+}

@@ -712,15 +712,15 @@ machine push_result_home(
                         true -> |witness|::HOME_KIND_STACK_SLOT_BYTES,
                         false -> |witness|::HOME_KIND_STACK_SLOT_SCALED8
                     };
-                    let vec_offset_u64: u64 = capture.fn_vec_spill_base +| (((inst.destination_spill_slot - 1u16) as u64) *| 16u64);
-                    match is_vec_spill && vec_offset_u64 > 65535u64 {
+                    let vec_offset_u64: u64 = capture.fn_vec_spill_base +| (((inst.destination_spill_slot - 1u32) as u64) *| 16u64);
+                    match (is_vec_spill && vec_offset_u64 > 65535u64) || (!is_vec_spill && inst.destination_spill_slot > 65535u32) {
                         true -> {
                             capture.failed = true;
                         },
                         false -> {
                             let slot_value: u16 = match is_vec_spill {
                                 true -> vec_offset_u64 as u16,
-                                false -> inst.destination_spill_slot
+                                false -> inst.destination_spill_slot as u16
                             };
                             let pushed_spill: bool8 = |dynamic_buffer|::push_in_place::<|witness|::HomeEntry>(
                                 @mutable capture.fn_homes,

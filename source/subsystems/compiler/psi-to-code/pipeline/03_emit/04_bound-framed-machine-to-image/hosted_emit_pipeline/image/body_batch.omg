@@ -607,15 +607,15 @@ machine frame_transfer(
     x86: bool8,
     load: bool8,
     register: u8,
-    slot: u16
+    slot: u32
 ) -> bool8
     requires index < TILE_SIZE
 {
     let outcome: bool8 = match {
-        slot == |bound|::SPILL_SLOT_NONE || (slot as u64) > |bound|::FRAME_HOME_SLOTS_U16_LIMIT -> false,
+        slot == |bound|::SPILL_SLOT_NONE || slot > 0x10000000u32 || (!x86 && (slot as u64) >(|bound|::ARM64_FRAME_BYTES_LIMIT >> 3)) -> false,
         x86 && register >= 16u8 || register > 30u8 -> false,
         _ -> {
-            let scaled: u32 = (slot - 1u16) as u32;
+            let scaled: u32 = (slot - 1u32) as u32;
             let displacement: u32 = scaled * 8u32;
             let opcode: u32 = match load {
                 true -> |arm|::ARM64_OPC_LDR_X_OFF,
@@ -685,7 +685,7 @@ machine frame_address(
     let offset: u32 = displacement & 4095u32;
     let register: u32 = destination as u32;
     let outcome: bool8 = match {
-        (displacement & 7u32) != 0u32 || ((displacement as u64) >> 3u64) >= spill_count || (displacement as u64) > |bound|::FRAME_HOME_BYTES_U16_LIMIT || (x86 && destination >= 16u8) || destination > 30u8 ->
+        (displacement & 7u32) != 0u32 || ((displacement as u64) >> 3u64) >= spill_count || (displacement as u64) > |bound|::X86_FRAME_BYTES_LIMIT || (!x86 && (displacement as u64) > |bound|::ARM64_FRAME_BYTES_LIMIT) || (x86 && destination >= 16u8) || destination > 30u8 ->
             reject(rows, index, |pipeline|::EMIT_REFUSAL_CODE_ENCODING),
         x86 -> x86_memory(rows, @mutable groups.memory, index, false, true, 8u8, destination, 4u8, displacement),
         displacement <= 4095u32 -> arm_word(rows, @mutable groups.immediates, Shape::Immediate12, index, |arm|::ARM64_OPC_ADD_X_IMM, register, 31u32, offset),

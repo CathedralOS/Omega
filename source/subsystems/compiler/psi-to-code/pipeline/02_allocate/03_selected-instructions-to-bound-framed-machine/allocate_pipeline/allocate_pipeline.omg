@@ -87,7 +87,7 @@ public data VregAllocationState {
 data OperandBinding [copy] {
     ok: bool8;
     preg: u8;
-    spill_slot: u16;
+    spill_slot: u32;
 }
 
 data AllocStepResult [copy] {
@@ -336,7 +336,7 @@ machine initialize_vreg_maps(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -432,7 +432,7 @@ machine clear_function_vregs(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -526,7 +526,7 @@ machine init_vreg_state(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -793,7 +793,7 @@ machine record_definition(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -1116,7 +1116,7 @@ machine build_domains(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -1414,7 +1414,7 @@ machine assign_direct(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -1529,7 +1529,7 @@ machine copies_coalesced(
     b_homes: @[u64],
     b_defined: @[bool8],
     b_assigned_preg: @[u8],
-    b_assigned_spill: @[u16],
+    b_assigned_spill: @[u32],
     b_domain_masks: @[u64],
     b_copy_peer: @[u64],
     b_copies: @[|exact|::SolverEdge],
@@ -1632,7 +1632,7 @@ machine place_with_exchanges(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -1816,7 +1816,7 @@ machine plan_registers(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -1967,7 +1967,7 @@ machine prefer_return_register(
     b_homes: @[u64],
     b_defined: @[bool8],
     b_assigned_preg: @[u8],
-    b_assigned_spill: @[u16],
+    b_assigned_spill: @[u32],
     b_domain_masks: @[u64],
     b_copy_peer: @[u64],
     b_copies: @[|exact|::SolverEdge],
@@ -2436,7 +2436,7 @@ machine scan_reverse(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -2773,7 +2773,7 @@ machine scan_blocks(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -3487,7 +3487,7 @@ machine solve_words(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -3634,7 +3634,7 @@ machine solve_liveness(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -3743,7 +3743,7 @@ machine solve_word(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -3966,7 +3966,7 @@ machine bind_call_arguments(
     b_homes: @[u64],
     b_defined: @[bool8],
     b_assigned_preg: @[u8],
-    b_assigned_spill: @[u16],
+    b_assigned_spill: @[u32],
     b_domain_masks: @[u64],
     b_copy_peer: @[u64],
     b_copies: @[|exact|::SolverEdge],
@@ -4144,7 +4144,7 @@ machine has_home(
     b_homes: @[u64],
     b_defined: @[bool8],
     b_assigned_preg: @[u8],
-    b_assigned_spill: @[u16],
+    b_assigned_spill: @[u32],
     b_domain_masks: @[u64],
     b_copy_peer: @[u64],
     b_copies: @[|exact|::SolverEdge],
@@ -4192,7 +4192,7 @@ machine home_register(
     b_homes: @[u64],
     b_defined: @[bool8],
     b_assigned_preg: @[u8],
-    b_assigned_spill: @[u16],
+    b_assigned_spill: @[u32],
     b_domain_masks: @[u64],
     b_copy_peer: @[u64],
     b_copies: @[|exact|::SolverEdge],
@@ -4241,7 +4241,7 @@ machine home_slot(
     b_homes: @[u64],
     b_defined: @[bool8],
     b_assigned_preg: @[u8],
-    b_assigned_spill: @[u16],
+    b_assigned_spill: @[u32],
     b_domain_masks: @[u64],
     b_copy_peer: @[u64],
     b_copies: @[|exact|::SolverEdge],
@@ -4259,7 +4259,7 @@ machine home_slot(
     b_crossing: @[u64],
     b_parameters: @[u64],
     virtual_register_id: u64
-) -> u16
+) -> u32
     requires b_domain_of.length >= dimensions.
     registers && b_vregs.length >= dimensions.domains && b_homes.length >= dimensions.domains && b_defined.length >= dimensions.
     registers && b_assigned_preg.length >= dimensions.
@@ -4290,7 +4290,7 @@ machine allocate_destination_vreg(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -4392,15 +4392,15 @@ machine allocate_destination_vreg(
                                 },
                                 false -> {
                                     // Fall back to an 8-byte stack spill slot.
-                                    // Zero is reserved. Nonzero slot IDs use the full u16 range.
-                                    match state.spill_slot_count >= 65535u64 {
+                                    // Zero is reserved. The final aligned size must also fit the target.
+                                    match state.spill_slot_count >= |bound_ir|::ALPHA_FRAME_SLOTS_LIMIT {
                                         true -> OperandBinding {
                                                 ok: false,
                                                 preg: |bound_ir|::PHYS_REG_NONE,
                                                 spill_slot: |bound_ir|::SPILL_SLOT_NONE
                                             },
                                         false -> {
-                                            let next_slot: u16 = (state.spill_slot_count + 1u64) as u16;
+                                            let next_slot: u32 = (state.spill_slot_count + 1u64) as u32;
                                             state.spill_slot_count = state.spill_slot_count + 1u64;
                                             b_defined[virtual_register_id] = true;
                                             b_assigned_preg[virtual_register_id] = |bound_ir|::PHYS_REG_NONE;
@@ -4615,7 +4615,7 @@ machine unpin_crossing_parameters(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -4714,7 +4714,7 @@ machine publish_parameter_moves(
     parameters: @[u64],
     crossing: @[u64],
     assigned: @[u8],
-    spills: @[u16],
+    spills: @[u32],
     moves: @mutable [|bound_ir|::ParameterMove],
     used: @mutable u64,
     index: u64
@@ -4762,7 +4762,7 @@ machine bind_domains(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -4891,7 +4891,7 @@ machine prebind_parameters(
     b_homes: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_domain_masks: @mutable [u64],
     b_copy_peer: @mutable [u64],
     b_copies: @mutable [|exact|::SolverEdge],
@@ -5810,7 +5810,7 @@ machine linear_publish_single_block(
 {
     let save_bytes: u64 = callee_saved_count * 8u64;
     let aligned_result: |frame_layout|::AlignResult = |frame_layout|::align_up_storage(save_bytes, FRAME_ALIGN_BYTES);
-    let outcome: bool8 = match !aligned_result.ok || aligned_result.value > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT {
+    let outcome: bool8 = match !aligned_result.ok || aligned_result.value > |bound_ir|::max_frame_bytes_for_arch(selected.target_arch) {
         true -> false,
         false -> {
             let condition_preg: u8 = match ret_virtual_register == 0u64 {
@@ -6257,7 +6257,7 @@ machine linear_publish_multiblock(
     requires callee_saved_count <= 16u64
 {
     let aligned_result: |frame_layout|::AlignResult = |frame_layout|::align_up_storage(callee_saved_count * 8u64, FRAME_ALIGN_BYTES);
-    let outcome: bool8 = match !aligned_result.ok || aligned_result.value > |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT {
+    let outcome: bool8 = match !aligned_result.ok || aligned_result.value > |bound_ir|::max_frame_bytes_for_arch(selected.target_arch) {
         true -> false,
         false -> {
             bound_functions[0u64] = |bound_ir|::BoundFunctionEntry {
@@ -6967,7 +6967,7 @@ public machine allocate_with_scratch(
     b_vregs: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_edges: @mutable [|exact|::SolverEdge],
     b_occupants: @mutable [u64],
     b_blocked: @mutable [u64],
@@ -7092,7 +7092,7 @@ public machine allocate_with_scratch_mode(
     b_vregs: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_edges: @mutable [|exact|::SolverEdge],
     b_occupants: @mutable [u64],
     b_blocked: @mutable [u64],
@@ -7335,7 +7335,7 @@ public machine allocate_streamed_function_with_scratch(
     b_vregs: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_edges: @mutable [|exact|::SolverEdge],
     b_occupants: @mutable [u64],
     b_blocked: @mutable [u64],
@@ -7462,7 +7462,7 @@ machine allocate_with_scratch_full(
     b_vregs: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_edges: @mutable [|exact|::SolverEdge],
     b_occupants: @mutable [u64],
     b_blocked: @mutable [u64],
@@ -7631,7 +7631,7 @@ machine allocate_with_session(
     b_vregs: @mutable [u64],
     b_defined: @mutable [bool8],
     b_assigned_preg: @mutable [u8],
-    b_assigned_spill: @mutable [u16],
+    b_assigned_spill: @mutable [u32],
     b_edges: @mutable [|exact|::SolverEdge],
     b_occupants: @mutable [u64],
     b_blocked: @mutable [u64],
@@ -7952,7 +7952,7 @@ machine allocate_with_session(
         b_homes: @mutable [u64],
         b_defined: @mutable [bool8],
         b_assigned_preg: @mutable [u8],
-        b_assigned_spill: @mutable [u16],
+        b_assigned_spill: @mutable [u32],
         b_domain_masks: @mutable [u64],
         b_copy_peer: @mutable [u64],
         b_copies: @mutable [|exact|::SolverEdge],
@@ -8185,7 +8185,7 @@ machine allocate_with_session(
             b_homes: @mutable [u64],
             b_defined: @mutable [bool8],
             b_assigned_preg: @mutable [u8],
-            b_assigned_spill: @mutable [u16],
+            b_assigned_spill: @mutable [u32],
             b_domain_masks: @mutable [u64],
             b_copy_peer: @mutable [u64],
             b_copies: @mutable [|exact|::SolverEdge],
@@ -8543,7 +8543,7 @@ machine allocate_with_session(
         b_homes: @[u64],
         b_defined: @[bool8],
         b_assigned_preg: @[u8],
-        b_assigned_spill: @[u16],
+        b_assigned_spill: @[u32],
         b_domain_masks: @[u64],
         b_copy_peer: @[u64],
         b_copies: @[|exact|::SolverEdge],
@@ -8956,7 +8956,7 @@ machine allocate_with_session(
         b_homes: @mutable [u64],
         b_defined: @mutable [bool8],
         b_assigned_preg: @mutable [u8],
-        b_assigned_spill: @mutable [u16],
+        b_assigned_spill: @mutable [u32],
         b_domain_masks: @mutable [u64],
         b_copy_peer: @mutable [u64],
         b_copies: @mutable [|exact|::SolverEdge],
@@ -9397,7 +9397,7 @@ machine allocate_with_session(
         b_homes: @mutable [u64],
         b_defined: @mutable [bool8],
         b_assigned_preg: @mutable [u8],
-        b_assigned_spill: @mutable [u16],
+        b_assigned_spill: @mutable [u32],
         b_domain_masks: @mutable [u64],
         b_copy_peer: @mutable [u64],
         b_copies: @mutable [|exact|::SolverEdge],
@@ -9793,7 +9793,7 @@ machine allocate_with_session(
         b_homes: @mutable [u64],
         b_defined: @mutable [bool8],
         b_assigned_preg: @mutable [u8],
-        b_assigned_spill: @mutable [u16],
+        b_assigned_spill: @mutable [u32],
         b_domain_masks: @mutable [u64],
         b_copy_peer: @mutable [u64],
         b_copies: @mutable [|exact|::SolverEdge],

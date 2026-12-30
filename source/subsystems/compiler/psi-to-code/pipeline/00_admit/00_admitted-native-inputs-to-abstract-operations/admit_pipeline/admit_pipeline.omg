@@ -603,6 +603,7 @@ machine write_operation(
     row.result_field_count = source_operation.result_field_count;
     row.arguments.start = source_operation.arguments.start;
     row.arguments.count = source_operation.arguments.count;
+    row.external_parameter_types = |abstract_calls|::ScalarTypeSpan { .. };
     row.local_storage_bytes = source_operation.local_storage_bytes;
     row.storage_byte_offset = source_operation.storage_byte_offset;
     row.storage_access_bytes = source_operation.storage_access_bytes;
@@ -660,6 +661,7 @@ machine write_plain_operation(
     row.result_field_count = 0u32;
     row.arguments.start = source_operation.arguments.start;
     row.arguments.count = 0u32;
+    row.external_parameter_types = |abstract_calls|::ScalarTypeSpan { .. };
     row.local_storage_bytes = 0u32;
     row.storage_byte_offset = source_operation.storage_byte_offset;
     row.storage_access_bytes = source_operation.storage_access_bytes;
@@ -681,6 +683,8 @@ machine lower_operation_entry(
     destination_operation_index: u64,
     output_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
     output_arguments: @mutable [u32],
+    output_scalar_types: @mutable |abstract_ir|::ScalarTypePool,
+    output_scalar_type_bytes: @mutable [u8],
     require_exact_spans: bool8,
     track_value_types: bool8,
     type_header: @|direct_probe|::DirectProbeHeader,
@@ -1033,7 +1037,14 @@ machine lower_operation_entry(
                                     ),
                                 false -> SpanCopy { ok: true, span: |abstract_ir|::CallArgumentSpan { .. } }
                             };
-                            match !copied_arguments.ok {
+                            let formals: |abstract_calls|::ScalarTypeSpan = source_operation.external_parameter_types;
+                            let copied_types: |abstract_ir|::ScalarTypeSpanResult = match {
+                                formals.count == 0 -> |abstract_ir|::ScalarTypeSpanResult { ok: true, .. },
+                                operation_kind != |abstract_ir|::ADMIT_OP_CALL_EXTERNAL || formals.count != source_operation.arguments.count ->
+                                    |abstract_ir|::ScalarTypeSpanResult { ok: false, .. },
+                                _ -> |abstract_ir|::copy_scalar_type_span(@input.scalar_types, ad_types, formals, output_scalar_types, output_scalar_type_bytes)
+                            };
+                            match !copied_arguments.ok || !copied_types.ok {
                                 true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
                                 false -> {
                                     write_operation(
@@ -1052,6 +1063,7 @@ machine lower_operation_entry(
                                         @mutable output_operations[destination_operation_index]
                                     );
                                     output_operations[destination_operation_index].arguments = copied_arguments.span;
+                                    output_operations[destination_operation_index].external_parameter_types = copied_types.span;
                                     match is_scan_bytes {
                                         true -> {
                                             output_operations[destination_operation_index].immediate_magnitude = source_operation.immediate_magnitude;
@@ -1148,6 +1160,8 @@ machine lower_block_operations_loop(
     destination_operation_cursor: u64,
     output_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
     output_arguments: @mutable [u32],
+    output_scalar_types: @mutable |abstract_ir|::ScalarTypePool,
+    output_scalar_type_bytes: @mutable [u8],
     output_facts: @mutable [|proof|::AcceptedObligationFactRecord],
     require_exact_spans: bool8,
     track_value_types: bool8,
@@ -1186,6 +1200,8 @@ machine lower_block_operations_loop(
                         destination_operation_cursor,
                         output_operations,
                         output_arguments,
+                        output_scalar_types,
+                        output_scalar_type_bytes,
                         require_exact_spans,
                         track_value_types,
                         type_header,
@@ -1229,6 +1245,8 @@ machine lower_block_operations_loop(
                                         destination_operation_cursor + 1u64,
                                         output_operations,
                                         output_arguments,
+                                        output_scalar_types,
+                                        output_scalar_type_bytes,
                                         output_facts,
                                         require_exact_spans,
                                         track_value_types,
@@ -1994,6 +2012,8 @@ machine lower_function_blocks_loop(
     output_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
     output_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
     output_arguments: @mutable [u32],
+    output_scalar_types: @mutable |abstract_ir|::ScalarTypePool,
+    output_scalar_type_bytes: @mutable [u8],
     output_bindings: @mutable [|abstract_ir|::ScalarBinding],
     output_facts: @mutable [|proof|::AcceptedObligationFactRecord],
     require_exact_spans: bool8,
@@ -2050,6 +2070,8 @@ machine lower_function_blocks_loop(
                         destination_operation_start,
                         output_operations,
                         output_arguments,
+                        output_scalar_types,
+                        output_scalar_type_bytes,
                         output_facts,
                         require_exact_spans,
                         track_value_types,
@@ -2129,6 +2151,8 @@ machine lower_function_blocks_loop(
                                         output_terminators,
                                         output_operations,
                                         output_arguments,
+                                        output_scalar_types,
+                                        output_scalar_type_bytes,
                                         output_bindings,
                                         output_facts,
                                         require_exact_spans,
@@ -2284,6 +2308,8 @@ machine emit_function_with_lookup(
                         output_terminators,
                         output_operations,
                         output_arguments,
+                        output_scalar_types,
+                        output_scalar_type_bytes,
                         output_bindings,
                         output_facts,
                         require_exact_spans,
@@ -2326,6 +2352,8 @@ machine emit_function_with_lookup(
                                 output_terminators,
                                 output_operations,
                                 output_arguments,
+                                output_scalar_types,
+                                output_scalar_type_bytes,
                                 output_bindings,
                                 output_facts,
                                 require_exact_spans,
@@ -2375,6 +2403,8 @@ machine emit_function_with_lookup(
                                                 output_terminators,
                                                 output_operations,
                                                 output_arguments,
+                                                output_scalar_types,
+                                                output_scalar_type_bytes,
                                                 output_bindings,
                                                 output_facts,
                                                 require_exact_spans,
@@ -3856,14 +3886,19 @@ machine measure_inline_candidate(
         admitted_operations: @[|abstract_ir|::AdmittedOpInput],
         op_cursor: u64,
         op_end: u64,
-        args_acc: u64
-    ) -> u64
+        usage: InlineCandidateDemand
+    ) -> InlineCandidateDemand
         requires op_cursor <= op_end && op_end <= admitted_operations.length
         terminates by op_end - op_cursor
     {
-        let result: u64 = match op_cursor < op_end {
-            false -> args_acc,
-            true -> scan_candidate_ops(admitted_operations, op_cursor + 1u64, op_end, args_acc +| (admitted_operations[op_cursor].arguments.count as u64))
+        let result: InlineCandidateDemand = match op_cursor < op_end {
+            false -> usage,
+            true -> {
+                mutable next: InlineCandidateDemand = usage;
+                next.arguments = usage.arguments +| (admitted_operations[op_cursor].arguments.count as u64);
+                next.type_bytes = usage.type_bytes +| (admitted_operations[op_cursor].external_parameter_types.count as u64);
+                scan_candidate_ops(admitted_operations, op_cursor + 1u64, op_end, next)
+            }
         };
         result
     }
@@ -3892,7 +3927,7 @@ machine measure_inline_candidate(
                     false -> {
                         let edge_binds: u64 = (blk.scalar_edges.taken.count as u64) +| (blk.scalar_edges.other.count as u64);
                         let ret_args: u64 = blk.returned_fields.count as u64;
-                        let call_args: u64 = scan_candidate_ops(admitted_operations, op_start, op_end, acc.arguments +| ret_args);
+                        let calls: InlineCandidateDemand = scan_candidate_ops(admitted_operations, op_start, op_end, acc);
                         scan_candidate_blocks(
                             admitted_blocks,
                             admitted_operations,
@@ -3902,9 +3937,9 @@ machine measure_inline_candidate(
                             InlineCandidateDemand {
                                 blocks: acc.blocks,
                                 operations: next_ops,
-                                arguments: call_args,
+                                arguments: calls.arguments +| ret_args,
                                 bindings: acc.bindings +| edge_binds,
-                                type_bytes: acc.type_bytes,
+                                type_bytes: calls.type_bytes,
                                 valid: true
                             }
                         )
