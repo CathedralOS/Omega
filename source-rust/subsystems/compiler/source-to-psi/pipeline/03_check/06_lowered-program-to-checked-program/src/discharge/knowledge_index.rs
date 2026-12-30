@@ -131,8 +131,7 @@ pub(super) fn definition(
     }
 }
 
-/// Only an unconditional choice of assignments defines a join parameter.
-/// Guards, mixed targets and recurrences remain ordinary constraints.
+/// A choice defines a parameter only if every input valuation admits an arm.
 fn join_definition(
     graph: &Graph,
     tables: &MachineTables,
@@ -149,7 +148,7 @@ fn join_definition(
         return None;
     };
     let (first, rest) = arms.split_first()?;
-    let parameter = facts.equal_lhs_value_not_in_rhs(*first)?;
+
     let owns_parameter = |value| {
         matches!(
             tables.values.get(value).map(|entry| entry.origin),
@@ -157,15 +156,56 @@ fn join_definition(
         )
     };
     let (inputs, complete) = facts.value_inputs(row.proposition)?;
-    if !complete
-        || !owns_parameter(parameter)
-        || inputs
-            .iter()
-            .any(|&value| value != parameter && owns_parameter(value))
-        || !rest
-            .iter()
-            .all(|&arm| facts.equal_lhs_value_not_in_rhs(arm) == Some(parameter))
-    {
+    if !complete {
+        return None;
+    }
+    let mut targets = inputs
+        .iter()
+        .copied()
+        .filter(|&value| owns_parameter(value));
+    let parameter = targets.next()?;
+    if targets.next().is_some() {
+        return None;
+    }
+    let assigns = |part| facts.equal_lhs_value_not_in_rhs(part) == Some(parameter);
+    if assigns(*first) {
+        return rest.iter().copied().all(assigns).then_some(parameter);
+    }
+    // Two complementary tests of the same boolean value exhaust its domain.
+    // Extra conjuncts, integer tests and self-references may constrain inputs.
+    use terminal_check_tables::ScalarTermView;
+    let guarded = |arm| {
+        let &[left, right] = facts.view(arm)?.conjunction()? else {
+            return None;
+        };
+        let guard = if assigns(left) {
+            right
+        } else if assigns(right) {
+            left
+        } else {
+            return None;
+        };
+        let (subject, literal) = facts.view(guard)?.equality()?;
+        let ScalarTermView::Value(
+            value,
+            semantic_vocabulary::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ) = facts.scalar_view(subject)?
+        else {
+            return None;
+        };
+        let ScalarTermView::Boolean(polarity) = facts.scalar_view(literal)? else {
+            return None;
+        };
+        (value != parameter
+            && tables.values.get(value)?.scalar_type
+                == semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ))
+        .then_some((value, polarity))
+    };
+    let &[other] = rest else { return None };
+    let (value, polarity) = guarded(*first)?;
+    if guarded(other)? != (value, !polarity) {
         return None;
     }
     Some(parameter)
@@ -1193,4 +1233,117 @@ machine entry(first: u64, second: u64, flag: bool8) -> u64 {
     let verified = |index| hits.iter().flatten().any(|hit| hit.index == index);
     assert!(verified(0) && verified(1));
     assert!(!verified(2));
+}
+
+#[test]
+fn only_exhaustive_boolean_join_guards_leave_inputs_unconstrained() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
+    use terminal_check_tables::values::{KnowledgeRow, ValueOrigin, ValueRow};
+    let mut input = crate::test_pipeline::lower_entry_with_core(
+        "machine entry(flag: bool8, other: bool8, number: u64) -> bool8 { flag && other }",
+    );
+    let machine = input
+        .module
+        .machines
+        .iter()
+        .find(|body| body.parameters.len() == 3)
+        .unwrap();
+    let tables = input.tables.machines.get_mut(machine.id).unwrap();
+    let graph = Graph::new(machine.id, machine, tables).unwrap();
+    let block = machine.blocks.last().unwrap().id;
+    let point = ProgramPoint::BlockEntry(block);
+    let argument = |position: usize| {
+        let arg = machine.parameters[position];
+        ScalarTerm::value(arg.id, arg.scalar_type)
+    };
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let number = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+    for (scalar_type, guard, low, high, first, second, directed) in [
+        (
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            argument(0),
+            ScalarTerm::Boolean(false),
+            ScalarTerm::Boolean(true),
+            ScalarTerm::Boolean(false),
+            argument(1),
+            true,
+        ),
+        (
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            argument(0),
+            ScalarTerm::Boolean(false),
+            ScalarTerm::Boolean(false),
+            ScalarTerm::Boolean(false),
+            argument(1),
+            false,
+        ),
+        (
+            ScalarType::Integer(integer),
+            argument(2),
+            number(0),
+            number(1),
+            number(1),
+            number(2),
+            false,
+        ),
+    ] {
+        tables.knowledge = Default::default();
+        let parameter = tables.values.push(ValueRow {
+            scalar_type,
+            origin: ValueOrigin::BlockParameter { block, position: 0 },
+            rigid: None,
+        });
+        let target = ScalarTerm::value(parameter, scalar_type);
+        let arm = |rhs, literal| {
+            Proposition::Conjunction(vec![
+                Proposition::Equal(target.clone(), rhs),
+                Proposition::Equal(guard.clone(), literal),
+            ])
+        };
+        let choice = Proposition::Disjunction(vec![arm(first, low.clone()), arm(second, high)]);
+        let seed = Proposition::Equal(guard.clone(), guard.clone());
+        tables.knowledge.push(KnowledgeRow {
+            proposition: tables.propositions.intern_ref(&seed),
+            available_from: point,
+            justification: Justification::BlockInvariant { block },
+            premises: Vec::new(),
+        });
+        let mut incremental = KnowledgeIndex::new(&graph, tables).unwrap();
+        let row = KnowledgeRow {
+            proposition: tables.propositions.intern_ref(&choice),
+            available_from: point,
+            justification: Justification::BlockInvariant { block },
+            premises: Vec::new(),
+        };
+        assert_eq!(
+            join_definition(&graph, tables, &row),
+            directed.then_some(parameter)
+        );
+        let key = tables.knowledge.push(row);
+        assert!(
+            incremental
+                .try_push_block_entry_row(&graph, tables, block, key)
+                .unwrap()
+        );
+        let mut rebuilt = KnowledgeIndex::new(&graph, tables).unwrap();
+        let query = Proposition::Equal(guard, low);
+        for index in [&mut incremental, &mut rebuilt] {
+            let rows = match index
+                .narrowed_cone(
+                    &graph,
+                    tables,
+                    machine.id,
+                    Construct::Machine,
+                    point,
+                    &query,
+                )
+                .unwrap()
+            {
+                NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => {
+                    rows.assumption_rows
+                }
+            };
+            assert_eq!(rows.contains(&key), !directed);
+        }
+    }
 }

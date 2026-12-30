@@ -6155,7 +6155,7 @@ fn with_tls_chunk_interner<R>(f: impl FnOnce(&mut ChunkProofInterner) -> R) -> R
     f(&mut interner)
 }
 
-/// Verifies a batch of compacted proofs in `pending` by grouping same-tier
+/// Verifies a batch of compacted proofs in `pending` by grouping compatible
 /// proofs into deduplicated `ConjunctionIntroduction` chunks with bottom-up
 /// `Arc<ProofNode>` DAG hash-consing so the proof kernel initializes its
 /// `CheckedIntegerPrefix` once per chunk and hits its node-pointer memo table
@@ -6168,33 +6168,35 @@ pub(crate) fn verify_pending_batch(
     scratch: &mut BatchVerifyScratch,
 ) -> Vec<Checked<proof_admission::AcceptedFactRoute>> {
     scratch.clear_for_batch();
+    if let [item] = pending {
+        return vec![verify_single_pending_item(context, id, item)];
+    }
     let mut results: Vec<Option<Checked<proof_admission::AcceptedFactRoute>>> =
         (0..pending.len()).map(|_| None).collect();
-    if pending.is_empty() {
-        return Vec::new();
-    }
     let mut buckets = std::mem::take(&mut scratch.buckets);
+    // The kernel derives the required arithmetic fragment from the conjunction.
+    // Keep IEEE initialization separate and size each chunk for its heaviest tier.
     for (index, item) in pending.iter().enumerate() {
-        let item_full_axioms = item.full_axioms();
-        if let proof_admission::ProofRule::Primitive(_) = item.proof_evidence.proof.rule
-            && item.assumptions.is_empty()
-            && item_full_axioms.is_empty()
+        let tier = if matches!(
+            item.proof_evidence.proof.rule,
+            proof_admission::ProofRule::Primitive(_)
+        ) && item.assumptions.is_empty()
+            && item.full_axioms().is_empty()
             && item.proof_evidence.proof.conclusion == item.goal
         {
-            results[index] = Some(verify_single_pending_item(context, id, item));
-            continue;
-        }
-        let tier_slot = (item.tier as usize).min(8);
-        buckets[tier_slot].push(index);
+            0
+        } else {
+            usize::from(item.tier)
+        };
+        buckets[tier].push(index);
     }
-    if let Some(target_tier) = (0..=3).rev().find(|&tier| !buckets[tier].is_empty()) {
-        let (lower_tiers, target_and_above) = buckets.split_at_mut(target_tier);
-        let target_bucket = &mut target_and_above[0];
-        for lower_bucket in lower_tiers {
-            if !lower_bucket.is_empty() {
-                target_bucket.extend_from_slice(lower_bucket);
-                lower_bucket.clear();
-            }
+    for tiers in [0..7, 7..9] {
+        let Some(target) = tiers.clone().rev().find(|&tier| !buckets[tier].is_empty()) else {
+            continue;
+        };
+        let (lower, upper) = buckets.split_at_mut(target);
+        for bucket in &mut lower[tiers.start..] {
+            upper[0].append(bucket);
         }
     }
     for (bucket_idx, bucket) in buckets.iter().enumerate() {
@@ -7511,6 +7513,99 @@ mod tests {
         assert_eq!(rows_first_proof, propositions_first_proof);
         assert_eq!(assumptions, vec![cited_assumption]);
         assert_eq!(axioms, vec![cited_axiom]);
+    }
+
+    #[test]
+    fn primitive_and_mixed_integer_tiers_use_one_kernel_call() {
+        use artifacts::compile_timings::counters::compile_work_counters;
+        use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarTerm};
+        // Compiler work counters are process-wide. Isolate this assertion from
+        // concurrent tests, including those using nested proof workers.
+        const CHILD: &str = "OMEGA_ISOLATED_KERNEL_BATCH_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("primitive_and_mixed_integer_tiers_use_one_kernel_call")
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let scalar_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let number =
+            |value| ScalarTerm::integer(scalar_type, IntegerValue::Unsigned(value)).unwrap();
+        let expressions = [
+            ScalarTerm::ExactIntegerMultiply {
+                scalar_type,
+                left: Box::new(number(6)),
+                right: Box::new(number(2)),
+            },
+            ScalarTerm::IntegerBitwiseAnd {
+                scalar_type,
+                left: Box::new(number(6)),
+                right: Box::new(number(2)),
+            },
+            ScalarTerm::ExactIntegerDivide {
+                scalar_type,
+                left: Box::new(number(6)),
+                right: Box::new(number(2)),
+            },
+        ];
+        let point = ProgramPoint::BlockEntry(semantic_vocabulary::BlockId::new(1).unwrap());
+        let make = |raw, goal: Proposition, rule, assumptions: Vec<Proposition>| {
+            let rows = assumptions
+                .iter()
+                .map(|_| KnowledgeId::new(raw).unwrap())
+                .collect();
+            prepare_pending_certificate_proof(
+                ObligationId::new(raw).unwrap(),
+                point,
+                goal.clone(),
+                rows,
+                vec![],
+                assumptions,
+                vec![],
+                ProofEvidenceEnvelope {
+                    identity: EvidenceIdentity::new(raw).unwrap(),
+                    proof_system_marker: ProofSystemMarker::CURRENT,
+                    proof: ProofNode {
+                        conclusion: goal,
+                        rule,
+                    },
+                },
+                None,
+                false,
+                false,
+            )
+        };
+        let mut pending = vec![make(
+            1,
+            Proposition::Truth,
+            ProofRule::Primitive(proof_admission::PrimitiveJudgment::Truth),
+            vec![],
+        )];
+        for (index, expression) in expressions.into_iter().enumerate() {
+            let goal = Proposition::Equal(expression.clone(), expression);
+            pending.push(make(
+                index as u64 + 2,
+                goal.clone(),
+                ProofRule::Assumption { index: 0 },
+                vec![goal],
+            ));
+        }
+        assert_eq!(
+            pending.iter().map(|item| item.tier).collect::<Vec<_>>(),
+            [0, 3, 5, 4]
+        );
+        let before = compile_work_counters().kernel_verifications;
+        let results = verify_pending_batch(
+            &PropositionContext::default(),
+            MachineId::new(1).unwrap(),
+            &pending,
+            &mut Default::default(),
+        );
+        assert!(results.iter().all(Result::is_ok), "{results:?}");
+        assert_eq!(compile_work_counters().kernel_verifications - before, 1);
     }
 
     #[test]

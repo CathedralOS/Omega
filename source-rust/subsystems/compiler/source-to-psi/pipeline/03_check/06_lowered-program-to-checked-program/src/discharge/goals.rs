@@ -1695,12 +1695,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                                  proof: ProofEvidenceEnvelope|
      -> Checked<ArrivalOutcome> {
         let outcome = if let ArrivalDisposition::VerifyOnly { cache } = disposition {
-            let is_zero_premise_primitive =
-                matches!(proof.proof.rule, proof_admission::ProofRule::Primitive(_))
-                    && selected.assumptions.is_empty()
-                    && selected.axioms.is_empty()
-                    && proof.proof.conclusion == goal;
-            if defer_verify && !is_zero_premise_primitive {
+            if defer_verify {
                 return Ok(ArrivalOutcome::DeferredVerify {
                     pending: Box::new(prepare_pending_batch_proof(
                         obligation, point, goal, selected, proof,
@@ -1872,8 +1867,13 @@ pub(crate) fn decide_indexed_with_arrivals(
                         finish(evidence, used_assumptions, used_axioms)
                     }
                 };
-                let defer_cert = defer_verify
-                    && matches!(disposition, ArrivalDisposition::VerifyOnly { cache: false });
+                let (defer_cert, defer_cache) = match disposition {
+                    ArrivalDisposition::VerifyOnly { cache } if defer_verify => (true, cache),
+                    ArrivalDisposition::CacheOnly
+                    | ArrivalDisposition::ReturnAndCache
+                    | ArrivalDisposition::ReturnOnce
+                    | ArrivalDisposition::VerifyOnly { .. } => (false, false),
+                };
                 let try_direct =
                     |live: &Hypotheses<&Proposition, &Proposition>| -> Option<ArrivalOutcome> {
                         if !cert_goal_exact {
@@ -1908,7 +1908,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                                         false,
                                     ),
                                 ),
-                                cache: false,
+                                cache: defer_cache,
                             });
                         }
                         let observed = super::knowledge_index::formed_observation_axioms(
@@ -1963,7 +1963,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                                         true,
                                     ),
                                 ),
-                                cache: false,
+                                cache: defer_cache,
                             });
                         }
                         let observed = super::knowledge_index::formed_observation_axioms(
@@ -2024,7 +2024,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                                     false,
                                 ),
                             ),
-                            cache: false,
+                            cache: defer_cache,
                         });
                     }
                     let observed = super::knowledge_index::formed_observation_axioms(
@@ -2080,7 +2080,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                                         true,
                                     ),
                                 ),
-                                cache: false,
+                                cache: defer_cache,
                             });
                         }
                         let observed = super::knowledge_index::formed_observation_axioms(
@@ -3964,7 +3964,9 @@ fn decide_indexed_discharged_inner(
             && proof_evidence.proof.conclusion == goal;
         match seal_mode {
             EvidenceMode::None => {
-                if defer_verify && !is_zero_premise {
+                if defer_verify
+                    && !(is_zero_premise && proofs.is_some_and(|ledger| ledger.records_output()))
+                {
                     return Ok(BatchedObligationOutcome::Deferred {
                         pending: Box::new(prepare_pending_batch_proof(
                             obligation,
@@ -6183,4 +6185,90 @@ mod arrival_resolution_tests {
                 .is_none()
         );
     }
+}
+
+#[test]
+fn cacheable_arrival_certificate_waits_for_kernel_batch() {
+    use terminal_check_tables::values::{Justification, KnowledgeRow};
+    let mut input =
+        crate::test_pipeline::lower_entry_with_core("machine entry(value: u64) -> u64 { value }");
+    let machine = input
+        .module
+        .machines
+        .iter()
+        .find(|machine| !machine.parameters.is_empty())
+        .unwrap();
+    let id = machine.id;
+    let tables = input.tables.machines.get_mut(id).unwrap();
+    let block = machine.blocks.first().unwrap().id;
+    let point = ProgramPoint::BlockEntry(block);
+    let goal = Proposition::Atom(semantic_vocabulary::PropositionId::new(1).unwrap());
+    tables.knowledge.push(KnowledgeRow {
+        proposition: tables.propositions.intern_ref(&goal),
+        available_from: point,
+        justification: Justification::BlockInvariant { block },
+        premises: Vec::new(),
+    });
+    let graph = Graph::new(id, machine, tables).unwrap();
+    let mut knowledge = KnowledgeIndex::new(&graph, tables).unwrap();
+    let obligation = ObligationId::new(1).unwrap();
+    let certificate = super::PassOneArrivalCertificate {
+        obligation,
+        edge_scalar_arguments: Box::default(),
+        has_erased_arguments: true,
+        goal: goal.clone(),
+        assumptions: [goal.clone()].into(),
+        axioms: [].into(),
+        proof_evidence: ProofEvidenceEnvelope {
+            identity: semantic_vocabulary::EvidenceIdentity::new(1).unwrap(),
+            proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+            proof: proof_admission::ProofNode {
+                conclusion: goal.clone(),
+                rule: proof_admission::ProofRule::Assumption { index: 0 },
+            },
+        },
+    };
+    let context = PropositionContext::default();
+    let result = decide_indexed_with_arrivals(
+        &mut DecisionContext {
+            context: &context,
+            graph: &graph,
+            tables,
+            knowledge: &mut knowledge,
+            id,
+            activity: &mut ProofSearchActivity::default(),
+            verified_goals: None,
+        },
+        ObligationTarget {
+            obligation,
+            point,
+            goal,
+            unreached: &[],
+        },
+        ArrivalSlot {
+            verified_arrivals: &[],
+            slot: 0,
+            disposition: ArrivalDisposition::VerifyOnly { cache: true },
+            diagnose: false,
+            pass_one_arrivals: Some(&[certificate]),
+            capture_certificate: None,
+            capture_used_rows: None,
+            defer_verify: true,
+            edge_not_absurd: None,
+            disjunct_hint: None,
+        },
+        None,
+    )
+    .unwrap();
+    let ArrivalOutcome::DeferredVerify {
+        pending,
+        cache: true,
+    } = result
+    else {
+        panic!("expected deferred cacheable certificate")
+    };
+    assert!(pending.from_certificate);
+    assert!(
+        super::verify_pending_batch(&context, id, &[*pending], &mut Default::default())[0].is_ok()
+    );
 }
