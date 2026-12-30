@@ -2026,3 +2026,423 @@ public machine test_packed_output_reference(
         |lowered_ir|::lowered_program_release(move program);
     }
 }
+
+public machine test_implicit_shared_lend_call_arguments(
+    bufs: @mutable BridgeTestBufs
+)
+    satisfies LoweredToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_small_struct_case_field_and_tail_lend(bufs);
+    test_scalar_ref_slice_and_mut_coercion_lends(bufs);
+
+    // 16-byte struct projected from a borrowed sum case (exact `SnapshotBytes::Mapped`
+    // pattern) passed to `callee(mapped: @Inner, extra: u64)` plus a self-tail-call.
+    // Must pass 1 projected address register + 1 `u64` register (2 total, not 3 leaf
+    // loads) so neither pointer dereference nor subsequent arguments are corrupted.
+    machine test_small_struct_case_field_and_tail_lend(
+        bufs: @mutable BridgeTestBufs
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_ir|::LoweredProgram = create_seeded_program();
+        let word: u32 = |lowered_types|::TYPE_U64;
+        // Inner (sym 20): 16 bytes (`base: u64`, `byte_length: u64`).
+        let inner_ty: u32 = push_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 20u32, 0u32, 0u32);
+        let shared_inner_ty: u32 = push_pool_type(
+            @mutable program.types.pool,
+            |lowered_types|::TY_KIND_REFERENCE,
+            inner_ty,
+            |lowered_types|::REF_ACCESS_SHARED,
+            0u32
+        );
+        let mut_inner_ty: u32 = push_pool_type(
+            @mutable program.types.pool,
+            |lowered_types|::TY_KIND_REFERENCE,
+            inner_ty,
+            |lowered_types|::REF_ACCESS_MUTABLE,
+            0u32
+        );
+        require_ok(|lowered_ir|::append_field(@mutable program, |lowered_ir|::SourceField { symbol: 21u32, type_id: word,.. }));
+        require_ok(|lowered_ir|::append_field(@mutable program, |lowered_ir|::SourceField { symbol: 22u32, type_id: word,.. }));
+        |lowered_ir|::set_record_at(@mutable program, 19u64, |lowered_ir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+
+        // Outer (sym 30): sum with case Mapped (sym 31, payload `mapped: Inner`).
+        let outer_ty: u32 = push_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 30u32, 0u32, 0u32);
+        let shared_outer_ty: u32 = push_pool_type(
+            @mutable program.types.pool,
+            |lowered_types|::TY_KIND_REFERENCE,
+            outer_ty,
+            |lowered_types|::REF_ACCESS_SHARED,
+            0u32
+        );
+        require_ok(|lowered_ir|::append_field(@mutable program, |lowered_ir|::SourceField { symbol: 32u32, type_id: inner_ty,.. }));
+        require_ok(|lowered_ir|::append_case(@mutable program, |lowered_ir|::SourceCase { symbol: 31u32, first: 2u32, count: 1u32,.. }));
+        |lowered_ir|::set_record_at(@mutable program, 29u64, |lowered_ir|::SourceRecord::Cases { first: 0u32, count: 1u32 });
+
+        // Verify exact predicate behavior on every reference/value combination.
+        require_ok(|layouts|::is_implicit_shared_lend(@program, shared_inner_ty, inner_ty));
+        require_ok(!|layouts|::is_implicit_shared_lend(@program, shared_inner_ty, shared_inner_ty));
+        require_ok(!|layouts|::is_implicit_shared_lend(@program, shared_inner_ty, mut_inner_ty));
+        require_ok(!|layouts|::is_implicit_shared_lend(@program, mut_inner_ty, inner_ty));
+
+        // Machine 1 (spec 1): takes `outer: @Outer`, projects case field `mapped: Inner`,
+        // calls Machine 2 (`read_second(@Inner, u64)`) and Machine 3 (self-tail-call
+        // taking `@Outer, @Inner, u64`).
+        let outer_param: u32 = |lowered_ir|::append_local(@mutable program, 100u32, shared_outer_ty, true, false);
+        let entry_blk: u32 = |lowered_ir|::append_block(@mutable program);
+        let outer_val: u32 = |lowered_ir|::append_inst(@mutable program, entry_blk, |lowered_ir|::OP_PARAM, shared_outer_ty, outer_param, 0u32, 0u64);
+        let projected_mapped: u32 = |lowered_ir|::append_inst(@mutable program, entry_blk, |lowered_ir|::OP_FIELD_READ, inner_ty, outer_val, 0u32, 31u64);
+        let extra_val: u32 = |lowered_ir|::append_inst(@mutable program, entry_blk, |lowered_ir|::OP_CONST_UINT, word, 0u32, 0u32, 77u64);
+        let call2_args: u32 = program.arg_count;
+        require_ok(|lowered_ir|::append_arg(@mutable program, projected_mapped));
+        require_ok(|lowered_ir|::append_arg(@mutable program, extra_val));
+        let sum_first: u32 = |lowered_ir|::append_inst(@mutable program, entry_blk, |lowered_ir|::OP_CALL, word, 2u32, call2_args, 2u64);
+        let call3_args: u32 = program.arg_count;
+        require_ok(|lowered_ir|::append_arg(@mutable program, outer_val));
+        require_ok(|lowered_ir|::append_arg(@mutable program, projected_mapped));
+        require_ok(|lowered_ir|::append_arg(@mutable program, sum_first));
+        let final_val: u32 = |lowered_ir|::append_inst(@mutable program, entry_blk, |lowered_ir|::OP_CALL, word, 3u32, call3_args, 3u64);
+        |lowered_ir|::set_block_terminator(@mutable program, entry_blk, |lowered_ir|::TERM_RETURN, final_val, 0u32, 0u32, 0u32);
+        _ = |lowered_ir|::append_machine(
+            @mutable program,
+            |lowered_ir|::LoweredMachine {
+                sym_id: 1u32,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: word,
+                entry_block: entry_blk,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                ..
+            }
+        );
+
+        // Machine 2 (spec 2): `read_second(m: @Inner, extra: u64) -> u64` reads `m.byte_length +| extra`.
+        let m2_local_start: u32 = program.local_count;
+        let m2_param_m: u32 = |lowered_ir|::append_local(@mutable program, 101u32, shared_inner_ty, true, false);
+        let m2_param_x: u32 = |lowered_ir|::append_local(@mutable program, 102u32, word, true, false);
+        let m2_blk: u32 = |lowered_ir|::append_block(@mutable program);
+        let m2_m: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_PARAM, shared_inner_ty, m2_param_m, 0u32, 0u64);
+        let m2_x: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_PARAM, word, m2_param_x, 0u32, 0u64);
+        let m2_len: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_FIELD_READ, word, m2_m, 1u32, 0u64);
+        let m2_sum: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_ADD, word, m2_len, m2_x, 1u64);
+        |lowered_ir|::set_block_terminator(@mutable program, m2_blk, |lowered_ir|::TERM_RETURN, m2_sum, 0u32, 0u32, 0u32);
+        _ = |lowered_ir|::append_machine(
+            @mutable program,
+            |lowered_ir|::LoweredMachine {
+                sym_id: 2u32,
+                spec_id: 2u32,
+                param_start: m2_local_start,
+                param_count: 2u32,
+                return_type: word,
+                entry_block: m2_blk,
+                block_start: 1u32,
+                block_count: 1u32,
+                local_start: m2_local_start,
+                local_count: 2u32,
+                ..
+            }
+        );
+
+        // Machine 3 (spec 3): self-tail-recursive `walk(o: @Outer, m: @Inner, n: u64) -> u64`
+        // passing projected `mapped: Inner` into `@Inner` on the self-tail-call edge!
+        let m3_local_start: u32 = program.local_count;
+        let m3_param_o: u32 = |lowered_ir|::append_local(@mutable program, 103u32, shared_outer_ty, true, false);
+        let m3_param_m: u32 = |lowered_ir|::append_local(@mutable program, 104u32, shared_inner_ty, true, false);
+        let m3_param_n: u32 = |lowered_ir|::append_local(@mutable program, 105u32, word, true, false);
+        let m3_entry: u32 = |lowered_ir|::append_block(@mutable program);
+        let m3_done: u32 = |lowered_ir|::append_block(@mutable program);
+        let m3_step: u32 = |lowered_ir|::append_block(@mutable program);
+        let m3_o: u32 = |lowered_ir|::append_inst(@mutable program, m3_entry, |lowered_ir|::OP_PARAM, shared_outer_ty, m3_param_o, 0u32, 0u64);
+        let m3_m: u32 = |lowered_ir|::append_inst(@mutable program, m3_entry, |lowered_ir|::OP_PARAM, shared_inner_ty, m3_param_m, 0u32, 0u64);
+        let m3_n: u32 = |lowered_ir|::append_inst(@mutable program, m3_entry, |lowered_ir|::OP_PARAM, word, m3_param_n, 0u32, 0u64);
+        let m3_zero: u32 = |lowered_ir|::append_inst(@mutable program, m3_entry, |lowered_ir|::OP_CONST_UINT, word, 0u32, 0u32, 0u64);
+        let m3_is_zero: u32 = |lowered_ir|::append_inst(@mutable program, m3_entry, |lowered_ir|::OP_EQ, |lowered_types|::TYPE_BOOL, m3_n, m3_zero, 0u64);
+        |lowered_ir|::set_block_terminator(@mutable program, m3_entry, |lowered_ir|::TERM_BRANCH, m3_is_zero, 0u32, m3_done, m3_step);
+        |lowered_ir|::begin_block_insts(@mutable program, m3_done);
+        let m3_res: u32 = |lowered_ir|::append_inst(@mutable program, m3_done, |lowered_ir|::OP_FIELD_READ, word, m3_m, 1u32, 0u64);
+        |lowered_ir|::set_block_terminator(@mutable program, m3_done, |lowered_ir|::TERM_RETURN, m3_res, 0u32, 0u32, 0u32);
+        |lowered_ir|::begin_block_insts(@mutable program, m3_step);
+        let m3_mapped: u32 = |lowered_ir|::append_inst(@mutable program, m3_step, |lowered_ir|::OP_FIELD_READ, inner_ty, m3_o, 0u32, 31u64);
+        let m3_one: u32 = |lowered_ir|::append_inst(@mutable program, m3_step, |lowered_ir|::OP_CONST_UINT, word, 0u32, 0u32, 1u64);
+        let m3_next: u32 = |lowered_ir|::append_inst(@mutable program, m3_step, |lowered_ir|::OP_SUB, word, m3_n, m3_one, 1u64);
+        let m3_tail_args: u32 = program.arg_count;
+        require_ok(|lowered_ir|::append_arg(@mutable program, m3_o));
+        require_ok(|lowered_ir|::append_arg(@mutable program, m3_mapped));
+        require_ok(|lowered_ir|::append_arg(@mutable program, m3_next));
+        |lowered_ir|::set_block_terminator(@mutable program, m3_step, |lowered_ir|::TERM_TAIL_CALL, 3u32, m3_tail_args, 3u32, 0u32);
+        _ = |lowered_ir|::append_machine(
+            @mutable program,
+            |lowered_ir|::LoweredMachine {
+                sym_id: 3u32,
+                spec_id: 3u32,
+                param_start: m3_local_start,
+                param_count: 3u32,
+                return_type: word,
+                entry_block: m3_entry,
+                block_start: 2u32,
+                block_count: 3u32,
+                local_start: m3_local_start,
+                local_count: 3u32,
+                ..
+            }
+        );
+
+        mutable tables: |bridge|::AdmittedInputTables = create_tables();
+        let status: u8 = |bridge|::lower_program_to_admitted(@program, 1u64, |target_profile|::PROFILE_LINUX_X64, @mutable tables);
+        require_ok(status == |bridge|::BRIDGE_OK);
+
+        // Machine 1's calls to Machine 2 and Machine 3 must pass exact pointer + scalar
+        // counts (2 and 3 registers respectively) without flattening `Inner` into 2 leaves,
+        // and Machine 3's self-tail-call folds cleanly into a loop (so total machine calls == 2).
+        require_ok(count_ops_of_kind(@tables, |abstract_ir|::ADMIT_OP_CALL_MACHINE) == 2u64);
+        let ops: @[|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedOpInput>(@tables.ad_ops);
+        let fns: @[|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedFunctionInput>(@tables.ad_fns);
+        let blks: @[|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedBlockInput>(@tables.ad_blks);
+        match fns.length >= 1u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let first_block_index: u64 = fns[0u64].blocks_start;
+                match first_block_index < blks.length {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        let first_blk: |abstract_ir|::AdmittedBlockInput = blks[first_block_index];
+                        let start: u64 = first_blk.operations_start as u64;
+                        let end: u64 = start +| (first_blk.operations_len as u64);
+                        match start <= end && end <= ops.length {
+                            false -> {
+                                crash Trap;
+                            },
+                            true -> {
+                                // No load_field should appear in Machine 1: `projected_mapped` stays an address!
+                                require_ok(count_ops_in_range(ops, start, end, |abstract_ir|::ADMIT_OP_LOAD_FIELD, 0u64) == 0u64);
+                                require_ok(find_call_arg_count(ops, start, end, 2u64) == 2u32);
+                                require_ok(find_call_arg_count(ops, start, end, 3u64) == 3u32);
+                            }
+                        };
+                    }
+                };
+            }
+        };
+        verify_stage00_admits(@tables, bufs);
+        |bridge|::admitted_input_tables_release(move tables);
+        |lowered_ir|::lowered_program_release(move program);
+    }
+
+    // Covers implicit shared lend of: scalar local, scalar rvalue constant,
+    // reference `@u64` lent to `@@u64`, slice `@[u8]` lent to `@@[u8]`, and
+    // verifies direct `@mutable u64 -> @u64` does NOT add an extra indirection.
+    machine test_scalar_ref_slice_and_mut_coercion_lends(
+        bufs: @mutable BridgeTestBufs
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_ir|::LoweredProgram = create_seeded_program();
+        let word: u32 = |lowered_types|::TYPE_U64;
+        let shared_word: u32 = push_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_REFERENCE, word, |lowered_types|::REF_ACCESS_SHARED, 0u32);
+        let mut_word: u32 = push_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_REFERENCE, word, |lowered_types|::REF_ACCESS_MUTABLE, 0u32);
+        let shared_ref_word: u32 = push_pool_type(
+            @mutable program.types.pool,
+            |lowered_types|::TY_KIND_REFERENCE,
+            shared_word,
+            |lowered_types|::REF_ACCESS_SHARED,
+            0u32
+        );
+        let byte_slice: u32 = push_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
+        let shared_slice: u32 = push_pool_type(
+            @mutable program.types.pool,
+            |lowered_types|::TY_KIND_REFERENCE,
+            byte_slice,
+            |lowered_types|::REF_ACCESS_SHARED,
+            0u32
+        );
+        let shared_ref_slice: u32 = push_pool_type(
+            @mutable program.types.pool,
+            |lowered_types|::TY_KIND_REFERENCE,
+            shared_slice,
+            |lowered_types|::REF_ACCESS_SHARED,
+            0u32
+        );
+
+        require_ok(|layouts|::is_implicit_shared_lend(@program, shared_word, word));
+        require_ok(!|layouts|::is_implicit_shared_lend(@program, shared_word, mut_word));
+        require_ok(|layouts|::is_implicit_shared_lend(@program, shared_ref_word, shared_word));
+        require_ok(!|layouts|::is_implicit_shared_lend(@program, shared_ref_word, shared_ref_word));
+        require_ok(|layouts|::is_implicit_shared_lend(@program, shared_ref_slice, shared_slice));
+        require_ok(!|layouts|::is_implicit_shared_lend(@program, shared_slice, shared_slice));
+
+        // Machine 1 (spec 1): receives `(s: @[u8], mw: @mutable u64)`, defines local `x: u64`,
+        // calls Machine 2 (`check_all(@u64, @u64, @@u64, @@[u8], @u64) -> u64`) passing:
+        //   arg 0: `x` (scalar local -> @u64)
+        //   arg 1: `42u64` (scalar rvalue -> @u64)
+        //   arg 2: `rw` (`@u64` -> `@@u64`)
+        //   arg 3: `s` (`@[u8]` -> `@@[u8]`)
+        //   arg 4: `mw` (`@mutable u64` -> `@u64`, direct coercion, no temp store!)
+        let p_slice: u32 = |lowered_ir|::append_local(@mutable program, 200u32, shared_slice, true, false);
+        let p_mut_w: u32 = |lowered_ir|::append_local(@mutable program, 201u32, mut_word, true, false);
+        let l_x: u32 = |lowered_ir|::append_local(@mutable program, 202u32, word, false, false);
+        let m1_blk: u32 = |lowered_ir|::append_block(@mutable program);
+        let v_slice: u32 = |lowered_ir|::append_inst(@mutable program, m1_blk, |lowered_ir|::OP_PARAM, shared_slice, p_slice, 0u32, 0u64);
+        let v_mut_w: u32 = |lowered_ir|::append_inst(@mutable program, m1_blk, |lowered_ir|::OP_PARAM, mut_word, p_mut_w, 0u32, 0u64);
+        let v_ten: u32 = |lowered_ir|::append_inst(@mutable program, m1_blk, |lowered_ir|::OP_CONST_UINT, word, 0u32, 0u32, 10u64);
+        _ = |lowered_ir|::append_inst(@mutable program, m1_blk, |lowered_ir|::OP_STORE_LOCAL, word, l_x, v_ten, 0u64);
+        let v_x: u32 = |lowered_ir|::append_inst(@mutable program, m1_blk, |lowered_ir|::OP_LOAD_LOCAL, word, l_x, 0u32, 0u64);
+        let v_42: u32 = |lowered_ir|::append_inst(@mutable program, m1_blk, |lowered_ir|::OP_CONST_UINT, word, 0u32, 0u32, 42u64);
+        let v_rw: u32 = |lowered_ir|::append_inst(@mutable program, m1_blk, |lowered_ir|::OP_BORROW, shared_word, v_x, |lowered_types|::REF_ACCESS_SHARED, 0u64);
+        let call_args: u32 = program.arg_count;
+        require_ok(|lowered_ir|::append_arg(@mutable program, v_x));
+        require_ok(|lowered_ir|::append_arg(@mutable program, v_42));
+        require_ok(|lowered_ir|::append_arg(@mutable program, v_rw));
+        require_ok(|lowered_ir|::append_arg(@mutable program, v_slice));
+        require_ok(|lowered_ir|::append_arg(@mutable program, v_mut_w));
+        let call_res: u32 = |lowered_ir|::append_inst(@mutable program, m1_blk, |lowered_ir|::OP_CALL, word, 2u32, call_args, 5u64);
+        |lowered_ir|::set_block_terminator(@mutable program, m1_blk, |lowered_ir|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
+        _ = |lowered_ir|::append_machine(
+            @mutable program,
+            |lowered_ir|::LoweredMachine {
+                sym_id: 1u32,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 2u32,
+                return_type: word,
+                entry_block: m1_blk,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 3u32,
+                ..
+            }
+        );
+
+        // Machine 2 (spec 2): `check_all(a: @u64, b: @u64, c: @@u64, d: @@[u8], e: @u64) -> u64`.
+        let m2_local_start: u32 = program.local_count;
+        let q_a: u32 = |lowered_ir|::append_local(@mutable program, 210u32, shared_word, true, false);
+        let q_b: u32 = |lowered_ir|::append_local(@mutable program, 211u32, shared_word, true, false);
+        let q_c: u32 = |lowered_ir|::append_local(@mutable program, 212u32, shared_ref_word, true, false);
+        let q_d: u32 = |lowered_ir|::append_local(@mutable program, 213u32, shared_ref_slice, true, false);
+        let q_e: u32 = |lowered_ir|::append_local(@mutable program, 214u32, shared_word, true, false);
+        let m2_blk: u32 = |lowered_ir|::append_block(@mutable program);
+        let ra: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_PARAM, shared_word, q_a, 0u32, 0u64);
+        let rb: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_PARAM, shared_word, q_b, 0u32, 0u64);
+        let rc: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_PARAM, shared_ref_word, q_c, 0u32, 0u64);
+        let rd: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_PARAM, shared_ref_slice, q_d, 0u32, 0u64);
+        let re: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_PARAM, shared_word, q_e, 0u32, 0u64);
+        let va: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_DEREF, word, ra, 0u32, 0u64);
+        let vb: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_DEREF, word, rb, 0u32, 0u64);
+        let rc_inner: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_DEREF, shared_word, rc, 0u32, 0u64);
+        let vc: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_DEREF, word, rc_inner, 0u32, 0u64);
+        let rd_slice: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_DEREF, shared_slice, rd, 0u32, 0u64);
+        let vd: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_COLLECTION_LENGTH, word, rd_slice, 0u32, 0u64);
+        let ve: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_DEREF, word, re, 0u32, 0u64);
+        let s1: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_ADD, word, va, vb, 1u64);
+        let s2: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_ADD, word, s1, vc, 1u64);
+        let s3: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_ADD, word, s2, vd, 1u64);
+        let s4: u32 = |lowered_ir|::append_inst(@mutable program, m2_blk, |lowered_ir|::OP_ADD, word, s3, ve, 1u64);
+        |lowered_ir|::set_block_terminator(@mutable program, m2_blk, |lowered_ir|::TERM_RETURN, s4, 0u32, 0u32, 0u32);
+        _ = |lowered_ir|::append_machine(
+            @mutable program,
+            |lowered_ir|::LoweredMachine {
+                sym_id: 2u32,
+                spec_id: 2u32,
+                param_start: m2_local_start,
+                param_count: 5u32,
+                return_type: word,
+                entry_block: m2_blk,
+                block_start: 1u32,
+                block_count: 1u32,
+                local_start: m2_local_start,
+                local_count: 5u32,
+                ..
+            }
+        );
+
+        mutable tables: |bridge|::AdmittedInputTables = create_tables();
+        let status: u8 = |bridge|::lower_program_to_admitted(@program, 1u64, |target_profile|::PROFILE_LINUX_X64, @mutable tables);
+        require_ok(status == |bridge|::BRIDGE_OK);
+
+        // Machine 1 passes exactly 5 pointer registers (one per formal), NOT 6 (slice
+        // must be materialized to 1 pointer register!) and arg 4 (`mw`) is passed directly
+        // as parameter register 3 (since param 0 is slice regs 1..2, param 1 is reg 3).
+        let ops: @[|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedOpInput>(@tables.ad_ops);
+        let args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@tables.ad_args);
+        let fns: @[|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedFunctionInput>(@tables.ad_fns);
+        let blks: @[|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedBlockInput>(@tables.ad_blks);
+        match fns.length >= 1u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let first_block_index: u64 = fns[0u64].blocks_start;
+                match first_block_index < blks.length {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        let first_blk: |abstract_ir|::AdmittedBlockInput = blks[first_block_index];
+                        let start: u64 = first_blk.operations_start as u64;
+                        let end: u64 = start +| (first_blk.operations_len as u64);
+                        match start <= end && end <= ops.length && args.length == 5u64 {
+                            false -> {
+                                crash Trap;
+                            },
+                            true -> {
+                                require_ok(find_call_arg_count(ops, start, end, 2u64) == 5u32);
+                                // Arg 4 of the call must be parameter register 3 (`mw` passed directly without extra indirection).
+                                require_ok(args[4u64] == 3u32);
+                                // Arg 2 (`rw -> @@u64`) must NOT equal Arg 0 (`&x` frame home): it holds a distinct temp frame storing `&x`!
+                                require_ok(args[2u64] != args[0u64]);
+                            }
+                        };
+                    }
+                };
+            }
+        };
+        verify_stage00_admits(@tables, bufs);
+        |bridge|::admitted_input_tables_release(move tables);
+        |lowered_ir|::lowered_program_release(move program);
+    }
+
+    machine count_ops_in_range(
+        ops: @[|abstract_ir|::AdmittedOpInput],
+        index: u64,
+        end: u64,
+        target_kind: u8,
+        accumulated: u64
+    ) -> u64
+        requires index <= end && end <= ops.length
+        terminates by end - index
+    {
+        transition {
+            index == end -> accumulated,
+            ops[index].operation_kind == target_kind -> count_ops_in_range(ops, index + 1u64, end, target_kind, accumulated +| 1u64),
+            _ -> count_ops_in_range(ops, index + 1u64, end, target_kind, accumulated)
+        }
+    }
+
+    machine find_call_arg_count(
+        ops: @[|abstract_ir|::AdmittedOpInput],
+        index: u64,
+        end: u64,
+        target_machine_id: u64
+    ) -> u32
+        requires index <= end && end <= ops.length
+        terminates by end - index
+    {
+        transition {
+            index == end -> 0u32,
+            ops[index].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && ops[index].call_target_id == target_machine_id -> ops[index].arguments.count,
+            _ -> find_call_arg_count(ops, index + 1u64, end, target_machine_id)
+        }
+    }
+}

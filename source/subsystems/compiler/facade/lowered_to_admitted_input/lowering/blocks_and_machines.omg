@@ -644,6 +644,10 @@ machine prescan_blocks_and_locals(
                     @mutable plan,
                     next_emitted_id
                 );
+                match inst_status == |bridge_tables|::BRIDGE_OK && blk.terminator_kind == 4u8 {
+                    true -> mark_call_shared_lends(lowered, state, blk.term_val_a, blk.term_val_b as u64, blk.term_target_true as u64),
+                    false -> {}
+                };
                 match inst_status != |bridge_tables|::BRIDGE_OK {
                     true -> inst_status,
                     false -> {
@@ -787,6 +791,16 @@ machine prescan_blocks_and_locals(
                         };
                         |bridge_tables|::BRIDGE_OK
                     },
+                    inst.op == 33u8 -> {
+                        // OP_CALL: mark Tier 2 frame home for any loaded local implicitly shared-lent to `@T`.
+                        mark_call_shared_lends(lowered, state, inst.arg_a, inst.arg_b as u64, inst.imm_u64);
+                        |bridge_tables|::BRIDGE_OK
+                    },
+                    inst.op == 41u8 -> {
+                        // OP_BOUNDARY_CALL: mark Tier 2 frame home for any loaded local implicitly shared-lent to `@T`.
+                        mark_boundary_shared_lends(lowered, state, inst.arg_a, inst.arg_b as u64, inst.imm_u64);
+                        |bridge_tables|::BRIDGE_OK
+                    },
                     inst.op == 0u8 || inst.op == 48u8 || inst.op > 68u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE,
                     _ -> {
                         let passthrough_status: u8 = |bridge_tables|::BRIDGE_OK;
@@ -800,6 +814,107 @@ machine prescan_blocks_and_locals(
             }
         };
         outcome
+    }
+
+    machine mark_shared_lend_local(
+        lowered: @|lowered_ir|::LoweredProgram,
+        state: @mutable |machine_state|::MachineLoweringState,
+        arg_inst_id: u32,
+        formal_type_id: u32
+    ) {
+        match arg_inst_id != 0u32 && (arg_inst_id as u64) <= (lowered.inst_count as u64) {
+            true -> {
+                let src_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(lowered, (arg_inst_id - 1u32) as u64);
+                match (src_inst.op == 4u8 || src_inst.op == 5u8) && |types_and_layouts|::is_implicit_shared_lend(lowered, formal_type_id, src_inst.type_id) {
+                    true -> {
+                        mutable l_slot: |machine_state|::LocalSlot = |machine_state|::get_local_slot(state, src_inst.arg_a);
+                        match l_slot.kind != |types_and_layouts|::VAL_KIND_UNSUPPORTED {
+                            true -> {
+                                l_slot.needs_frame_home = true;
+                                _ = |machine_state|::set_local_slot(state, src_inst.arg_a, l_slot);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+    }
+
+    machine mark_call_shared_lends(
+        lowered: @|lowered_ir|::LoweredProgram,
+        state: @mutable |machine_state|::MachineLoweringState,
+        callee_spec_id: u32,
+        args_start: u64,
+        arg_count: u64
+    ) {
+        let callee_id: u64 = |lowered_ir|::find_machine_by_spec(lowered, callee_spec_id) as u64;
+        match callee_id != 0u64 && callee_id <= (lowered.machine_count as u64) && args_start <= (lowered.arg_count as u64) && arg_count <= (lowered.arg_count as u64) - args_start {
+            true -> {
+                let callee: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(lowered, callee_id -| 1u64);
+                scan_call_args(lowered, state, callee, args_start, arg_count, 0u64);
+            },
+            false -> {}
+        };
+
+        machine scan_call_args(
+            lowered: @|lowered_ir|::LoweredProgram,
+            state: @mutable |machine_state|::MachineLoweringState,
+            callee: |lowered_ir|::LoweredMachine,
+            args_start: u64,
+            arg_count: u64,
+            arg_index: u64
+        )
+            requires arg_index <= arg_count
+            terminates by arg_count - arg_index
+        {
+            match arg_index < arg_count {
+                true -> {
+                    let arg_inst_id: u32 = |lowered_ir|::args_at(lowered, args_start +| arg_index);
+                    let formal_type_id: u32 = |types_and_layouts|::callee_formal_type_id(lowered, callee, arg_index);
+                    mark_shared_lend_local(lowered, state, arg_inst_id, formal_type_id);
+                    scan_call_args(lowered, state, callee, args_start, arg_count, arg_index + 1u64)
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine mark_boundary_shared_lends(
+        lowered: @|lowered_ir|::LoweredProgram,
+        state: @mutable |machine_state|::MachineLoweringState,
+        application_id: u32,
+        args_start: u64,
+        arg_count: u64
+    ) {
+        match application_id != 0u32 && args_start <= (lowered.arg_count as u64) && arg_count <= (lowered.arg_count as u64) - args_start {
+            true -> scan_boundary_args(lowered, state, application_id, args_start, arg_count, 0u64),
+            false -> {}
+        };
+
+        machine scan_boundary_args(
+            lowered: @|lowered_ir|::LoweredProgram,
+            state: @mutable |machine_state|::MachineLoweringState,
+            application_id: u32,
+            args_start: u64,
+            arg_count: u64,
+            arg_index: u64
+        )
+            requires arg_index <= arg_count
+            terminates by arg_count - arg_index
+        {
+            match arg_index < arg_count {
+                true -> {
+                    let arg_inst_id: u32 = |lowered_ir|::args_at(lowered, args_start +| arg_index);
+                    let formal_type_id: u32 = |types_and_layouts|::boundary_formal_type_id(lowered, application_id, arg_index);
+                    mark_shared_lend_local(lowered, state, arg_inst_id, formal_type_id);
+                    scan_boundary_args(lowered, state, application_id, args_start, arg_count, arg_index + 1u64)
+                },
+                false -> {}
+            };
+        }
     }
 
     machine scan_loads_for_cross_block(
