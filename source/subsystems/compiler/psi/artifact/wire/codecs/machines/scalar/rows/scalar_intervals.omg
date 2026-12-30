@@ -78,7 +78,6 @@ machine product_factor(
 }
 
 const SAFE_ADD_BOUND: i128 = 20000000000000000000i128;
-const SAFE_MUL_BOUND: i128 = 1000000000000000000i128;
 
 machine interval_min(
     first: i128,
@@ -592,16 +591,16 @@ machine eval_mul_interval(
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
     let outcome: ScalarInterval = match {
-        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
-        left.lo < -SAFE_MUL_BOUND || left.lo > SAFE_MUL_BOUND || left.hi < -SAFE_MUL_BOUND || left.hi > SAFE_MUL_BOUND || right.lo < -SAFE_MUL_BOUND || right.lo > SAFE_MUL_BOUND || right.hi < -SAFE_MUL_BOUND || right.hi > SAFE_MUL_BOUND ->
-            range,
+        !range.valid || !in_carrier(left, range) || !in_carrier(right, range) -> range,
         _ -> {
-            let first_parameter: i128 = left.lo * right.lo;
-            let second_parameter: i128 = left.lo * right.hi;
-            let p2: i128 = left.hi * right.lo;
-            let p3: i128 = left.hi * right.hi;
-            let lo: i128 = interval_min(interval_min(first_parameter, second_parameter), interval_min(p2, p3));
-            let hi: i128 = interval_max(interval_max(first_parameter, second_parameter), interval_max(p2, p3));
+            // Products outside i128 are also outside every wire carrier. Saturating
+            // the endpoints here keeps their order for the carrier check below.
+            let low_low: i128 = left.lo *| right.lo;
+            let low_high: i128 = left.lo *| right.hi;
+            let high_low: i128 = left.hi *| right.lo;
+            let high_high: i128 = left.hi *| right.hi;
+            let lo: i128 = interval_min(interval_min(low_low, low_high), interval_min(high_low, high_high));
+            let hi: i128 = interval_max(interval_max(low_low, low_high), interval_max(high_low, high_high));
             match {
                 saturating ->
                     ScalarInterval {

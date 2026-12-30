@@ -9,6 +9,7 @@ use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
 use codecs/machines/records/integer_predicates.omg as predicates;
 use codecs/machines/records/record_requirements.omg as rules;
 use codecs/machines/records/operand_ranges.omg;
@@ -165,10 +166,39 @@ public machine retain(
     outcome
 }
 
-// A shared parameter and an exclusive parameter have disjoint
-// storage. Reading the former cannot observe an update to the latter.
-// All other reads, calls, owner changes and block boundaries end the
-// window. The last store carries its proof.
+// A literal uses no storage. A plain integer read immediately after a
+// fixed store to the same field snapshots that store's SSA value. Its
+// range comes from the write, without assuming the owner's predicate.
+machine window_value(
+    rows: @[|scalar|::ScalarOperation],
+    at: u64,
+    owner: u64,
+    domain: @Obligation
+) -> bool8 {
+    let outcome: bool8 = match {
+        at >= rows.length || owner == 0 -> false,
+        _ -> {
+            let read: |scalar|::ScalarOperation = rows[at];
+            let ty: |scalar|::ScalarType = read.result.scalar_type;
+            match {
+                read.result.id == 0 || !|scalar|::fixed_integer(ty) || ty.qualifications != 0 || ty.contract_id != 0 -> false,
+                read.kind == |scalar|::INTEGER_CONSTANT -> true,
+                at == 0 || domain.nested || domain.selected != 0 -> false,
+                read.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD || read.left != owner || read.storage_place != 0 || read.runtime_index_slot != 0 -> false,
+                _ -> {
+                    let write: |scalar|::ScalarOperation = rows[at - 1];
+                    write.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && write.left == owner && write.constant == read.constant && write.runtime_index_slot == 0
+                        && write.right != 0
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// The last store carries the proof for the entire window. Only scalar
+// snapshots, literals and reads of disjoint shared parameters can occur
+// between writes. Calls, custody changes and block boundaries end it.
 public machine join_stores(
     locals: @|homes|::Locals,
     domains: @mutable DomainPool,
@@ -182,13 +212,15 @@ public machine join_stores(
     match {
         start >= index || index > rows.length || operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || !pending(@current_domain) -> {},
         _ -> {
-            let at: u64 = previous(locals, domains, @domain_rows[..], @rows[start..index], operation.left, index - start);
+            let at: u64 = previous(locals, domains, @domain_rows[..], @rows[start..index], operation.left, @current_domain, index - start);
             let slot: u64 = start +| at;
             let previous_domain: Obligation = match slot < index && slot < rows.length {
                 true -> get_domain(domains, @domain_rows[..], rows[slot].domain_slot),
                 false -> Obligation { .. }
             };
-            match slot < index && slot < rows.length && previous_domain.selected == current_domain.selected {
+            match slot < index && slot < rows.length && previous_domain.selected == current_domain.selected && previous_domain.first == current_domain.first
+                    && previous_domain.count == current_domain.count && previous_domain.offset == current_domain.offset && previous_domain.nested == current_domain.nested
+                    && previous_domain.clauses.start == current_domain.clauses.start && previous_domain.clauses.end == current_domain.clauses.end {
                 true -> {
                     let merged: Obligation = Obligation {
                         nested: current_domain.nested,
@@ -199,8 +231,12 @@ public machine join_stores(
                         first: current_domain.first,
                         count: current_domain.count
                     };
-                    let _ok: bool8 = set_domain(domains, domain_rows, @mutable operation.domain_slot, merged);
-                    rows[slot].domain_slot = 0u16;
+                    match set_domain(domains, domain_rows, @mutable operation.domain_slot, merged) {
+                        true -> {
+                            rows[slot].domain_slot = 0u16;
+                        },
+                        false -> {}
+                    };
                 },
                 false -> {}
             }
@@ -213,6 +249,7 @@ public machine join_stores(
         domain_rows: @[Obligation],
         rows: @[|scalar|::ScalarOperation],
         owner: u64,
+        current: @Obligation,
         left: u64
     ) -> u64
         terminates by left
@@ -224,8 +261,8 @@ public machine join_stores(
                 let prior_domain: Obligation = get_domain(domains, domain_rows, prior.domain_slot);
                 match {
                     prior.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && prior.left == owner && pending(@prior_domain) -> left - 1,
-                    prior.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && prior.left != owner && |sets|::contains (locals.writable_parameters, owner) && |homes|::is_shared(locals, prior.left) ->
-                        previous(locals, domains, domain_rows, rows, owner, left - 1),
+                    window_value(rows, left - 1, owner, current) || (prior.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && prior.left != owner && |sets|::contains (locals.writable_parameters, owner) && |homes|::is_shared(locals, prior.left)) ->
+                        previous(locals, domains, domain_rows, rows, owner, current, left - 1),
                     _ -> rows.length
                 }
             }
@@ -558,7 +595,7 @@ public machine proves_with_scratch(
             false -> last
         };
         let outcome: bool8 = match {
-            remaining > 0 && store_op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && store_op.left != last.left ->
+            remaining > 0 && remaining < last_domain.preceding_ops && (window_value(prior, at, last.left, @last_domain) || (store_op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && store_op.left != last.left)) ->
                 writes_sparse(
                     body,
                     table,
@@ -1786,6 +1823,103 @@ public machine restores_with_scratch(
     outcome
 }
 
+// A record loan can replace several fields in one call. Bind them all
+// before checking the enclosing clauses. Only the callee's own declared
+// storage domain and its checked exits constrain the new values.
+public machine restores_record(
+    changes: @mutable [|predicates|::Field],
+    bindings: @mutable [|predicates|::Field],
+    bytes: @[u8],
+    caller: @|scalar|::ScalarBodyResult,
+    callee: @|scalar|::ScalarBodyResult,
+    argument: |inputs|::Input,
+    formal: |inputs|::Input,
+    recursive: bool8
+) -> bool8 {
+    let place: u64 = argument.place;
+    let first: u64 = argument.projection.position -| 1;
+    let count: u64 = argument.projection.owner_width;
+    let width: u64 = argument.count;
+    let outcome: bool8 = match {
+        place == 0 || place > caller.layout.first.length || formal.place == 0 || formal.place > callee.layout.first.length -> false,
+        formal.storage == 0 || argument.storage != formal.storage || formal.count != width || width == 0 -> false,
+        argument.projection.position == 0 || first >= count || width > count - first || caller.layout.domains.count > caller.layout.domains.rows.length -> false,
+        _ -> {
+            let base: u64 = caller.layout.first[place - 1] as u64;
+            let check: Obligation = Obligation {
+                clauses: argument.projection.requirements,
+                first: base,
+                count: count,
+                nested: overlaps(@caller.layout.domains, base, count, caller.layout.domains.count),
+                ..
+            };
+            let active: bool8 = pending(@check);
+            match {
+                active && (argument.element.index != 0 || width > changes.length) -> false,
+                !record_fields(changes, bytes, caller, callee, place, first, formal, recursive, active, 0) -> false,
+                !active -> true,
+                _ -> width <= changes.length && preserved_sparse(bytes, caller, check, bindings, @changes[..width], true)
+            }
+        }
+    };
+    outcome
+
+    machine record_fields(
+        changes: @mutable [|predicates|::Field],
+        bytes: @[u8],
+        caller: @|scalar|::ScalarBodyResult,
+        callee: @|scalar|::ScalarBodyResult,
+        place: u64,
+        first: u64,
+        formal: |inputs|::Input,
+        recursive: bool8,
+        active: bool8,
+        offset: u64
+    ) -> bool8
+        requires offset <= formal.count
+        terminates by formal.count - offset
+    {
+        let field: u64 = first +| offset;
+        let outcome: bool8 = match offset == formal.count {
+            true -> true,
+            false -> {
+                let ty: |scalar|::ScalarType = |field_layout|::local_field_type(@caller.layout, place, field);
+                match {
+                    ty.tag == 0 || !|scalar|::same_qualified_type(ty, |field_layout|::local_field_type(@callee.layout, formal.place, offset)) -> false,
+                    !active -> record_fields(changes, bytes, caller, callee, place, first, formal, recursive, active, offset + 1),
+                    offset >= changes.length -> false,
+                    _ -> {
+                        let standing: |ranges|::ScalarInterval = |range_evidence|::declared_range(
+                            bytes,
+                            @callee.layout,
+                            formal,
+                            formal.place,
+                            offset,
+                            ty,
+                            |ranges|::full_range(ty)
+                        );
+                        let subject: |conditions|::Term = |conditions|::Term::Field { place: formal.place, slot: offset };
+                        let value: |ranges|::ScalarInterval = match recursive {
+                            true -> standing,
+                            false ->
+                                |range_evidence|::narrow(@callee.result_bound.exit_conditions, subject, standing, callee.result_bound.exit_conditions.count)
+                        };
+                        match value.valid && value.lo <= value.hi && |scalar|::same_type(ty, value.ty) {
+                            false -> false,
+                            true -> {
+                                changes[offset] = |predicates|::Field { value: value, .. };
+                                changes[offset].key.ids[0] = field;
+                                record_fields(changes, bytes, caller, callee, place, first, formal, recursive, active, offset + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // A mutable call can change every element of a projected array
 // together. Rebind the entire slice before checking an enclosing
 // declaration. No changed element can borrow its old standing.
@@ -1821,7 +1955,7 @@ public machine restores_array(
             let element: |scalar|::ScalarType = callee.layout.array_elements[formal - 1];
             match {
                 element.tag == 0 || base > caller.layout.fields.length || count > caller.layout.fields.length - base -> false,
-                !check_elements(caller, callee, formal, element, base, first, extent, recursive, extent) -> false,
+                !check_elements(caller, callee, formal, element, base, first, extent, recursive, active, extent) -> false,
                 _ -> !active || preserved_array(bytes, caller, callee, check, bindings, base, first, extent, formal, element, recursive)
             }
         }
@@ -1853,6 +1987,7 @@ public machine restores_array(
         first: u64,
         extent: u64,
         recursive: bool8,
+        active: bool8,
         remaining: u64
     ) -> bool8
         terminates by remaining
@@ -1863,6 +1998,13 @@ public machine restores_array(
             remaining == 0 -> true,
             slot >= caller.layout.fields.length || slot >= caller.layout.field_keys.length -> false,
             !|scalar|::same_qualified_type(element, caller.layout.fields[slot]) -> false,
+            // IEEE elements have no integer interval. An unconstrained
+            // receiver needs only the matching qualified element type.
+            |scalar|::is_float(element) ->
+                match active || caller.layout.field_keys[slot].byte_predicates != 0 {
+                    true -> false,
+                    false -> check_elements(caller, callee, formal, element, base, first, extent, recursive, active, remaining - 1)
+                },
             _ -> {
                 let mask: u8 = caller.layout.field_keys[slot].byte_predicates;
                 let value: |ranges|::ScalarInterval = array_element_value(callee, formal, element, extent, remaining - 1, recursive);
@@ -1872,7 +2014,7 @@ public machine restores_array(
                     (mask & (|byte_rules|::BYTE_PREDICATE_ASCII_ONLY | |byte_rules|::BYTE_PREDICATE_NO_NUL)) != mask -> false,
                     (mask & |byte_rules|::BYTE_PREDICATE_ASCII_ONLY) != 0 && value.hi > 127 -> false,
                     (mask & |byte_rules|::BYTE_PREDICATE_NO_NUL) != 0 && value.lo <= 0 -> false,
-                    _ -> check_elements(caller, callee, formal, element, base, first, extent, recursive, remaining - 1)
+                    _ -> check_elements(caller, callee, formal, element, base, first, extent, recursive, active, remaining - 1)
                 }
             }
         };

@@ -1,0 +1,813 @@
+// A locally proved result is independent of the published clause IDs. Calls
+// can use it only after linking. No clause is synthesized or discharged here.
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
+use codecs/machines/scalar/calls/scalar_range_evidence.omg as evidence;
+use codecs/machines/scalar/admission/scalar_crash_guards.omg as guards;
+use codecs/machines/records/operand_ranges.omg;
+use codecs/layout/record_inputs.omg as inputs;
+use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
+use codecs/machines/scalar/admission/scalar_value_checks.omg as value_checks;
+use codecs/structural/structural_operation_encode.omg as structural;
+
+// Keep result evidence separate from published clauses. Each body has at
+// least one block per normal exit. Use that space as an ordered prefix so
+// result handles and temporary work lists need no separate allocation.
+public data Table {
+    count: u64;
+    pending: u64;
+    through: u64;
+}
+
+public data Summary [copy] {
+    owner: u64;
+    result: Result;
+}
+
+public data Result [copy] {
+    case Unknown;
+    case Interval(lower: u64, upper: u64);
+    case Write(assignment: Assignment);
+    case Binary(kind: u8, swapped: bool8, negated: bool8);
+    case Forward(callee: u64, swapped: bool8);
+    case Transfer(callee: u64, next: u64);
+}
+
+data Exits {
+    end: u64;
+    through: u64;
+    bounds: |ranges|::ScalarInterval;
+}
+
+public machine retain(
+    owner: u64,
+    bytes: @[u8],
+    body: @mutable |scalar|::ScalarBodyResult,
+    table: @mutable |scalar|::ScalarBlocks,
+    blocks: @mutable [|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    arguments: @[u64],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation]
+) {
+    body.result_bound.fields.scalar_result = 0;
+    let start: u64 = table.normal_results.count;
+    let full: |ranges|::ScalarInterval = |ranges|::full_range(body.result.scalar_type);
+    match {
+        !body.ok || owner == 0 || parameters.length != body.parameter_count || operations.length != body.operation_count -> {},
+        body.declared_must_crash || body.tail_count != 0 || body.cyclic || body.has_indirect_call -> {},
+        body.record_result.storage != 0 || body.result_bound.fields.count != 0 || body.block_count == 0 || body.first_block >= blocks.length || body.block_count > blocks.length - body.first_block -> {},
+        start > body.first_block || start >= blocks.length || (start != 0 && blocks[start - 1].normal_result.owner >= owner) -> {},
+        _ -> {
+            let direct: Result = match body.result.id == 0 {
+                true -> assignment(body, blocks[body.first_block], parameters, operations),
+                false -> classify(body, blocks[body.first_block], parameters, operations, arguments)
+            };
+            mutable exits: Exits = Exits { end: start, .. };
+            let complete: bool8 = match {
+                !(direct in Result::Unknown) -> {
+                    blocks[start].normal_result = Summary { owner: owner, result: direct };
+                    exits.end = start + 1;
+                    true
+                },
+                !full.valid || body.result.id == 0 -> false,
+                !body.has_direct_call && (!body.has_empty_write_frame || operations.length > table.intervals.rows.length) -> false,
+                _ -> {
+                    match !body.has_direct_call {
+                        true ->
+                            |evidence|::local_ranges(
+                                @body.requirements.rows[..0],
+                                bytes,
+                                body,
+                                table,
+                                @blocks[..],
+                                block_parameters,
+                                record_rows,
+                                rt_rows,
+                                rr_rows,
+                                arguments,
+                                parameters,
+                                operations,
+                                0
+                            ),
+                        false -> {}
+                    };
+                    collect(owner, body, table, blocks, block_parameters, arguments, parameters, operations, @mutable exits, 0)
+                }
+            };
+            let end: u64 = exits.end;
+            let local: |ranges|::ScalarInterval = exits.bounds;
+            match {
+                !complete || end > blocks.length || (end <= start && !local.valid) -> {},
+                local.valid && (end >= blocks.length || local.lo < full.lo || local.hi > full.hi || (local.lo == full.lo && local.hi == full.hi)) -> {},
+                _ -> {
+                    match local.valid && end < blocks.length {
+                        true -> {
+                            blocks[end].normal_result = Summary { owner: owner, result: interval(local) };
+                            table.normal_results.count = end + 1;
+                        },
+                        false -> {
+                            table.normal_results.count = end;
+                        }
+                    };
+                    body.result_bound.fields.scalar_result = start + 1;
+                    match exits.through > table.normal_results.through {
+                        true -> {
+                            table.normal_results.through = exits.through;
+                        },
+                        false -> {}
+                    };
+                }
+            };
+        }
+    };
+    let end: u64 = table.normal_results.count;
+    match owner >= table.normal_results.through && end <= blocks.length {
+        true -> {
+            match table.normal_results.through != 0 && table.normal_results.pending < end {
+                true -> settle(@mutable blocks[..end], table.normal_results.pending, end),
+                false -> {}
+            };
+            table.normal_results.pending = end;
+            table.normal_results.through = 0;
+        },
+        false -> {}
+    };
+}
+
+// A unit body that ends by storing an incoming scalar has a definite
+// output even without an exit clause. Keep the formal's identity so the
+// caller can apply its value after checking the entry requirements.
+public data Assignment [copy] {
+    place: u64;
+    source: u64;
+}
+
+machine assignment(
+    body: @|scalar|::ScalarBodyResult,
+    block: |scalar|::ScalarBlock,
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation]
+) -> Result {
+    let result: Result = match {
+        body.block_count != 1 || block.first_op != 0 || block.op_count != operations.length || operations.length == 0 || !(block.exit in |scalar|::ScalarExit::ReturnUnit) ->
+            Result::Unknown,
+        !|scalar|::same_type(body.result.scalar_type, |scalar|::unit_result_type()) || body.has_direct_call -> Result::Unknown,
+        _ -> {
+            let write: |scalar|::ScalarOperation = operations[operations.length - 1];
+            let place: u64 = write.left;
+            let value: u64 = write.right;
+            let ty: |scalar|::ScalarType = |value_checks|::parameter_type(parameters, parameters.length, value);
+            match {
+                write.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || write.constant != 0 || write.runtime_index_slot != 0 -> Result::Unknown,
+                place == 0 || place > body.layout.parameters.span.count as u64 || value == 0 -> Result::Unknown,
+                !|scalar|::same_qualified_type(ty, |field_layout|::local_field_type(@body.layout, place, 0)) -> Result::Unknown,
+                _ -> Result::Write { assignment: Assignment { place: place, source: value } }
+            }
+        }
+    };
+    result
+}
+
+public machine assigned_parameter(
+    table: @|scalar|::ScalarBlocks,
+    blocks: @[|scalar|::ScalarBlock],
+    callee: @|scalar|::ScalarBodyResult,
+    call: |scalar|::ScalarOperation,
+    recursive: bool8
+) -> Assignment {
+    let slot: u64 = callee.result_bound.fields.scalar_result;
+    let absent: Assignment = Assignment { .. };
+    let outcome: Assignment = match {
+        recursive || call.kind != |scalar|::UNIT_CALL || call.has_binding || call.invoke_no_normal || !(call.external in |scalar|::ExternalCall::None) -> absent,
+        slot == 0 || slot > table.normal_results.count || slot > blocks.length || call.callee == 0 || call.callee != blocks[slot - 1].normal_result.owner ->
+            absent,
+        _ -> {
+            let row: Summary = blocks[slot - 1].normal_result;
+            match row.result {
+                Result::Write { assignment } -> assignment,
+                _ -> absent
+            }
+        }
+    };
+    outcome
+}
+
+// The normal value must be precisely the operation on both formals.
+// Carry the direction of subtraction through argument permutations.
+machine classify(
+    body: @|scalar|::ScalarBodyResult,
+    block: |scalar|::ScalarBlock,
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    arguments: @[u64]
+) -> Result {
+    let outcome: Result = match {
+        body.block_count != 1 || body.layout.parameters.span.count != 0 || parameters.length != 2 || operations.length == 0 || block.op_count != operations.length || block.first_op != 0 ->
+            Result::Unknown,
+        _ -> {
+            let inner: |scalar|::ScalarOperation = operations[0];
+            let first: u64 = parameters[0].id;
+            let second: u64 = parameters[1].id;
+            let returned: u64 = match block.exit {
+                |scalar|::ScalarExit::Return { value,.. } -> value,
+                _ -> 0
+            };
+            let start: u64 = inner.argument_start;
+            let ty: |scalar|::ScalarType = body.result.scalar_type;
+            let inputs: bool8 = (inner.left == first && inner.right == second) || (inner.left == second && inner.right == first);
+            match {
+                returned == 0 || first == 0 || second == 0 || first == second || !|scalar|::same_type(inner.result.scalar_type, ty) || !|scalar|::same_type(parameters[0].scalar_type, parameters[1].scalar_type) ->
+                    Result::Unknown,
+                |scalar|::is_boolean(ty) && inputs && |scalar|::fixed_integer(parameters[0].scalar_type) && comparison(inner.kind) && body.has_empty_write_frame && !body.has_direct_call -> {
+                    // A pure predicate may return a negated comparison.
+                    // Trace the returned SSA value to the test itself.
+                    let guard: |scalar|::BooleanGuard = |guards|::normalize_guard(
+                        operations,
+                        operations.length,
+                        |scalar|::BooleanGuard { value: returned, expected: true }
+                    );
+                    match guard.value == inner.result.id && guard.value != 0 {
+                        true -> Result::Binary {
+                                kind: inner.kind,
+                                swapped: inner.left == second,
+                                negated: !guard.expected
+                            },
+                        false -> Result::Unknown
+                    }
+                },
+                operations.length != 1 || returned != inner.result.id || !|scalar|::same_type(parameters[0].scalar_type, ty) -> Result::Unknown,
+                arithmetic(inner.kind) && inputs -> Result::Binary {
+                        kind: inner.kind,
+                        swapped: inner.left == second,
+                        negated: false
+                    },
+                inner.kind != |scalar|::SCALAR_CALL || !(inner.external in |scalar|::ExternalCall::None) || inner.callee == 0 || inner.has_binding || inner.invoke_no_normal || inner.record_result_slot != 0 || inner.record_arguments.count != 0 || inner.argument_count != 2 || start >= arguments.length || arguments.length - start < 2 ->
+                    Result::Unknown,
+                (arguments[start] == first && arguments[start + 1] == second) || (arguments[start] == second && arguments[start + 1] == first) ->
+                    Result::Forward { callee: inner.callee, swapped: arguments[start] == second },
+                _ -> Result::Unknown
+            }
+        }
+    };
+    outcome
+}
+
+machine comparison(
+    kind: u8
+) -> bool8 {
+    kind == |scalar|::INTEGER_EQUAL || kind == |scalar|::INTEGER_LESS_THAN || kind == |scalar|::INTEGER_LESS_OR_EQUAL
+}
+
+// Branch facts use the caller's actual values. The callee supplies
+// only the identity, operand order and polarity of its returned test.
+public data Predicate [copy] {
+    kind: u8;
+    left: u64;
+    right: u64;
+    expected: bool8;
+}
+
+public machine integer_test(
+    table: @|scalar|::ScalarBlocks,
+    blocks: @[|scalar|::ScalarBlock],
+    arguments: @[u64],
+    operation: @|scalar|::ScalarOperation,
+    expected: bool8
+) -> Predicate {
+    let slot: u64 = operation.returned.scalar_result;
+    let start: u64 = operation.argument_start;
+    let unknown: Predicate = Predicate { .. };
+    let outcome: Predicate = match {
+        comparison(operation.kind) -> Predicate {
+                kind: operation.kind,
+                left: operation.left,
+                right: operation.right,
+                expected: expected
+            },
+        operation.kind != |scalar|::SCALAR_CALL || operation.has_binding || operation.invoke_no_normal || !(operation.external in |scalar|::ExternalCall::None) ->
+            unknown,
+        operation.argument_count != 2 || operation.record_arguments.count != 0 || operation.record_result_slot != 0 || !|scalar|::is_boolean(operation.result.scalar_type) ->
+            unknown,
+        start >= arguments.length || arguments.length - start < 2 || slot == 0 || slot > table.normal_results.count || slot > blocks.length -> unknown,
+        operation.callee == 0 || blocks[slot - 1].normal_result.owner != operation.callee -> unknown,
+        _ ->
+            match blocks[slot - 1].normal_result.result {
+                Result::Binary { kind, swapped, negated } ->
+                    match comparison(kind) {
+                        true ->
+                            Predicate {
+                                kind: kind,
+                                left: match swapped {
+                                    true -> arguments[start + 1],
+                                    false -> arguments[start]
+                                },
+                                right: match swapped {
+                                    true -> arguments[start],
+                                    false -> arguments[start + 1]
+                                },
+                                expected: expected != negated
+                            },
+                        false -> unknown
+                    },
+                _ -> unknown
+            }
+    };
+    outcome
+}
+
+machine arithmetic(
+    kind: u8
+) -> bool8 {
+    kind >= |scalar|::WRAPPING_INTEGER_ADD && kind <= |scalar|::SATURATING_INTEGER_MULTIPLY
+}
+
+// A final direct call returns precisely its target's value. Record the
+// dependency even if the target occurs later in the artifact. A missing
+// or unproved arm invalidates the entire result.
+machine collect(
+    owner: u64,
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    blocks: @mutable [|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    arguments: @[u64],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    exits: @mutable Exits,
+    index: u64
+) -> bool8
+    requires index <= body.block_count
+    terminates by body.block_count - index
+{
+    let slot: u64 = body.first_block +| index;
+    let outcome: bool8 = match {
+        index == body.block_count -> true,
+        slot >= blocks.length -> false,
+        _ -> {
+            let block: |scalar|::ScalarBlock = blocks[slot];
+            let end: u64 = block.first_op +| block.op_count;
+            let checked: bool8 = match block.exit {
+                |scalar|::ScalarExit::Return { value,.. } ->
+                    match value != 0 && value != body.result.id && end <= operations.length {
+                        false -> false,
+                        true -> {
+                            let source: u64 = match body.has_direct_call {
+                                true -> |guards|::producer(operations, end, value),
+                                false -> operations.length
+                            };
+                            let next: u64 = exits.end;
+                            match {
+                                source < end && operations[source].kind == |scalar|::SCALAR_CALL -> {
+                                    let call: |scalar|::ScalarOperation = operations[source];
+                                    match {
+                                        next >= blocks.length || next > slot || source < block.first_op || call.callee == 0 || call.has_binding || call.invoke_no_normal || call.record_result_slot != 0 ->
+                                            false,
+                                        !(call.external in |scalar|::ExternalCall::None) || !|scalar|::same_qualified_type(call.result.scalar_type, body.result.scalar_type) ->
+                                            false,
+                                        _ -> {
+                                            blocks[next].normal_result = Summary {
+                                                owner: owner,
+                                                result: Result::Transfer { callee: call.callee, next: 0 }
+                                            };
+                                            exits.end = next + 1;
+                                            match call.callee > exits.through {
+                                                true -> {
+                                                    exits.through = call.callee;
+                                                },
+                                                false -> {}
+                                            };
+                                            true
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    let value_range: |ranges|::ScalarInterval = match {
+                                        !body.has_direct_call -> {
+                                            let known: |ranges|::ScalarInterval = |operand_ranges|::of_value(
+                                                body,
+                                                table,
+                                                @blocks[..],
+                                                block_parameters,
+                                                arguments,
+                                                parameters,
+                                                @operations[..end],
+                                                value
+                                            );
+                                            |scalar|::guarded_range(
+                                                table,
+                                                @blocks[..],
+                                                block_parameters,
+                                                body,
+                                                @operations[..end],
+                                                arguments,
+                                                slot,
+                                                value,
+                                                known
+                                            )
+                                        },
+                                        source < end && operations[source].kind == |scalar|::INTEGER_CONSTANT ->
+                                            |evidence|::literal_range(operations[source].constant, operations[source].result.scalar_type),
+                                        _ -> |ranges|::ScalarInterval { .. }
+                                    };
+                                    match value_range.valid && value_range.lo <= value_range.hi && |scalar|::same_type(value_range.ty, body.result.scalar_type) {
+                                        false -> false,
+                                        true -> {
+                                            exits.bounds = match exits.bounds.valid {
+                                                true -> |ranges|::hull(exits.bounds, value_range),
+                                                false -> value_range
+                                            };
+                                            exits.bounds.valid
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                |scalar|::ScalarExit::ReturnUnit { .. } -> false,
+                |scalar|::ScalarExit::ReturnStructural { .. } -> false,
+                |scalar|::ScalarExit::ExternalCompletion { .. } -> false,
+                |scalar|::ScalarExit::Jump { .. } -> true,
+                |scalar|::ScalarExit::Conditional { .. } -> true,
+                |scalar|::ScalarExit::StructuralCase { .. } -> true,
+                |scalar|::ScalarExit::Crash { .. } -> true
+            };
+            match checked {
+                false -> false,
+                true -> collect(owner, body, table, blocks, block_parameters, arguments, parameters, operations, exits, index + 1)
+            }
+        }
+    };
+    outcome
+}
+
+// Flipping the sign bit orders signed wire words by their numeric value.
+// All return edges must agree on the same carrier during call linking.
+machine order_bits(
+    bits: u64,
+    signed: bool8
+) -> u64 {
+    transition signed {
+        true -> bits ^ 9223372036854775808u64,
+        false -> bits
+    }
+}
+
+machine interval(
+    value: |ranges|::ScalarInterval
+) -> Result {
+    Result::Interval {
+        lower: order_bits(|ranges|::word(value.lo), value.ty.signed),
+        upper: order_bits(|ranges|::word(value.hi), value.ty.signed)
+    }
+}
+
+// Collapse groups of forwarding exits once every referenced declaration
+// has been read. A *normal* return traverses finitely many of these edges
+// and ends in a concrete value. Include every reachable value, and refuse
+// to derive a range if any target is unknown or no value is reachable.
+// No termination or crash claim follows from this traversal.
+machine settle(
+    rows: @mutable [|scalar|::ScalarBlock],
+    first: u64,
+    end: u64
+)
+    terminates by end
+{
+    match end > first && end <= rows.length {
+        false -> {},
+        true -> {
+            let index: u64 = end - 1;
+            let row: Summary = rows[index].normal_result;
+            match row.result in Result::Transfer && (index == 0 || rows[index - 1].normal_result.owner != row.owner) {
+                true -> {
+                    mutable walk: Walk = Walk {
+                        pending: |scalar|::NO_BLOCK_SLOT,
+                        visited: |scalar|::NO_BLOCK_SLOT,
+                        ..
+                    };
+                    let total: u64 = rows.length;
+                    let complete: bool8 = include(rows, row.owner, index, @mutable walk) && drain(rows, @mutable walk, total);
+                    let pending_clear: bool8 = clear_links(rows, walk.pending, total);
+                    let visited_clear: bool8 = clear_links(rows, walk.visited, total);
+                    rows[index].normal_result.result = match complete && walk.known && pending_clear && visited_clear {
+                        true -> Result::Interval { lower: walk.lower, upper: walk.upper },
+                        false -> Result::Unknown
+                    };
+                },
+                false -> {}
+            };
+            settle(rows, first, index)
+        }
+    };
+}
+
+// Each transfer row is queued at most once. Reuse its link while finding
+// the hull, then clear both lists before computing the next result.
+data Walk {
+    pending: u64;
+    visited: u64;
+    known: bool8;
+    lower: u64;
+    upper: u64;
+}
+
+machine include(
+    rows: @mutable [|scalar|::ScalarBlock],
+    owner: u64,
+    index: u64,
+    walk: @mutable Walk
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match {
+        index == rows.length || rows[index].normal_result.owner != owner -> false,
+        _ -> {
+            let row: Summary = rows[index].normal_result;
+            match row.result {
+                Result::Unknown -> false,
+                Result::Write { .. } -> false,
+                Result::Binary { .. } -> false,
+                Result::Forward { .. } -> false,
+                Result::Interval { lower, upper } -> {
+                    match !walk.known || lower < walk.lower {
+                        true -> {
+                            walk.lower = lower;
+                        },
+                        false -> {}
+                    };
+                    match !walk.known || upper > walk.upper {
+                        true -> {
+                            walk.upper = upper;
+                        },
+                        false -> {}
+                    };
+                    walk.known = true;
+                    lower <= upper
+                },
+                Result::Transfer { callee, next } -> {
+                    // The first visit queues the entire group before following
+                    // another edge. A back edge never needs to scan it again.
+                    match next != 0 {
+                        true -> next == |scalar|::NO_BLOCK_SLOT || next <= rows.length,
+                        false -> {
+                            let following: u64 = index + 1;
+                            rows[index].normal_result.result = Result::Transfer { callee: callee, next: walk.pending };
+                            walk.pending = following;
+                            match following < rows.length && rows[following].normal_result.owner == owner {
+                                true -> include(rows, owner, following, walk),
+                                false -> true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine drain(
+    rows: @mutable [|scalar|::ScalarBlock],
+    walk: @mutable Walk,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let head: u64 = walk.pending;
+    let outcome: bool8 = match {
+        head == |scalar|::NO_BLOCK_SLOT -> true,
+        head == 0 || head > rows.length || remaining == 0 -> false,
+        _ -> {
+            let row: Summary = rows[head - 1].normal_result;
+            match row.result {
+                Result::Transfer { callee, next } -> {
+                    walk.pending = next;
+                    rows[head - 1].normal_result.result = Result::Transfer { callee: callee, next: walk.visited };
+                    walk.visited = head;
+                    let target: u64 = lookup(@rows[..], callee, 0, rows.length);
+                    match target < rows.length && include(rows, callee, target, walk) {
+                        true -> drain(rows, walk, remaining - 1),
+                        false -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine clear_links(
+    rows: @mutable [|scalar|::ScalarBlock],
+    head: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let cleared: bool8 = match {
+        head == |scalar|::NO_BLOCK_SLOT -> true,
+        head == 0 || head > rows.length || remaining == 0 -> false,
+        _ -> {
+            let row: Summary = rows[head - 1].normal_result;
+            match row.result {
+                Result::Transfer { callee, next } -> {
+                    rows[head - 1].normal_result.result = Result::Transfer { callee: callee, next: 0 };
+                    clear_links(rows, next, remaining - 1)
+                },
+                _ -> false
+            }
+        }
+    };
+    cleared
+}
+
+// Transfer rows for a machine are consecutive. Its first entry holds
+// the definitive result after settlement.
+machine lookup(
+    rows: @[|scalar|::ScalarBlock],
+    owner: u64,
+    first: u64,
+    end: u64
+) -> u64
+    requires first <= end && end <= rows.length
+    terminates by end - first
+{
+    let outcome: u64 = match first == end {
+        true ->
+            match first < rows.length && rows[first].normal_result.owner == owner {
+                true -> first,
+                false -> rows.length
+            },
+        false -> {
+            let middle: u64 = first + (end - first) / 2;
+            match rows[middle].normal_result.owner < owner {
+                true -> lookup(rows, owner, middle + 1, end),
+                false -> lookup(rows, owner, first, middle)
+            }
+        }
+    };
+    outcome
+}
+
+// Only link_result supplies scalar_result, after the call's own checks.
+// Never use an unlinked body to justify its invocations.
+public machine direct_range(
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    blocks: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    arguments: @[u64],
+    parameters: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    id: u64
+) -> |ranges|::ScalarInterval {
+    let index: u64 = match id == 0 {
+        true -> prior.length,
+        false -> |guards|::producer(prior, prior.length, id)
+    };
+    let known: |ranges|::ScalarInterval = |evidence|::range_at_source(@body.requirements, @table.intervals.rows[..], parameters, prior, id, index);
+    let count: u64 = table.normal_results.count;
+    let outcome: |ranges|::ScalarInterval = match {
+        !known.valid || count == 0 || count > blocks.length || index >= prior.length -> known,
+        _ -> {
+            let call: |scalar|::ScalarOperation = prior[index];
+            let slot: u64 = call.returned.scalar_result;
+            match {
+                slot == 0 || slot > count || call.callee == 0 || call.record_result_slot != 0 || call.kind != |scalar|::SCALAR_CALL || call.has_binding || call.invoke_no_normal || !(call.external in |scalar|::ExternalCall::None) || blocks[slot - 1].normal_result.owner != call.callee ->
+                    known,
+                _ -> {
+                    let result: Result = resolve(@blocks[..count], blocks[slot - 1].normal_result.result, false, count);
+                    let derived: |ranges|::ScalarInterval = evaluate(
+                        result,
+                        body,
+                        table,
+                        blocks,
+                        block_parameters,
+                        arguments,
+                        parameters,
+                        @prior[..index],
+                        call
+                    );
+                    match {
+                        !derived.valid || !|scalar|::same_type(derived.ty, known.ty) -> known,
+                        derived.lo > derived.hi || known.lo > known.hi || known.lo > derived.hi || derived.lo > known.hi -> |ranges|::ScalarInterval { .. },
+                        _ -> |ranges|::intersection(known, derived)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Each forwarding step consumes one distinct body on a successful path.
+// Cycles and missing targets have no leaf and yield no fact.
+machine resolve(
+    rows: @[|scalar|::ScalarBlock],
+    result: Result,
+    reversed: bool8,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    let outcome: Result = match remaining == 0 {
+        true -> Result::Unknown,
+        false ->
+            match result {
+                Result::Unknown -> Result::Unknown,
+                Result::Write { .. } -> Result::Unknown,
+                Result::Interval { .. } -> result,
+                Result::Binary { kind, swapped, negated } -> Result::Binary { kind: kind, swapped: reversed != swapped, negated: negated },
+                Result::Forward { callee, swapped } -> {
+                    let index: u64 = lookup(rows, callee, 0, rows.length);
+                    match index < rows.length {
+                        true -> resolve(rows, rows[index].normal_result.result, reversed != swapped, remaining - 1),
+                        false -> Result::Unknown
+                    }
+                },
+                Result::Transfer { .. } -> Result::Unknown
+            }
+    };
+    outcome
+}
+
+machine evaluate(
+    result: Result,
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    blocks: @[|scalar|::ScalarBlock],
+    block_parameters: @[|scalar|::ScalarValue],
+    arguments: @[u64],
+    parameters: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    call: |scalar|::ScalarOperation
+) -> |ranges|::ScalarInterval {
+    let ty: |scalar|::ScalarType = call.result.scalar_type;
+    let start: u64 = call.argument_start;
+    let unknown: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+    let outcome: |ranges|::ScalarInterval = match result {
+        Result::Unknown -> unknown,
+        Result::Write { .. } -> unknown,
+        Result::Forward { .. } -> unknown,
+        Result::Transfer { .. } -> unknown,
+        Result::Interval { lower, upper } ->
+            |ranges|::hull(|evidence|::literal_range(order_bits(lower, ty.signed), ty), |evidence|::literal_range(order_bits(upper, ty.signed), ty)),
+        Result::Binary { kind, swapped, negated } ->
+            match {
+                negated || !arithmetic(kind) || call.argument_count != 2 || call.record_arguments.count != 0 || start >= arguments.length || arguments.length - start < 2 ->
+                    unknown,
+                _ -> {
+                    let block: u64 = |scalar|::operation_block(blocks, body, prior.length, body.block_count);
+                    let left: |ranges|::ScalarInterval = |scalar|::direct_range(
+                        @body.requirements,
+                        @table.intervals.rows[..],
+                        parameters,
+                        prior,
+                        arguments[start]
+                    );
+                    let right: |ranges|::ScalarInterval = |scalar|::direct_range(
+                        @body.requirements,
+                        @table.intervals.rows[..],
+                        parameters,
+                        prior,
+                        arguments[start + 1]
+                    );
+                    let first: |ranges|::ScalarInterval = |scalar|::guarded_range(
+                        table,
+                        blocks,
+                        block_parameters,
+                        body,
+                        prior,
+                        arguments,
+                        block,
+                        arguments[start],
+                        left
+                    );
+                    let second: |ranges|::ScalarInterval = |scalar|::guarded_range(
+                        table,
+                        blocks,
+                        block_parameters,
+                        body,
+                        prior,
+                        arguments,
+                        block,
+                        arguments[start + 1],
+                        right
+                    );
+                    let operation: |scalar|::ScalarOperation = |scalar|::ScalarOperation { kind: kind, result: call.result, .. };
+                    match {
+                        !first.valid || !second.valid || first.lo > first.hi || second.lo > second.hi || !|scalar|::same_type(first.ty, ty) || !|scalar|::same_type(second.ty, ty) ->
+                            unknown,
+                        swapped -> |ranges|::leaf(operation, second, first),
+                        _ -> |ranges|::leaf(operation, first, second)
+                    }
+                }
+            }
+    };
+    outcome
+}

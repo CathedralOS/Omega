@@ -332,7 +332,7 @@ machine read_operations_loop(
                         storage && !|field_layout|::view_result_matches(bytes, qualifications, locals, @mutable body.layout, produced) -> false,
                         (operation.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY || operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || operation.kind == |structural|::OP_ESTABLISH_RECORD) && !|field_layout|::constructor_memberships(bytes, qualifications, locals, @mutable body.layout, produced, operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) ->
                             false,
-                        operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.left != 0 && operation.left <= body.layout.array_elements.length && body.layout.array_elements[operation.left - 1].tag != 0 && (!|field_layout|::qualify_array(bytes, qualifications, locals, @mutable body.layout, produced) || !|field_layout|::array_copy_matches(@mutable body.layout, operation.left, operation.right, operation.constant_high, operation.constant)) ->
+                        operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && !check_array_copy(bytes, qualifications, locals, @mutable body.layout, produced, @operation, @table.runtime_indices, @rt_rows[..]) ->
                             false,
                         !call && !policy_integer_op && operation.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && operation.result.scalar_type.qualifications != 0 ->
                             false,
@@ -417,7 +417,10 @@ machine admit_operation_ref(
             body.has_safety_obligations = body.has_safety_obligations || operation.obligation != 0 || operation.store_obligation != 0 || (operation.runtime_index_slot != 0u16
                 && |scalar|::get_runtime_index(@table.runtime_indices, rt_rows, operation.runtime_index_slot).obligation != 0);
             body.has_indirect_call = body.has_indirect_call || boundary || operation.kind == |scalar|::CALL_MACHINE;
-            body.has_opaque_local_write = body.has_opaque_local_write || operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE;
+            // Descriptor analysis publishes no precise frame for IEEE
+            // operations. Keep that ceiling, including at calls to this body.
+            body.has_opaque_local_write = body.has_opaque_local_write || operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE
+                || operation.kind == |structural|::OP_IEEE_FLOAT_CONSTANT || operation.kind == |structural|::OP_IEEE_FLOAT_COMPARE;
             match !body.has_guarded_call && operation.route_slot != 0u16 {
                 true -> {
                     let op_routes: |crash_routes|::RoutePredicates = |crash_routes|::get_route(@table.routes, route_rows, operation.route_slot);
@@ -555,6 +558,60 @@ machine receiving_range(
     outcome
 }
 
+machine check_array_copy(
+    bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
+    locals: @mutable |local_records|::Locals,
+    layout: @mutable |scalar|::FieldLayout,
+    produced: @|result_wire|::DecodeOperationResult,
+    operation: @|scalar|::ScalarOperation,
+    indices: @|scalar|::RuntimeIndexPool,
+    rows: @[|scalar|::RuntimeIndex]
+) -> bool8 {
+    let place: u64 = operation.left;
+    let valid: bool8 = match {
+        place == 0 || place > layout.array_elements.length -> false,
+        layout.array_elements[place - 1].tag == 0 -> true,
+        _ -> {
+            let candidates: u64 = match operation.runtime_index_slot == 0 {
+                true -> 1,
+                false -> |scalar|::get_runtime_index(indices, rows, operation.runtime_index_slot).extent
+            };
+            |field_layout|::qualify_array(bytes, qualifications, locals, layout, produced) && |field_layout|::array_copy_matches(
+                layout,
+                place,
+                operation.right,
+                operation.constant_high,
+                operation.constant,
+                candidates
+            )
+        }
+    };
+    valid
+}
+
+machine copied_element(
+    locals: @mutable |local_records|::Locals,
+    operation: @|scalar|::ScalarOperation,
+    array: @|local_records|::Place,
+    target: @|local_records|::Place,
+    fields: @|inputs|::RecordResult
+) -> bool8 {
+    let ok: bool8 = match {
+        array.extent == 0 || array.fields_per_element == 0 || |local_records|::is_write_only(locals, operation.right) || |local_records|::open_view_aliases(locals, operation.right, true) ->
+            false,
+        !target.live || target.byte_view || target.referent != 0 || target.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
+        fields.storage == 0 || fields.storage != array.record_element || fields.count != array.fields_per_element -> false,
+        array.rank <= 1 -> target.extent == 0 && (target.case_count == 0 || |local_records|::bind_sum(locals, operation.left)),
+        array.rank == 2 ->
+            target.case_count == 0 && target.count == 0 && target.element.tag != 0 && target.element_storage == array.element_storage && target.extent == array.fields_per_element
+                && array.dimensions[0] == array.extent && array.dimensions[1] == target.extent && array.count == array.extent *| target.extent
+                && |local_records|::pass_record(locals, operation.right, |tags|::ACCESS_SHARED_BORROW),
+        _ -> false
+    };
+    ok
+}
+
 machine read_non_leaf_operands(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
@@ -574,6 +631,13 @@ machine read_non_leaf_operands(
     layout: @mutable |scalar|::FieldLayout,
     entry: bool8
 ) -> bool8 {
+    // A primitive initializer reads an SSA scalar and establishes a new
+    // home. Establishment checks freshness and the exact producer, so it
+    // cannot consume or overwrite a live shared loan or its backing.
+    let fresh_scalar: bool8 = operation.kind == |structural|::OP_ESTABLISH_PRIMITIVE_LOCAL && locals.open_reference != 0 && |local_records|::shared_scalar_reference(
+        locals,
+        locals.open_reference
+    );
     let outcome: bool8 = match {
         locals.vacant != 0 && operation.kind != |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> false,
         locals.discard != 0 -> false,
@@ -820,9 +884,9 @@ machine read_non_leaf_operands(
                 records,
                 record_rows
             ),
-        (locals.open_reference != 0 || |local_records|::has_open_views(locals)) && ((storage_operation(operation.kind) && !|call_operands|::returns_record(operation.kind) && !(locals.open_reference == 0 && constructs_local(operation.kind))) || (unit_operation(operation.kind) && operation.kind != |scalar|::UNIT_CALL)) ->
+        (locals.open_reference != 0 || |local_records|::has_open_views(locals)) && ((storage_operation(operation.kind) && !|call_operands|::returns_record(operation.kind) && !fresh_scalar && !(locals.open_reference == 0 && constructs_local(operation.kind))) || (unit_operation(operation.kind) && operation.kind != |scalar|::UNIT_CALL)) ->
             false,
-        locals.open_reference != 0 && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (|scalar|::local_record_operation(operation.kind) || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
+        locals.open_reference != 0 && !fresh_scalar && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (|scalar|::local_record_operation(operation.kind) || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
             false,
         |local_records|::has_open_views(locals) && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ && operation.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && operation.kind != |structural|::OP_BOOLEAN_STRUCTURAL_FIELD && operation.kind != |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && !constructs_local(operation.kind) && |scalar|::local_record_operation(operation.kind) ->
             false,
@@ -1053,12 +1117,7 @@ machine read_non_leaf_operands(
                                     extent: src_home.extent,
                                     ..
                                 }
-                            ) && idx_val != 0 && obl_id != 0 && src_home.rank <= 1 && src_home.extent > 0 && src_home.fields_per_element > 0 && !|local_records|::is_write_only(
-                                locals,
-                                source_id
-                            ) && !|local_records|::open_view_aliases(locals, source_id, true) && home.live && !home.byte_view && home.referent == 0
-                                && home.extent == 0 && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && fields.storage != 0 && fields.storage == src_home.record_element
-                                && fields.count == src_home.fields_per_element && (home.case_count == 0 || |local_records|::bind_sum(locals, operation.left))
+                            ) && idx_val != 0 && obl_id != 0 && copied_element(locals, operation, @src_home, @home, @fields)
                         },
                         field_runtime_copy -> {
                             let last_idx: u64 = path.len - 1;

@@ -54,6 +54,7 @@ use codecs/machines/scalar/admission/scalar_crash_guards.omg as crash_guards;
 use codecs/machines/scalar/rows/scalar_formations.omg as formations;
 use codecs/machines/scalar/calls/scalar_call_linking.omg as call_linking;
 use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
+use codecs/machines/scalar/calls/normal_returns.omg;
 
 // Operation tags from the public BlockRow schema. Proof-bearing operations
 // need their obligations and cannot be encoded as ordinary scalar leaves.
@@ -731,9 +732,6 @@ public data ScalarOperation [copy] {
     bit_argument: u64;
     // Nonzero while the linked call still owes a successor parameter bound.
     transfer_parameter: u64;
-    // Byte predicates the callee must reestablish before a loop
-    // can pass this writable argument around another iteration.
-    transfer_bytes: u8;
     id: u64;
     // Literal bits, the TrappingInteger primitive, or the direct call's
     // decoded continuation cause mask (checked against the callee).
@@ -744,6 +742,9 @@ public data ScalarOperation [copy] {
     // A receiving range is distinct from an integer result proof and
     // from the proof for indexing the destination.
     store_obligation: u64;
+    // Byte predicates the callee must reestablish before a loop
+    // can pass this writable argument around another iteration.
+    transfer_bytes: u8;
     store_predicates: u8;
     // Byte predicates proved for the descriptor at an indexed read.
     read_predicates: u8;
@@ -966,6 +967,9 @@ public data ScalarExit [copy] {
 }
 
 public data ScalarBlock [copy] {
+    // Indexed by result slot, independently of the control-flow rows.
+    // Each machine contributes at most one summary row per block.
+    normal_result: |normal_returns|::Summary;
     // The discriminant slot in the source place of a StructuralCase.
     case_offset: u64;
     id: u64;
@@ -1001,6 +1005,7 @@ public data CrashGuards [copy] {
 public const DEFAULT_BYTE_LITERAL_POOL_BYTES: u64 = 8192;
 
 public data ScalarBlocks {
+    normal_results: |normal_returns|::Table;
     returns: |returns|::Table;
     choices: |choices|::Table;
     cases: |cases|::Table;
@@ -1021,6 +1026,7 @@ public data ScalarBlocks {
 public machine reset_blocks(
     table: @mutable ScalarBlocks
 ) {
+    table.normal_results = |normal_returns|::Table { .. };
     table.returns.count = 0;
     table.choices.count = 0;
     table.routes.count = 0;
@@ -3748,6 +3754,26 @@ machine read_body_blocks_core_with_flow(
             body.tail_count = tail_count;
             body.ok = true;
             body.next_offset = cursor_position.offset;
+            let parameter_count: u64 = body.parameter_count;
+            let operation_count: u64 = body.operation_count;
+            match native_admission && parameter_count <= parameters.length && operation_count <= operations.length {
+                true ->
+                    |normal_returns|::retain(
+                        machine_id,
+                        bytes,
+                        body,
+                        table,
+                        block_rows,
+                        @block_parameters[..],
+                        @record_rows[..],
+                        @rt_rows[..],
+                        @rr_rows[..],
+                        @arguments[..],
+                        @parameters[..parameter_count],
+                        @operations[..operation_count]
+                    ),
+                false -> {}
+            };
         }
     };
 }

@@ -126,7 +126,7 @@ machine publish_constant_length(
                 ..
             };
             table.returns.count = first + 2;
-            body.result_bound.fields = |results|::Span { first: first, count: 2 };
+            body.result_bound.fields = |results|::Span { first: first, count: 2, .. };
             true
         }
     };
@@ -567,7 +567,7 @@ machine publish_length(
                     table.returns.rows[first] = |ranges|::ScalarInterval { .. };
                     table.returns.rows[first + 1] = length;
                     table.returns.count = first + 2;
-                    body.result_bound.fields = |results|::Span { first: first, count: 2 };
+                    body.result_bound.fields = |results|::Span { first: first, count: 2, .. };
                     true
                 }
             }
