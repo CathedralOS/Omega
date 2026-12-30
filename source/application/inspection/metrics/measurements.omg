@@ -16,10 +16,12 @@
 //   control percent changes using exact 128-bit rational arithmetic + round-half-to-even
 //   `{:+.2}%` formatting and advisory verdicts (`below floor`, `noisy control`,
 //   `regression`, `improvement`, `unresolved`, `unresolved (zero measurement)`).
-// - Zero heap allocations, zero hard caps, zero `terminates?`, fail-closed.
+// - Grow the case index on demand and verify collisions against the original TSV.
 
 use {omega}/language/core/collections/byte_observation.omg;
 use summary.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 use {omega}/language/core/collections/slice.omg as slice_operations;
 public const FORMAT_VERSION_LEN: u64 = 32u64;
@@ -981,33 +983,6 @@ machine then_signed_percent_hundredths(
     then_byte(output, after_hundredths, 37u8, write_output)
 }
 
-machine seen_case_duplicate_loop(
-    text: @[u8],
-    seen: @[|summary|::TextSpan],
-    seen_count: u64,
-    case_bytes: @[u8],
-    index: u64
-) -> bool8
-    requires seen_count <= seen.length
-    requires index <= seen_count
-    terminates by seen_count - index
-{
-    let outcome: bool8 = match index < seen_count {
-        false -> false,
-        true -> {
-            let case_name_span: |summary|::TextSpan = seen[index];
-            match case_name_span.offset <= text.length && case_name_span.length <= text.length - case_name_span.offset && bytes_equal(
-                    @text[case_name_span.offset..case_name_span.offset + case_name_span.length],
-                    case_bytes
-                ) {
-                true -> true,
-                false -> seen_case_duplicate_loop(text, seen, seen_count, case_bytes, index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
 machine ratio_at_least_105_percent(
     numerator: u128,
     denominator: u128
@@ -1231,67 +1206,6 @@ machine format_zero_measurement_row(
     }
 }
 
-machine process_one_measurement_row(
-    text: @[u8],
-    offset: u64,
-    line_end: u64,
-    output: @mutable [u8],
-    written: u64,
-    seen_cases: @mutable [|summary|::TextSpan],
-    case_count: u64,
-    write_output: bool8
-) -> NonZeroRowOutcome
-    requires offset <= line_end
-    requires line_end <= text.length
-    requires written <= output.length
-    requires case_count <= seen_cases.length
-    ensures result.written <= output.length
-{
-    let line: @[u8] = @text[offset..line_end];
-    let case_field: FieldCursor = next_tab_field(line, 0u64, true);
-    let case_name: @[u8] = @line[case_field.field_start..case_field.field_end];
-    let outcome: NonZeroRowOutcome = match !case_field.has_field || case_name.length == 0u64 || has_invalid_utf8_or_control_loop(case_name, 0u64) {
-        true -> fail_row(MeasurementErrorKind::InvalidMeasurementRow, written),
-        false -> {
-            let sample_count_field: FieldCursor = next_tab_field(line, case_field.next_offset, field_had_tab(line, case_field));
-            let parsed_count: ParsedU64 = match sample_count_field.has_field {
-                false -> ParsedU64 { ok: false, value: 0u64 },
-                true -> parse_u64_exact(@line[sample_count_field.field_start..sample_count_field.field_end])
-            };
-            match !parsed_count.ok || parsed_count.value < 2u64 || (parsed_count.value & 1u64) != 0u64 {
-                true -> fail_row(MeasurementErrorKind::InvalidMeasurementRow, written),
-                false -> {
-                    mutable values: [u64; 10];
-                    let after_measurements: FieldCursor = parse_measurement_values_loop(
-                        line,
-                        sample_count_field.next_offset,
-                        field_had_tab(line, sample_count_field),
-                        @mutable values[..],
-                        0u64
-                    );
-                    match {
-                        !after_measurements.has_field -> fail_row(MeasurementErrorKind::InvalidMeasurementRow, written),
-                        seen_case_duplicate_loop(text, @seen_cases[..], case_count, case_name, 0u64) ->
-                            fail_row(MeasurementErrorKind::DuplicateOrEmptyCases, written),
-                        case_count >= seen_cases.length -> fail_row(MeasurementErrorKind::ScratchOverflow, written),
-                        _ -> {
-                            seen_cases[case_count] = |summary|::TextSpan {
-                                offset: offset + case_field.field_start,
-                                length: case_name.length
-                            };
-                            match has_zero_measurement_loop(@values[..], 0u64) {
-                                true -> format_zero_measurement_row(output, written, case_name, parsed_count.value, write_output),
-                                false -> format_nonzero_measurement_row(output, written, case_name, parsed_count.value, @values[..], write_output)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
 machine hash_case_bytes_loop(
     bytes: @[u8],
     index: u64,
@@ -1316,42 +1230,78 @@ machine hash_case_bytes(
     hash_case_bytes_loop(bytes, 0u64, 14695981039346656037u64)
 }
 
+// Return the matching or vacant slot. The length sentinel rejects a corrupt or full index.
 machine probe_case_seen_loop(
     text: @[u8],
     seen: @[|summary|::TextSpan],
-    seen_count: u64,
     case_bytes: @[u8],
-    slots: @[u16],
-    mask: u64,
-    slot_position: u64,
+    slots: @[u64],
+    position: u64,
     steps_left: u64
-) -> bool8
-    requires seen_count <= seen.length
-    requires slots.length > 0u64
-    requires mask == slots.length - 1u64
+) -> u64
     terminates by steps_left
 {
-    let outcome: bool8 = match steps_left == 0u64 {
-        true -> seen_case_duplicate_loop(text, seen, seen_count, case_bytes, 0u64),
+    let outcome: u64 = match {
+        steps_left == 0u64 || position >= slots.length -> slots.length,
+        slots[position] == 0u64 -> position,
+        slots[position] > seen.length -> slots.length,
+        _ -> {
+            let span: |summary|::TextSpan = seen[slots[position] - 1u64];
+            match {
+                span.offset > text.length || span.length > text.length - span.offset -> slots.length,
+                bytes_equal(@text[span.offset..span.offset + span.length], case_bytes) -> position,
+                _ -> probe_case_seen_loop(text, seen, case_bytes, slots, (position + 1u64) % slots.length, steps_left - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine index_case(
+    text: @[u8],
+    seen: @[|summary|::TextSpan],
+    case_bytes: @[u8],
+    slots: @mutable [u64]
+) -> MeasurementErrorKind {
+    let outcome: MeasurementErrorKind = match slots.length == 0u64 || seen.length == 18446744073709551615u64 {
+        true -> MeasurementErrorKind::ScratchOverflow,
         false -> {
-            let position: u64 = slot_position & mask;
-            let entry: u16 = slots[position];
-            match entry == 0u16 {
-                true -> false,
-                false -> {
-                    let stored: u64 = (entry as u64) - 1u64;
-                    match stored < seen_count {
+            let start: u64 = hash_case_bytes(case_bytes) % slots.length;
+            let position: u64 = probe_case_seen_loop(text, seen, case_bytes, @slots[..], start, slots.length);
+            match {
+                position >= slots.length -> MeasurementErrorKind::ScratchOverflow,
+                slots[position] != 0u64 -> MeasurementErrorKind::DuplicateOrEmptyCases,
+                _ -> {
+                    slots[position] = seen.length + 1u64;
+                    MeasurementErrorKind::None
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine rehash_cases_loop(
+    text: @[u8],
+    seen: @[|summary|::TextSpan],
+    slots: @mutable [u64],
+    index: u64
+) -> bool8
+    requires index <= seen.length
+    terminates by seen.length - index
+{
+    let outcome: bool8 = match index == seen.length {
+        true -> true,
+        false -> {
+            let span: |summary|::TextSpan = seen[index];
+            match span.offset <= text.length && span.length <= text.length - span.offset {
+                false -> false,
+                true -> {
+                    let name: @[u8] = @text[span.offset..span.offset + span.length];
+                    let inserted: MeasurementErrorKind = index_case(text, @seen[..index], name, slots);
+                    match inserted in MeasurementErrorKind::None {
                         false -> false,
-                        true -> {
-                            let case_name_span: |summary|::TextSpan = seen[stored];
-                            match case_name_span.offset <= text.length && case_name_span.length <= text.length - case_name_span.offset && bytes_equal(
-                                    @text[case_name_span.offset..case_name_span.offset + case_name_span.length],
-                                    case_bytes
-                                ) {
-                                true -> true,
-                                false -> probe_case_seen_loop(text, seen, seen_count, case_bytes, slots, mask, (position + 1u64) & mask, steps_left - 1u64)
-                            }
-                        }
+                        true -> rehash_cases_loop(text, seen, slots, index + 1u64)
                     }
                 }
             }
@@ -1360,29 +1310,27 @@ machine probe_case_seen_loop(
     outcome
 }
 
-machine insert_case_slot_loop(
-    slots: @mutable [u16],
-    mask: u64,
-    slot_position: u64,
-    entry: u16,
-    steps_left: u64
-)
-    requires slots.length > 0u64
-    requires mask == slots.length - 1u64
-    terminates by steps_left
+// Double before the next insertion would exceed half occupancy.
+machine reserve_case_slot(
+    text: @[u8],
+    seen: @[|summary|::TextSpan],
+    slots: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
 {
-    match steps_left == 0u64 {
-        true -> {},
-        false -> {
-            let position: u64 = slot_position & mask;
-            match slots[position] == 0u16 {
-                true -> {
-                    slots[position] = entry;
-                },
-                false -> insert_case_slot_loop(slots, mask, (position + 1u64) & mask, entry, steps_left - 1u64)
+    let length: u64 = |dynamic_buffer|::len::<u64>(@$slots);
+    let outcome: bool8 = match {
+        seen.length < length / 2u64 -> true,
+        length == 0u64 || length > 9223372036854775807u64 -> false,
+        _ -> {
+            |dynamic_buffer|::clear::<u64>(slots);
+            match |dynamic_buffer|::resize_zeroed_in_place::<u64>(slots, length * 2u64) {
+                false -> false,
+                true -> rehash_cases_loop(text, seen, |dynamic_buffer|::as_mut_slice::<u64>(slots), 0u64)
             }
         }
     };
+    outcome
 }
 
 machine process_one_measurement_row_indexed(
@@ -1393,17 +1341,13 @@ machine process_one_measurement_row_indexed(
     written: u64,
     seen_cases: @mutable [|summary|::TextSpan],
     case_count: u64,
-    slots: @mutable [u16],
-    mask: u64,
+    slots: @mutable [u64],
     write_output: bool8
 ) -> NonZeroRowOutcome
     requires offset <= line_end
     requires line_end <= text.length
     requires written <= output.length
-    requires case_count <= seen_cases.length
-    requires case_count < 2048u64
-    requires slots.length > 0u64
-    requires mask == slots.length - 1u64
+    requires case_count < seen_cases.length
     ensures result.written <= output.length
 {
     let line: @[u8] = @text[offset..line_end];
@@ -1428,27 +1372,15 @@ machine process_one_measurement_row_indexed(
                         @mutable values[..],
                         0u64
                     );
-                    let case_hash: u64 = hash_case_bytes(case_name);
-                    let already_seen: bool8 = probe_case_seen_loop(
-                        text,
-                        @seen_cases[..],
-                        case_count,
-                        case_name,
-                        @slots[..],
-                        mask,
-                        case_hash & mask,
-                        slots.length
-                    );
+                    let inserted: MeasurementErrorKind = index_case(text, @seen_cases[..case_count], case_name, slots);
                     match {
                         !after_measurements.has_field -> fail_row(MeasurementErrorKind::InvalidMeasurementRow, written),
-                        already_seen -> fail_row(MeasurementErrorKind::DuplicateOrEmptyCases, written),
-                        case_count >= seen_cases.length -> fail_row(MeasurementErrorKind::ScratchOverflow, written),
+                        !(inserted in MeasurementErrorKind::None) -> fail_row(inserted, written),
                         _ -> {
                             seen_cases[case_count] = |summary|::TextSpan {
                                 offset: offset + case_field.field_start,
                                 length: case_name.length
                             };
-                            insert_case_slot_loop(slots, mask, case_hash & mask, (case_count + 1u64) as u16, slots.length);
                             match has_zero_measurement_loop(@values[..], 0u64) {
                                 true -> format_zero_measurement_row(output, written, case_name, parsed_count.value, write_output),
                                 false -> format_nonzero_measurement_row(output, written, case_name, parsed_count.value, @values[..], write_output)
@@ -1498,18 +1430,19 @@ machine finalize_measurement_report(
     outcome
 }
 
-machine process_measurement_rows_loop(
+machine process_indexed_rows(
     text: @[u8],
     offset: u64,
-    row_index: u64,
     output: @mutable [u8],
     written: u64,
     seen_cases: @mutable [|summary|::TextSpan],
     case_count: u64,
+    slots: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
     review: bool8,
     inconclusive: bool8,
     write_output: bool8
 ) -> MeasurementCompareResult
+    reaches |virtual_memory|::OsPageMemory
     requires offset <= text.length
     requires written <= output.length
     requires case_count <= seen_cases.length
@@ -1524,131 +1457,13 @@ machine process_measurement_rows_loop(
                 true -> newline_index - 1u64,
                 false -> newline_index
             };
-            let line_number: u64 = match row_index <= 18446744073709551604u64 {
-                true -> row_index + 11u64,
-                false -> 18446744073709551615u64
-            };
-            match case_count < seen_cases.length {
-                false -> fail_comparison(MeasurementErrorKind::ScratchOverflow, line_number),
-                true -> {
-                    let outcome: NonZeroRowOutcome = process_one_measurement_row(text, offset, line_end, output, written, seen_cases, case_count, write_output);
-                    match outcome.ok {
-                        false -> fail_comparison(outcome.error, line_number),
-                        true -> {
-                            let next_row_index: u64 = match row_index < 18446744073709551615u64 {
-                                true -> row_index + 1u64,
-                                false -> row_index
-                            };
-                            let next_line_offset: u64 = match newline_index < text.length {
-                                true -> newline_index + 1u64,
-                                false -> text.length
-                            };
-                            process_measurement_rows_loop(
-                                text,
-                                next_line_offset,
-                                next_row_index,
-                                output,
-                                outcome.written,
-                                seen_cases,
-                                case_count + 1u64,
-                                review || outcome.is_regression,
-                                inconclusive || outcome.is_inconclusive,
-                                write_output
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    };
-    selected_outcome
-}
-
-data RowsRunState [copy] {
-    done: bool8;
-    result: MeasurementCompareResult;
-    next_offset: u64;
-    next_row_index: u64;
-    next_written: u64;
-    next_case_count: u64;
-    next_review: bool8;
-    next_inconclusive: bool8;
-}
-
-machine process_measurement_rows_indexed_step(
-    text: @[u8],
-    offset: u64,
-    row_index: u64,
-    output: @mutable [u8],
-    written: u64,
-    seen_cases: @mutable [|summary|::TextSpan],
-    case_count: u64,
-    slots: @mutable [u16],
-    mask: u64,
-    indexed_case_limit: u64,
-    review: bool8,
-    inconclusive: bool8,
-    write_output: bool8
-) -> RowsRunState
-    requires offset <= text.length
-    requires written <= output.length
-    requires case_count <= seen_cases.length
-    requires indexed_case_limit <= 2048u64
-    requires case_count <= indexed_case_limit
-    requires slots.length > 0u64
-    requires mask == slots.length - 1u64
-    ensures result.result.written <= output.length
-    ensures result.next_offset <= text.length
-    ensures result.next_written <= output.length
-    ensures result.next_case_count <= seen_cases.length
-    ensures result.next_case_count <= indexed_case_limit
-    terminates by seen_cases.length - case_count
-{
-    let selected_outcome: RowsRunState = match offset < text.length {
-        false ->
-            RowsRunState {
-                done: true,
-                result: finalize_measurement_report(output, written, case_count, review, inconclusive, write_output),
-                next_offset: offset,
-                next_row_index: row_index,
-                next_written: written,
-                next_case_count: case_count,
-                next_review: review,
-                next_inconclusive: inconclusive
-            },
-        true -> {
-            let newline_index: u64 = find_byte_loop(text, 10u8, offset);
-            let line_end: u64 = match newline_index > offset && text[newline_index - 1u64] == 13u8 {
-                true -> newline_index - 1u64,
-                false -> newline_index
-            };
-            let line_number: u64 = match row_index <= 18446744073709551604u64 {
-                true -> row_index + 11u64,
+            let line_number: u64 = match case_count <= 18446744073709551604u64 {
+                true -> case_count + 11u64,
                 false -> 18446744073709551615u64
             };
             match {
-                case_count >= seen_cases.length ->
-                    RowsRunState {
-                        done: true,
-                        result: fail_comparison(MeasurementErrorKind::ScratchOverflow, line_number),
-                        next_offset: offset,
-                        next_row_index: row_index,
-                        next_written: written,
-                        next_case_count: case_count,
-                        next_review: review,
-                        next_inconclusive: inconclusive
-                    },
-                case_count >= indexed_case_limit ->
-                    RowsRunState {
-                        done: false,
-                        result: fail_comparison(MeasurementErrorKind::None, 0u64),
-                        next_offset: offset,
-                        next_row_index: row_index,
-                        next_written: written,
-                        next_case_count: case_count,
-                        next_review: review,
-                        next_inconclusive: inconclusive
-                    },
+                case_count >= seen_cases.length -> fail_comparison(MeasurementErrorKind::ScratchOverflow, line_number),
+                !reserve_case_slot(text, @seen_cases[..case_count], slots) -> fail_comparison(MeasurementErrorKind::ScratchOverflow, line_number),
                 _ -> {
                     let outcome: NonZeroRowOutcome = process_one_measurement_row_indexed(
                         text,
@@ -1658,42 +1473,24 @@ machine process_measurement_rows_indexed_step(
                         written,
                         seen_cases,
                         case_count,
-                        slots,
-                        mask,
+                        |dynamic_buffer|::as_mut_slice::<u64>(slots),
                         write_output
                     );
                     match outcome.ok {
-                        false ->
-                            RowsRunState {
-                                done: true,
-                                result: fail_comparison(outcome.error, line_number),
-                                next_offset: offset,
-                                next_row_index: row_index,
-                                next_written: written,
-                                next_case_count: case_count,
-                                next_review: review,
-                                next_inconclusive: inconclusive
-                            },
+                        false -> fail_comparison(outcome.error, line_number),
                         true -> {
-                            let next_row_index: u64 = match row_index < 18446744073709551615u64 {
-                                true -> row_index + 1u64,
-                                false -> row_index
-                            };
                             let next_line_offset: u64 = match newline_index < text.length {
                                 true -> newline_index + 1u64,
                                 false -> text.length
                             };
-                            process_measurement_rows_indexed_step(
+                            process_indexed_rows(
                                 text,
                                 next_line_offset,
-                                next_row_index,
                                 output,
                                 outcome.written,
                                 seen_cases,
                                 case_count + 1u64,
                                 slots,
-                                mask,
-                                indexed_case_limit,
                                 review || outcome.is_regression,
                                 inconclusive || outcome.is_inconclusive,
                                 write_output
@@ -1715,8 +1512,10 @@ machine render_measurement_report(
     environment_description: @[u8],
     output: @mutable [u8],
     seen_cases_scratch: @mutable [|summary|::TextSpan],
+    slots: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
     write_output: bool8
 ) -> MeasurementCompareResult
+    reaches |virtual_memory|::OsPageMemory
     requires rows_offset <= text.length
     ensures result.written <= output.length
 {
@@ -1748,40 +1547,19 @@ machine render_measurement_report(
     let after_metadata: |summary|::SummaryWriteResult = then_byte(output, after_environment_description, 10u8, write_output);
     let outcome: MeasurementCompareResult = match after_metadata.ok {
         false -> fail_comparison(MeasurementErrorKind::BufferOverflow, 10u64),
-        true -> {
-            mutable small_slots: [u16; 512];
-            let row_progress: RowsRunState = process_measurement_rows_indexed_step(
+        true ->
+            process_indexed_rows(
                 text,
                 rows_offset,
-                0u64,
                 output,
                 after_metadata.written,
                 seen_cases_scratch,
                 0u64,
-                @mutable small_slots[..],
-                511u64,
-                256u64,
+                slots,
                 false,
                 false,
                 write_output
-            );
-            match row_progress.done {
-                true -> row_progress.result,
-                false ->
-                    process_measurement_rows_loop(
-                        text,
-                        row_progress.next_offset,
-                        row_progress.next_row_index,
-                        output,
-                        row_progress.next_written,
-                        seen_cases_scratch,
-                        row_progress.next_case_count,
-                        row_progress.next_review,
-                        row_progress.next_inconclusive,
-                        write_output
-                    )
-            }
-        }
+            )
     };
     outcome
 }
@@ -1896,6 +1674,7 @@ machine validate_measurement_metadata_and_render(
     output: @mutable [u8],
     seen_cases_scratch: @mutable [|summary|::TextSpan]
 ) -> MeasurementCompareResult
+    reaches |virtual_memory|::OsPageMemory
     requires metadata_offset <= text.length
     ensures result.written <= output.length
 {
@@ -1949,6 +1728,7 @@ machine finish_measurement_columns_and_render(
     output: @mutable [u8],
     seen_cases_scratch: @mutable [|summary|::TextSpan]
 ) -> MeasurementCompareResult
+    reaches |virtual_memory|::OsPageMemory
     requires column_header_offset <= text.length
     ensures result.written <= output.length
 {
@@ -1963,20 +1743,11 @@ machine finish_measurement_columns_and_render(
         _ -> {
             let hardware_description: @[u8] = @hardware_line[hardware_separator + 1u64..hardware_line.length];
             let environment_description: @[u8] = @environment_line[environment_separator + 1u64..environment_line.length];
-            let preflight: MeasurementCompareResult = render_measurement_report(
-                text,
-                columns_line.next_offset,
-                verify_binaries,
-                hardware_description,
-                environment_description,
-                output,
-                seen_cases_scratch,
-                false
-            );
-            match preflight.ok {
-                false -> preflight,
-                true ->
-                    render_measurement_report(
+            match |dynamic_buffer|::allocate_zeroed::<u64>(16u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> fail_comparison(MeasurementErrorKind::ScratchOverflow, 11u64),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_slots } -> {
+                    mutable slots: |dynamic_buffer|::DynamicBuffer<u64> = move owned_slots;
+                    let preflight: MeasurementCompareResult = render_measurement_report(
                         text,
                         columns_line.next_offset,
                         verify_binaries,
@@ -1984,8 +1755,34 @@ machine finish_measurement_columns_and_render(
                         environment_description,
                         output,
                         seen_cases_scratch,
-                        true
-                    )
+                        @mutable slots,
+                        false
+                    );
+                    let result: MeasurementCompareResult = match preflight.ok {
+                        false -> preflight,
+                        true -> {
+                            let length: u64 = |dynamic_buffer|::len::<u64>(@slots);
+                            |dynamic_buffer|::clear::<u64>(@mutable slots);
+                            match |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable slots, length) {
+                                false -> fail_comparison(MeasurementErrorKind::ScratchOverflow, 11u64),
+                                true ->
+                                    render_measurement_report(
+                                        text,
+                                        columns_line.next_offset,
+                                        verify_binaries,
+                                        hardware_description,
+                                        environment_description,
+                                        output,
+                                        seen_cases_scratch,
+                                        @mutable slots,
+                                        true
+                                    )
+                            }
+                        }
+                    };
+                    |dynamic_buffer|::release::<u64>(move slots);
+                    result
+                }
             }
         }
     };
@@ -2002,6 +1799,7 @@ public machine compare_measurements(
     out: @mutable [u8],
     seen_cases_scratch: @mutable [|summary|::TextSpan]
 ) -> MeasurementCompareResult
+    reaches |virtual_memory|::OsPageMemory
     ensures result.written <= out.length
 {
     let outcome: MeasurementCompareResult = match text.length > MEASUREMENT_PAYLOAD_BYTE_LIMIT {

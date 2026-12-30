@@ -16,6 +16,7 @@ use diagnostics/diagnostics.omg;
 use metrics/measurements.omg;
 use metrics/metrics.omg;
 use summary.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // A refused publication can leave a partial write or bytes from an earlier
 // comparison in the buffer. Zero means no artifact is available to inspect.
@@ -173,6 +174,7 @@ public machine compare_measurements(
     out: @mutable [u8],
     seen_cases_scratch: @mutable [|summary|::TextSpan]
 ) -> |measurements|::MeasurementCompareResult
+    reaches |virtual_memory|::OsPageMemory
     ensures result.written <= out.length
 {
     |measurements|::compare_measurements(

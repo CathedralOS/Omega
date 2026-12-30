@@ -63,9 +63,32 @@ public machine test_hosted_source_batch_growth_and_refusals()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
+    malformed_successor_preserves_parse_failure();
     discovery_parses_large_batches_and_reports_the_bad_page();
     tight_product_pool_grows_for_installed_imports();
     import_and_selection_buffers_cross_inline_limits();
+}
+
+machine malformed_successor_preserves_parse_failure()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_page } -> {
+            mutable page: |syntax|::ParsedText = move owned_page;
+            mutable future: |sources|::Successors;
+            let text: @[u8] = "machine broken( {";
+            future.captured.used = text.length;
+            future.captured.files[1].source = |custody|::TextSpan { start: 0, len: text.length };
+            let result: |batch|::BatchResult = |hosted|::scan_successor(@mutable future, text, @mutable page, 1);
+            |syntax|::parsed_text_release(move page);
+            check(future.parse_refused && result in |batch|::BatchResult::Refused && result.source_id == 1
+                && !(result.error in |syntax|::ParseResult::Complete));
+        }
+    };
 }
 
 machine discovery_parses_large_batches_and_reports_the_bad_page()

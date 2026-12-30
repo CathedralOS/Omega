@@ -3407,8 +3407,18 @@ public machine report_build_input_error(
     reaches |process|::StandardError
 {
     let selected: |custody|::TextSpan = inputs.successor_name;
-    transition selected.len != 0 && selected.start <= successor_pool.length && selected.len <= successor_pool.length - selected.start {
-        true ->
+    let location: |plan_core|::BuildLocation = build_location(outcome);
+    transition {
+        inputs.successors.parse_refused && outcome in |plan_core|::BuildInputResult::ParseFailed && location in |plan_core|::BuildLocation::File
+            && location.source_id < inputs.successors.captured.files.length ->
+            report_file_location(
+                command,
+                inputs.successors.captured.files[location.source_id],
+                successor_pool,
+                location.start,
+                build_input_error(outcome, false)
+            ),
+        selected.len != 0 && selected.start <= successor_pool.length && selected.len <= successor_pool.length - selected.start ->
             report_build_input_error_with_path(
                 command,
                 root_path,
@@ -3419,7 +3429,7 @@ public machine report_build_input_error(
                 inputs_pool,
                 product_text
             ),
-        false -> report_build_input_error_with_path(command, root_path, root_path, outcome, inputs, rows, inputs_pool, product_text)
+        _ -> report_build_input_error_with_path(command, root_path, root_path, outcome, inputs, rows, inputs_pool, product_text)
     }
 }
 

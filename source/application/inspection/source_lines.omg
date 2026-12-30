@@ -46,7 +46,7 @@ machine visit(
     outcome
 }
 
-machine count_source_lines(
+public machine count_source_lines(
     source: @[u8]
 ) -> u64 {
     let outcome: u64 = match source.length == 0u64 {

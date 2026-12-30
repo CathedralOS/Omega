@@ -366,7 +366,10 @@ public machine writes_output_flag_in_summary(
 ) -> bool8 {
     transition kind {
         CommittedProductKind::Psi -> false,
-        _ -> true
+        CommittedProductKind::NativeExecutable -> true,
+        CommittedProductKind::BuildOutputs -> true,
+        CommittedProductKind::Package -> true,
+        CommittedProductKind::Check -> true
     }
 }
 
