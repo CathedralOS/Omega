@@ -30,6 +30,7 @@ use emit_pipeline_test_support.omg as test_support;
 use {emit_hosted_native_pipeline}/x86/x86_instructions.omg;
 use {emit_hosted_native_pipeline}/image/text_buffer.omg as text;
 use image/hosted_image.omg as hosted;
+use {emit_hosted_native_pipeline}/image/hosted_blocks.omg as blocks;
 use {emit_hosted_native_pipeline}/lowering/frames.omg;
 use {image_pe}/unwind/records.omg;
 
@@ -5213,20 +5214,20 @@ public machine test_live_emit_pipeline_runs_aarch64_stp_and_store_to_load_forwar
     let load_second: u32 = 0xf940_27e5u32;
     let paired_input: [u32; 4] = [store_first, store_second, load_first, load_second];
     let paired_end: u64 = |test_support|::append_a64_words(code, @paired_input[..]);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, paired_end) == 8u64);
+    require_ok(|blocks|::optimize_a64_block_text(code, 0u64, paired_end) == 8u64);
     let expected_paired: [u32; 2] = [0xa904_13e5u32, 0xaa04_03e5u32];
     |test_support|::require_words_at(@code[..], 0u64, @expected_paired[..]);
 
     // 2. Negative twin: block containing a `bl` barrier (0x9400_0001) is left byte-for-byte untouched.
     let bl_barrier_input: [u32; 3] = [store_first, 0x9400_0001u32, load_first];
     let bl_end: u64 = |test_support|::append_a64_words(code, @bl_barrier_input[..]);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, bl_end) == bl_end);
+    require_ok(|blocks|::optimize_a64_block_text(code, 0u64, bl_end) == bl_end);
     |test_support|::require_word_at(@code[..], 8u64, load_first);
 
     // 3. Negative twin: block containing an `adrp` (0x9000_0000) is left byte-for-byte untouched.
     let adrp_barrier_input: [u32; 3] = [store_first, 0x9000_0000u32, load_first];
     let adrp_end: u64 = |test_support|::append_a64_words(code, @adrp_barrier_input[..]);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, adrp_end) == adrp_end);
+    require_ok(|blocks|::optimize_a64_block_text(code, 0u64, adrp_end) == adrp_end);
 }
 
 // Live Stage 04 `OP_SCALAR_FLOAT` encoding across x86-64 and AArch64 with fail-closed twins.
@@ -5596,7 +5597,7 @@ public machine test_large_frame_slots_x64_and_aarch64_with_refusals(
 }
 
 // End-to-end live Stage 04 `OPT_POST_ALLOC_PEEPHOLE` execution through `emit_image_with_selections`
-// (calling `encoding_and_layout_x86_peephole::optimize_x86_64_region_core` inside `hosted_image.omg`).
+// (calling `encoding_and_layout_x86_peephole::optimize_x86_64_region_core` inside `hosted_blocks.omg`).
 public machine test_live_emit_pipeline_runs_x86_peephole_with_twins(
     bufs: @mutable EmitTestBuffers
 )
@@ -5638,7 +5639,7 @@ public machine test_live_emit_pipeline_runs_x86_peephole_with_twins(
 
     // 5. Direct fail-closed check: mismatched `inst_ends` length leaves bytes untouched.
     let short_ends: [u64; 1] = [3u64];
-    require_ok(|hosted|::optimize_x86_64_block_text(
+    require_ok(|blocks|::optimize_x86_64_block_text(
         @mutable bufs.workspace.text_bytes[..],
         0u64,
         6u64,
@@ -5831,7 +5832,7 @@ public machine test_live_emit_a64_zero_store_pair_and_redundant_fold(
         0x5280_0008u32, 0xf900_0028u32, 0xf900_0428u32, 0xb900_003fu32, 0xd280_0028u32
     ];
     let end_offset: u64 = |test_support|::append_a64_words(code, @input_words[..]);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, end_offset) == 8u64);
+    require_ok(|blocks|::optimize_a64_block_text(code, 0u64, end_offset) == 8u64);
     let expected_words: [u32; 2] = [0xa900_7c3fu32, 0xd280_0028u32];
     |test_support|::require_words_at(@code[..], 0u64, @expected_words[..]);
 }
@@ -5846,7 +5847,7 @@ public machine test_live_emit_a64_zero_store_keeps_live_reg(
     // x8 live at block exit (no overwrite) -> untouched (8 B).
     let input_words: [u32; 2] = [0x5280_0008u32, 0xf900_0028u32];
     let end_offset: u64 = |test_support|::append_a64_words(code, @input_words[..]);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, end_offset) == 8u64);
+    require_ok(|blocks|::optimize_a64_block_text(code, 0u64, end_offset) == 8u64);
     |test_support|::require_word_at(@code[..], 0u64, 0x5280_0008u32);
 }
 
@@ -5860,7 +5861,7 @@ public machine test_live_emit_a64_add_memory_offset_fold(
     // add x8, x1, #16; ldr x8, [x8, #0] -> ldr x8, [x1, #16] (8 B -> 4 B).
     let input_words: [u32; 2] = [0x9100_4028u32, 0xf940_0108u32];
     let end_offset: u64 = |test_support|::append_a64_words(code, @input_words[..]);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, end_offset) == 4u64);
+    require_ok(|blocks|::optimize_a64_block_text(code, 0u64, end_offset) == 4u64);
     |test_support|::require_word_at(@code[..], 0u64, 0xf940_0828u32);
 }
 
@@ -5874,7 +5875,7 @@ public machine test_live_emit_a64_add_memory_offset_keeps_live_reg(
     // x8 still live at block exit after ldr x0, [x8, #0] -> untouched (8 B).
     let input_words: [u32; 2] = [0x9100_4028u32, 0xf940_0100u32];
     let end_offset: u64 = |test_support|::append_a64_words(code, @input_words[..]);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, end_offset) == 8u64);
+    require_ok(|blocks|::optimize_a64_block_text(code, 0u64, end_offset) == 8u64);
     |test_support|::require_word_at(@code[..], 0u64, 0x9100_4028u32);
 }
 
@@ -5888,7 +5889,7 @@ public machine test_live_emit_a64_address_anchor_dedup(
     // Duplicate add x8, sp, #16 elided (12 B -> 8 B).
     let input_words: [u32; 3] = [0x9100_43e8u32, 0x9100_43e8u32, 0xf900_0100u32];
     let end_offset: u64 = |test_support|::append_a64_words(code, @input_words[..]);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, end_offset) == 8u64);
+    require_ok(|blocks|::optimize_a64_block_text(code, 0u64, end_offset) == 8u64);
     let expected_words: [u32; 2] = [0x9100_43e8u32, 0xf900_0100u32];
     |test_support|::require_words_at(@code[..], 0u64, @expected_words[..]);
 }
@@ -5906,7 +5907,7 @@ public machine test_live_emit_a64_anchor_invalidates_stale_root(
         0x9100_412au32, 0x9140_2268u32, 0x9140_1e69u32, 0xf948_0529u32, 0x9100_412au32
     ];
     let end_offset: u64 = |test_support|::append_a64_words(code, @input_words[..]);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, end_offset) == 16u64);
+    require_ok(|blocks|::optimize_a64_block_text(code, 0u64, end_offset) == 16u64);
     let expected_tail: [u32; 2] = [0xf940_0509u32, 0x9100_412au32];
     |test_support|::require_words_at(@code[..], 8u64, @expected_tail[..]);
 }
@@ -5922,7 +5923,7 @@ public machine test_live_emit_a64_anchor_refuses_base_value_store(
     // stores the value of x9 itself, so `add x9, x19, #28672` must NOT be elided.
     let input_words: [u32; 4] = [0x9140_2268u32, 0x9140_1e69u32, 0xf908_0529u32, 0xd280_0029u32];
     let end_offset: u64 = |test_support|::append_a64_words(code, @input_words[..]);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, end_offset) == 16u64);
+    require_ok(|blocks|::optimize_a64_block_text(code, 0u64, end_offset) == 16u64);
     let expected_mid: [u32; 2] = [0x9140_1e69u32, 0xf908_0529u32];
     |test_support|::require_words_at(@code[..], 4u64, @expected_mid[..]);
 }
@@ -5938,7 +5939,7 @@ public machine test_live_emit_a64_q_copy_direct_fmov_fold(
     // -> str q0, [x1, #0]; fmov x2, d0; mov x3, v0.d[1].
     let input_words: [u32; 3] = [0x3d80_0020u32, 0xf940_0022u32, 0xf940_0423u32];
     let end_offset: u64 = |test_support|::append_a64_words(code, @input_words[..]);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, end_offset) == 12u64);
+    require_ok(|blocks|::optimize_a64_block_text(code, 0u64, end_offset) == 12u64);
     let expected_words: [u32; 3] = [0x3d80_0020u32, 0x9e66_0002u32, 0x4e18_3c03u32];
     |test_support|::require_words_at(@code[..], 0u64, @expected_words[..]);
 }
@@ -5954,7 +5955,7 @@ public machine test_live_emit_a64_q_copy_disjoint_load_forward(
     // -> ldr q0, [x1, #0]; str q0, [x1, #16]; ldr x2, [x1, #0].
     let input_words: [u32; 3] = [0x3dc0_0020u32, 0x3d80_0420u32, 0xf940_0822u32];
     let end_offset: u64 = |test_support|::append_a64_words(code, @input_words[..]);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, end_offset) == 12u64);
+    require_ok(|blocks|::optimize_a64_block_text(code, 0u64, end_offset) == 12u64);
     |test_support|::require_word_at(@code[..], 8u64, 0xf940_0022u32);
 }
 
@@ -5969,7 +5970,7 @@ public machine test_live_emit_a64_q_copy_refuses_aliasing_store(
     // Unknown cross-base store invalidates pending q-store -> load stays untouched.
     let input_words: [u32; 3] = [0x3d80_0020u32, 0xf900_0085u32, 0xf940_0022u32];
     let end_offset: u64 = |test_support|::append_a64_words(code, @input_words[..]);
-    require_ok(|hosted|::optimize_a64_block_text(code, 0u64, end_offset) == 12u64);
+    require_ok(|blocks|::optimize_a64_block_text(code, 0u64, end_offset) == 12u64);
     |test_support|::require_word_at(@code[..], 8u64, 0xf940_0022u32);
 }
 
@@ -6087,17 +6088,17 @@ public machine test_live_emit_a64_sub_cmp_fold_across_elided(
     mutable words_ok: [u32; 3] = [0xcb02_0023u32, 0u32, 0xeb02_003fu32];
     mutable scratch_positions: [u64; 3] = [0u64, 0u64, 0u64];
     mutable scratch_rewritten: [u32; 3] = [0u32, 0u32, 0u32];
-    require_ok(|hosted|::run_a64_post_alloc_passes(@mutable words_ok[..], 3u64, @mutable scratch_positions[..], @mutable scratch_rewritten[..]));
+    require_ok(|blocks|::run_a64_post_alloc_passes(@mutable words_ok[..], 3u64, @mutable scratch_positions[..], @mutable scratch_rewritten[..]));
     require_ok(words_ok[0u64] == 0xeb02_0023u32 && words_ok[1u64] == 0u32 && words_ok[2u64] == 0u32);
 
     // 2. Negative twin: `sub x1, x1, x2; WORD_ELIDED (0u32); cmp x1, x2` overwrites operand `x1` -> untouched.
     mutable words_bad: [u32; 3] = [0xcb02_0021u32, 0u32, 0xeb02_003fu32];
-    require_ok(!|hosted|::run_a64_post_alloc_passes(@mutable words_bad[..], 3u64, @mutable scratch_positions[..], @mutable scratch_rewritten[..]));
+    require_ok(!|blocks|::run_a64_post_alloc_passes(@mutable words_bad[..], 3u64, @mutable scratch_positions[..], @mutable scratch_rewritten[..]));
     require_ok(words_bad[0u64] == 0xcb02_0021u32 && words_bad[2u64] == 0xeb02_003fu32);
 }
 
 // End-to-end live Rule C load folding unlocked by backward GPR liveness in
-// `hosted_image.omg::run_x86_peephole_passes` under `OPT_POST_ALLOC_PEEPHOLE`.
+// `hosted_blocks.omg::run_x86_peephole_passes` under `OPT_POST_ALLOC_PEEPHOLE`.
 public machine test_live_emit_x86_rule_c_folds_with_live_gpr_twins(
     bufs: @mutable EmitTestBuffers
 )
@@ -6213,7 +6214,7 @@ public machine test_live_emit_x86_gpr_liveness_after_carry_fusion_twins(
     bufs.workspace.text_bytes[3u64] = 0x48u8;
     bufs.workspace.text_bytes[4u64] = 0x89u8;
     bufs.workspace.text_bytes[5u64] = 0xc1u8;
-    require_ok(|hosted|::optimize_x86_64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, 6u64, @spilled_insts[..], @spilled_ends[..], true, 0xffffu16) == 6u64);
+    require_ok(|blocks|::optimize_x86_64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, 6u64, @spilled_insts[..], @spilled_ends[..], true, 0xffffu16) == 6u64);
 }
 
 // End-to-end live tests for x86 `and rax, imm32; test rax, rax`, Pass 1b
@@ -6264,16 +6265,16 @@ public machine test_live_emit_x86_rax_and_pass1b_1d_and_a64_ubfx_twins(
     //    SP-based `ADD X0, SP, #16; UBFX X0, X0, #0, #32` stays 8B; unpaired `STR X5,[SP,#0x40]; LDR X6,[SP,#0x40]` forwards to `MOV X6, X5`.
     let ubfx_words: [u32; 2] = [0x8b02_0020u32, 0xd340_7c00u32];
     let ubfx_end: u64 = |test_support|::append_a64_words(@mutable bufs.workspace.text_bytes[..], @ubfx_words[..]);
-    require_ok(|hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, ubfx_end) == 4u64);
+    require_ok(|blocks|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, ubfx_end) == 4u64);
     |test_support|::require_word_at(@bufs.workspace.text_bytes[..], 0u64, 0x0b02_0020u32);
 
     let stack_ubfx_words: [u32; 2] = [0x9100_43e0u32, 0xd340_7c00u32];
     let stack_ubfx_end: u64 = |test_support|::append_a64_words(@mutable bufs.workspace.text_bytes[..], @stack_ubfx_words[..]);
-    require_ok(|hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, stack_ubfx_end) == 8u64);
+    require_ok(|blocks|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, stack_ubfx_end) == 8u64);
 
     let forward_words: [u32; 2] = [0xf900_23e5u32, 0xf940_23e6u32];
     let forward_end: u64 = |test_support|::append_a64_words(@mutable bufs.workspace.text_bytes[..], @forward_words[..]);
-    require_ok(|hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, forward_end) == 8u64);
+    require_ok(|blocks|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, forward_end) == 8u64);
     |test_support|::require_word_at(@bufs.workspace.text_bytes[..], 4u64, 0xaa05_03e6u32);
 }
 
@@ -6966,7 +6967,7 @@ public machine test_zero_fixed_caps_cfg_live_out_and_a64_block_opt_twins(
     mutable pinned_blocks: [bool8; 300];
     mutable live_in_masks: [u16; 300];
     mutable live_out_masks: [u16; 300];
-    |hosted|::compute_x86_64_cfg_live_out_into(
+    |blocks|::compute_x86_64_cfg_live_out_into(
         @bufs.bound,
         @bufs.bf_blocks[..],
         @bufs.bf_instructions[..],
@@ -6988,7 +6989,7 @@ public machine test_zero_fixed_caps_cfg_live_out_and_a64_block_opt_twins(
     require_ok((live_out_masks[0u64] & 1u16) != 0u16 && (live_out_masks[0u64] & (1u16 << 11u16)) == 0u16);
     // Negative twin: corrupt block 299 terminator to unknown kind -> fails closed to 0xffffu16 across chain!
     bufs.bf_terminators[299u64].terminator_kind = 250u8;
-    |hosted|::compute_x86_64_cfg_live_out_into(
+    |blocks|::compute_x86_64_cfg_live_out_into(
         @bufs.bound,
         @bufs.bf_blocks[..],
         @bufs.bf_instructions[..],
@@ -7019,7 +7020,7 @@ public machine test_zero_fixed_caps_cfg_live_out_and_a64_block_opt_twins(
     mutable a64_words: [u32; 300];
     mutable a64_positions: [u64; 300];
     mutable a64_rewritten: [u32; 300];
-    let folded_length: u64 = |hosted|::optimize_a64_block_text_with_scratch(
+    let folded_length: u64 = |blocks|::optimize_a64_block_text_with_scratch(
         @mutable a64_text[..],
         0u64,
         1200u64,
@@ -7031,12 +7032,12 @@ public machine test_zero_fixed_caps_cfg_live_out_and_a64_block_opt_twins(
     // Also exercise the dynamic-spill wrapper `optimize_a64_block_text` past legacy 256-word cap.
     write_u32_le_buf(@mutable a64_text[..], 1192u64, 0x8b020020u32);
     write_u32_le_buf(@mutable a64_text[..], 1196u64, 0xd3407c00u32);
-    require_ok(|hosted|::optimize_a64_block_text(@mutable a64_text[..], 0u64, 1200u64) == 1196u64);
+    require_ok(|blocks|::optimize_a64_block_text(@mutable a64_text[..], 0u64, 1200u64) == 1196u64);
     // Negative twin: inserting a PC-relative branch (`B #0` = 0x14000000) in the 300-word block fails closed (unchanged 1200B).
     write_u32_le_buf(@mutable a64_text[..], 0u64, 0x14000000u32);
     write_u32_le_buf(@mutable a64_text[..], 1192u64, 0x8b020020u32);
     write_u32_le_buf(@mutable a64_text[..], 1196u64, 0xd3407c00u32);
-    require_ok(|hosted|::optimize_a64_block_text_with_scratch(
+    require_ok(|blocks|::optimize_a64_block_text_with_scratch(
         @mutable a64_text[..],
         0u64,
         1200u64,
@@ -7070,9 +7071,9 @@ public machine test_zero_fixed_caps_cfg_live_out_and_a64_block_opt_twins(
     x86_text[77u64] = 0xb6u8;
     x86_text[78u64] = 0xc0u8;
     x86_ends[69u64] = 79u64;
-    require_ok(|hosted|::optimize_x86_64_block_text(@mutable x86_text[..], 0u64, 79u64, @x86_instructions[..], @x86_ends[..], true, 1u16) == 76u64);
+    require_ok(|blocks|::optimize_x86_64_block_text(@mutable x86_text[..], 0u64, 79u64, @x86_instructions[..], @x86_ends[..], true, 1u16) == 76u64);
     // Negative twin: mismatched `instruction_ends` slice length fails closed (unchanged 79B).
-    require_ok(|hosted|::optimize_x86_64_block_text(@mutable x86_text[..], 0u64, 79u64, @x86_instructions[..], @x86_ends[..69u64], true, 1u16) == 79u64);
+    require_ok(|blocks|::optimize_x86_64_block_text(@mutable x86_text[..], 0u64, 79u64, @x86_instructions[..], @x86_ends[..69u64], true, 1u16) == 79u64);
 
     machine init_70_x86_nops(
         byte_buffer: @mutable [u8],

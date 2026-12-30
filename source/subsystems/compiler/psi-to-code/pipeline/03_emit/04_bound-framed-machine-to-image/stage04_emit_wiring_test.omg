@@ -1049,8 +1049,13 @@ public machine test_pe_elf_macho_container_modules(
     ];
     let libsys_sp: |macho_imp|::TextSpan = |macho_imp|::TextSpan { start: 0u64, len: 15u64 };
     let imp_libs: [|macho_imp|::TextSpan; 1] = [|macho_imp|::TextSpan { start: 15u64, len: 4u64 }];
-    mutable output_dylibs: [|macho_imp|::TextSpan; 16];
-    let dplan: |macho_imp|::DylibPlanResult = |macho_imp|::plan_macho_dylib_roster(@dylib_pool[..], libsys_sp, @imp_libs[..], @mutable output_dylibs[..]);
+    mutable output_dylibs: [|macho_imp|::TextSpan; 2];
+    let dplan: |macho_imp|::DylibPlanResult = |macho_imp|::plan_macho_dylib_roster_unbounded(
+        @dylib_pool[..],
+        libsys_sp,
+        @imp_libs[..],
+        @mutable output_dylibs[..]
+    );
     require_ok(dplan.status == |macho_imp|::IMPORT_OK && dplan.dylib_count == 2u64);
 
     mutable commit32: [u8; 32];

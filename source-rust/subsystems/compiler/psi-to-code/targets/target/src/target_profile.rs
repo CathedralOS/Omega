@@ -1188,11 +1188,6 @@ impl NativeTarget {
             .map(|bytes| bytes.max(minimum))
     }
 
-    /// LC_MAIN uses zero to retain the native main-thread default (8 MiB on macOS, 1 MiB on iOS).
-    pub fn macho_stack_size(&self, frame_bytes: u64) -> Option<u64> {
-        self.macho_stack_size_for_platform(frame_bytes, MachoPlatform::Macos)
-    }
-
     /// LC_MAIN stack size for a specific Darwin platform. On iOS, the OS hard
     /// main-thread stack limit is 1 MiB (`IOS_LOADER_STACK_LIMIT_BYTES`);
     /// fail closed (`None`) when `frame_bytes + headroom` exceeds 1 MiB.

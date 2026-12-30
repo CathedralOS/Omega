@@ -577,17 +577,6 @@ public machine write_macho_executable_build_version_command_for_platform(
     write_le_u32_at(out, write_position_6, 0u32)
 }
 
-public machine write_macho_executable_build_version_command(
-    out: @mutable [u8],
-    position: u64
-) -> u64
-    requires out.length >= 32u64 && position <= out.length - 32u64
-    ensures result == position + 32u64
-    reaches none
-{
-    write_macho_executable_build_version_command_for_platform(out, position, 1u8)
-}
-
 machine write_macho_dylib_command(
     output_bytes: @mutable [u8],
     position: u64,

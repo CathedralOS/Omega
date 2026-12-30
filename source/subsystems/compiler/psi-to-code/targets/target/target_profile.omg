@@ -939,14 +939,6 @@ public machine macho_stack_size_for_platform(
     outcome
 }
 
-// A zero LC_MAIN stacksize leaves the loader default in force.
-public machine macho_stack_size(
-    target: NativeTarget,
-    frames: u64
-) -> OptU64 {
-    macho_stack_size_for_platform(target, frames, MACHO_PLATFORM_MACOS)
-}
-
 public data WireIdentityBytesResult [copy] {
     ok: bool8;
     bytes: [u8; 18];

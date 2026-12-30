@@ -555,20 +555,6 @@ public machine validate_component_exports(
 // Computes the deterministic BLAKE3 shared-component label
 // (`omega-component-<64 hex>`) and `@rpath/lib<label>.dylib` install name
 // mirroring `emit_macho_shared_component` in `shared_component.rs`.
-public machine compute_shared_component_identity(
-    enc: @mutable |digest_encoder|::DomainDigestEncoder,
-    pool: @[u8],
-    exports: @[MachoComponentExportInput],
-    isa: u8,
-    order_scratch: @mutable [u64],
-    out_label: @mutable [u8],
-    out_install_name: @mutable [u8]
-) -> ComponentIdentityResult
-    ensures result.label_len <= out_label.length && result.install_name_len <= out_install_name.length
-{
-    compute_shared_component_identity_for_platform(enc, pool, exports, isa, |target_profile|::MACHO_PLATFORM_MACOS, order_scratch, out_label, out_install_name)
-}
-
 public machine compute_shared_component_identity_for_platform(
     enc: @mutable |digest_encoder|::DomainDigestEncoder,
     pool: @[u8],
@@ -898,62 +884,6 @@ public machine compute_shared_component_identity_for_platform(
 // Emits a complete Mach-O `MH_DYLIB` shared component container directly into
 // `out` with `LC_ID_DYLIB`, `LC_DYLD_EXPORTS_TRIE`, and live SHA-256 ad-hoc
 // `CodeDirectory` signing.
-public machine emit_macho_dylib_image(
-    sha_state: @mutable |sha256|::Sha256,
-    sig_scratch: @mutable [u8],
-    text_bytes: @[u8],
-    data_bytes: @[u8],
-    bss_size: u64,
-    bss_alignment: u64,
-    rebase_bytes: @[u8],
-    bind_bytes: @[u8],
-    import_count: u64,
-    dylib_pool: @[u8],
-    dylibs: @[|mimp|::TextSpan],
-    install_name: @[u8],
-    export_bytes: @[u8],
-    code_sig_identifier: @[u8],
-    isa: u8,
-    out: @mutable [u8]
-) -> |memit|::MachoEmitResult
-    requires text_bytes.length <= |code_signature|::CODE_LIMIT_U32
-        && data_bytes.length <= |code_signature|::CODE_LIMIT_U32
-        && bss_size <= |code_signature|::CODE_LIMIT_U32
-        && bss_alignment >= 1u64
-        && bss_alignment <= 65536u64
-        && rebase_bytes.length <= |code_signature|::CODE_LIMIT_U32
-        && bind_bytes.length <= |code_signature|::CODE_LIMIT_U32
-        && dylibs.length >= 1u64
-        && dylibs.length <= 15u64
-        && install_name.length >= 1u64
-        && install_name.length <= |mplan|::MACHO_DYLIB_COMMAND_PATH_LIMIT
-        && export_bytes.length >= 1u64
-        && export_bytes.length <= |code_signature|::CODE_LIMIT_U32
-        && code_sig_identifier.length >= 1u64
-        && code_sig_identifier.length <= |code_signature|::CODE_LIMIT_U32
-    ensures result.bytes_written <= out.length
-{
-    emit_macho_dylib_image_for_platform(
-        sha_state,
-        sig_scratch,
-        text_bytes,
-        data_bytes,
-        bss_size,
-        bss_alignment,
-        rebase_bytes,
-        bind_bytes,
-        import_count,
-        dylib_pool,
-        dylibs,
-        install_name,
-        export_bytes,
-        code_sig_identifier,
-        isa,
-        |target_profile|::MACHO_PLATFORM_MACOS,
-        out
-    )
-}
-
 public machine emit_macho_dylib_image_for_platform(
     sha_state: @mutable |sha256|::Sha256,
     sig_scratch: @mutable [u8],
