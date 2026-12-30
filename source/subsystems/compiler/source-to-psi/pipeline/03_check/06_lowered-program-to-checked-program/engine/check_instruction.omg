@@ -7442,7 +7442,7 @@ machine check_instruction(
                     match (operation_code == |lowered_program|::OP_CAST) {
                         true -> {
                             match {
-                                instruction.arg_b != 0 && !|domain_checks|::establishes_domain(program, facts, workspace, block_idx, block_local_slot, instruction_id, instruction, verdict) && !(instruction.imm_u64 == 0u64 && |instruction_shapes|::byte_field_qualification_for_domain(program, facts, workspace, verdict, block_idx, block_local_slot, instruction, inst_slot, instruction.arg_b as u64)) ->
+                                instruction.arg_b != 0 && !|domain_checks|::establishes_domain(program, facts, workspace, machine_idx, block_idx, block_local_slot, instruction_id, instruction, verdict) && !(instruction.imm_u64 == 0u64 && |instruction_shapes|::byte_field_qualification_for_domain(program, facts, workspace, verdict, block_idx, block_local_slot, instruction, inst_slot, instruction.arg_b as u64)) ->
                                     |cverdict|::record_refusal(
                                         verdict,
                                         |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
@@ -9393,8 +9393,13 @@ machine check_instruction(
                                         true -> |guards|::record_call_ensures_no_wrap(program, callee_id, instruction, block_local_slot, workspace),
                                         false -> {}
                                     };
-                                    match |cverdict|::is_ok(verdict) && !|lowered_program|::residual_ensures_at(program, callee_slot) && callee.return_type == instruction.type_id {
+                                    match |cverdict|::is_ok(verdict) && |guards|::normal_contract(program, callee_slot, instruction.type_id) {
                                         true -> {
+                                            let qualification: u32 = |domain_checks|::scalar_domain(facts, callee.sym_id, callee.return_type);
+                                            match workspace.normal_path && qualification != 0u32 {
+                                                true -> |cverdict|::set_literal_domain(verdict, inst_slot, qualification),
+                                                false -> {}
+                                            };
                                             let declared_range: |cverdict|::Interval = match |lowered_program|::machine_meta_at(program, callee_slot).result_range {
                                                 |lowered_program|::EntryRange::Bounded { minimum, maximum } ->
                                                     |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum },
@@ -9707,6 +9712,26 @@ machine check_instruction(
 
     match |cverdict|::is_ok(verdict) {
         true -> {
+            match workspace.normal_path && (operation_code == |lowered_program|::OP_CAST || operation_code == |lowered_program|::OP_PARAM || operation_code == |lowered_program|::OP_LOAD_LOCAL
+                    || operation_code == |lowered_program|::OP_BLOCK_PARAM) {
+                true -> {
+                    let qualification: u32 = |domain_checks|::inherited_domain(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        machine_idx,
+                        block_local_slot,
+                        instruction_id,
+                        instruction
+                    );
+                    match qualification != 0u32 {
+                        true -> |cverdict|::set_literal_domain(verdict, inst_slot, qualification),
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
             match instruction.implicit_discard && workspace.normal_path && instruction.type_id != |lowered_types|::TYPE_UNIT && instruction.type_id != |lowered_types|::TYPE_NEVER {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNUSED_RESULT, machine_idx, block_idx, instruction_id, 0),
                 false -> {}

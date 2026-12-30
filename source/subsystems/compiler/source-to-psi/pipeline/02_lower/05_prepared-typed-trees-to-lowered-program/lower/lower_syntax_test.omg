@@ -1,3 +1,4 @@
+use read/proofs/parameter_bounds/float_and_intervals.omg as intervals;
 use read/proofs/index_equalities.omg;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use lower/membership_policy_checks.omg;
@@ -4687,6 +4688,85 @@ public trait NotEqualLowerTests {
         crashes? Trap;
 }
 
+public machine test_signed_result_exclusions_keep_owner_and_conjunction()
+    satisfies NotEqualLowerTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |lowered_program|::init_lowered_program(@mutable program);
+    let target: |lowered_program|::LoweredMachine = |lowered_program|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: |typed_syntax_side_table|::TYPE_I64,
+        ..
+    };
+    _ = |lowered_program|::append_machine(@mutable program, target);
+    |resolved_syntax_side_table|::result_owner_set(@mutable resolved, 0u64, 1u32);
+    match resolved.expr_syms.length > 0u64 && resolved.result_owner.length > 0u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            |support|::require_ok(|intervals|::narrow(
+                @resolved,
+                @typed,
+                @prepared,
+                target,
+                0u64,
+                true,
+                0u64,
+                false,
+                false,
+                |intervals|::ParameterBound::Exclusion { value: -1i128 },
+                @mutable program
+            ));
+            |support|::require_ok(|intervals|::narrow(
+                @resolved,
+                @typed,
+                @prepared,
+                target,
+                0u64,
+                true,
+                0u64,
+                false,
+                false,
+                |intervals|::ParameterBound::Exclusion { value: 3i128 },
+                @mutable program
+            ));
+        }
+    };
+    |resolved_syntax_side_table|::result_owner_set(@mutable resolved, 0u64, 2u32);
+    match resolved.expr_syms.length > 0u64 && resolved.result_owner.length > 0u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            |support|::require_ok(!|intervals|::narrow(
+                @resolved,
+                @typed,
+                @prepared,
+                target,
+                0u64,
+                true,
+                0u64,
+                false,
+                false,
+                |intervals|::ParameterBound::Exclusion { value: 5i128 },
+                @mutable program
+            ));
+        }
+    };
+    let contract: |lowered_program|::MachineContractRow = |lowered_program|::machine_meta_at(@program, 0u64);
+    let tests: @[|lowered_program|::DomainTest] = |lowered_program|::domain_test_rows(@program);
+    |support|::require_ok(contract.result_exclusion_count == 2u64 && tests.length == 2u64 && tests[0].value == -1i128 && tests[1].value == 3i128);
+    |lowered_program|::lowered_program_release(move program);
+    |support|::release_three_side_tables(move resolved, move typed, move prepared);
+}
+
 // Exercise the terminal rows of a bounded byte walk through lower_machine.
 // The two compound guards lead to nested dispatches. Only the strict step
 // and the empty exit together cover the cursor's admitted values.
@@ -4874,7 +4954,7 @@ public machine test_boundary_requires_unsigned_ne_zero_and_const_generic_bounds_
             }
         }
     );
-    // 10: signed_val != 0 (negative twin: signed carrier stays BOUNDARY_REQ_UNPROVED)
+    // Signed zero is interior to i32.
     |expression_values|::expr_nodes_set(
         @mutable tables.expressions,
         10u64,
@@ -4887,7 +4967,7 @@ public machine test_boundary_requires_unsigned_ne_zero_and_const_generic_bounds_
             }
         }
     );
-    // 11: source != 5 (negative twin: non-zero endpoint stays BOUNDARY_REQ_UNPROVED)
+    // Five is interior to u64.
     |expression_values|::expr_nodes_set(
         @mutable tables.expressions,
         11u64,
@@ -4962,8 +5042,10 @@ public machine test_boundary_requires_unsigned_ne_zero_and_const_generic_bounds_
         && r2.endpoint == 0i128);
     |support|::require_ok(r3.kind == |lowered_program|::BOUNDARY_REQ_LENGTH_BOUND && r3.param_index == 1u32 && r3.lower && !r3.upper && r3.strict
         && r3.endpoint == 0i128);
-    |support|::require_ok(r4.kind == |lowered_program|::BOUNDARY_REQ_UNPROVED);
-    |support|::require_ok(r5.kind == |lowered_program|::BOUNDARY_REQ_UNPROVED);
+    |support|::require_ok(r4.kind == |lowered_program|::BOUNDARY_REQ_SCALAR_EXCLUSION && r4.param_index == 2u32 && r4.carrier == |typed_syntax_side_table|::TYPE_I32
+        && r4.endpoint == 0i128);
+    |support|::require_ok(r5.kind == |lowered_program|::BOUNDARY_REQ_SCALAR_EXCLUSION && r5.param_index == 0u32 && r5.carrier == |typed_syntax_side_table|::TYPE_U64
+        && r5.endpoint == 5i128);
     |support|::require_ok(r6.kind == |lowered_program|::BOUNDARY_REQ_UNPROVED);
 
     |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);

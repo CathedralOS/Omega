@@ -1,3 +1,4 @@
+use invocations/entry_guards.omg;
 use invocations/call_progress.omg;
 use invocations/crash_conditions.omg;
 use {lowered_program_names}/lowered_types.omg;
@@ -270,6 +271,32 @@ machine check_boundary_preconditions(
                     row.kind == |lowered_program|::BOUNDARY_REQ_UNPROVED -> false,
                     !first_order_arguments(program, facts, inst, inst.imm_u64) -> false,
                     !has_argument -> false,
+                    row.kind == |lowered_program|::BOUNDARY_REQ_SCALAR_EXCLUSION -> {
+                        let actual: u32 = |lowered_program|::args_at(program, argument_index);
+                        let owner: u64 = machine_idx as u64;
+                        let slot: u64 = (actual as u64) -| 1u64;
+                        match owner > 0u64 && owner <= program.machines.length && actual > 0u32 && slot < program.insts.length && |lowered_program|::insts_at(
+                                program,
+                                slot
+                            ).type_id == row.carrier {
+                            false -> false,
+                            true -> {
+                                let first: u64 = |lowered_program|::machines_at(program, owner - 1u64).block_start as u64;
+                                let range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
+                                (block_idx as u64) > first && (!row.require_nonneg || (range.known && range.minimum >= 0i128)) && |entry_guards|::value_excludes(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    machine_idx,
+                                    (block_idx as u64) -| first -| 1u64,
+                                    actual,
+                                    row.carrier,
+                                    row.endpoint
+                                )
+                            }
+                        }
+                    },
                     row.kind == |lowered_program|::BOUNDARY_REQ_SCALAR_BOUND -> {
                         let actual: u32 = |lowered_program|::args_at(program, argument_index);
                         let slot: u64 = match actual == 0u32 {
