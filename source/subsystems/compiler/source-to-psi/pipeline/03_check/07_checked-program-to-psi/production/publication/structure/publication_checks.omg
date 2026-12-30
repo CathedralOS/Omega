@@ -1,5 +1,8 @@
 use {compiler_foundation}/native_bindings.omg as build_bindings;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/arena_types.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as selections;
 use publish_canonical_psiart.omg as publisher;
@@ -207,20 +210,531 @@ public machine all_boundaries_discharged_slices(
     }
 }
 
+const REACHABLE_MACHINE_WORDS: u64 = 64u64;
+const REACHABLE_MACHINE_CAP: u64 = 4096u64;
+const REACHABLE_BOUNDARY_WORDS: u64 = 32u64;
+const REACHABLE_BOUNDARY_CAP: u64 = 2048u64;
+const CLEANUP_INVOKE_OWNED_TAG: u8 = 6u8;
+
+machine bitset_has(
+    words: @[u64],
+    zero_based_id: u64
+) -> bool8 {
+    let word_index: u64 = zero_based_id >> 6u64;
+    let bit_mask: u64 = 1u64 << (zero_based_id & 63u64);
+    transition word_index < words.length {
+        true -> (words[word_index] & bit_mask) != 0u64,
+        false -> false
+    }
+}
+
+machine bitset_mark(
+    words: @mutable [u64],
+    zero_based_id: u64
+) -> bool8 {
+    let word_index: u64 = zero_based_id >> 6u64;
+    let bit_mask: u64 = 1u64 << (zero_based_id & 63u64);
+    let added: bool8 = match word_index < words.length {
+        false -> false,
+        true -> {
+            let already_set: bool8 = (words[word_index] & bit_mask) != 0u64;
+            match already_set {
+                true -> false,
+                false -> {
+                    words[word_index] = words[word_index] | bit_mask;
+                    true
+                }
+            }
+        }
+    };
+    added
+}
+
+machine mark_machine_id(
+    input: @|codec|::CanonicalPublishInput,
+    machine_bits: @mutable [u64],
+    machine_id: u64
+) -> bool8 {
+    let outcome: bool8 = match machine_id != 0u64 && machine_id <= input.machine_count && machine_id <= REACHABLE_MACHINE_CAP {
+        true -> bitset_mark(machine_bits, machine_id - 1u64),
+        false -> false
+    };
+    outcome
+}
+
+machine mark_boundary_id(
+    input: @|codec|::CanonicalPublishInput,
+    boundary_bits: @mutable [u64],
+    boundary_id: u64
+) -> bool8 {
+    let outcome: bool8 = match boundary_id != 0u64 && boundary_id <= input.boundary_machine_count && boundary_id <= REACHABLE_BOUNDARY_CAP {
+        true -> bitset_mark(boundary_bits, boundary_id - 1u64),
+        false -> false
+    };
+    outcome
+}
+
+machine mark_descriptors_for_contract(
+    input: @|codec|::CanonicalPublishInput,
+    machine_bits: @mutable [u64],
+    contract_id: u64,
+    descriptor_index: u64,
+    changed: bool8
+) -> bool8
+    requires descriptor_index <= input.callable_descriptor_count
+    terminates by input.callable_descriptor_count - descriptor_index
+{
+    let outcome: bool8 = match descriptor_index == input.callable_descriptor_count || descriptor_index >= input.callable_descriptors.length {
+        true -> changed,
+        false -> {
+            let descriptor: |codec|::PublishedMachineDescriptor = input.callable_descriptors[descriptor_index];
+            let added: bool8 = match descriptor.contract_id == contract_id {
+                true -> mark_machine_id(input, machine_bits, descriptor.machine_id),
+                false -> false
+            };
+            mark_descriptors_for_contract(input, machine_bits, contract_id, descriptor_index + 1u64, changed || added)
+        }
+    };
+    outcome
+}
+
+machine mark_cleanup_slice(
+    input: @|codec|::CanonicalPublishInput,
+    machine_bits: @mutable [u64],
+    first_cleanup: u64,
+    cleanup_count: u64,
+    offset: u64,
+    changed: bool8
+) -> bool8
+    requires offset <= cleanup_count
+    terminates by cleanup_count - offset
+{
+    let slot: u64 = first_cleanup +| offset;
+    let outcome: bool8 = match offset == cleanup_count || slot >= input.cleanup_action_count || slot >= input.cleanup_actions.length {
+        true -> changed,
+        false -> {
+            let action: |codec|::PublishedCleanupAction = input.cleanup_actions[slot];
+            let added: bool8 = match action.tag == CLEANUP_INVOKE_OWNED_TAG {
+                true -> mark_machine_id(input, machine_bits, action.cleanup_machine),
+                false -> false
+            };
+            mark_cleanup_slice(input, machine_bits, first_cleanup, cleanup_count, offset + 1u64, changed || added)
+        }
+    };
+    outcome
+}
+
+machine mark_case_succ_cleanups(
+    input: @|codec|::CanonicalPublishInput,
+    machine_bits: @mutable [u64],
+    first_case: u64,
+    case_count: u64,
+    offset: u64,
+    changed: bool8
+) -> bool8
+    requires offset <= case_count
+    terminates by case_count - offset
+{
+    let slot: u64 = first_case +| offset;
+    let outcome: bool8 = match offset == case_count || slot >= input.case_succ_count || slot >= input.case_succs.length {
+        true -> changed,
+        false -> {
+            let case_row: |codec|::PublishedCaseSucc = input.case_succs[slot];
+            let added: bool8 = mark_cleanup_slice(input, machine_bits, case_row.first_cleanup as u64, case_row.cleanup_count as u64, 0u64, false);
+            mark_case_succ_cleanups(input, machine_bits, first_case, case_count, offset + 1u64, changed || added)
+        }
+    };
+    outcome
+}
+
+machine scan_block_ops_reachability(
+    input: @|codec|::CanonicalPublishInput,
+    machine_bits: @mutable [u64],
+    boundary_bits: @mutable [u64],
+    first_op: u64,
+    op_count: u64,
+    offset: u64,
+    changed: bool8
+) -> bool8
+    requires offset <= op_count
+    terminates by op_count - offset
+{
+    let slot: u64 = first_op +| offset;
+    let outcome: bool8 = match offset == op_count || slot >= input.op_count || slot >= input.ops.length {
+        true -> changed,
+        false -> {
+            let operation: |scalar|::ScalarOperation = input.ops[slot];
+            let added: bool8 = match {
+                operation.kind == |scalar|::SCALAR_CALL || operation.kind == |scalar|::UNIT_CALL -> mark_machine_id(input, machine_bits, operation.callee),
+                operation.kind == |scalar|::SELECT_MACHINE ->
+                    match operation.callee != 0u64 && operation.callee <= input.callable_descriptor_count && operation.callee <= input.callable_descriptors.length {
+                        true -> mark_machine_id(input, machine_bits, input.callable_descriptors[operation.callee - 1u64].machine_id),
+                        false -> false
+                    },
+                operation.kind == |scalar|::CALL_MACHINE -> mark_descriptors_for_contract(input, machine_bits, operation.callee, 0u64, false),
+                operation.kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_op_count && operation.constant < input.struct_ops.length -> {
+                    let struct_op: |codec|::PublishedStructOp = input.struct_ops[operation.constant];
+                    match {
+                        struct_op.op_tag == |structural|::OP_BOUNDARY_CALL -> mark_boundary_id(input, boundary_bits, struct_op.id_a),
+                        struct_op.op_tag == |structural|::OP_CALL_SCALAR || struct_op.op_tag == |structural|::OP_CALL_UNIT || struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL || struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL_SCALAR || struct_op.op_tag == |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS ->
+                            mark_machine_id(input, machine_bits, struct_op.id_a),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            };
+            scan_block_ops_reachability(input, machine_bits, boundary_bits, first_op, op_count, offset + 1u64, changed || added)
+        }
+    };
+    outcome
+}
+
+machine scan_machine_blocks_reachability(
+    input: @|codec|::CanonicalPublishInput,
+    machine_bits: @mutable [u64],
+    boundary_bits: @mutable [u64],
+    first_block: u64,
+    block_count: u64,
+    offset: u64,
+    changed: bool8
+) -> bool8
+    requires offset <= block_count
+    terminates by block_count - offset
+{
+    let block_slot: u64 = first_block +| offset;
+    let outcome: bool8 = match offset == block_count || block_slot >= input.blocks.rows.length {
+        true -> changed,
+        false -> {
+            let block_row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
+            let added: bool8 = scan_block_ops_reachability(input, machine_bits, boundary_bits, block_row.first_op, block_row.op_count, 0u64, false);
+            scan_machine_blocks_reachability(input, machine_bits, boundary_bits, first_block, block_count, offset + 1u64, changed || added)
+        }
+    };
+    outcome
+}
+
+machine scan_machine_exts_reachability(
+    input: @|codec|::CanonicalPublishInput,
+    machine_bits: @mutable [u64],
+    first_ext: u64,
+    ext_count: u64,
+    offset: u64,
+    changed: bool8
+) -> bool8
+    requires offset <= ext_count
+    terminates by ext_count - offset
+{
+    let ext_slot: u64 = first_ext +| offset;
+    let outcome: bool8 = match offset == ext_count || ext_slot >= input.block_ext_count || ext_slot >= input.block_exts.length {
+        true -> changed,
+        false -> {
+            let ext_row: |codec|::PublishedBlockExt = input.block_exts[ext_slot];
+            let added_invoke: bool8 = mark_machine_id(input, machine_bits, ext_row.invoke_callee);
+            let added_true: bool8 = mark_cleanup_slice(input, machine_bits, ext_row.first_cleanup as u64, ext_row.cleanup_count as u64, 0u64, false);
+            let added_false: bool8 = mark_cleanup_slice(
+                input,
+                machine_bits,
+                ext_row.first_cleanup_false as u64,
+                ext_row.cleanup_count_false as u64,
+                0u64,
+                false
+            );
+            let added_cases: bool8 = mark_case_succ_cleanups(input, machine_bits, ext_row.first_case_succ as u64, ext_row.case_succ_count as u64, 0u64, false);
+            scan_machine_exts_reachability(
+                input,
+                machine_bits,
+                first_ext,
+                ext_count,
+                offset + 1u64,
+                changed || added_invoke || added_true || added_false || added_cases
+            )
+        }
+    };
+    outcome
+}
+
+machine scan_external_exits_reachability(
+    input: @|codec|::CanonicalPublishInput,
+    boundary_bits: @mutable [u64],
+    first_block: u64,
+    block_count: u64,
+    exit_index: u64,
+    changed: bool8
+) -> bool8
+    requires exit_index <= input.external_exit_count
+    terminates by input.external_exit_count - exit_index
+{
+    let outcome: bool8 = match exit_index == input.external_exit_count || exit_index >= input.external_exits.length {
+        true -> changed,
+        false -> {
+            let exit_row: |codec|::PublishedExternalExit = input.external_exits[exit_index];
+            let in_machine: bool8 = exit_row.block_slot >= first_block && (exit_row.block_slot -| first_block) < block_count;
+            let added: bool8 = match in_machine {
+                true -> mark_boundary_id(input, boundary_bits, exit_row.boundary_id),
+                false -> false
+            };
+            scan_external_exits_reachability(input, boundary_bits, first_block, block_count, exit_index + 1u64, changed || added)
+        }
+    };
+    outcome
+}
+
+machine propagate_reachable_machines(
+    input: @|codec|::CanonicalPublishInput,
+    machine_bits: @mutable [u64],
+    boundary_bits: @mutable [u64],
+    machine_index: u64,
+    changed: bool8
+) -> bool8
+    requires machine_index <= input.machine_count
+    terminates by input.machine_count - machine_index
+{
+    let outcome: bool8 = match machine_index == input.machine_count || machine_index >= input.machines.length {
+        true -> changed,
+        false -> {
+            let added: bool8 = match bitset_has(@machine_bits[..], machine_index) {
+                false -> false,
+                true -> {
+                    let machine_spec: |codec|::PublishedMachineSpec = input.machines[machine_index];
+                    let from_blocks: bool8 = scan_machine_blocks_reachability(
+                        input,
+                        machine_bits,
+                        boundary_bits,
+                        machine_spec.first_block,
+                        machine_spec.block_count,
+                        0u64,
+                        false
+                    );
+                    let from_exts: bool8 = scan_machine_exts_reachability(
+                        input,
+                        machine_bits,
+                        machine_spec.first_block_ext as u64,
+                        machine_spec.block_ext_count as u64,
+                        0u64,
+                        false
+                    );
+                    let from_exits: bool8 = scan_external_exits_reachability(
+                        input,
+                        boundary_bits,
+                        machine_spec.first_block,
+                        machine_spec.block_count,
+                        0u64,
+                        false
+                    );
+                    from_blocks || from_exts || from_exits
+                }
+            };
+            propagate_reachable_machines(input, machine_bits, boundary_bits, machine_index + 1u64, changed || added)
+        }
+    };
+    outcome
+}
+
+machine propagate_reachable_providers(
+    input: @|codec|::CanonicalPublishInput,
+    machine_bits: @mutable [u64],
+    boundary_bits: @[u64],
+    boundary_index: u64,
+    changed: bool8
+) -> bool8
+    requires boundary_index <= input.boundary_machine_count
+    terminates by input.boundary_machine_count - boundary_index
+{
+    let outcome: bool8 = match boundary_index == input.boundary_machine_count || boundary_index >= input.boundary_machines.length {
+        true -> changed,
+        false -> {
+            let added: bool8 = match bitset_has(boundary_bits, boundary_index) && input.boundary_machines[boundary_index].selected_provider.boundary == boundary_index + 1u64 {
+                true -> mark_machine_id(input, machine_bits, input.boundary_machines[boundary_index].selected_provider.candidate),
+                false -> false
+            };
+            propagate_reachable_providers(input, machine_bits, boundary_bits, boundary_index + 1u64, changed || added)
+        }
+    };
+    outcome
+}
+
+machine compute_entry_reachability(
+    input: @|codec|::CanonicalPublishInput,
+    machine_bits: @mutable [u64],
+    boundary_bits: @mutable [u64],
+    remaining_passes: u64
+)
+    terminates by remaining_passes
+{
+    match remaining_passes == 0u64 {
+        true -> {},
+        false -> {
+            let from_machines: bool8 = propagate_reachable_machines(input, machine_bits, boundary_bits, 0u64, false);
+            let from_providers: bool8 = propagate_reachable_providers(input, machine_bits, @boundary_bits[..], 0u64, false);
+            match from_machines || from_providers {
+                true -> compute_entry_reachability(input, machine_bits, boundary_bits, remaining_passes - 1u64),
+                false -> {}
+            }
+        }
+    };
+}
+
+machine check_reachable_boundaries_discharged(
+    boundary_machines: @[|codec|::PublishedBoundaryMachineSpec],
+    reachable_boundaries: @[u64],
+    count: u64,
+    candidate_count: u64,
+    machine_count: u64,
+    machines_capacity: u64,
+    published_native_bindings: @[|build_bindings|::Published],
+    published_native_binding_count: u64,
+    target: u32
+) -> bool8 {
+    count <= boundary_machines.length && candidate_count <= count && published_native_binding_count <= published_native_bindings.length && machine_count <= machines_capacity
+        && walk_reachable(
+        boundary_machines,
+        reachable_boundaries,
+        candidate_count,
+        machine_count,
+        published_native_bindings,
+        published_native_binding_count,
+        target,
+        count,
+        0u64,
+        0u64,
+        0u64
+    )
+
+    machine walk_reachable(
+        boundary_machines: @[|codec|::PublishedBoundaryMachineSpec],
+        reachable_boundaries: @[u64],
+        candidate_count: u64,
+        machine_count: u64,
+        published_native_bindings: @[|build_bindings|::Published],
+        published_native_binding_count: u64,
+        target: u32,
+        count: u64,
+        index: u64,
+        body: u64,
+        native: u64
+    ) -> bool8
+        requires index <= count
+        terminates by count - index
+    {
+        let outcome: bool8 = match {
+            index == count -> body == candidate_count && native == published_native_binding_count,
+            index < boundary_machines.length && |execution|::is_alpha_stream(boundary_machines[index].source.execution) -> {
+                let alpha_ok: bool8 = !bitset_has(reachable_boundaries, index) || target == (|selections|::TARGET_ALPHA_BOOTSTRAP as u32);
+                match alpha_ok {
+                    true ->
+                        walk_reachable(
+                            boundary_machines,
+                            reachable_boundaries,
+                            candidate_count,
+                            machine_count,
+                            published_native_bindings,
+                            published_native_binding_count,
+                            target,
+                            count,
+                            index + 1u64,
+                            body,
+                            native
+                        ),
+                    false -> false
+                }
+            },
+            body < candidate_count && index < boundary_machines.length && boundary_machines[index].selected_provider.boundary == index + 1u64 -> {
+                let machine_id: u64 = boundary_machines[index].selected_provider.candidate;
+                match machine_id != 0u64 && machine_id <= machine_count {
+                    true ->
+                        walk_reachable(
+                            boundary_machines,
+                            reachable_boundaries,
+                            candidate_count,
+                            machine_count,
+                            published_native_bindings,
+                            published_native_binding_count,
+                            target,
+                            count,
+                            index + 1u64,
+                            body + 1u64,
+                            native
+                        ),
+                    false -> false
+                }
+            },
+            native < published_native_binding_count && native < published_native_bindings.length && published_native_bindings[native].boundary_id == index + 1u64 ->
+                walk_reachable(
+                    boundary_machines,
+                    reachable_boundaries,
+                    candidate_count,
+                    machine_count,
+                    published_native_bindings,
+                    published_native_binding_count,
+                    target,
+                    count,
+                    index + 1u64,
+                    body,
+                    native + 1u64
+                ),
+            index < boundary_machines.length && (|boundary_calls|::is_host_process_exit_primitive(boundary_machines[index]) || |boundary_calls|::is_core_memory_primitive(boundary_machines[index]) || |boundary_calls|::is_numeric_primitive(boundary_machines[index]) || !bitset_has(reachable_boundaries, index)) ->
+                walk_reachable(
+                    boundary_machines,
+                    reachable_boundaries,
+                    candidate_count,
+                    machine_count,
+                    published_native_bindings,
+                    published_native_binding_count,
+                    target,
+                    count,
+                    index + 1u64,
+                    body,
+                    native
+                ),
+            _ -> false
+        };
+        outcome
+    }
+}
+
 machine all_boundaries_discharged(
     workspace: @|publisher|::CanonicalPsiPublishWorkspace,
     target: u32
 ) -> bool8 {
-    all_boundaries_discharged_slices(
-        @workspace.input.boundary_machines[..],
-        workspace.input.boundary_machine_count,
-        workspace.input.candidate_count,
-        workspace.input.machine_count,
-        workspace.input.machines.length,
-        @workspace.published_native_bindings[..],
-        workspace.published_native_binding_count,
-        target
-    )
+    let entry_machine_id: u64 = match workspace.input.entry {
+        |arena_types|::CallableEntry::None -> 0u64,
+        |arena_types|::CallableEntry::Machine { id } -> id,
+        |arena_types|::CallableEntry::Boundary { .. } -> 0u64
+    };
+    let can_trace_entry: bool8 = entry_machine_id != 0u64 && entry_machine_id <= workspace.input.machine_count && workspace.input.machine_count <= REACHABLE_MACHINE_CAP
+        && workspace.input.boundary_machine_count <= REACHABLE_BOUNDARY_CAP;
+    let outcome: bool8 = match can_trace_entry {
+        false ->
+            all_boundaries_discharged_slices(
+                @workspace.input.boundary_machines[..],
+                workspace.input.boundary_machine_count,
+                workspace.input.candidate_count,
+                workspace.input.machine_count,
+                workspace.input.machines.length,
+                @workspace.published_native_bindings[..],
+                workspace.published_native_binding_count,
+                target
+            ),
+        true -> {
+            mutable machine_bits: [u64; REACHABLE_MACHINE_WORDS];
+            mutable boundary_bits: [u64; REACHABLE_BOUNDARY_WORDS];
+            _ = mark_machine_id(@workspace.input, @mutable machine_bits[..], entry_machine_id);
+            let max_passes: u64 = workspace.input.machine_count +| workspace.input.boundary_machine_count +| 1u64;
+            compute_entry_reachability(@workspace.input, @mutable machine_bits[..], @mutable boundary_bits[..], max_passes);
+            check_reachable_boundaries_discharged(
+                @workspace.input.boundary_machines[..],
+                @boundary_bits[..],
+                workspace.input.boundary_machine_count,
+                workspace.input.candidate_count,
+                workspace.input.machine_count,
+                workspace.input.machines.length,
+                @workspace.published_native_bindings[..],
+                workspace.published_native_binding_count,
+                target
+            )
+        }
+    };
+    outcome
 }
 
 machine allows_requirements(

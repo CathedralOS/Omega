@@ -22,6 +22,7 @@ use production/values/field_projection.omg as projection;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_wire_block_wire}/block_wire.omg;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
@@ -696,6 +697,76 @@ machine emit_plain_storage_view_recast(
     outcome
 }
 
+machine establish_constructor_element_view(
+    typed: @|typed_table|::LoweredTypes,
+    argument_type: u32,
+    producer_op_id: u64,
+    reference_storage: u64,
+    source_place: |projection|::Place,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> u64 {
+    let referent_type: u32 = |typed_table|::type_data_a(@typed.pool, argument_type);
+    let result_slot: u64 = input.struct_op_result_count;
+    let arg_slot: u64 = input.struct_arg_count;
+    let struct_op_slot: u64 = input.struct_op_count;
+    let valid_indices: bool8 = producer_op_id != 0u64 && source_place.id != 0u64 && source_place.seg_count == 0u32 && |typed_table|::type_kind(
+        @typed.pool,
+        referent_type
+    ) == |typed_table|::TY_KIND_SLICE && reference_storage != 0u64 && reference_storage <= input.structural_type_count && reference_storage <= input.structural_types.length
+        && source_place.storage != 0u64 && source_place.storage <= input.structural_type_count && source_place.storage <= input.structural_types.length;
+    let outcome: u64 = match valid_indices {
+        false -> 0u64,
+        true -> {
+            let target_spec: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[reference_storage - 1u64];
+            let source_spec: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[source_place.storage - 1u64];
+            let element_type: u64 = target_spec.target_type;
+            let shapes_match: bool8 = target_spec.id == reference_storage && source_spec.id == source_place.storage && target_spec.shape_tag == |stype|::TAG_ELEMENT_VIEW
+                && source_spec.shape_tag == |stype|::TAG_ELEMENT_VIEW && element_type != 0u64 && source_spec.target_type == element_type && target_spec.has_target_access;
+            let wants_mutable: bool8 = shapes_match && target_spec.target_access == |declaration|::ACCESS_MUTABLE_BORROW && target_spec.multiplicity == |declaration|::MULTIPLICITY_AFFINE
+                && source_place.access == |declaration|::ACCESS_MUTABLE_BORROW && (!source_spec.has_target_access || source_spec.target_access == |declaration|::ACCESS_MUTABLE_BORROW);
+            let wants_shared: bool8 = shapes_match && target_spec.target_access == |declaration|::ACCESS_SHARED_BORROW && target_spec.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED
+                && (source_place.access == |declaration|::ACCESS_SHARED_BORROW || source_place.access == |declaration|::ACCESS_MUTABLE_BORROW);
+            match {
+                wants_shared -> |canonical_publish|::push_collection_view(input, producer_op_id, source_place.id, source_place.storage, reference_storage),
+                !wants_mutable -> 0u64,
+                arg_slot >= input.struct_args.length || arg_slot > 4294967295u64 || result_slot >= input.struct_op_results.length || struct_op_slot >= input.struct_ops.length -> {
+                    input.exhausted = true;
+                    0u64
+                },
+                _ -> {
+                    let destination_place_id: u64 = input.structural_place_count +| 1u64;
+                    let established: u64 = |canonical_publish|::push_packed_operation(
+                        input,
+                        producer_op_id,
+                        reference_storage,
+                        |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+                        |structural|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION,
+                        destination_place_id,
+                        arg_slot as u32,
+                        1u32
+                    );
+                    match established == 0u64 {
+                        true -> 0u64,
+                        false -> {
+                            input.struct_args[arg_slot] = |canonical_publish|::PublishedStructArg {
+                                place_id: source_place.id,
+                                access: |declaration|::ACCESS_MUTABLE_BORROW,
+                                first_seg: 0u32,
+                                seg_count: 0u32
+                            };
+                            input.struct_arg_count = arg_slot + 1u64;
+                            input.struct_op_results[result_slot].multiplicity = target_spec.multiplicity;
+                            input.struct_ops[struct_op_slot].id_b = element_type;
+                            established
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine materialize_constructor_references(
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
@@ -744,25 +815,40 @@ machine materialize_constructor_references(
                                 match reference_storage == 0 || reference_storage == source_place.storage {
                                     true -> walk(typed, program, slot, first, offset + 1, count, state, workspace, arenas),
                                     false -> {
-                                        let path_start: u64 = |index_evidence|::operand(
-                                            @mutable workspace.input,
-                                            source_place.first_seg,
-                                            source_place.seg_count
-                                        );
-                                        let established: u64 = match path_start >= workspace.input.path_segs.length || path_start > 4294967295u64 {
-                                            true -> 0,
-                                            false ->
-                                                |canonical_publish|::establish_projected_reference(
-                                                    @mutable workspace.input,
+                                        let target_is_element_view: bool8 = reference_storage <= workspace.input.structural_type_count && reference_storage <= workspace.input.structural_types.length
+                                            && workspace.input.structural_types[reference_storage - 1u64].shape_tag == |stype|::TAG_ELEMENT_VIEW;
+                                        let established: u64 = match target_is_element_view {
+                                            true ->
+                                                establish_constructor_element_view(
+                                                    typed,
+                                                    argument_type,
                                                     state.next_op_id,
                                                     reference_storage,
-                                                    |canonical_publish|::PublishedStructArg {
-                                                        place_id: source_place.id,
-                                                        access: source_place.access,
-                                                        first_seg: path_start as u32,
-                                                        seg_count: source_place.seg_count
-                                                    }
-                                                )
+                                                    source_place,
+                                                    @mutable workspace.input
+                                                ),
+                                            false -> {
+                                                let path_start: u64 = |index_evidence|::operand(
+                                                    @mutable workspace.input,
+                                                    source_place.first_seg,
+                                                    source_place.seg_count
+                                                );
+                                                match path_start >= workspace.input.path_segs.length || path_start > 4294967295u64 {
+                                                    true -> 0,
+                                                    false ->
+                                                        |canonical_publish|::establish_projected_reference(
+                                                            @mutable workspace.input,
+                                                            state.next_op_id,
+                                                            reference_storage,
+                                                            |canonical_publish|::PublishedStructArg {
+                                                                place_id: source_place.id,
+                                                                access: source_place.access,
+                                                                first_seg: path_start as u32,
+                                                                seg_count: source_place.seg_count
+                                                            }
+                                                        )
+                                                }
+                                            }
                                         };
                                         match established == 0 {
                                             true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),

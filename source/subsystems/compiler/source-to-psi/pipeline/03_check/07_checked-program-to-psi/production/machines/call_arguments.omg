@@ -180,7 +180,7 @@ machine structural_argument(
 ) -> bool8 {
     let access: u8 = match {
         |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE -> |storage|::borrow_access(|types|::type_data_b(@typed.pool, ty)),
-        |projection|::owned_call_type(@typed.pool, ty) && place.seg_count == 0 -> |tags|::ACCESS_OWNED,
+        |projection|::owned_call_type(@typed.pool, ty) && place.seg_count <= 16u32 -> |tags|::ACCESS_OWNED,
         _ -> 0
     };
     let entry_position: u64 = input.struct_arg_count;

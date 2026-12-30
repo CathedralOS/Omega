@@ -67,15 +67,43 @@ public machine release(
     |dynamic_buffer|::release::<u32>(move target);
 }
 
+const DYNAMIC_TARGET: u32 = 4294967295u32;
+
+machine mark_target_visible(
+    program: @|lowered_program|::LoweredProgram,
+    visible: @mutable [bool8],
+    spec_target: u32
+) -> bool8 {
+    let outcome: bool8 = match spec_target == 0u32 || spec_target == DYNAMIC_TARGET {
+        true -> true,
+        false -> {
+            let machine_one_based: u64 = |lowered_program|::find_machine_by_spec(program, spec_target) as u64;
+            match machine_one_based != 0u64 && machine_one_based <= visible.length {
+                true -> {
+                    visible[machine_one_based - 1u64] = true;
+                    true
+                },
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
 public machine target_at(
     bindings: @Bindings,
     slot: u64
 ) -> u32 {
     let slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bindings.target);
-    transition slot < slice.length {
-        true -> slice[slot],
+    let outcome: u32 = match slot < slice.length {
+        true ->
+            match slice[slot] == DYNAMIC_TARGET {
+                true -> 0u32,
+                false -> slice[slot]
+            },
         false -> 0u32
-    }
+    };
+    outcome
 }
 
 public machine reset(
@@ -270,8 +298,9 @@ public machine collect(
 ) -> bool8
     requires slot <= program.insts.length
 {
-    // Each productive pass binds a new local. Allow one final scan to confirm convergence.
-    collect_passes(typed, program, bindings, slot, (program.local_count as u64) + 1u64)
+    // Each local transitions at most twice (`0 -> concrete -> DYNAMIC_TARGET`).
+    // Allow one final scan to confirm convergence.
+    collect_passes(typed, program, bindings, slot, (program.local_count as u64) * 2u64 + 1u64)
 
     machine collect_passes(
         typed: @|types|::LoweredTypes,
@@ -295,9 +324,9 @@ public machine collect(
                 );
                 match {
                     pass_state.invalid -> false,
+                    pass_state.progressed -> collect_passes(typed, program, bindings, start_slot, remaining_passes - 1u64),
                     !pass_state.deferred -> true,
-                    !pass_state.progressed -> false,
-                    _ -> collect_passes(typed, program, bindings, start_slot, remaining_passes - 1u64)
+                    _ -> false
                 }
             }
         };
@@ -382,30 +411,55 @@ public machine collect(
                                             SourceResolution::Deferred -> CollectPassState { invalid: false, deferred: true, progressed: state.progressed },
                                             SourceResolution::Resolved { target } -> {
                                                 let existing: u32 = mutable_target[local - 1];
-                                                match (existing != 0u32 && existing != target) || !accepts_target(
-                                                        typed,
-                                                        program,
-                                                        |lowered_program|::locals_at(program, local - 1),
-                                                        target
-                                                    ) {
-                                                    true -> CollectPassState {
+                                                let target_accepted: bool8 = target == DYNAMIC_TARGET || accepts_target(
+                                                    typed,
+                                                    program,
+                                                    |lowered_program|::locals_at(program, local - 1),
+                                                    target
+                                                );
+                                                match target_accepted {
+                                                    false -> CollectPassState {
                                                             invalid: true,
                                                             deferred: state.deferred,
                                                             progressed: state.progressed
                                                         },
-                                                    false -> {
-                                                        let newly_bound: bool8 = existing == 0u32;
-                                                        mutable_target[local - 1] = target;
-                                                        match local > bindings.dirty_locals {
-                                                            true -> {
-                                                                bindings.dirty_locals = local;
-                                                            },
-                                                            false -> {}
+                                                    true -> {
+                                                        let next_target: u32 = match {
+                                                            existing == 0u32 -> target,
+                                                            existing == target -> existing,
+                                                            _ -> DYNAMIC_TARGET
                                                         };
-                                                        CollectPassState {
-                                                            invalid: false,
-                                                            deferred: state.deferred,
-                                                            progressed: state.progressed || newly_bound
+                                                        let visible_slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bindings.selected);
+                                                        let marked_ok: bool8 = match next_target == DYNAMIC_TARGET {
+                                                            false -> true,
+                                                            true ->
+                                                                mark_target_visible(program, visible_slice, existing) && mark_target_visible(
+                                                                    program,
+                                                                    visible_slice,
+                                                                    target
+                                                                )
+                                                        };
+                                                        match marked_ok {
+                                                            false -> CollectPassState {
+                                                                    invalid: true,
+                                                                    deferred: state.deferred,
+                                                                    progressed: state.progressed
+                                                                },
+                                                            true -> {
+                                                                let newly_bound: bool8 = next_target != existing;
+                                                                mutable_target[local - 1] = next_target;
+                                                                match local > bindings.dirty_locals {
+                                                                    true -> {
+                                                                        bindings.dirty_locals = local;
+                                                                    },
+                                                                    false -> {}
+                                                                };
+                                                                CollectPassState {
+                                                                    invalid: false,
+                                                                    deferred: state.deferred,
+                                                                    progressed: state.progressed || newly_bound
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -514,40 +568,61 @@ machine bind_arguments(
                                     ),
                                 SourceResolution::Resolved { target } -> {
                                     let existing: u32 = mutable_target[formal];
-                                    match (existing != 0u32 && existing != target) || !accepts_target(
-                                            typed,
-                                            program,
-                                            |lowered_program|::locals_at(program, formal),
-                                            target
-                                        ) {
-                                        true -> CollectPassState {
+                                    let target_accepted: bool8 = target == DYNAMIC_TARGET || accepts_target(
+                                        typed,
+                                        program,
+                                        |lowered_program|::locals_at(program, formal),
+                                        target
+                                    );
+                                    match target_accepted {
+                                        false -> CollectPassState {
                                                 invalid: true,
                                                 deferred: state.deferred,
                                                 progressed: state.progressed
                                             },
-                                        false -> {
-                                            let newly_bound: bool8 = existing == 0u32;
-                                            mutable_target[formal] = target;
-                                            match formal +| 1u64 > bindings.dirty_locals {
-                                                true -> {
-                                                    bindings.dirty_locals = formal +| 1u64;
-                                                },
-                                                false -> {}
+                                        true -> {
+                                            let next_target: u32 = match {
+                                                existing == 0u32 -> target,
+                                                existing == target -> existing,
+                                                _ -> DYNAMIC_TARGET
                                             };
-                                            bind_arguments(
-                                                typed,
-                                                program,
-                                                bindings,
-                                                slot,
-                                                callee,
-                                                call,
-                                                index + 1,
-                                                CollectPassState {
-                                                    invalid: false,
-                                                    deferred: state.deferred,
-                                                    progressed: state.progressed || newly_bound
+                                            let visible_slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bindings.selected);
+                                            let marked_ok: bool8 = match next_target == DYNAMIC_TARGET {
+                                                false -> true,
+                                                true ->
+                                                    mark_target_visible(program, visible_slice, existing) && mark_target_visible(program, visible_slice, target)
+                                            };
+                                            match marked_ok {
+                                                false -> CollectPassState {
+                                                        invalid: true,
+                                                        deferred: state.deferred,
+                                                        progressed: state.progressed
+                                                    },
+                                                true -> {
+                                                    let newly_bound: bool8 = next_target != existing;
+                                                    mutable_target[formal] = next_target;
+                                                    match formal +| 1u64 > bindings.dirty_locals {
+                                                        true -> {
+                                                            bindings.dirty_locals = formal +| 1u64;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    bind_arguments(
+                                                        typed,
+                                                        program,
+                                                        bindings,
+                                                        slot,
+                                                        callee,
+                                                        call,
+                                                        index + 1,
+                                                        CollectPassState {
+                                                            invalid: false,
+                                                            deferred: state.deferred,
+                                                            progressed: state.progressed || newly_bound
+                                                        }
+                                                    )
                                                 }
-                                            )
+                                            }
                                         }
                                     }
                                 }
@@ -592,7 +667,8 @@ public machine parameter_target(
             let local: u64 = load.arg_a as u64;
             match {
                 load.op != |lowered_program|::OP_LOAD_LOCAL && load.op != |lowered_program|::OP_PARAM -> 0,
-                local == 0 || local > target_ro.length || !|lowered_program|::locals_at(program, local - 1).is_param -> 0,
+                local == 0 || local > target_ro.length || !|lowered_program|::locals_at(program, local - 1).is_param || target_ro[local - 1] == DYNAMIC_TARGET ->
+                    0,
                 _ -> target_ro[local - 1]
             }
         }
@@ -612,7 +688,8 @@ public machine erased_operand(
     let outcome: bool8 = match {
         inst.selection != 0 || inst.imm_u64 != 0 -> false,
         inst.op == |lowered_program|::OP_MACHINE_VALUE -> true,
-        entry_id == 0 || entry_id <= first || entry_id - first > count || entry_id > target_ro.length || target_ro[entry_id - 1] == 0 -> false,
+        entry_id == 0 || entry_id <= first || entry_id - first > count || entry_id > target_ro.length || target_ro[entry_id - 1] == 0 || target_ro[entry_id - 1] == DYNAMIC_TARGET ->
+            false,
         |lowered_program|::locals_at(program, entry_id - 1).type_id != inst.type_id || |lowered_program|::locals_at(program, entry_id - 1).is_mutable -> false,
         inst.op == |lowered_program|::OP_PARAM -> |lowered_program|::locals_at(program, entry_id - 1).is_param && inst.arg_b == 0,
         inst.op == |lowered_program|::OP_LOAD_LOCAL -> inst.arg_b == 0,
@@ -683,7 +760,7 @@ machine verified_local(
     let target_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bindings.target);
     let outcome: u32 = match {
         id == 0 || id > program.locals.length || id > target_ro.length -> 0,
-        target_ro[id - 1] != stored -> 0,
+        target_ro[id - 1] != stored || stored == DYNAMIC_TARGET -> 0,
         _ -> {
             let symbol: u64 = |lowered_program|::locals_at(program, id - 1).sym_id as u64;
             let symbol_slot: u64 = symbol -| 1;
@@ -717,7 +794,7 @@ machine bound_local_target(
                 local == 0 || local > program.locals.length || local > target_ro.length -> 0,
                 |lowered_program|::locals_at(program, local - 1).is_param || |lowered_program|::locals_at(program, local - 1).is_mutable -> 0,
                 |lowered_program|::locals_at(program, local - 1).type_id != load.type_id -> 0,
-                target_ro[local - 1] == 0 -> 0,
+                target_ro[local - 1] == 0 || target_ro[local - 1] == DYNAMIC_TARGET -> 0,
                 _ -> verified_local(typed, program, bindings, local, target_ro[local - 1], checked)
             }
         }
@@ -766,7 +843,22 @@ public machine bind_summaries(
     program: @|lowered_program|::LoweredProgram,
     bindings: @mutable Bindings
 ) -> bool8 {
-    bind(typed, program, |dynamic_buffer|::as_slice::<|lowered_program|::CallbackEdge>(@program.callback_edges), bindings, 0)
+    let outcome: bool8 = bind(typed, program, |dynamic_buffer|::as_slice::<|lowered_program|::CallbackEdge>(@program.callback_edges), bindings, 0);
+    let locals_used: u64 = program.local_count as u64;
+    match locals_used > bindings.dirty_locals {
+        true -> {
+            bindings.dirty_locals = locals_used;
+        },
+        false -> {}
+    };
+    let machines_used: u64 = program.machine_count as u64;
+    match machines_used > bindings.dirty_machines {
+        true -> {
+            bindings.dirty_machines = machines_used;
+        },
+        false -> {}
+    };
+    outcome
 
     machine bind(
         typed: @|types|::LoweredTypes,
@@ -799,11 +891,16 @@ public machine bind_summaries(
                         match {
                             edge.formal == 0 || edge.formal > machine_row.param_count || slot >= program.locals.length || slot >= targets.length -> false,
                             signature(typed, |lowered_program|::locals_at(program, slot).type_id) == 0 -> false,
-                            targets[slot] != 0 && targets[slot] != edge.selected -> false,
                             !accepts_target(typed, program, |lowered_program|::locals_at(program, slot), edge.selected) -> false,
-                            _ -> {
+                            targets[slot] == 0u32 || targets[slot] == edge.selected -> {
                                 targets[slot] = edge.selected;
                                 true
+                            },
+                            _ -> {
+                                let previous: u32 = targets[slot];
+                                targets[slot] = DYNAMIC_TARGET;
+                                visible[selected - 1] = true;
+                                mark_target_visible(program, visible, previous)
                             }
                         }
                     }
