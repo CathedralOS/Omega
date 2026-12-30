@@ -227,6 +227,20 @@ pub(crate) struct MachineTable<T> {
     rows: Vec<(MachineId, T)>,
 }
 
+#[test]
+fn cleared_snapshot_tables_reuse_bounded_capacity() {
+    let mut table = MachineTable::<u32>::new();
+    table.rows.reserve(32);
+    let capacity = table.rows.capacity();
+    table.rows.push((MachineId::new(1).unwrap(), 1));
+    table.clear();
+    assert!(table.is_empty());
+    assert_eq!(table.rows.capacity(), capacity);
+    table.rows.reserve(8192);
+    table.clear();
+    assert!(table.rows.capacity() <= 4096);
+}
+
 impl<T> MachineTable<T> {
     pub(crate) fn new() -> Self {
         Self { rows: Vec::new() }
@@ -237,7 +251,12 @@ impl<T> MachineTable<T> {
     }
 
     pub(crate) fn clear(&mut self) {
+        // Drop snapshot payloads immediately and reuse the table across
+        // machines. Bound the allocation retained after an outlier.
         self.rows.clear();
+        if self.rows.capacity() > 4096 {
+            self.rows.shrink_to(4096);
+        }
     }
 
     fn position(&self, identity: MachineId) -> Result<usize, usize> {
