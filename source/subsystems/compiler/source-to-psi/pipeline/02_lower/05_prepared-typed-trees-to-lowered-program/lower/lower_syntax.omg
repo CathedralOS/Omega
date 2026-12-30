@@ -16,7 +16,7 @@ use service_ceilings.omg;
 use service_parents.omg;
 use lower/build_prelude_lower.omg as prelude_lower;
 use lower/reflection_visitation.omg;
-use read/typing/instance_types.omg;
+use {stage05_instance_types}/instance_types.omg;
 use read/bodies/saturating_shifts.omg;
 use read/bodies/casts.omg;
 use read/bodies/assembly_operands.omg;

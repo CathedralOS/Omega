@@ -4,7 +4,7 @@
 // Submodules (`parameter_bounds/`): `region_and_no_wrap.omg`, `result_bounds.omg`, `boolean_and_domains.omg`, `float_and_intervals.omg`, `ensures_and_linear.omg`.
 
 use read/proofs/embed_equations.omg;
-use read/typing/instance_types.omg;
+use {stage05_instance_types}/instance_types.omg;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use read/proofs/data_bounds.omg;
 use read/proofs/integer_carrier.omg;

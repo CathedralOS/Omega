@@ -12,7 +12,7 @@ use {syntax_trees_text}/storage/string_pool.omg;
 use read/proofs/ranking_inputs.omg;
 use read/proofs/callable_bounds.omg;
 use service_ceilings.omg;
-use read/typing/instance_types.omg;
+use {stage05_instance_types}/instance_types.omg;
 use read/storage/record_storage.omg as storage;
 use {syntax_trees_text}/types/float_spelling.omg;
 use {syntax_trees_text}/types/types.omg as type_references;

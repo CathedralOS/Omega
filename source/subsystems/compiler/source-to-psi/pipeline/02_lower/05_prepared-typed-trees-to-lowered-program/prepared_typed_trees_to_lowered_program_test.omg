@@ -35,7 +35,7 @@ use {syntax_trees_text}/declarations.omg;
 use read/bodies/casts.omg;
 use read/proofs/parameter_bounds/ensures_and_linear.omg;
 use read/storage/record_storage.omg;
-use read/typing/instance_types.omg;
+use {stage05_instance_types}/instance_types.omg;
 use {lowered_program_names}/call_facts.omg;
 use read/proofs/parameter_bounds.omg;
 use service_ceilings.omg;
