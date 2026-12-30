@@ -15,7 +15,6 @@ use {checked_program}/checked_program_verdict.omg as cverdict;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg;
 use {stage06_calls_and_storage_check}/calls.omg as s6_calls;
-use {stage06_calls_and_storage_check}/generic_storage.omg as s6_calls_gen;
 use {stage06_calls_and_storage_check}/machine_inputs.omg as s6_calls_min;
 use {stage06_calls_and_storage_check}/nominal_calls.omg as s6_calls_nom;
 use {stage06_joins_scope}/inference.omg as roots;
@@ -24,6 +23,7 @@ use {stage06_discharge_knowledge_index}/knowledge_index.omg as s6_discharge;
 use {stage06_effects_check}/fx_control.omg as s6_eff_fx;
 use {stage06_effects_check}/gs_regime.omg as s6_eff_gs;
 use {stage06_effects_check}/operational.omg as s6_eff_op;
+use {stage06_effects}/ceilings.omg as s6_eff_ceil;
 use {stage06_effects}/crashes.omg as s6_eff_crsh;
 use {stage06_obligations}/obligations.omg as s6_obligations;
 use {stage06_proof_arithmetic}/arithmetic.omg as s6_arith_entry;
@@ -38,13 +38,15 @@ use {stage06_proof_ordering}/premise_order.omg as s6_ordering;
 use {stage06_proof_reuse_and_oracle}/reuse_and_oracle.omg as s6_reuse_entry;
 use {stage06_proof_reuse_and_oracle}/transport_and_oracle_tables.omg as s6_reuse;
 use {stage06_proof_search}/fact_tables.omg as s6_search;
-use {stage06_publication}/publication.omg as s6_pub;
+use {stage06_publication}/optimization.omg as s6_pub_opt;
 use {stage06_reports}/slow_check.omg as s6_reports;
 use {stage06_storage_loans}/conflicts.omg as s6_loan_conflicts;
 use {stage06_storage_reaching}/reaching.omg as s6_reach_entry;
+use {stage06_storage}/generic_storage.omg as s6_storage_gen;
 use {stage06_storage}/storage.omg as s6_storage;
 use {stage06_verdict_checks}/verdict.omg as s6_checks;
-use {stage06_verdict}/verdict_planning.omg as planning;
+use {omega_arena}/csr_table.omg;
+use engine/machine_checks.omg as s6_machine_checks;
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
@@ -91,8 +93,49 @@ machine s06_test_check_with_cpu_policies(
     crashes? Trap
 {
     mutable scratch: |s6_check_lowered|::MachineCheckScratch = s06_test_make_scratch();
-    |s6_check_lowered|::check_lowered_program_in_with_cpu_policies(program, @mutable scratch, policies, verdict);
+    scratch.workspace.has_cpu_policies = true;
+    scratch.workspace.cpu_policies = policies;
+    |s6_check_lowered|::check_lowered_program_in(program, @mutable scratch, verdict);
     |s6_check_lowered|::machine_check_scratch_release(move scratch);
+}
+
+machine s06_test_check_with_prior_mask(
+    program: @|lowered_program|::LoweredProgram,
+    scratch: @mutable |s6_check_lowered|::MachineCheckScratch,
+    prior_reused_mask: @[u8],
+    prior_rev_row_count: u32,
+    prior_rev_item_count: u32,
+    prior_rev_offsets: @[u32],
+    prior_rev_items: @[u32],
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |cverdict|::init_checked_verdict_for_values(verdict, program.inst_count as u64);
+    let prior_hdr: |csr_table|::CsrHeader = |csr_table|::CsrHeader {
+        row_count: prior_rev_row_count,
+        item_count: prior_rev_item_count
+    };
+    let machine_count: u64 = program.machine_count as u64;
+    match machine_count <= (program.machine_count as u64) && program.crash_route_count <= program.crash_routes.length {
+        true -> {
+            scratch.workspace.proof_index_expansion_terms = |s6_check_lowered|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
+            |s6_machine_checks|::check_machines_with_prior(
+                program,
+                @program.types,
+                machine_count,
+                prior_reused_mask,
+                @prior_hdr,
+                prior_rev_offsets,
+                prior_rev_items,
+                @mutable scratch.states,
+                @mutable scratch.workspace,
+                @mutable scratch.waits,
+                verdict
+            );
+        },
+        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32)
+    };
 }
 
 machine s06_test_make_verdict(
@@ -189,8 +232,8 @@ public machine test_stage06_subsystems()
     reaches |virtual_memory|::OsPageMemory
 {
     // 1. calls
-    require_ok(|s6_calls|::arrival_block_exists_in_dense_table(3u64, 2u64));
-    require_ok(!|s6_calls|::arrival_block_exists_in_dense_table(3u64, 4u64));
+    require_ok(|s6_calls|::callable_witness_status(false, false) == 0u64);
+    require_ok(|s6_calls|::callable_witness_status(true, false) == 1u64);
 
     // 2. discharge
     let outer: |s6_discharge|::DominanceInterval = |s6_discharge|::DominanceInterval { start: 1, end: 10, .. };
@@ -239,8 +282,9 @@ public machine test_stage06_subsystems()
     require_ok(!|s6_search|::leaf_is_hashable(|s6_search|::ScalarLeaf { kind: 99, is_integer: true,.. }));
 
     // 11. publication
-    require_ok(|s6_pub|::verdict_merge_uniform_arg_state(0u8, 0u64, true, 5u64) == 1u8);
-    require_ok(|s6_pub|::verdict_merge_uniform_arg_state(1u8, 5u64, true, 6u64) == 2u8);
+    require_ok(|s6_pub_opt|::recheck_merge(|s6_pub_opt|::RECHECK_PROOFS, |s6_pub_opt|::RECHECK_BRANCH_POLARITY) == |s6_pub_opt|::RECHECK_BRANCH_POLARITY);
+    require_ok(!|s6_pub_opt|::recheck_requires_cfg_or_affine(|s6_pub_opt|::RECHECK_BRANCH_POLARITY));
+    require_ok(|s6_pub_opt|::recheck_requires_cfg_or_affine(|s6_pub_opt|::RECHECK_BODY));
 
     // 12. reports
     let configured: |s6_reports|::ThresholdConfig = |s6_reports|::effective_threshold_ms(true, 100, 0);
@@ -253,8 +297,15 @@ public machine test_stage06_subsystems()
     require_ok(!|s6_storage|::places_views_access_covers(1u64, 2u64));
 
     // 14. verdict
-    mutable notes: [|planning|::UnsupportedNote; 1];
-    require_ok(|planning|::unsupported_note(@mutable notes[..], 0, 1, 2) == 1 && notes[0].refusal_code == 2);
+    mutable notes: [|s6_checks|::UnsupportedEntry; 1];
+    let refusal: |s6_checks|::Refusal = |s6_checks|::Refusal {
+        reason: |s6_checks|::REASON_UNSUPPORTED,
+        site_kind: |s6_checks|::SITE_MACHINE,
+        machine: 1u64,
+        construct: 0u64,
+        detail_code: 2u64
+    };
+    require_ok(|s6_checks|::note_unsupported(@mutable notes[..], 0u64, 1u64, refusal) == 1u64 && notes[0u64].refusal.detail_code == 2u64);
 }
 
 public machine test_stage06_calls_and_effects_check()
@@ -262,11 +313,12 @@ public machine test_stage06_calls_and_effects_check()
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
-    // 1. calls: generic_storage, machine_inputs, nominal_calls
-    let types_ok: [|s6_calls_gen|::StructuralTypeRow; 1] = [|s6_calls_gen|::StructuralTypeRow { identity_hash: 10u64, declaration_identity_hash: 10u64, type_id: 1u32, requires_count: 0u32, shape: |s6_calls_gen|::SHAPE_CONCRETE, multiplicity: 0u8, owns_linear_claim: false, no_code_affine_cleanup: false, descriptor_cleanup: false, has_nominal_cleanup: false, has_quotient_carrier: false, has_scalar_restriction: false }];
-    let no_sources: [|s6_calls_gen|::GenericStorageSource; 0] = [];
-    let no_binders: [u32; 0] = [];
-    require_ok(|s6_calls|::calls_validate_generic_storage(1u64, 0u64, 0u64, @types_ok[..], @no_sources[..], @no_binders[..]) == |s6_calls_gen|::GENERIC_OK);
+    // 1. storage/generic_storage + calls: machine_inputs, nominal_calls
+    let types_ok: [|s6_storage_gen|::StructuralTypeMeta; 1] = [|s6_storage_gen|::StructuralTypeMeta { id: 1u64, is_type_parameter: false, identity: 10u64, declaration_identity: 10u64, multiplicity: 0u64,.. }];
+    let no_sources: [|s6_storage_gen|::GenericStorageSource; 0] = [];
+    let no_binders: [u64; 0] = [];
+    mutable scratch_declared: [u64; 1];
+    require_ok(|s6_storage|::storage_validate_generic_storage(@types_ok[..], 1u64, @no_sources[..], 0u64, @no_binders[..], 0u64, @mutable scratch_declared[..]) == |s6_storage_gen|::GENERIC_STORAGE_OK);
 
     let source_ranges: [|s6_calls_min|::SourceBranchRange; 1] = [|s6_calls_min|::SourceBranchRange { branches_start: 0u64, branches_count: 2u64 }];
     let no_u32: [u32; 0] = [];
@@ -298,16 +350,16 @@ public machine test_stage06_calls_and_effects_check()
     );
     require_ok(nom_ok.status == |s6_calls_nom|::NOMINAL_OK);
 
-    // 2. effects_check/operational: service row well-formedness
-    let service_declarations: [|s6_eff_op|::ServiceDeclRow; 2] = [
-        |s6_eff_op|::ServiceDeclRow { service_id: 10u64, parent_start: 0u32, parent_end: 0u32 },
-        |s6_eff_op|::ServiceDeclRow { service_id: 20u64, parent_start: 0u32, parent_end: 0u32 }
+    // 2. effects/ceilings: service row well-formedness
+    let service_declarations: [|s6_eff_ceil|::ServiceDeclRow; 2] = [
+        |s6_eff_ceil|::ServiceDeclRow { id: 10u64, parent_start: 0u64, parent_count: 0u64 },
+        |s6_eff_ceil|::ServiceDeclRow { id: 20u64, parent_start: 0u64, parent_count: 0u64 }
     ];
     let no_parents: [u64; 0] = [];
     let row_ok: [u64; 2] = [10u64, 20u64];
     let row_unsorted: [u64; 2] = [20u64, 10u64];
-    require_ok(|s6_eff_op|::validate_service_row(@row_ok[..], 2u64, @service_declarations[..], 2u64, @no_parents[..], true) == |s6_eff_op|::REACH_OK);
-    require_ok(|s6_eff_op|::validate_service_row(@row_unsorted[..], 2u64, @service_declarations[..], 2u64, @no_parents[..], true) == |s6_eff_op|::REACH_ERR_NOT_INCREASING);
+    require_ok(|s6_eff_ceil|::validate_service_row(@service_declarations[..], 2u64, @no_parents[..], @row_ok[..], 2u64, true) == |s6_eff_ceil|::SERVICE_ROW_OK);
+    require_ok(|s6_eff_ceil|::validate_service_row(@service_declarations[..], 2u64, @no_parents[..], @row_unsorted[..], 2u64, true) == |s6_eff_ceil|::SERVICE_ROW_NOT_STRICTLY_INCREASING);
 
     // 3. effects_check/operational: reachable normal return positive & cycle negative twin
     let operation_return_blks: [|s6_eff_op|::OpEffectBlock; 1] = [|s6_eff_op|::OpEffectBlock { is_return: true, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u64, succ_end: 0u64 }];
@@ -1668,37 +1720,9 @@ public machine test_wc_s06_hub_sg09_array_zeroed_reuse_twins()
     let bad_mask: [u8; 1] = [2u8];
     let prior_offs: [u32; 2] = [0u32, 0u32];
     let prior_items: [u32; 1] = [0u32];
-    mutable out_offs: [u32; 2] = [0u32, 0u32];
-    mutable out_curs: [u32; 2] = [0u32, 0u32];
-    mutable out_items: [u32; 1] = [0u32];
-    _ = |s6_check_lowered|::check_lowered_program_in_with_prior_and_deps_raw(
-        @program,
-        @mutable scratch,
-        @good_mask[..],
-        1u32,
-        0u32,
-        @prior_offs[..],
-        @prior_items[0u64..0u64],
-        @mutable verdict,
-        @mutable out_offs[..],
-        @mutable out_curs[..],
-        @mutable out_items[..]
-    );
+    s06_test_check_with_prior_mask(@program, @mutable scratch, @good_mask[..], 1u32, 0u32, @prior_offs[..], @prior_items[0u64..0u64], @mutable verdict);
     require_ok(verdict.admitted);
-    scratch.used = false;
-    _ = |s6_check_lowered|::check_lowered_program_in_with_prior_and_deps_raw(
-        @program,
-        @mutable scratch,
-        @bad_mask[..],
-        1u32,
-        0u32,
-        @prior_offs[..],
-        @prior_items[0u64..0u64],
-        @mutable verdict,
-        @mutable out_offs[..],
-        @mutable out_curs[..],
-        @mutable out_items[..]
-    );
+    s06_test_check_with_prior_mask(@program, @mutable scratch, @bad_mask[..], 1u32, 0u32, @prior_offs[..], @prior_items[0u64..0u64], @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
     |lowered_program|::record_machine_requirement(@mutable program, 0u32, 936u32);
     _ = |lowered_types|::set_waiting(
@@ -1710,20 +1734,7 @@ public machine test_wc_s06_hub_sg09_array_zeroed_reuse_twins()
             ..
         }
     );
-    scratch.used = false;
-    _ = |s6_check_lowered|::check_lowered_program_in_with_prior_and_deps_raw(
-        @program,
-        @mutable scratch,
-        @good_mask[..],
-        1u32,
-        0u32,
-        @prior_offs[..],
-        @prior_items[0u64..0u64],
-        @mutable verdict,
-        @mutable out_offs[..],
-        @mutable out_curs[..],
-        @mutable out_items[..]
-    );
+    s06_test_check_with_prior_mask(@program, @mutable scratch, @good_mask[..], 1u32, 0u32, @prior_offs[..], @prior_items[0u64..0u64], @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
 
     |s6_check_lowered|::machine_check_scratch_release(move scratch);

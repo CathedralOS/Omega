@@ -3,10 +3,51 @@
 use shard_support_test.omg as support;
 use machine_fixture.omg as fixture;
 use check_lowered.omg as check;
+use engine/machine_checks.omg;
+use {omega_arena}/csr_table.omg;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {system}/virtual_memory/virtual_memory.omg;
+
+machine run_check_with_prior_mask(
+    program: @|lowered_program|::LoweredProgram,
+    scratch: @mutable |check|::MachineCheckScratch,
+    prior_reused_mask: @[u8],
+    prior_rev_row_count: u32,
+    prior_rev_item_count: u32,
+    prior_rev_offsets: @[u32],
+    prior_rev_items: @[u32],
+    out: @mutable |verdict|::CheckedProgramVerdict
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |verdict|::init_checked_verdict_for_values(out, program.inst_count as u64);
+    let prior_hdr: |csr_table|::CsrHeader = |csr_table|::CsrHeader {
+        row_count: prior_rev_row_count,
+        item_count: prior_rev_item_count
+    };
+    let machine_count: u64 = program.machine_count as u64;
+    match machine_count <= (program.machine_count as u64) && program.crash_route_count <= program.crash_routes.length {
+        true -> {
+            scratch.workspace.proof_index_expansion_terms = |check|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
+            |machine_checks|::check_machines_with_prior(
+                program,
+                @program.types,
+                machine_count,
+                prior_reused_mask,
+                @prior_hdr,
+                prior_rev_offsets,
+                prior_rev_items,
+                @mutable scratch.states,
+                @mutable scratch.workspace,
+                @mutable scratch.waits,
+                out
+            );
+        },
+        false -> |verdict|::record_refusal(out, |verdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32)
+    };
+}
 
 public trait CompoundProofTests {
     machine run()
@@ -2826,22 +2867,7 @@ machine check_borrow_pfb_prev_call(
     let mask: [u8; 3] = [1u8, 0u8, 0u8];
     let prior_offset: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let prior_items: [u32; 1] = [0u32];
-    mutable reverse_offset: [u32; 8];
-    mutable reverse_cursor: [u32; 8];
-    mutable rev_items: [u32; 16];
-    _ = |check|::check_lowered_program_in_with_prior_and_deps_raw(
-        @program,
-        @mutable scratch,
-        @mask[..],
-        3u32,
-        0u32,
-        @prior_offset[..],
-        @prior_items[..0],
-        @mutable out,
-        @mutable reverse_offset[..],
-        @mutable reverse_cursor[..],
-        @mutable rev_items[..]
-    );
+    run_check_with_prior_mask(@program, @mutable scratch, @mask[..], 3u32, 0u32, @prior_offset[..], @prior_items[..0], @mutable out);
     |check|::machine_check_scratch_release(move scratch);
     let refusal_kind: u8 = out.refusal.kind;
     |verdict|::verdict_release(move out);
@@ -3461,22 +3487,7 @@ machine check_lower_efb_call(
     let mask: [u8; 3] = [1u8, 0u8, 0u8];
     let prior_offset: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let prior_items: [u32; 1] = [0u32];
-    mutable reverse_offset: [u32; 8];
-    mutable reverse_cursor: [u32; 8];
-    mutable rev_items: [u32; 16];
-    _ = |check|::check_lowered_program_in_with_prior_and_deps_raw(
-        @program,
-        @mutable scratch,
-        @mask[..],
-        3u32,
-        0u32,
-        @prior_offset[..],
-        @prior_items[..0],
-        @mutable out,
-        @mutable reverse_offset[..],
-        @mutable reverse_cursor[..],
-        @mutable rev_items[..]
-    );
+    run_check_with_prior_mask(@program, @mutable scratch, @mask[..], 3u32, 0u32, @prior_offset[..], @prior_items[..0], @mutable out);
     |check|::machine_check_scratch_release(move scratch);
     let refusal_kind: u8 = out.refusal.kind;
     |verdict|::verdict_release(move out);
@@ -3798,22 +3809,7 @@ machine run_dyn_as_slice_len_twin(
     let mask: [u8; 3] = [1u8, 1u8, 0u8];
     let prior_offset: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let prior_items: [u32; 1] = [0u32];
-    mutable reverse_offset: [u32; 8];
-    mutable reverse_cursor: [u32; 8];
-    mutable rev_items: [u32; 16];
-    _ = |check|::check_lowered_program_in_with_prior_and_deps_raw(
-        @program,
-        @mutable scratch,
-        @mask[..],
-        3u32,
-        0u32,
-        @prior_offset[..],
-        @prior_items[..0],
-        @mutable out,
-        @mutable reverse_offset[..],
-        @mutable reverse_cursor[..],
-        @mutable rev_items[..]
-    );
+    run_check_with_prior_mask(@program, @mutable scratch, @mask[..], 3u32, 0u32, @prior_offset[..], @prior_items[..0], @mutable out);
     |check|::machine_check_scratch_release(move scratch);
     let refusal_kind: u8 = out.refusal.kind;
     |verdict|::verdict_release(move out);

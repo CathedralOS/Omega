@@ -1,34 +1,19 @@
 // Package entry point for Stage 06 `calls`.
 //
 // Directory map:
-// - `calls.omg`: package entry point wiring arrival contracts, generic storage, inputs, and nominal calls.
-// - `generic_storage.omg`: generic storage call checking.
+// - `calls.omg`: package entry point wiring arrival contracts, inputs, and nominal calls.
 // - `machine_inputs.omg`: machine input argument validation.
 // - `nominal_calls.omg`: nominal call checking.
 // - `arrivals_and_captured_contracts/`: arrival and captured-contract subpackage.
 // - `calls_test.omg`: Psi + native verification suite.
 
-use {stage06_arrivals_and_captured_contracts}/arrivals.omg as c_arrivals;
 use {stage06_arrivals_and_captured_contracts}/callable_arrivals.omg as c_callable;
 use {stage06_arrivals_and_captured_contracts}/captured.omg as c_captured;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use generic_storage.omg;
 use machine_inputs.omg;
 use nominal_calls.omg;
 use contract_validation.omg;
-
-public machine arrival_block_exists_in_dense_table(
-    block_count: u64,
-    query_block_id: u64
-) -> bool8 {
-    mutable spec: |c_arrivals|::InvariantSpec;
-    spec.block_count = block_count;
-    spec.block_ids[0u64] = 1u64;
-    spec.block_ids[1u64] = 2u64;
-    spec.block_ids[2u64] = 3u64;
-    |c_arrivals|::block_exists(@spec, query_block_id)
-}
 
 public machine callable_witness_status(
     input_err: bool8,
@@ -54,21 +39,6 @@ public machine captured_header_status(
     spec.is_machine_impl = is_machine_impl;
     let outcome: |c_captured|::CheckingHeaderResult = |c_captured|::checking_header(@spec);
     outcome.status
-}
-
-public machine calls_validate_generic_storage(
-    type_count: u64,
-    source_count: u64,
-    binder_count: u64,
-    types: @[|generic_storage|::StructuralTypeRow],
-    sources: @[|generic_storage|::GenericStorageSource],
-    generic_binders: @[u32]
-) -> u8
-    requires type_count <= types.length
-    requires source_count <= sources.length
-    requires binder_count <= generic_binders.length
-{
-    |generic_storage|::validate_generic_storage(type_count, source_count, binder_count, types, sources, generic_binders)
 }
 
 public machine calls_prepare_machine_inputs(

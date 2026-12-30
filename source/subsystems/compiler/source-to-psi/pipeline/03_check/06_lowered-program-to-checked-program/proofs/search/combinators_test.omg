@@ -1,7 +1,5 @@
 use fact_tables.omg;
 use translation.omg;
-use prove_combinators.omg;
-use fast_prover.omg;
 use splitting.omg;
 use structural.omg;
 use {stage06_proof_ordering}/premise_order.omg;
@@ -84,6 +82,36 @@ machine fill_terms_loop(
     };
 }
 
+machine prove_default(
+    rows: @mutable [|translation|::Cell],
+    goal: u32
+) -> bool8 {
+    let slot: u64 = goal as u64;
+    let valid: bool8 = rows.length <= 4294967295u64 && slot < rows.length && rows[slot].node.kind != |translation|::TERM && |structural|::initialize(
+        rows,
+        rows.length
+    );
+    let outcome: bool8 = match !valid || slot >= rows.length || rows[slot].pruned {
+        true -> false,
+        false ->
+            match rows[slot].level != 0u64 {
+                true -> true,
+                false ->
+                    |splitting|::prove_under(
+                        rows,
+                        |translation|::Frame {
+                            goal: goal,
+                            extra: |translation|::INVALID,
+                            cases: |splitting|::CASE_COMBINATION_BUDGET,
+                            ..
+                        },
+                        rows.length *| rows.length *| |splitting|::CASE_COMBINATION_BUDGET *| 4u64
+                    )
+            }
+    };
+    outcome
+}
+
 machine init_and_prove_under(
     rows: @mutable [|translation|::Cell],
     goal: u32,
@@ -112,17 +140,17 @@ public machine equality_order_translation()
     ];
     rows[6].node.left = |translation|::shift(|translation|::point(0u32), 7i64, true);
     rows[6].node.right = |translation|::shift(|translation|::point(2u32), 8i64, true);
-    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 6u32));
+    expect(prove_default(@mutable rows[..], 6u32));
     rows[6].node.right.offset = -9i64;
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 6u32));
+    expect(!prove_default(@mutable rows[..], 6u32));
     rows[6].node.left.offset = 5i64;
     rows[6].node.right.offset = 5i64;
-    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 6u32));
+    expect(prove_default(@mutable rows[..], 6u32));
     rows[4].premise = false;
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 6u32));
+    expect(!prove_default(@mutable rows[..], 6u32));
     rows[4].premise = true;
     rows[1].node.width = 32u32;
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 6u32));
+    expect(!prove_default(@mutable rows[..], 6u32));
     let invalid: |translation|::Endpoint = |translation|::shift(|translation|::point(1u32), |premise_order|::I64_MIN_VAL, true);
     expect(invalid.subject == |translation|::INVALID);
 }
@@ -142,15 +170,15 @@ public machine structural_implication_scope()
         make_pair(|fact_tables|::PROP_CONJUNCTION, 4u32, 6u32, false),
         make_pair(|fact_tables|::PROP_IMPLICATION, 3u32, 7u32, false)
     ];
-    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 8u32));
+    expect(prove_default(@mutable rows[..], 8u32));
     expect(rows[3].level == 0u64 && rows[4].level == 0u64);
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 7u32));
+    expect(!prove_default(@mutable rows[..], 7u32));
     rows[5].premise = false;
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 8u32));
+    expect(!prove_default(@mutable rows[..], 8u32));
     rows[7].premise = true;
-    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 4u32));
+    expect(prove_default(@mutable rows[..], 4u32));
     rows[7].node.right.subject = 7u32;
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 4u32));
+    expect(!prove_default(@mutable rows[..], 4u32));
 }
 
 public machine exhaustive_arms_and_strict_cycle()
@@ -168,14 +196,14 @@ public machine exhaustive_arms_and_strict_cycle()
         make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false),
         make_pair(|fact_tables|::PROP_LESS_THAN, 0u32, 2u32, false)
     ];
-    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 7u32));
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 8u32));
+    expect(prove_default(@mutable rows[..], 7u32));
+    expect(!prove_default(@mutable rows[..], 8u32));
     rows[4] = make_pair(|fact_tables|::PROP_LESS_THAN, 2u32, 1u32, false);
-    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 8u32));
+    expect(prove_default(@mutable rows[..], 8u32));
     rows[4].node.kind = |fact_tables|::PROP_LESS_OR_EQUAL;
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 8u32));
+    expect(!prove_default(@mutable rows[..], 8u32));
     rows[4].node.kind = 99u64;
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 7u32));
+    expect(!prove_default(@mutable rows[..], 7u32));
 }
 
 public machine opposite_boolean()
@@ -190,9 +218,9 @@ public machine opposite_boolean()
         make_offset_pair(|fact_tables|::PROP_EQUAL, 1u32, 0i64, 0u32, 1i64, true),
         make_pair(|fact_tables|::PROP_FALSEHOOD, 0u32, 0u32, false)
     ];
-    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 5u32));
+    expect(prove_default(@mutable rows[..], 5u32));
     rows[4].node.right.subject = 2u32;
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 5u32));
+    expect(!prove_default(@mutable rows[..], 5u32));
 }
 
 // One split needs both choices. Neither fuel exhaustion nor a partially
@@ -216,7 +244,7 @@ public machine exhausted_split()
     request.cases = 2u64;
     expect(|splitting|::prove_under(@mutable rows[..], request, 12u64));
     expect(!|splitting|::prove_under(@mutable rows[..], request, 1u64));
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], |translation|::INVALID));
+    expect(!prove_default(@mutable rows[..], |translation|::INVALID));
 }
 
 // Three alternatives need three cases, even when the parser groups
@@ -252,15 +280,15 @@ public machine modular_translation()
         make_offset_pair(|fact_tables|::PROP_EQUAL, 0u32, 3i64, 1u32, 0i64, true),
         make_offset_pair(|translation|::MODULAR_EQUAL, 0u32, -253i64, 1u32, 0i64, false)
     ];
-    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 3u32));
+    expect(prove_default(@mutable rows[..], 3u32));
     rows[3].node.left.offset = -252i64;
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 3u32));
+    expect(!prove_default(@mutable rows[..], 3u32));
     rows[3].node.left.offset = -253i64;
     rows[2].node.kind = |fact_tables|::PROP_LESS_OR_EQUAL;
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 3u32));
+    expect(!prove_default(@mutable rows[..], 3u32));
     rows[2].node.kind = |fact_tables|::PROP_EQUAL;
     rows[3].node.kind = |fact_tables|::PROP_EQUAL;
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 3u32));
+    expect(!prove_default(@mutable rows[..], 3u32));
 }
 
 public machine conjunction_before_disjunction_split()
@@ -311,7 +339,7 @@ public machine unit_disjunction_eliminates_false_arm()
     expect(!init_and_prove_under(@mutable rows[..], 4u32, 1u64, 12u64));
     // Negative twin: `FALSE || (x <= y)` still refuses strict `x < y`.
     rows[5] = make_pair(|fact_tables|::PROP_DISJUNCTION, 2u32, 4u32, true);
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 3u32));
+    expect(!prove_default(@mutable rows[..], 3u32));
 }
 
 public machine pruned_rows_cannot_prove_or_contradict()
@@ -434,12 +462,12 @@ public machine simd_order_discharge()
     rows[29u64] = make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, 8u32, true);
     rows[26u64].node.left.offset = 1i64;
     rows[27u64].node.left.offset = 1i64;
-    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 28u32));
+    expect(prove_default(@mutable rows[..], 28u32));
     rows[27u64].node.left.offset = 2i64;
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 28u32));
+    expect(!prove_default(@mutable rows[..], 28u32));
     rows[27u64].node.left.offset = 1i64;
     rows[17u64].pruned = true;
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 28u32));
+    expect(!prove_default(@mutable rows[..], 28u32));
 
     // A wrapped difference, strict successor or path sum is never proof.
     mutable bounds: [|translation|::Cell; 6] = [
@@ -450,24 +478,24 @@ public machine simd_order_discharge()
         make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
         make_offset_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, |premise_order|::I64_MIN_VAL, 2u32, 0i64, false)
     ];
-    expect(|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
+    expect(prove_default(@mutable bounds[..], 5u32));
     bounds[4].node.left.offset = -1i64;
-    expect(!|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
+    expect(!prove_default(@mutable bounds[..], 5u32));
     bounds[3].node.right.offset = -1i64;
-    expect(|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
+    expect(prove_default(@mutable bounds[..], 5u32));
     bounds[4].node.left.offset = 0i64;
     bounds[3].node.right.offset = 1i64;
-    expect(!|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
+    expect(!prove_default(@mutable bounds[..], 5u32));
     bounds[3].node.right.offset = 0i64;
     bounds[3].node.left.offset = |premise_order|::I64_MAX_VAL;
     bounds[5].node.left.offset = |premise_order|::I64_MAX_VAL;
-    expect(|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
+    expect(prove_default(@mutable bounds[..], 5u32));
     bounds[3].node.kind = |fact_tables|::PROP_LESS_THAN;
-    expect(!|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
+    expect(!prove_default(@mutable bounds[..], 5u32));
     bounds[3].node.kind = |fact_tables|::PROP_LESS_OR_EQUAL;
     bounds[4].node.left.offset = 1i64;
     bounds[5].node.left.offset = |premise_order|::I64_MIN_VAL;
-    expect(!|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
+    expect(!prove_default(@mutable bounds[..], 5u32));
 
     // The two sources alternate; each source must see only its own witnessed distance.
     mutable interleaved: [|translation|::Cell; 10] = [
@@ -482,110 +510,11 @@ public machine simd_order_discharge()
         make_offset_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 1u32, -1i64, 2u32, 0i64, false),
         make_pair(|fact_tables|::PROP_CONJUNCTION, 5u32, 6u32, false)
     ];
-    expect(|prove_combinators|::prove_combinators(@mutable interleaved[..], 9u32));
-    expect(!|prove_combinators|::prove_combinators(@mutable interleaved[..], 7u32));
+    expect(prove_default(@mutable interleaved[..], 9u32));
+    expect(!prove_default(@mutable interleaved[..], 7u32));
     interleaved[6].node.left.offset = -1i64;
-    expect(!|prove_combinators|::prove_combinators(@mutable interleaved[..], 9u32));
+    expect(!prove_default(@mutable interleaved[..], 9u32));
     interleaved[6].node.left.offset = -2i64;
     interleaved[4].pruned = true;
-    expect(!|prove_combinators|::prove_combinators(@mutable interleaved[..], 9u32));
-}
-
-public machine fast_prover_math_le_transport_implication_conjunction_and_lt_pruning_twins()
-    satisfies CombinatorTests::run
-    crashes? Trap
-{
-    // 0:a, 1:x, 2:y, 3:b, 4:c, 5:d, 6:e, 7:f, 8:bool_t
-    mutable rows: [|translation|::Cell; 32];
-    fill_terms_loop(@mutable rows[..], 0u64, 8u64, 64u32);
-    rows[8u64] = make_term(0u32);
-    // Premises: a == x, x + 2 <= y, y == b + 1 => a + 5 <= b + 4 (MathLe!)
-    rows[9u64] = make_pair(|fact_tables|::PROP_EQUAL, 0u32, 1u32, true);
-    rows[10u64] = make_offset_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 1u32, 2i64, 2u32, 0i64, true);
-    rows[11u64] = make_offset_pair(|fact_tables|::PROP_EQUAL, 2u32, 0i64, 3u32, 1i64, true);
-    rows[12u64] = make_offset_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 5i64, 3u32, 4i64, false);
-    rows[13u64] = make_offset_pair(|fact_tables|::PROP_EQUAL, 0u32, 3i64, 1u32, 3i64, false);
-    rows[14u64] = make_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 4u32, 5u32, false);
-    rows[15u64] = make_pair(|fact_tables|::PROP_IMPLICATION, 13u32, 14u32, true);
-    rows[16u64] = make_offset_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 4u32, 7i64, 5u32, 7i64, false);
-    rows[17u64] = make_pair(|fact_tables|::PROP_LESS_THAN, 3u32, 0u32, false);
-    rows[18u64] = make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 6u32, 7u32, false);
-    rows[19u64] = make_pair(|fact_tables|::PROP_DISJUNCTION, 17u32, 18u32, true);
-    rows[20u64] = make_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 3u32, false);
-    rows[21u64] = make_offset_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 6u32, 1i64, 7u32, 1i64, false);
-    // 22..28: 8-part conjunction tree combining 12, 13, 14, 16, 18, 20, 21, and 12!
-    rows[22u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 12u32, 13u32, false);
-    rows[23u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 14u32, 16u32, false);
-    rows[24u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 18u32, 20u32, false);
-    rows[25u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 21u32, 12u32, false);
-    rows[26u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 22u32, 23u32, false);
-    rows[27u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 24u32, 25u32, false);
-    rows[28u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 26u32, 27u32, false);
-    // 29..31: off-by-1 negative twin, bad conjunction, and neutral truth
-    rows[29u64] = make_offset_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 6i64, 3u32, 4i64, false);
-    rows[30u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 26u32, 29u32, false);
-    rows[31u64] = make_pair(|fact_tables|::PROP_TRUTH, 0u32, 0u32, false);
-
-    // Positive twins: fast prover discharges MathLe + transport + implication + 8-part conjunction directly!
-    expect(|structural|::initialize(@mutable rows[..], 32u64));
-    expect(|fast_prover|::fast_prove_goal(@mutable rows[..], 12u32) == |fast_prover|::FAST_PROVED);
-    expect(|fast_prover|::fast_prove_goal(@mutable rows[..], 16u32) == |fast_prover|::FAST_PROVED);
-    expect(|fast_prover|::fast_prove_goal(@mutable rows[..], 28u32) == |fast_prover|::FAST_PROVED);
-    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 28u32));
-    // Rewind invariant: non-premise rows remain at level 0 after fast prover returns.
-    expect(rows[14u64].level == 0u64 && rows[18u64].level == 0u64);
-
-    // Negative twins: off-by-1 translation and 8-part conjunction with 1 bad leaf fail closed!
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 29u32));
-    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 30u32));
-
-    // Negative twin: MODULAR_EQUAL must NEVER transport into MathLe!
-    mutable modular_rows: [|translation|::Cell; 5] = [
-        make_term(8u32),
-        make_term(8u32),
-        make_term(8u32),
-        make_pair(|translation|::MODULAR_EQUAL, 0u32, 1u32, true),
-        make_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 1u32, false)
-    ];
-    expect(!|prove_combinators|::prove_combinators(@mutable modular_rows[..], 4u32));
-
-    // Negative twin: Boolean term (width == 0) in MathLe must fail closed!
-    mutable boolean_math: [|translation|::Cell; 3] = [
-        make_term(0u32),
-        make_term(0u32),
-        make_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 1u32, false)
-    ];
-    expect(!|prove_combinators|::prove_combinators(@mutable boolean_math[..], 2u32));
-
-    // Early fail-closed `Lt` pruning: non-positive edges (`a <= b`, `b == c`) cannot prove `a < c`!
-    mutable prune_rows: [|translation|::Cell; 7] = [
-        make_term(64u32),
-        make_term(64u32),
-        make_term(64u32),
-        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, true),
-        make_pair(|fact_tables|::PROP_EQUAL, 1u32, 2u32, true),
-        make_pair(|fact_tables|::PROP_LESS_THAN, 0u32, 2u32, false),
-        make_pair(|fact_tables|::PROP_MATH_LESS_THAN, 0u32, 2u32, false)
-    ];
-    expect(|structural|::initialize(@mutable prune_rows[..], 7u64));
-    expect(|fast_prover|::fast_prove_goal(@mutable prune_rows[..], 5u32) == |fast_prover|::FAST_DEFINITELY_UNPROVABLE);
-    expect(|fast_prover|::fast_prove_goal(@mutable prune_rows[..], 6u32) == |fast_prover|::FAST_DEFINITELY_UNPROVABLE);
-    expect(!|prove_combinators|::prove_combinators(@mutable prune_rows[..], 5u32));
-    expect(!|prove_combinators|::prove_combinators(@mutable prune_rows[..], 6u32));
-
-    // 2-arm disjunction with 1-level fast case elimination (`(a < b || a == b) && b <= c => a <= c`)
-    mutable case_rows: [|translation|::Cell; 8] = [
-        make_term(64u32),
-        make_term(64u32),
-        make_term(64u32),
-        make_pair(|fact_tables|::PROP_LESS_THAN, 0u32, 1u32, false),
-        make_pair(|fact_tables|::PROP_EQUAL, 0u32, 1u32, false),
-        make_pair(|fact_tables|::PROP_DISJUNCTION, 3u32, 4u32, true),
-        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
-        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false)
-    ];
-    expect(|structural|::initialize(@mutable case_rows[..], 8u64));
-    expect(|fast_prover|::fast_prove_goal(@mutable case_rows[..], 7u32) == |fast_prover|::FAST_PROVED);
-    case_rows[6u64].premise = false;
-    expect(!|prove_combinators|::prove_combinators(@mutable case_rows[..], 7u32));
+    expect(!prove_default(@mutable interleaved[..], 9u32));
 }

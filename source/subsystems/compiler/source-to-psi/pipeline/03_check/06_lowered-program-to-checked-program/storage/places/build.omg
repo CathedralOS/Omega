@@ -7,7 +7,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_storage_places" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "backing" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "establishment" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lifecycle" }));

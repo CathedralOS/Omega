@@ -870,7 +870,7 @@ public machine test_wired_stage06_storage_subpackages()
     satisfies StorageTests::run
     crashes? Trap
 {
-    // 1. backing (`stage06_storage_backing`)
+    // 1. plain-byte element check (`stage06_storage_views`)
     assert_true(|places|::backing_is_plain_byte_element(false, false, true, true, false, 8u64));
     assert_true(!|places|::backing_is_plain_byte_element(false, false, true, true, false, 16u64));
 

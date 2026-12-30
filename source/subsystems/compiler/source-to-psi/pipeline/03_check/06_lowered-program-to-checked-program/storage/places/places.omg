@@ -1,9 +1,8 @@
-// Parent facade wiring all 11 Stage 06 storage child subpackages
-// (`backing`, `bindings`, `establishment`, `lifecycle`, `loans`, `log`,
+// Parent facade wiring all 10 Stage 06 storage child subpackages
+// (`bindings`, `establishment`, `lifecycle`, `loans`, `log`,
 // `omission`, `reaching`, `reads`, `structure`, `views`) into
 // `stage06_storage_places`.
 
-use {stage06_storage_backing}/byte_views_and_predicates.omg as s_backing;
 use {stage06_storage_bindings}/bindings_and_entry.omg as s_bindings;
 use {stage06_storage_establishment}/establishment.omg;
 use {stage06_storage_lifecycle}/owned_cleanup.omg as s_life;
@@ -15,6 +14,7 @@ use {stage06_storage_reaching}/lattice_and_solver.omg as s_reach_lat;
 use {stage06_storage_reads}/observations.omg as s_reads;
 use {stage06_storage_structure}/shapes.omg as s_struct;
 use {stage06_storage_views}/byte_views_and_predicates.omg as s_views;
+use {stage06_storage_views}/view_cells.omg as s_view_cells;
 use leaves.omg;
 use lineage.omg;
 use projected_callables.omg;
@@ -28,7 +28,14 @@ public machine backing_is_plain_byte_element(
     is_address: bool8,
     bits: u64
 ) -> bool8 {
-    |s_backing|::is_plain_byte_element(has_requires, has_scalar_restriction, is_primitive_int, is_unsigned, is_address, bits)
+    |s_view_cells|::is_plain_byte_element(|s_view_cells|::ElementTypeSpec {
+        requires_empty: !has_requires,
+        has_scalar_restriction: has_scalar_restriction,
+        is_primitive_integer: is_primitive_int,
+        is_address: is_address,
+        is_unsigned: is_unsigned,
+        bits: bits
+    })
 }
 
 public machine binding_segment_kind_is_canonical(
