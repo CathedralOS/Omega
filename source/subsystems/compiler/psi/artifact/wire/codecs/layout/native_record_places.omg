@@ -3634,7 +3634,9 @@ public machine establish(
     let id: u64 = result.prefix.slot_id;
     let outcome: Place = match {
         result.code != |results|::OK || id == 0 || id > locals.count || id > locals.slots.length || locals.established >= locals.slots.length -> invalid,
-        result.additional_input_qualifications.count != 0 || result.qualification_establishments.count != 0 || result.claims.count != 0 -> invalid,
+        result.qualification_establishments.count != 0 || result.claims.count != 0 -> invalid,
+        result.additional_input_qualifications.count != 0 && (result.additional_input_qualifications.start >= result.additional_input_qualifications.end || (result.qualifications.count == 0 && result.projected_qualifications.count == 0)) ->
+            invalid,
         _ -> {
             mutable row: Place = locals.slots[id - 1];
             let shared_ref_loan: bool8 = row.referent != 0 && row.access == |tags|::ACCESS_SHARED_BORROW && row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
@@ -3657,6 +3659,432 @@ public machine establish(
         }
     };
     outcome
+}
+
+// Validate `additional_input_qualifications` against the canonical order and
+// backing qualification lists of a decoded structural operation result
+// (1:1 with Rust `canonical_order::validate_input_observation_order`):
+// every observation must decode cleanly with valid path segments and non-zero
+// domain, appear in strictly increasing canonical `(path, domain)` order, and
+// be backed by `qualifications` (when `path` is empty) or
+// `projected_qualifications` (when `path` is non-empty).
+public machine valid_additional_input_qualifications(
+    bytes: @[u8],
+    result: @|results|::DecodeOperationResult
+) -> bool8 {
+    let observations: |results|::ResultList = result.additional_input_qualifications;
+    let outcome: bool8 = match {
+        result.code != |results|::OK -> false,
+        observations.count == 0 -> true,
+        observations.start >= observations.end || observations.end > bytes.length -> false,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: observations.start };
+            let list_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 12u64);
+            match list_count.status == |codec|::CODEC_OK && list_count.value == observations.count {
+                false -> false,
+                true -> {
+                    mutable previous_path: |places|::StructuralPathList;
+                    verify_observation_rows(
+                        bytes,
+                        @mutable reader,
+                        observations.end,
+                        result.qualifications,
+                        result.projected_qualifications,
+                        @mutable previous_path,
+                        0u64,
+                        false,
+                        observations.count
+                    )
+                }
+            }
+        }
+    };
+    outcome
+
+    machine verify_observation_rows(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        list_end: u64,
+        whole_list: |results|::ResultList,
+        projected_list: |results|::ResultList,
+        previous_path: @mutable |places|::StructuralPathList,
+        previous_domain: u64,
+        has_previous: bool8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
+            true -> reader.offset == list_end,
+            false -> {
+                mutable current_path: |places|::StructuralPathList;
+                let path_status: u8 = |places|::decode_qualification_path(reader, bytes, @mutable current_path);
+                let domain_result: |wire|::ReadU64Result = match path_status == |codec|::CODEC_OK {
+                    true -> |wire|::read_id(reader, bytes),
+                    false -> |wire|::ReadU64Result { status: path_status, value: 0u64 }
+                };
+                match {
+                    path_status != |codec|::CODEC_OK || domain_result.status != |codec|::CODEC_OK || domain_result.value == 0u64 || reader.offset > list_end ->
+                        false,
+                    !path_segments_canonical(@current_path) -> false,
+                    has_previous && compare_path_qualification(previous_path, previous_domain, @current_path, domain_result.value) != -1i8 -> false,
+                    current_path.len == 0 && !whole_qualifications_contain(bytes, whole_list, domain_result.value) -> false,
+                    current_path.len > 0 && !projected_qualifications_contain(bytes, projected_list, @current_path, domain_result.value) -> false,
+                    _ -> {
+                        $previous_path = current_path;
+                        verify_observation_rows(bytes, reader, list_end, whole_list, projected_list, previous_path, domain_result.value, true, remaining - 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine whole_qualifications_contain(
+        bytes: @[u8],
+        whole_list: |results|::ResultList,
+        target_domain: u64
+    ) -> bool8 {
+        let outcome: bool8 = match {
+            whole_list.count == 0 || whole_list.start >= whole_list.end || whole_list.end > bytes.length -> false,
+            _ -> {
+                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: whole_list.start };
+                let list_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 8u64);
+                match list_count.status == |codec|::CODEC_OK && list_count.value == whole_list.count {
+                    false -> false,
+                    true -> scan_whole_domains(bytes, @mutable reader, whole_list.end, target_domain, false, whole_list.count)
+                }
+            }
+        };
+        outcome
+
+        machine scan_whole_domains(
+            bytes: @[u8],
+            reader: @mutable |wire|::WireReader,
+            list_end: u64,
+            target_domain: u64,
+            matched: bool8,
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let outcome: bool8 = match remaining == 0 {
+                true -> matched && reader.offset == list_end,
+                false -> {
+                    let domain_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    match domain_result.status == |codec|::CODEC_OK && domain_result.value != 0u64 && reader.offset <= list_end {
+                        false -> false,
+                        true -> scan_whole_domains(bytes, reader, list_end, target_domain, matched || domain_result.value == target_domain, remaining - 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine projected_qualifications_contain(
+        bytes: @[u8],
+        projected_list: |results|::ResultList,
+        target_path: @|places|::StructuralPathList,
+        target_domain: u64
+    ) -> bool8 {
+        let outcome: bool8 = match {
+            projected_list.count == 0 || projected_list.start >= projected_list.end || projected_list.end > bytes.length -> false,
+            _ -> {
+                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: projected_list.start };
+                let list_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 12u64);
+                match list_count.status == |codec|::CODEC_OK && list_count.value == projected_list.count {
+                    false -> false,
+                    true -> scan_projected_rows(bytes, @mutable reader, projected_list.end, target_path, target_domain, false, projected_list.count)
+                }
+            }
+        };
+        outcome
+
+        machine scan_projected_rows(
+            bytes: @[u8],
+            reader: @mutable |wire|::WireReader,
+            list_end: u64,
+            target_path: @|places|::StructuralPathList,
+            target_domain: u64,
+            matched: bool8,
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let outcome: bool8 = match remaining == 0 {
+                true -> matched && reader.offset == list_end,
+                false -> {
+                    mutable candidate_path: |places|::StructuralPathList;
+                    let path_status: u8 = |places|::decode_qualification_path(reader, bytes, @mutable candidate_path);
+                    let domain_result: |wire|::ReadU64Result = match path_status == |codec|::CODEC_OK {
+                        true -> |wire|::read_id(reader, bytes),
+                        false -> |wire|::ReadU64Result { status: path_status, value: 0u64 }
+                    };
+                    match path_status == |codec|::CODEC_OK && domain_result.status == |codec|::CODEC_OK && domain_result.value != 0u64 && reader.offset <= list_end
+                            && path_segments_canonical(@candidate_path) {
+                        false -> false,
+                        true -> {
+                            let is_match: bool8 = compare_path_qualification(@candidate_path, domain_result.value, target_path, target_domain) == 0i8;
+                            scan_projected_rows(bytes, reader, list_end, target_path, target_domain, matched || is_match, remaining - 1u64)
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine path_segments_canonical(
+        path: @|places|::StructuralPathList
+    ) -> bool8 {
+        let outcome: bool8 = match path.len <= path.segments.length {
+            false -> false,
+            true -> check_segment(path, 0u64, path.len)
+        };
+        outcome
+
+        machine check_segment(
+            path: @|places|::StructuralPathList,
+            index: u64,
+            length: u64
+        ) -> bool8
+            requires index <= length && length <= path.segments.length
+            terminates by length - index
+        {
+            let outcome: bool8 = match index == length {
+                true -> true,
+                false -> {
+                    let segment: |places|::StructuralPathSeg = path.segments[index];
+                    let rank: u8 = segment_order_rank(segment.tag);
+                    let scalar_ok: bool8 = match segment.tag == |places|::SEG_REPRESENTATION_VIEW && segment.has_scalar {
+                        true -> scalar_type_valid(segment.stored_scalar),
+                        false -> true
+                    };
+                    match rank != 255u8 && scalar_ok {
+                        false -> false,
+                        true -> check_segment(path, index + 1u64, length)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    // Rust `StructuralPathSegment` Ord declaration order:
+    // AllElements < Case < Field < FixedIndex < FixedRange < RuntimeIndex < RepresentationView < Referent.
+    machine segment_order_rank(
+        tag: u8
+    ) -> u8 {
+        transition tag {
+            |places|::SEG_ALL_ELEMENTS -> 0u8,
+            |places|::SEG_CASE -> 1u8,
+            |places|::SEG_FIELD -> 2u8,
+            |places|::SEG_FIXED_INDEX -> 3u8,
+            |places|::SEG_FIXED_RANGE -> 4u8,
+            |places|::SEG_RUNTIME_INDEX -> 5u8,
+            |places|::SEG_REPRESENTATION_VIEW -> 6u8,
+            |places|::SEG_REFERENT -> 7u8,
+            _ -> 255u8
+        }
+    }
+
+    machine scalar_type_valid(
+        scalar: |places|::ScalarTypeWire
+    ) -> bool8 {
+        transition scalar.tag {
+            |places|::SCALAR_BOOLEAN -> true,
+            |places|::SCALAR_BOOLEAN_BITS -> scalar.width_bits != 0u16,
+            |places|::SCALAR_INTEGER ->
+                scalar.sub_tag == |places|::INT_WIRE_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNSIGNED || scalar.sub_tag == |places|::INT_WIRE_ADDRESS
+                    || scalar.sub_tag == |places|::INT_WIRE_UNBOUNDED_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNBOUNDED_UNSIGNED,
+            |places|::SCALAR_IEEE_FLOAT -> scalar.sub_tag == |places|::FLOAT_BINARY32 || scalar.sub_tag == |places|::FLOAT_BINARY64,
+            |places|::SCALAR_CALLABLE -> scalar.contract_id != 0u64,
+            _ -> false
+        }
+    }
+
+    machine compare_u64(
+        left: u64,
+        right: u64
+    ) -> i8 {
+        let outcome: i8 = match {
+            left < right -> -1i8,
+            left > right -> 1i8,
+            _ -> 0i8
+        };
+        outcome
+    }
+
+    machine compare_scalar_type(
+        left: |places|::ScalarTypeWire,
+        right: |places|::ScalarTypeWire
+    ) -> i8 {
+        let left_rank: u8 = scalar_order_rank(left.tag);
+        let right_rank: u8 = scalar_order_rank(right.tag);
+        let outcome: i8 = match {
+            left_rank == 255u8 || right_rank == 255u8 -> 2i8,
+            left_rank < right_rank -> -1i8,
+            left_rank > right_rank -> 1i8,
+            left_rank == 0u8 -> {
+                let left_bits: u64 = match left.tag == |places|::SCALAR_BOOLEAN {
+                    true -> |places|::BOOLEAN_STORAGE_BITS as u64,
+                    false -> left.width_bits as u64
+                };
+                let right_bits: u64 = match right.tag == |places|::SCALAR_BOOLEAN {
+                    true -> |places|::BOOLEAN_STORAGE_BITS as u64,
+                    false -> right.width_bits as u64
+                };
+                compare_u64(left_bits, right_bits)
+            },
+            left_rank == 1u8 -> {
+                let left_carrier: u8 = integer_carrier_rank(left.sub_tag);
+                let right_carrier: u8 = integer_carrier_rank(right.sub_tag);
+                let left_sign: u8 = integer_sign_rank(left.sub_tag);
+                let right_sign: u8 = integer_sign_rank(right.sub_tag);
+                let left_width: u64 = match left_carrier == 2u8 {
+                    true -> 0u64,
+                    false -> left.width_bits as u64
+                };
+                let right_width: u64 = match right_carrier == 2u8 {
+                    true -> 0u64,
+                    false -> right.width_bits as u64
+                };
+                match {
+                    left_carrier == 255u8 || right_carrier == 255u8 -> 2i8,
+                    left_carrier < right_carrier -> -1i8,
+                    left_carrier > right_carrier -> 1i8,
+                    left_sign < right_sign -> -1i8,
+                    left_sign > right_sign -> 1i8,
+                    _ -> compare_u64(left_width, right_width)
+                }
+            },
+            left_rank == 2u8 -> compare_u64(left.sub_tag as u64, right.sub_tag as u64),
+            _ -> compare_u64(left.contract_id, right.contract_id)
+        };
+        outcome
+
+        machine scalar_order_rank(
+            tag: u8
+        ) -> u8 {
+            transition tag {
+                |places|::SCALAR_BOOLEAN -> 0u8,
+                |places|::SCALAR_BOOLEAN_BITS -> 0u8,
+                |places|::SCALAR_INTEGER -> 1u8,
+                |places|::SCALAR_IEEE_FLOAT -> 2u8,
+                |places|::SCALAR_CALLABLE -> 3u8,
+                _ -> 255u8
+            }
+        }
+
+        machine integer_carrier_rank(
+            sub_tag: u8
+        ) -> u8 {
+            transition sub_tag {
+                |places|::INT_WIRE_SIGNED -> 0u8,
+                |places|::INT_WIRE_UNSIGNED -> 0u8,
+                |places|::INT_WIRE_ADDRESS -> 1u8,
+                |places|::INT_WIRE_UNBOUNDED_SIGNED -> 2u8,
+                |places|::INT_WIRE_UNBOUNDED_UNSIGNED -> 2u8,
+                _ -> 255u8
+            }
+        }
+
+        machine integer_sign_rank(
+            sub_tag: u8
+        ) -> u8 {
+            transition sub_tag {
+                |places|::INT_WIRE_SIGNED -> 0u8,
+                |places|::INT_WIRE_UNBOUNDED_SIGNED -> 0u8,
+                |places|::INT_WIRE_UNSIGNED -> 1u8,
+                |places|::INT_WIRE_ADDRESS -> 1u8,
+                |places|::INT_WIRE_UNBOUNDED_UNSIGNED -> 1u8,
+                _ -> 255u8
+            }
+        }
+    }
+
+    machine compare_segment(
+        left: |places|::StructuralPathSeg,
+        right: |places|::StructuralPathSeg
+    ) -> i8 {
+        let left_rank: u8 = segment_order_rank(left.tag);
+        let right_rank: u8 = segment_order_rank(right.tag);
+        let outcome: i8 = match {
+            left_rank == 255u8 || right_rank == 255u8 -> 2i8,
+            left_rank < right_rank -> -1i8,
+            left_rank > right_rank -> 1i8,
+            left.tag == |places|::SEG_ALL_ELEMENTS || left.tag == |places|::SEG_REFERENT -> 0i8,
+            left.tag == |places|::SEG_FIELD -> compare_u64(left.field_index as u64, right.field_index as u64),
+            left.tag == |places|::SEG_CASE || left.tag == |places|::SEG_FIXED_INDEX -> compare_u64(left.u64_a, right.u64_a),
+            left.tag == |places|::SEG_FIXED_RANGE || left.tag == |places|::SEG_RUNTIME_INDEX -> {
+                let first_order: i8 = compare_u64(left.u64_a, right.u64_a);
+                match first_order == 0i8 {
+                    true -> compare_u64(left.u64_b, right.u64_b),
+                    false -> first_order
+                }
+            },
+            left.tag == |places|::SEG_REPRESENTATION_VIEW -> {
+                let type_order: i8 = compare_u64(left.u64_a, right.u64_a);
+                match {
+                    type_order != 0i8 -> type_order,
+                    !left.has_scalar && !right.has_scalar -> 0i8,
+                    !left.has_scalar && right.has_scalar -> -1i8,
+                    left.has_scalar && !right.has_scalar -> 1i8,
+                    _ -> compare_scalar_type(left.stored_scalar, right.stored_scalar)
+                }
+            },
+            _ -> 2i8
+        };
+        outcome
+    }
+
+    machine compare_path_qualification(
+        left_path: @|places|::StructuralPathList,
+        left_domain: u64,
+        right_path: @|places|::StructuralPathList,
+        right_domain: u64
+    ) -> i8 {
+        let outcome: i8 = match left_path.len > left_path.segments.length || right_path.len > right_path.segments.length {
+            true -> 2i8,
+            false -> {
+                let shared_limit: u64 = match left_path.len <= right_path.len {
+                    true -> left_path.len,
+                    false -> right_path.len
+                };
+                let prefix_order: i8 = compare_path_segments(left_path, right_path, 0u64, shared_limit);
+                match {
+                    prefix_order != 0i8 -> prefix_order,
+                    left_path.len < right_path.len -> -1i8,
+                    left_path.len > right_path.len -> 1i8,
+                    _ -> compare_u64(left_domain, right_domain)
+                }
+            }
+        };
+        outcome
+
+        machine compare_path_segments(
+            left_path: @|places|::StructuralPathList,
+            right_path: @|places|::StructuralPathList,
+            index: u64,
+            limit: u64
+        ) -> i8
+            requires index <= limit && limit <= left_path.segments.length && limit <= right_path.segments.length
+            terminates by limit - index
+        {
+            let outcome: i8 = match index == limit {
+                true -> 0i8,
+                false -> {
+                    let segment_order: i8 = compare_segment(left_path.segments[index], right_path.segments[index]);
+                    match segment_order == 0i8 {
+                        true -> compare_path_segments(left_path, right_path, index + 1u64, limit),
+                        false -> segment_order
+                    }
+                }
+            };
+            outcome
+        }
+    }
 }
 
 public machine establish_byte_literal(
@@ -5572,9 +6000,22 @@ public machine member_in_prefix(
         path.len > path.segments.length || path.identities -> Member { .. },
         _ -> {
             let home: Place = locals.slots[place - 1];
+            let borrowed_record_ok: bool8 = home.referent == 0 || (home.record_loan && (home.access == |tags|::ACCESS_SHARED_BORROW || home.access == |tags|::ACCESS_MUTABLE_BORROW));
             match {
-                home.first >= locals.first_member.length || home.count == 0 || home.case_count != 0 || home.extent != 0 || home.referent != 0 -> Member { .. },
+                !borrowed_record_ok || home.first >= locals.first_member.length || home.count == 0 || home.case_count != 0 || home.extent != 0 -> Member { .. },
                 home.first > field_end || home.count > field_end - home.first -> Member { .. },
+                home.referent != 0 && path.len > 0 && path.segments[0].tag == |paths|::SEG_REFERENT ->
+                    locate(
+                        locals,
+                        locals.excluded.by_place[place - 1],
+                        path,
+                        field,
+                        false,
+                        home.first,
+                        member_start(locals, home.first),
+                        home.first +| home.count,
+                        1
+                    ),
                 _ ->
                     locate(
                         locals,

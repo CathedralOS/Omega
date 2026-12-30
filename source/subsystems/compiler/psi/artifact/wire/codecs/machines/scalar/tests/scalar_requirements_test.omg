@@ -1,4 +1,9 @@
 use codecs/machines/scalar/calls/scalar_contracts.omg as contracts;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
 use codecs/machines/records/closed_callbacks.omg as callbacks;
 use codecs/machines/scalar/rows/scalar_crash_routes.omg as routes;
 use codecs/machines/scalar/rows/scalar_row_writer.omg as writer;
@@ -1494,4 +1499,208 @@ public machine test_ieee_closed_binary32_and_binary64_bit_semantics()
         |support|::require_true(!eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_NOT_LESS_THAN, width, left_bits, right_bits));
         |support|::require_true(!eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_NOT_LESS_OR_EQUAL, width, left_bits, right_bits));
     }
+}
+
+public machine test_borrowed_record_field_requirements_admit_record_loans_and_refuse_invalid_refs()
+    satisfies ScalarRequirementsTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 2u64;
+    locals.parameter_fields = 3u64;
+    locals.total = 5u64;
+    locals.member_count = 6u64;
+
+    let u64_wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 64u16,
+        contract_id: 0u64
+    };
+    locals.scalars[0] = u64_wire;
+    locals.scalars[1] = u64_wire;
+    locals.scalars[2] = u64_wire;
+    locals.scalars[3] = u64_wire;
+    locals.scalars[4] = u64_wire;
+
+    // Place 1 (in parameter prefix [0..3)): shared borrowed packed record Packet { leaf: Leaf { bits, marker }, tag }.
+    locals.slots[0] = |homes|::Place {
+        storage: 10u64,
+        referent: 20u64,
+        record_loan: true,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        first: 0u64,
+        count: 3u64,
+        live: true,
+        ..
+    };
+    locals.first_member[0] = 0u64;
+    locals.first_member[1] = 2u64;
+    locals.first_member[2] = 3u64;
+    locals.members[0] = |homes|::Member {
+        id: 100u64,
+        storage: 101u64,
+        first: 0u64,
+        width: 2u64,
+        next: 3u64,
+        child: 1u64,
+        nested: true,
+        ..
+    };
+    locals.members[1] = |homes|::Member {
+        id: 102u64,
+        storage: 0u64,
+        first: 0u64,
+        width: 1u64,
+        next: 2u64,
+        ..
+    };
+    locals.members[2] = |homes|::Member {
+        id: 103u64,
+        storage: 0u64,
+        first: 1u64,
+        width: 1u64,
+        next: 3u64,
+        ..
+    };
+    locals.members[3] = |homes|::Member {
+        id: 104u64,
+        storage: 0u64,
+        first: 2u64,
+        width: 1u64,
+        next: 4u64,
+        ..
+    };
+
+    // Place 2 (after parameter prefix [3..5)): local mutable borrowed packed record Leaf { bits, marker }.
+    locals.slots[1] = |homes|::Place {
+        storage: 11u64,
+        referent: 21u64,
+        record_loan: true,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        first: 3u64,
+        count: 2u64,
+        live: true,
+        ..
+    };
+    locals.first_member[3] = 4u64;
+    locals.first_member[4] = 5u64;
+    locals.members[4] = |homes|::Member {
+        id: 102u64,
+        storage: 0u64,
+        first: 3u64,
+        width: 1u64,
+        next: 5u64,
+        ..
+    };
+    locals.members[5] = |homes|::Member {
+        id: 103u64,
+        storage: 0u64,
+        first: 4u64,
+        width: 1u64,
+        next: 6u64,
+        ..
+    };
+
+    // Positive 1: nested field path packet.leaf.bits (without leading SEG_REFERENT).
+    mutable nested_path: |homes|::FieldPath;
+    nested_path.len = 1u64;
+    nested_path.segments[0] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_FIELD, value: 100u64 };
+    let direct_leaf: |homes|::Member = |homes|::member_in_prefix(@locals, 1u64, @nested_path, 102u64, locals.parameter_fields);
+    |support|::require_true(direct_leaf.id == 102u64 && direct_leaf.storage == 0u64 && direct_leaf.first == 0u64);
+
+    // Encode IntegerLessOrEqual(IntegerField(place=1, [SEG_FIELD(100), SEG_FIELD(102)], u64), IntegerConstant(u64, 7)).
+    mutable direct_wire: [u8; 68];
+    |support|::write_chunk(
+        @mutable direct_wire[..],
+        0,
+        "\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x64\0\0\0\0\0\0\0\x01\x66\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    );
+    mutable position: |cursor|::Cursor;
+    let direct_claim: |conditions|::Comparison = |conditions|::read_entry(@direct_wire[..], @mutable locals, 1u64, @mutable position);
+    |support|::require_true(direct_claim.relation == 6u8 && |conditions|::same(direct_claim.left, |conditions|::Term::Field { place: 1u64, slot: 0u64 }));
+
+    // Positive 2: leading SEG_REFERENT path (*packet).leaf.bits on borrowed record loan.
+    mutable referent_path: |homes|::FieldPath;
+    referent_path.len = 2u64;
+    referent_path.segments[0] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_REFERENT, value: 0u64 };
+    referent_path.segments[1] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_FIELD, value: 100u64 };
+    let referent_leaf: |homes|::Member = |homes|::member_in_prefix(@locals, 1u64, @referent_path, 102u64, locals.parameter_fields);
+    |support|::require_true(referent_leaf.id == 102u64 && referent_leaf.storage == 0u64 && referent_leaf.first == 0u64);
+
+    mutable referent_wire: [u8; 69];
+    |support|::write_chunk(
+        @mutable referent_wire[..],
+        0,
+        "\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x03\0\0\0\x04\x01\x64\0\0\0\0\0\0\0\x01\x66\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    );
+    position.offset = 0u64;
+    let referent_claim: |conditions|::Comparison = |conditions|::read_entry(@referent_wire[..], @mutable locals, 1u64, @mutable position);
+    |support|::require_true(referent_claim.relation == 6u8 && |conditions|::same(referent_claim.left, |conditions|::Term::Field { place: 1u64, slot: 0u64 }));
+
+    // Positive 3: local mutable borrowed record loan admitted inside block_comparison (field_end = locals.total).
+    mutable empty_path: |homes|::FieldPath;
+    let local_marker: |homes|::Member = |homes|::member_in_prefix(@locals, 2u64, @empty_path, 103u64, locals.total);
+    |support|::require_true(local_marker.id == 103u64 && local_marker.storage == 0u64 && local_marker.first == 1u64);
+
+    mutable local_wire: [u8; 59];
+    |support|::write_chunk(
+        @mutable local_wire[..],
+        0,
+        "\x01\0\0\0\x06\x01\0\0\0\x23\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x67\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    );
+    mutable prop_reader: |wire|::WireReader;
+    let local_statement: |proposition|::Statement = |tables|::read(@mutable prop_reader, @local_wire[..], |tables|::Mode::Framed);
+    let block_claim: |conditions|::Comparison = |conditions|::block_comparison(@local_wire[..], @locals, local_statement);
+    |support|::require_true(block_claim.relation == 6u8 && |conditions|::same(block_claim.left, |conditions|::Term::Field { place: 2u64, slot: 1u64 }));
+
+    // Fail-closed negative twin 1: local borrowed record outside parameter_fields refused in machine-entry contract.
+    |support|::require_true(|homes|::member_in_prefix(@locals, 2u64, @empty_path, 103u64, locals.parameter_fields).id == 0u64);
+    position.offset = 0u64;
+    |support|::require_true(|conditions|::read_entry(@local_wire[..], @mutable locals, 2u64, @mutable position).relation == 0u8);
+
+    // Fail-closed negative twin 2: unexpanded reference (record_loan = false) refused.
+    locals.slots[0].record_loan = false;
+    |support|::require_true(|homes|::member_in_prefix(@locals, 1u64, @nested_path, 102u64, locals.parameter_fields).id == 0u64);
+    position.offset = 0u64;
+    |support|::require_true(|conditions|::read_entry(@direct_wire[..], @mutable locals, 1u64, @mutable position).relation == 0u8);
+    locals.slots[0].record_loan = true;
+
+    // Fail-closed negative twin 3: write-only borrowed record refused.
+    locals.slots[0].access = |tags|::ACCESS_WRITE_ONLY_BORROW;
+    |support|::require_true(|homes|::member_in_prefix(@locals, 1u64, @nested_path, 102u64, locals.parameter_fields).id == 0u64);
+    position.offset = 0u64;
+    |support|::require_true(|conditions|::read_entry(@direct_wire[..], @mutable locals, 1u64, @mutable position).relation == 0u8);
+    locals.slots[0].access = |tags|::ACCESS_SHARED_BORROW;
+
+    // Fail-closed negative twin 4: borrowed sum (case_count != 0) refused.
+    locals.slots[0].case_count = 2u64;
+    |support|::require_true(|homes|::member_in_prefix(@locals, 1u64, @nested_path, 102u64, locals.parameter_fields).id == 0u64);
+    locals.slots[0].case_count = 0u64;
+
+    // Fail-closed negative twin 5: borrowed fixed array (extent != 0) refused.
+    locals.slots[0].extent = 4u64;
+    |support|::require_true(|homes|::member_in_prefix(@locals, 1u64, @nested_path, 102u64, locals.parameter_fields).id == 0u64);
+    locals.slots[0].extent = 0u64;
+
+    // Fail-closed negative twin 6: duplicate SEG_REFERENT refused.
+    mutable double_referent: |homes|::FieldPath;
+    double_referent.len = 3u64;
+    double_referent.segments[0] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_REFERENT, value: 0u64 };
+    double_referent.segments[1] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_REFERENT, value: 0u64 };
+    double_referent.segments[2] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_FIELD, value: 100u64 };
+    |support|::require_true(|homes|::member_in_prefix(@locals, 1u64, @double_referent, 102u64, locals.parameter_fields).id == 0u64);
+
+    // Fail-closed negative twin 7: SEG_REFERENT on non-referent owned place (referent == 0) refused.
+    locals.slots[0].referent = 0u64;
+    |support|::require_true(|homes|::member_in_prefix(@locals, 1u64, @referent_path, 102u64, locals.parameter_fields).id == 0u64);
+    |support|::require_true(|homes|::member_in_prefix(@locals, 1u64, @nested_path, 102u64, locals.parameter_fields).id == 102u64);
+    locals.slots[0].referent = 20u64;
+
+    // Fail-closed negative twin 8: mismatched scalar carrier width (u32 instead of u64) refused.
+    mutable wrong_width_wire: [u8; 68] = direct_wire;
+    wrong_width_wire[41] = 32u8;
+    wrong_width_wire[49] = 32u8;
+    position.offset = 0u64;
+    |support|::require_true(|conditions|::read_entry(@wrong_width_wire[..], @mutable locals, 1u64, @mutable position).relation == 0u8);
 }
