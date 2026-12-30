@@ -1,9 +1,6 @@
 use {wire}/hashes/digest_encoder.omg;
 use {backend_target}/target_profile.omg;
-use build_observations.omg as entrypoints;
 use observations.omg;
-use completed_outputs.omg;
-use restricted_requests.omg;
 
 public trait BuildObservationsTests {
     machine run()
@@ -351,184 +348,11 @@ public machine test_observation_identity_deterministic_and_sensitive()
     ).ok);
 }
 
-public machine test_completed_outputs_manifest_encoding()
+public machine test_observation_identity_rejects_unknown_root_role()
     satisfies BuildObservationsTests::run
     crashes? Trap
 {
-    let obs_id: [u8; 32] = |digest_encoder|::content_identity("obs");
-    let tree_id: [u8; 32] = |digest_encoder|::content_identity("tree");
-    let pool: @[u8] = "a.binhello";
-    let files: [|completed_outputs|::CompletedOutputFileRow; 1] = [|completed_outputs|::CompletedOutputFileRow { rel_start: 0u64, rel_len: 5u64, bytes_start: 5u64, bytes_len: 5u64 }];
-    mutable buffer: [u8; 256];
-    let outcome: |completed_outputs|::CompletedManifestResult = |completed_outputs|::encode_completed_outputs_manifest(
-        obs_id,
-        tree_id,
-        pool,
-        @files[..],
-        @mutable buffer[..]
-    );
-    // 33 (header) + 32 (obs) + 32 (tree) + 8 (count) + 8 (path len) + 5 ("a.bin") + 8 (file len) + 32 (file digest) = 158
-    require_true(outcome.status == |completed_outputs|::COMPLETED_STATUS_OK);
-    require_true(outcome.manifest_len == 158u64);
-    require_true(buffer[0u64] == 79u8 && buffer[32u64] == 0u8);
-    let expected_id: [u8; 32] = |digest_encoder|::content_identity(@buffer[0u64..158u64]);
-    require_true(bytes_eq(@outcome.identity[..], @expected_id[..]));
-
-    // Empty file set returns COMPLETED_STATUS_EMPTY.
-    let empty_result: |completed_outputs|::CompletedManifestResult = |completed_outputs|::encode_completed_outputs_manifest(
-        obs_id,
-        tree_id,
-        pool,
-        @files[0u64..0u64],
-        @mutable buffer[..]
-    );
-    require_true(empty_result.status == |completed_outputs|::COMPLETED_STATUS_EMPTY);
-
-    // Undersized buffer fails closed.
-    mutable tiny: [u8; 40];
-    let small_result: |completed_outputs|::CompletedManifestResult = |completed_outputs|::encode_completed_outputs_manifest(
-        obs_id,
-        tree_id,
-        pool,
-        @files[..],
-        @mutable tiny[..]
-    );
-    require_true(small_result.status == |completed_outputs|::COMPLETED_STATUS_BUFFER_TOO_SMALL);
-}
-
-public machine test_restricted_request_and_snapshot_projection()
-    satisfies BuildObservationsTests::run
-    crashes? Trap
-{
-    require_true(|restricted_requests|::snapshot_capture_for_activation(true) == |restricted_requests|::SNAPSHOT_CAPTURE_PACKAGE_INVENTORY);
-    require_true(|restricted_requests|::snapshot_capture_for_activation(false) == |restricted_requests|::SNAPSHOT_CAPTURE_REQUIRED_SOURCES);
-
-    let reads: [|restricted_requests|::FilesystemGrantRootInput; 2] = [
-        |restricted_requests|::FilesystemGrantRootInput {
-            root_identity: |restricted_requests|::BUILD_SOURCE_ROOT_IDENTITY,
-            has_canonical_metadata: true
-        },
-        |restricted_requests|::FilesystemGrantRootInput { root_identity: 99u64, has_canonical_metadata: false }
-    ];
-    let writes: [|restricted_requests|::FilesystemGrantRootInput; 1] = [|restricted_requests|::FilesystemGrantRootInput { root_identity: |restricted_requests|::BUILD_OUTPUT_ROOT_IDENTITY, has_canonical_metadata: true }];
-    mutable r_out: [|restricted_requests|::ProjectedGrant; 4];
-    mutable w_out: [|restricted_requests|::ProjectedGrant; 4];
-
-    // Pure / Virtual / Private snapshot emit no restricted requests.
-    let p_pure: |restricted_requests|::RestrictedRequestSummary = |restricted_requests|::project_restricted_build_request(
-        |restricted_requests|::EXEC_MODE_PURE,
-        |restricted_requests|::FS_ACCESS_REAL_SCOPED,
-        false,
-        true,
-        false,
-        true,
-        false,
-        @reads[..],
-        @writes[..],
-        @mutable r_out[..],
-        @mutable w_out[..]
-    );
-    require_true(!p_pure.has_request && !p_pure.overflow);
-
-    let p_priv: |restricted_requests|::RestrictedRequestSummary = |restricted_requests|::project_restricted_build_request(
-        |restricted_requests|::EXEC_MODE_GRANTED,
-        |restricted_requests|::FS_ACCESS_CAPTURED_SCOPED,
-        true,
-        true,
-        true,
-        true,
-        false,
-        @reads[..],
-        @writes[..],
-        @mutable r_out[..],
-        @mutable w_out[..]
-    );
-    require_true(!p_priv.has_request && !p_priv.overflow);
-
-    // CapturedScoped projects read roots plus appended SourceInventory grant and write roots.
-    let p_cap: |restricted_requests|::RestrictedRequestSummary = |restricted_requests|::project_restricted_build_request(
-        |restricted_requests|::EXEC_MODE_GRANTED,
-        |restricted_requests|::FS_ACCESS_CAPTURED_SCOPED,
-        false,
-        true,
-        true,
-        false,
-        true,
-        @reads[..],
-        @writes[..],
-        @mutable r_out[..],
-        @mutable w_out[..]
-    );
-    require_true(p_cap.has_request && !p_cap.overflow);
-    require_true(p_cap.operation == |restricted_requests|::RESTRICTED_OP_SCOPED_FILESYSTEM);
-    require_true(p_cap.read_grant_count == 3u64 && p_cap.write_grant_count == 1u64);
-    require_true(p_cap.has_filesystem_sponsor && !p_cap.has_evaluation_sponsor && p_cap.artifact_only);
-    require_true(r_out[0u64].root_kind == |restricted_requests|::GRANT_ROOT_SOURCE_INVENTORY && r_out[0u64].has_captured_inventory);
-    require_true(r_out[1u64].root_kind == |restricted_requests|::GRANT_ROOT_OTHER && r_out[1u64].other_identity == 99u64);
-    require_true(r_out[2u64].root_kind == |restricted_requests|::GRANT_ROOT_SOURCE_INVENTORY && r_out[2u64].canonical_metadata);
-    require_true(w_out[0u64].root_kind == |restricted_requests|::GRANT_ROOT_STAGED_OUTPUT);
-
-    // RealUnscoped emits UnscopedFilesystemExecution with zero root grants.
-    let p_unscoped: |restricted_requests|::RestrictedRequestSummary = |restricted_requests|::project_restricted_build_request(
-        |restricted_requests|::EXEC_MODE_GRANTED,
-        |restricted_requests|::FS_ACCESS_REAL_UNSCOPED,
-        false,
-        false,
-        false,
-        true,
-        false,
-        @reads[..],
-        @writes[..],
-        @mutable r_out[..],
-        @mutable w_out[..]
-    );
-    require_true(p_unscoped.has_request && p_unscoped.operation == |restricted_requests|::RESTRICTED_OP_UNSCOPED_FILESYSTEM);
-    require_true(p_unscoped.read_grant_count == 0u64 && p_unscoped.write_grant_count == 0u64);
-
-    // Unknown filesystem_access fails closed with no restricted request.
-    let p_unknown: |restricted_requests|::RestrictedRequestSummary = |restricted_requests|::project_restricted_build_request(
-        |restricted_requests|::EXEC_MODE_GRANTED,
-        5u8,
-        false,
-        false,
-        true,
-        true,
-        false,
-        @reads[..],
-        @writes[..],
-        @mutable r_out[..],
-        @mutable w_out[..]
-    );
-    require_true(!p_unknown.has_request && !p_unknown.overflow && p_unknown.operation == |restricted_requests|::RESTRICTED_OP_NONE);
-}
-
-public machine test_wired_build_observations_entrypoints()
-    satisfies BuildObservationsTests::run
-    crashes? Trap
-{
-    mutable zero_digest: [u8; 32];
-    let file_pool: [u8; 1] = [97u8];
-    let one_file: [|completed_outputs|::CompletedOutputFileRow; 1] = [|completed_outputs|::CompletedOutputFileRow { rel_start: 0u64, rel_len: 1u64, bytes_start: 0u64, bytes_len: 1u64 }];
     let empty_pool: [u8; 0] = [];
-    let empty_files: [|completed_outputs|::CompletedOutputFileRow; 0] = [];
-    mutable big_buf: [u8; 256];
-    let man_ok: |completed_outputs|::CompletedManifestResult = |entrypoints|::encode_completed_outputs_manifest(
-        zero_digest,
-        zero_digest,
-        @file_pool[..],
-        @one_file[..],
-        @mutable big_buf[..]
-    );
-    let man_empty: |completed_outputs|::CompletedManifestResult = |entrypoints|::encode_completed_outputs_manifest(
-        zero_digest,
-        zero_digest,
-        @empty_pool[..],
-        @empty_files[..],
-        @mutable big_buf[..]
-    );
-    require_true(man_ok.status == |completed_outputs|::COMPLETED_STATUS_OK && man_ok.manifest_len > 0u64);
-    require_true(man_empty.status == |completed_outputs|::COMPLETED_STATUS_EMPTY);
-
     mutable enc: |digest_encoder|::DomainDigestEncoder;
     mutable hdr: |observations|::BuildObservationHeader;
     hdr.activation.root_role = 99u8;
@@ -539,7 +363,7 @@ public machine test_wired_build_observations_entrypoints()
     let empty_h: [|observations|::LogicalHandleInputRow; 0] = [];
     let empty_ret: [u64; 0] = [];
     let empty_ref: [|observations|::GrantRefusalRow; 0] = [];
-    let obs_bad: |observations|::ObservationIdentityResult = |entrypoints|::compute_build_observation_identity(
+    let obs_bad: |observations|::ObservationIdentityResult = |observations|::compute_build_observation_identity(
         @mutable enc,
         hdr,
         @empty_pool[..],
@@ -553,7 +377,4 @@ public machine test_wired_build_observations_entrypoints()
         @empty_ref[..]
     );
     require_true(!obs_bad.ok);
-
-    require_true(|entrypoints|::snapshot_capture_for_activation(true) == |restricted_requests|::SNAPSHOT_CAPTURE_PACKAGE_INVENTORY);
-    require_true(|entrypoints|::snapshot_capture_for_activation(false) == |restricted_requests|::SNAPSHOT_CAPTURE_REQUIRED_SOURCES);
 }

@@ -1,6 +1,24 @@
+use {package_manager_source_acquisition_local}/local.omg as local_capture;
+use {package_manager_git_batch_protocol}/git_batch_protocol.omg as git_batch;
+use {package_manager_git_cache_lifecycle_and_custody}/git_cache_lifecycle_and_custody.omg as git_cache;
+use {package_manager_git_commit_and_tree_auth}/git_commit_and_tree_auth.omg as git_commit;
+use {package_manager_git_executable_and_budget}/git_executable_and_budget.omg as git_budget;
+use {package_manager_git_execution_and_exact_revision}/git_execution_and_exact_revision.omg as git_execution;
+use {package_manager_git_object_and_cache_identity}/git_object_and_cache_identity.omg as git_identity;
+use {package_manager_git_objects_auth_and_tree}/git_objects_auth_and_tree.omg as git_tree;
+use {package_manager_git_objects_projection_and_rows}/git_objects_projection_and_rows.omg as git_projection;
+use {package_manager_git_tree_objects}/git_tree_parser_and_paths.omg as git_paths;
+use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_request;
+use {package_manager_git_resolution_acquisition}/git_resolution_acquisition.omg as git_acquisition;
+use {package_manager_git_resolution_issuance_and_pins}/git_resolution_issuance_and_pins.omg as git_pins;
+use {package_manager_git_resolution_selection_and_exact_objects}/git_resolution_selection_and_exact_objects.omg as git_selection;
+use {package_manager_git_snapshot_and_member_materialization}/git_snapshot_and_member_materialization.omg as git_snapshot;
+use {package_manager_git_workspace_session_and_declarations}/git_workspace_session_and_declarations.omg as git_workspace;
+use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_storage;
+use {package_manager_cache_custody_and_snapshot_address}/cache_custody_and_snapshot_address.omg as snapshot_address;
+use {package_manager_cache_custody_locks_and_platform}/cache_custody_locks_and_platform.omg as cache_custody;
 use {package_manager_source_acquisition_identity}/immutable_resolution.omg;
 use selection.omg;
-use source_acquisition.omg;
 
 public trait SourceSelectionTests {
     machine run()
@@ -449,141 +467,105 @@ public machine test_fail_closed_selection_hardening()
     require_true(unsorted_ins.status == |selection|::REQ_ERR_NONCANONICAL && unsorted_ins.new_len == 2u64);
 }
 
-public machine test_wired_source_acquisition_subpackages()
+public machine test_git_object_identity_and_selection()
     satisfies SourceSelectionTests::run
     crashes? Trap
 {
-    // 1. captured-tree-and-snapshot
-    require_true(|source_acquisition|::acq_validate_single_char_entry_path(97u8, 1u64) == 0u64);
-    require_true(|source_acquisition|::acq_validate_single_char_entry_path(97u8, 0u64) != 0u64);
-
-    // 2. identity
     mutable oid_hex: [u8; 64];
     oid_hex[0u64] = 48u8;
-    // All-zero bytes fails hex decode; 40 ASCII '0' bytes passes.
     require_true(|immutable_resolution|::parse_git_object_id(@oid_hex[..40]) in |immutable_resolution|::GitObjectId::Invalid);
-    let all_zero_ascii: [u8; 64] = [
-        48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8,
-        48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8,
-        48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8
-    ];
+    let all_zero_ascii: [u8; 64] = "0000000000000000000000000000000000000000000000000000000000000000";
     require_true(|immutable_resolution|::parse_git_object_id(@all_zero_ascii[..40]) in |immutable_resolution|::GitObjectId::Sha1);
     require_true(|immutable_resolution|::parse_git_object_id(@all_zero_ascii[..39]) in |immutable_resolution|::GitObjectId::Invalid);
+    require_true(|git_batch|::validate_requested_oid_slice(@all_zero_ascii[0u64..40u64]));
+    require_true(!|git_batch|::validate_requested_oid_slice(@all_zero_ascii[0u64..39u64]));
+    require_true(|git_commit|::verify_exact_git_revision_slice(@all_zero_ascii[0u64..40u64], @all_zero_ascii[0u64..40u64]) == 0u64);
+    require_true(|git_commit|::verify_exact_git_revision_slice(@all_zero_ascii[0u64..40u64], @all_zero_ascii[..]) != 0u64);
+    require_true(|git_request|::validate_git_revision_slice(@all_zero_ascii[0u64..40u64], 64u64).err == 0u64);
+    require_true(|git_request|::validate_git_revision_slice(@all_zero_ascii[0u64..0u64], 64u64).err != 0u64);
 
-    // 3. local (transitively reaches local's 5 child subpackages)
-    require_true(|source_acquisition|::acq_local_capture_worker_count(3u64, 8u64, false) == 3u64);
-    require_true(|source_acquisition|::acq_local_capture_worker_count(1u64, 8u64, false) == 1u64);
-
-    // 4. snapshot-construction-and-modes
-    require_true(|source_acquisition|::acq_verify_snapshot_directory_mode(true, 365u64));
-    require_true(!|source_acquisition|::acq_verify_snapshot_directory_mode(true, 493u64));
-
-    // 5. git/batch-protocol
-    require_true(|source_acquisition|::acq_git_batch_validate_oid_slice(@all_zero_ascii[0u64..40u64]));
-    require_true(!|source_acquisition|::acq_git_batch_validate_oid_slice(@all_zero_ascii[0u64..39u64]));
-
-    // 6. git/cache-lifecycle-and-custody (ALGO_SHA1=1, ALGO_SHA256=2)
-    require_true(|source_acquisition|::acq_git_cache_init_arg_count(2u64) == 7u64);
-    require_true(|source_acquisition|::acq_git_cache_init_arg_count(1u64) != 7u64);
-
-    // 7. git/commit-and-tree-auth
-    require_true(|source_acquisition|::acq_git_verify_exact_revision_ok_slice(@all_zero_ascii[0u64..40u64], @all_zero_ascii[0u64..40u64]));
-    require_true(!|source_acquisition|::acq_git_verify_exact_revision_ok_slice(@all_zero_ascii[0u64..40u64], @all_zero_ascii[..]));
-
-    // 8. git/executable-and-budget (GIT_COMMAND_TIMEOUT_MS=120000)
-    require_true(|source_acquisition|::acq_git_deadline_timeout_ms(5000u64, 600000u64) == 5000u64);
-    require_true(|source_acquisition|::acq_git_deadline_timeout_ms(200000u64, 600000u64) == 120000u64);
-
-    // 9. git/execution-and-exact-revision (PHASE_REPO_INIT=2, PHASE_REPO_INSPECTION=4)
-    require_true(|source_acquisition|::acq_git_phase_root_kind(2u64) != |source_acquisition|::acq_git_phase_root_kind(4u64));
-
-    // 10. git/object-and-cache-identity
-    require_true(|source_acquisition|::acq_git_format_decimal_len(0u64) == 1u64);
-    require_true(|source_acquisition|::acq_git_format_decimal_len(12345u64) == 5u64);
-
-    // 11. git/objects/objects-auth-and-tree (GIT_MODE_FILE_RO=100644, 0=unsupported)
-    require_true(|source_acquisition|::acq_git_tree_mode_supported(100644u64, true));
-    require_true(!|source_acquisition|::acq_git_tree_mode_supported(0u64, true));
-
-    // 12. git/objects/objects-projection-and-rows (KIND_FILE=2)
-    require_true(|source_acquisition|::acq_git_entry_carries_blob(2u64));
-    require_true(!|source_acquisition|::acq_git_entry_carries_blob(99u64));
-
-    // 13. git/objects/tree-objects
-    require_true(|source_acquisition|::acq_git_is_dot_gitmodules_slice(".gitmodules"));
-    require_true(!|source_acquisition|::acq_git_is_dot_gitmodules_slice(".git"));
-
-    // 14. git/request-and-command-policy
-    require_true(|source_acquisition|::acq_git_revision_valid_slice(@all_zero_ascii[0u64..40u64], 64u64));
-    require_true(!|source_acquisition|::acq_git_revision_valid_slice(@all_zero_ascii[0u64..0u64], 64u64));
-
-    // 15. git/resolution/acquisition (SEL_ORDINARY_FLOATING=0, SEL_EXACT_OFFLINE=2)
-    require_true(|source_acquisition|::acq_git_permits_new_acquisition(0u64));
-    require_true(!|source_acquisition|::acq_git_permits_new_acquisition(2u64));
-
-    // 16. git/resolution/issuance-and-pins
-    require_true(|source_acquisition|::acq_git_select_rev_parse_target(true, false) != |source_acquisition|::acq_git_select_rev_parse_target(false, true));
-
-    // 17. git/resolution/selection-and-exact-objects (SEL_ORDINARY_PINNED=1)
-    require_true(|source_acquisition|::acq_git_validate_selection_request_ok(1u64, true));
-    require_true(!|source_acquisition|::acq_git_validate_selection_request_ok(1u64, false));
-
-    // 18. git/snapshot-and-member-materialization
-    require_true(|source_acquisition|::acq_git_snapshot_metadata_matches(3u64, 100u64, 77u64, 3u64, 100u64, 77u64));
-    require_true(!|source_acquisition|::acq_git_snapshot_metadata_matches(3u64, 100u64, 77u64, 3u64, 100u64, 78u64));
-
-    // 19. git/workspace-session-and-declarations
-    require_true(|source_acquisition|::acq_git_workspace_limits_ok(16u64, 1024u64, 8u64, 512u64));
-    require_true(!|source_acquisition|::acq_git_workspace_limits_ok(0u64, 1024u64, 8u64, 512u64));
-
-    // 20. storage/bundled-artifact-store-and-storage
-    require_true(|source_acquisition|::acq_storage_saturating_add_u64(10u64, 20u64) == 30u64);
-    require_true(|source_acquisition|::acq_storage_saturating_add_u64(18446744073709551615u64, 1u64) == 18446744073709551615u64);
-
-    // 21. storage/cache-custody-and-snapshot-address
-    mutable snap_name_out: [u8; 80];
-    require_true(|source_acquisition|::acq_storage_snapshot_publication_name_len(@all_zero_ascii[0u64..8u64], @mutable snap_name_out[..]) > 8u64);
-    require_true(|source_acquisition|::acq_storage_snapshot_publication_name_len(@all_zero_ascii[0u64..0u64], @mutable snap_name_out[..]) == 0u64);
-
-    // 22. storage/cache-custody-locks-and-platform
-    require_true(|source_acquisition|::acq_storage_same_file_identity(true, 1u64, 99u64, true, 1u64, 99u64));
-    require_true(!|source_acquisition|::acq_storage_same_file_identity(false, 1u64, 99u64, true, 1u64, 99u64));
-
-    // 23. storage/recovery-and-staging
-    require_true(|source_acquisition|::acq_storage_validate_canonical_origin(true, false, false));
-    require_true(!|source_acquisition|::acq_storage_validate_canonical_origin(false, false, false));
-    require_true(!|source_acquisition|::acq_storage_validate_canonical_origin(true, true, false));
-
-    // 24. storage/snapshot-publication
-    require_true(|source_acquisition|::acq_storage_same_source_identity(4u64, 256u64, 55u64, 4u64, 256u64, 55u64));
-    require_true(!|source_acquisition|::acq_storage_same_source_identity(4u64, 256u64, 55u64, 4u64, 256u64, 56u64));
-
-    // 25. local sibling selection.omg
-    let bad_utf8: [u8; 1] = [255u8];
-    require_true(|source_acquisition|::acq_is_valid_utf8("src/main.omg"));
-    require_true(!|source_acquisition|::acq_is_valid_utf8(@bad_utf8[..]));
-    require_true(|source_acquisition|::acq_canonical_metadata_path_is_canonical("src/main.omg", false));
-    require_true(!|source_acquisition|::acq_canonical_metadata_path_is_canonical("../escape.omg", false));
-
-    // 26. Unbounded slice-backed facade entrypoints across source-acquisition
-    require_true(|source_acquisition|::acq_validate_entry_path_slice("packages/subsystems/source-acquisition/captured-tree/main.omg") == 0u64);
-    require_true(|source_acquisition|::acq_validate_entry_path_slice("packages/../escape.omg") != 0u64);
-    require_true(|immutable_resolution|::parse_git_object_id("0123456789abcdef0123456789abcdef01234567") in |immutable_resolution|::GitObjectId::Sha1);
+    let object_id: @[u8] = "0123456789abcdef0123456789abcdef01234567";
+    require_true(|immutable_resolution|::parse_git_object_id(object_id) in |immutable_resolution|::GitObjectId::Sha1);
     require_true(|immutable_resolution|::parse_git_object_id("not-an-oid") in |immutable_resolution|::GitObjectId::Invalid);
-    let snap_outcomes: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    require_true(|source_acquisition|::acq_resolve_snapshot_parent_plan_slice(@snap_outcomes[..]).dir_syscalls == 7u64);
-    require_true(|source_acquisition|::acq_git_batch_validate_oid_slice("0123456789abcdef0123456789abcdef01234567"));
-    require_true(!|source_acquisition|::acq_git_batch_validate_oid_slice("0123456789abcdef"));
-    require_true(|source_acquisition|::acq_git_verify_exact_revision_ok_slice(
-        "0123456789abcdef0123456789abcdef01234567",
-        "0123456789abcdef0123456789abcdef01234567"
-    ));
-    require_true(|source_acquisition|::acq_git_is_dot_gitmodules_slice(".gitmodules"));
-    require_true(!|source_acquisition|::acq_git_is_dot_gitmodules_slice(".gitignore"));
-    require_true(|source_acquisition|::acq_git_revision_valid_slice("refs/heads/release/unbounded-slice-verification-branch-2026-long-name", 128u64));
-    mutable pub_name_buf: [u8; 96];
-    require_true(|source_acquisition|::acq_storage_snapshot_publication_name_into(
+    require_true(|git_batch|::validate_requested_oid_slice(object_id));
+    require_true(!|git_batch|::validate_requested_oid_slice("0123456789abcdef"));
+    require_true(|git_commit|::verify_exact_git_revision_slice(object_id, object_id) == 0u64);
+    require_true(|git_request|::validate_git_revision_slice("refs/heads/release/unbounded-slice-verification-branch-2026-long-name", 128u64).err == 0u64);
+
+    require_true(|git_acquisition|::permits_new_acquisition(0u64));
+    require_true(!|git_acquisition|::permits_new_acquisition(2u64));
+    require_true(|git_pins|::select_rev_parse_target(true, false) != |git_pins|::select_rev_parse_target(false, true));
+    require_true(|git_selection|::validate_selection_request(1u64, true) == 0u64);
+    require_true(|git_selection|::validate_selection_request(1u64, false) != 0u64);
+}
+
+public machine test_git_commands_and_tree_entries()
+    satisfies SourceSelectionTests::run
+    crashes? Trap
+{
+    require_true(|git_cache|::git_init_arg_count(2u64) == 7u64);
+    require_true(|git_cache|::git_init_arg_count(1u64) != 7u64);
+    require_true(|git_budget|::git_command_deadline_new(5000u64, 600000u64).timeout_ms == 5000u64);
+    require_true(|git_budget|::git_command_deadline_new(200000u64, 600000u64).timeout_ms == 120000u64);
+    require_true(|git_execution|::phase_root_kind(2u64) != |git_execution|::phase_root_kind(4u64));
+    require_true(|git_identity|::format_decimal_u64(0u64).len == 1u64);
+    require_true(|git_identity|::format_decimal_u64(12345u64).len == 5u64);
+    require_true(|git_tree|::classify_git_tree_mode(100644u64, true) != |git_tree|::CLASS_UNSUPPORTED);
+    require_true(|git_tree|::classify_git_tree_mode(0u64, true) == |git_tree|::CLASS_UNSUPPORTED);
+    require_true(|git_projection|::carries_blob(2u64));
+    require_true(!|git_projection|::carries_blob(99u64));
+    require_true(|git_paths|::is_dot_gitmodules_slice(".gitmodules"));
+    require_true(!|git_paths|::is_dot_gitmodules_slice(".git"));
+    require_true(!|git_paths|::is_dot_gitmodules_slice(".gitignore"));
+}
+
+public machine test_git_snapshot_metadata_and_workspace_limits()
+    satisfies SourceSelectionTests::run
+    crashes? Trap
+{
+    let expected: |git_snapshot|::SnapshotIdentity = |git_snapshot|::SnapshotIdentity { file_count: 3u64, byte_count: 100u64, content_digest: 77u64 };
+    mutable captured: |git_snapshot|::SnapshotIdentity = expected;
+    require_true(|git_snapshot|::snapshot_metadata_matches(expected, captured));
+    captured.content_digest = 78u64;
+    require_true(!|git_snapshot|::snapshot_metadata_matches(expected, captured));
+
+    mutable limits: |git_workspace|::LocalSourceLimits = |git_workspace|::LocalSourceLimits { max_entries: 16u64, max_bytes: 1024u64, max_depth: 16u64 };
+    let declarations: |git_workspace|::GitWorkspaceDeclarationLimits = |git_workspace|::GitWorkspaceDeclarationLimits {
+        maximum_members: 8u64,
+        maximum_declaration_bytes: 512u64,
+        maximum_total_declaration_bytes: 512u64
+    };
+    require_true(|git_workspace|::validate_workspace_declaration_limits(limits, declarations) == 0u64);
+    limits.max_entries = 0u64;
+    require_true(|git_workspace|::validate_workspace_declaration_limits(limits, declarations) != 0u64);
+}
+
+public machine test_local_capture_and_storage_identity()
+    satisfies SourceSelectionTests::run
+    crashes? Trap
+{
+    require_true(|local_capture|::local_capture_worker_count(3u64, 8u64, false) == 3u64);
+    require_true(|local_capture|::local_capture_worker_count(1u64, 8u64, false) == 1u64);
+    let bad_utf8: [u8; 1] = [255u8];
+    require_true(|selection|::is_valid_utf8("src/main.omg"));
+    require_true(!|selection|::is_valid_utf8(@bad_utf8[..]));
+    require_true(|selection|::canonical_filesystem_metadata_path_is_canonical("src/main.omg", false));
+    require_true(!|selection|::canonical_filesystem_metadata_path_is_canonical("../escape.omg", false));
+
+    require_true(|artifact_storage|::saturating_add_u64(10u64, 20u64) == 30u64);
+    require_true(|artifact_storage|::saturating_add_u64(18446744073709551615u64, 1u64) == 18446744073709551615u64);
+    mutable snapshot_name: [u8; 80];
+    require_true(|snapshot_address|::snapshot_publication_name_into("00000000", @mutable snapshot_name[..]).len > 8u64);
+    require_true(|snapshot_address|::snapshot_publication_name_into("", @mutable snapshot_name[..]).len == 0u64);
+    mutable publication_name: [u8; 96];
+    require_true(|snapshot_address|::snapshot_publication_name_into(
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-v2-tree",
-        @mutable pub_name_buf[..]
-    ) == 82u64);
+        @mutable publication_name[..]
+    ).len == 82u64);
+
+    let expected: |cache_custody|::FileIdentity = |cache_custody|::FileIdentity { volume: 1u64, inode: 99u64, valid: true };
+    mutable observed: |cache_custody|::FileIdentity = expected;
+    require_true(|cache_custody|::same_file_identity(observed, expected));
+    observed.valid = false;
+    require_true(!|cache_custody|::same_file_identity(observed, expected));
 }

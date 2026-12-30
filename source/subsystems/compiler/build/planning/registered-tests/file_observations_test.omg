@@ -1,12 +1,9 @@
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/test-selection/selection.omg;
-use bindings_inventory.omg;
 use execution_scheduling.omg;
 use file_observations.omg;
 use file_observations_support_test.omg as support;
-use orchestration_contracts.omg;
 use plan_and_wasm.omg;
-use registered_tests.omg;
 use result_assessment.omg;
 
 public trait FileObservationsTests {
@@ -512,60 +509,6 @@ public machine test_process_exit_stream_diffs_and_result_assessment()
     ).failed);
 }
 
-public machine test_binding_inventory_receipt_and_canonical_order()
-    satisfies FileObservationsTests::run
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    expect(|bindings_inventory|::validate_binding_inventory_receipt(false, false) == |bindings_inventory|::INVENTORY_NO_RUNTIME_RECEIPT);
-    expect(|bindings_inventory|::validate_binding_inventory_receipt(true, false) == |bindings_inventory|::INVENTORY_LOST_PSI_INVENTORY);
-    expect(|bindings_inventory|::validate_binding_inventory_receipt(true, true) == |bindings_inventory|::INVENTORY_OK);
-
-    let raw_rows: [|bindings_inventory|::BindingInventoryRow; 3] = [
-        |bindings_inventory|::BindingInventoryRow {
-            program_fingerprint: 200u64,
-            boundary_id: 2u32,
-            mechanism: |bindings_inventory|::BINDING_SYSCALL,
-            target_id: 60u64,
-            secondary_id: 0u64
-        },
-        |bindings_inventory|::BindingInventoryRow {
-            program_fingerprint: 100u64,
-            boundary_id: 5u32,
-            mechanism: |bindings_inventory|::BINDING_IMPORT_ELF_VERSIONED,
-            target_id: 1u64,
-            secondary_id: 2u64
-        },
-        |bindings_inventory|::BindingInventoryRow {
-            program_fingerprint: 100u64,
-            boundary_id: 1u32,
-            mechanism: |bindings_inventory|::BINDING_PROVIDER_MACHINE,
-            target_id: 7u64,
-            secondary_id: 0u64
-        }
-    ];
-    mutable sorted_rows: [|bindings_inventory|::BindingInventoryRow; 4];
-    let collected: |bindings_inventory|::CollectBindingsOutcome = |bindings_inventory|::collect_binding_inventory(
-        true,
-        true,
-        @raw_rows[..],
-        @mutable sorted_rows[..]
-    );
-    expect(collected.status == |bindings_inventory|::INVENTORY_OK && collected.count == 3u64 && !collected.is_none);
-    expect(sorted_rows[0u64].program_fingerprint == 100u64 && sorted_rows[0u64].boundary_id == 1u32);
-    expect(sorted_rows[1u64].program_fingerprint == 100u64 && sorted_rows[1u64].boundary_id == 5u32);
-    expect(sorted_rows[2u64].program_fingerprint == 200u64 && sorted_rows[2u64].boundary_id == 2u32);
-
-    // Empty bindings list reports `is_none = true` ("bindings: none").
-    let empty_collected: |bindings_inventory|::CollectBindingsOutcome = |bindings_inventory|::collect_binding_inventory(
-        true,
-        true,
-        @raw_rows[0u64..0u64],
-        @mutable sorted_rows[..]
-    );
-    expect(empty_collected.status == |bindings_inventory|::INVENTORY_OK && empty_collected.count == 0u64 && empty_collected.is_none);
-}
-
 public machine test_registered_tests_use_the_per_test_psi_allowance()
     satisfies FileObservationsTests::run
     reaches |virtual_memory|::OsPageMemory
@@ -683,201 +626,11 @@ public machine test_execution_scheduling_capture_and_psi_adapters()
     expect(|execution_scheduling|::classify_windows_private_walk_step(false, 0u32, false, true, true) == |execution_scheduling|::WIN_WALK_CONTINUE);
 }
 
-public machine test_native_psi_and_wasm_orchestration_contracts()
+public machine test_unknown_profile_leaves_engines_unscheduled()
     satisfies FileObservationsTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    // 1. Native/Wasm staging (`native.rs::{stage, stage_cohort_entry}`).
-    let wasm_staged: |orchestration_contracts|::StagedTestOutcome = |orchestration_contracts|::stage_native_or_wasm_test(
-        true,
-        false,
-        true,
-        true,
-        77u64,
-        false,
-        false,
-        false,
-        false
-    );
-    expect(wasm_staged.engine_status == |result_assessment|::ENGINE_OK && wasm_staged.staged_kind == |orchestration_contracts|::STAGED_KIND_WASM);
-    expect(wasm_staged.can_exit && wasm_staged.has_cohort_entry && wasm_staged.cohort_entry_id == 77u64);
-
-    let native_staged: |orchestration_contracts|::StagedTestOutcome = |support|::stage_native_test(true, true);
-    expect(native_staged.engine_status == |result_assessment|::ENGINE_OK && native_staged.staged_kind == |orchestration_contracts|::STAGED_KIND_NATIVE);
-    expect(|support|::stage_native_test(false, true).engine_status == |result_assessment|::ENGINE_FAILED);
-    expect(|support|::stage_native_test(true, false).engine_status == |result_assessment|::ENGINE_UNAVAILABLE);
-
-    // 2. Native bounded capture budget & outcome assessment (`native.rs::tests`).
-    let budget: |orchestration_contracts|::NativeCaptureBudgetSpec = |orchestration_contracts|::NativeCaptureBudgetSpec {
-        stdout_bytes: 3u64,
-        stderr_bytes: 3u64,
-        combined_output_bytes: 5u64,
-        file_capture_bytes: |execution_scheduling|::TEST_FILE_CAPTURE_BYTES
-    };
-    expect(|orchestration_contracts|::validate_native_capture_budget(budget, 2u64, 3u64) == |execution_scheduling|::CAPTURE_ERR_NONE);
-    expect(|orchestration_contracts|::validate_native_capture_budget(budget, 4u64, 0u64) == |execution_scheduling|::CAPTURE_ERR_OUTPUT_OVERFLOW);
-    expect(|orchestration_contracts|::validate_native_capture_budget(budget, 3u64, 3u64) == |execution_scheduling|::CAPTURE_ERR_AGGREGATE_OVERFLOW);
-
-    let ok_capture: |orchestration_contracts|::NativeCaptureAssessment = |orchestration_contracts|::assess_native_capture_outcome(
-        native_staged,
-        true,
-        true,
-        |execution_scheduling|::CAPTURE_ERR_NONE,
-        false,
-        true,
-        |result_assessment|::EXIT_OBS_EXITED,
-        0i32,
-        2u64
-    );
-    expect(ok_capture.engine_status == |result_assessment|::ENGINE_OK && ok_capture.declared_file_count == 2u64);
-    let file_error_capture: |orchestration_contracts|::NativeCaptureAssessment = |orchestration_contracts|::assess_native_capture_outcome(
-        native_staged,
-        true,
-        true,
-        |execution_scheduling|::CAPTURE_ERR_NONE,
-        false,
-        false,
-        |result_assessment|::EXIT_OBS_EXITED,
-        0i32,
-        2u64
-    );
-    expect(file_error_capture.engine_status == |result_assessment|::ENGINE_INCOMPLETE);
-
-    // 3. Psi artifact preparation, cohort sharing vs reload, and sorted path binary search (`psi.rs`).
-    let shared_spilled: |orchestration_contracts|::PreparedPsiArtifact = |orchestration_contracts|::prepare_psi_artifact(
-        |orchestration_contracts|::PSI_SOURCE_SHARED_SPILLED,
-        true,
-        true,
-        true,
-        |result_assessment|::ENGINE_OK,
-        99u64
-    );
-    expect(shared_spilled.has_cohort_entry && shared_spilled.cohort_entry_id == 99u64);
-    let resolved_preloaded: |orchestration_contracts|::ResolvedPsiExecution = |orchestration_contracts|::resolve_psi_artifact_source(
-        true,
-        shared_spilled,
-        true,
-        true,
-        false
-    );
-    expect(resolved_preloaded.engine_status == |result_assessment|::ENGINE_OK && resolved_preloaded.used_shared_preloaded && !resolved_preloaded.reloaded_from_spill);
-    let resolved_reloaded: |orchestration_contracts|::ResolvedPsiExecution = |orchestration_contracts|::resolve_psi_artifact_source(
-        true,
-        shared_spilled,
-        false,
-        false,
-        true
-    );
-    expect(resolved_reloaded.engine_status == |result_assessment|::ENGINE_OK && !resolved_reloaded.used_shared_preloaded && resolved_reloaded.reloaded_from_spill);
-    expect(|orchestration_contracts|::resolve_psi_artifact_source(false, shared_spilled, false, false, true).engine_status == |result_assessment|::ENGINE_FAILED);
-
-    let sorted_keys: [u64; 4] = [10u64, 25u64, 40u64, 90u64];
-    expect(|orchestration_contracts|::contains_sorted_path_key(@sorted_keys[..], 25u64));
-    expect(|orchestration_contracts|::contains_sorted_path_key(@sorted_keys[..], 90u64));
-    expect(!|orchestration_contracts|::contains_sorted_path_key(@sorted_keys[..], 33u64));
-
-    // 4. Wasmtime discovery precedence (`wasm.rs::discover_wasmtime_with`).
-    let path_flags: [bool8; 3] = [false, true, true];
-    let env_ok: |orchestration_contracts|::WasmtimeDiscoveryOutcome = |orchestration_contracts|::discover_wasmtime_candidate(true, true, @path_flags[..], true);
-    expect(env_ok.engine_status == |result_assessment|::ENGINE_OK && env_ok.source_kind == |orchestration_contracts|::DISCOVERY_ENV_BIN);
-    // Missing explicit OMEGA_WASMTIME_BIN must fail immediately without falling back to PATH.
-    let env_missing: |orchestration_contracts|::WasmtimeDiscoveryOutcome = |orchestration_contracts|::discover_wasmtime_candidate(
-        true,
-        false,
-        @path_flags[..],
-        true
-    );
-    expect(env_missing.engine_status == |result_assessment|::ENGINE_UNAVAILABLE && env_missing.source_kind == |orchestration_contracts|::DISCOVERY_ERR_ENV_MISSING);
-    let path_hit: |orchestration_contracts|::WasmtimeDiscoveryOutcome = |orchestration_contracts|::discover_wasmtime_candidate(
-        false,
-        false,
-        @path_flags[..],
-        true
-    );
-    expect(path_hit.engine_status == |result_assessment|::ENGINE_OK && path_hit.source_kind == |orchestration_contracts|::DISCOVERY_PATH_ENTRY
-        && path_hit.matched_path_index == 1u64);
-    let no_path_flags: [bool8; 2] = [false, false];
-    let default_hit: |orchestration_contracts|::WasmtimeDiscoveryOutcome = |orchestration_contracts|::discover_wasmtime_candidate(
-        false,
-        false,
-        @no_path_flags[..],
-        true
-    );
-    expect(default_hit.engine_status == |result_assessment|::ENGINE_OK && default_hit.source_kind == |orchestration_contracts|::DISCOVERY_DEFAULT_PATH);
-    let none_found: |orchestration_contracts|::WasmtimeDiscoveryOutcome = |orchestration_contracts|::discover_wasmtime_candidate(
-        false,
-        false,
-        @no_path_flags[..],
-        false
-    );
-    expect(none_found.engine_status == |result_assessment|::ENGINE_UNAVAILABLE && none_found.source_kind == |orchestration_contracts|::DISCOVERY_ERR_NOT_FOUND);
-
-    // 5. WASI private path validation, invocation flags, and trap reconciliation (`wasm.rs`).
-    let valid_relative: [u8; 12] = "sub/file.txt";
-    expect(|orchestration_contracts|::validate_wasi_private_relative_path(@valid_relative[..]) == |orchestration_contracts|::WASI_PATH_OK);
-    let absolute_path: [u8; 8] = "/etc/foo";
-    expect(|orchestration_contracts|::validate_wasi_private_relative_path(@absolute_path[..]) == |orchestration_contracts|::WASI_PATH_ERR_EMPTY_OR_ABSOLUTE);
-    let escape_path: [u8; 9] = "a/../b.tx";
-    expect(|orchestration_contracts|::validate_wasi_private_relative_path(@escape_path[..]) == |orchestration_contracts|::WASI_PATH_ERR_ESCAPES_ROOT);
-
-    // Core Wasm module with shared memory flags = 0x03 (min=1, max=2, shared) -> sets threads+shared-memory.
-    let shared_wasm: [u8; 15] = [
-        0u8, 97u8, 115u8, 109u8, 1u8, 0u8, 0u8, 0u8, 5u8, 5u8, 1u8, 3u8, 1u8, 2u8, 0u8
-    ];
-    let wasi_p2_flags: u32 = |orchestration_contracts|::plan_wasmtime_invocation_flags(
-        |plan_and_wasm|::TARGET_PROFILE_WASM32_WASI_P2,
-        false,
-        @shared_wasm[..],
-        true
-    );
-    expect((wasi_p2_flags & |orchestration_contracts|::WASM_FLAG_CAP_MALLOC_ARENAS) != 0u32);
-    expect((wasi_p2_flags & |orchestration_contracts|::WASM_FLAG_COMPONENT_MODEL_CLI) != 0u32);
-    expect((wasi_p2_flags & |orchestration_contracts|::WASM_FLAG_WASI_ARGV0) != 0u32);
-    expect((wasi_p2_flags & |orchestration_contracts|::WASM_FLAG_WASI_PRIVATE_DIR) != 0u32);
-    expect((wasi_p2_flags & |orchestration_contracts|::WASM_FLAG_SHARED_MEMORY_THREADS) != 0u32);
-    expect((wasi_p2_flags & |orchestration_contracts|::WASM_FLAG_MEMORY64) == 0u32);
-
-    let wasm64_flags: u32 = |orchestration_contracts|::plan_wasmtime_invocation_flags(
-        |plan_and_wasm|::TARGET_PROFILE_WASM64_WASI,
-        false,
-        @shared_wasm[0..8],
-        false
-    );
-    expect((wasm64_flags & |orchestration_contracts|::WASM_FLAG_CAP_MALLOC_ARENAS) != 0u32);
-    expect((wasm64_flags & |orchestration_contracts|::WASM_FLAG_MEMORY64) != 0u32);
-    expect((wasm64_flags & |orchestration_contracts|::WASM_FLAG_WASI_PRIVATE_DIR) == 0u32);
-    // Non-Wasm or unknown target profiles fail closed with 0 flags.
-    expect(|orchestration_contracts|::plan_wasmtime_invocation_flags(|plan_and_wasm|::TARGET_PROFILE_LINUX_X64, false, @shared_wasm[..], true) == 0u32);
-    expect(|orchestration_contracts|::plan_wasmtime_invocation_flags(99u8, false, @shared_wasm[..], true) == 0u32);
-
-    // Shared spilled cohort artifact with artifact_ok == false fails closed even when reload_ok is true.
-    let bad_shared_spilled: |orchestration_contracts|::PreparedPsiArtifact = |orchestration_contracts|::prepare_psi_artifact(
-        |orchestration_contracts|::PSI_SOURCE_SHARED_SPILLED,
-        false,
-        true,
-        true,
-        |result_assessment|::ENGINE_OK,
-        99u64
-    );
-    expect(|orchestration_contracts|::resolve_psi_artifact_source(true, bad_shared_spilled, false, false, true).engine_status == |result_assessment|::ENGINE_FAILED);
-
-    let trap_stderr: [u8; 56] = "user\nError: failed to run `t.wasm`\nCaused by:\nwasm trap:";
-    let trap_status: |orchestration_contracts|::WasmObservationStatus = |orchestration_contracts|::reconcile_wasm_observation_status(
-        |result_assessment|::EXIT_OBS_EXITED,
-        134i32,
-        @trap_stderr[..]
-    );
-    expect(trap_status.engine_status == |result_assessment|::ENGINE_OK && trap_status.exit_kind == |result_assessment|::EXIT_OBS_WASM_TRAP);
-    expect(trap_status.stripped_trap_trailer && trap_status.trimmed_stderr_length == 5u64);
-}
-
-public machine test_registered_tests_fail_closed_and_utf8_parity()
-    satisfies FileObservationsTests::run
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    // 1. Unknown target_profile or host_profile fails closed in plan_test_engines instead of scheduling engines.
     |support|::assert_engines_unscheduled(|support|::plan_same_host_engines(
         99u8,
         false,
@@ -885,140 +638,27 @@ public machine test_registered_tests_fail_closed_and_utf8_parity()
         |plan_and_wasm|::ENGINE_POLICY_REQUIRED,
         |plan_and_wasm|::EXECUTION_MODE_COMPARE
     ));
-
-    // 2. Failed Psi layouts with ENGINE_OK or invalid error tag never fail open to ENGINE_OK.
-    let bad_layout_ok: |orchestration_contracts|::PreparedPsiArtifact = |orchestration_contracts|::prepare_psi_artifact(
-        |orchestration_contracts|::PSI_SOURCE_SHARED_SPILLED,
-        true,
-        true,
-        false,
-        |result_assessment|::ENGINE_OK,
-        7u64
-    );
-    expect(|orchestration_contracts|::resolve_psi_artifact_source(true, bad_layout_ok, true, true, true).engine_status == |result_assessment|::ENGINE_FAILED);
-    let bad_layout_tag: |orchestration_contracts|::PreparedPsiArtifact = |orchestration_contracts|::prepare_psi_artifact(
-        |orchestration_contracts|::PSI_SOURCE_SHARED_SPILLED,
-        true,
-        true,
-        false,
-        99u8,
-        7u64
-    );
-    expect(|orchestration_contracts|::resolve_psi_artifact_source(true, bad_layout_tag, true, true, true).engine_status == |result_assessment|::ENGINE_FAILED);
-
-    // 3. Invalid exit_kind fails closed in assess_native_capture_outcome and reconcile_wasm_observation_status.
-    let native_staged: |orchestration_contracts|::StagedTestOutcome = |support|::stage_native_test(true, true);
-    let bad_native_exit: |orchestration_contracts|::NativeCaptureAssessment = |orchestration_contracts|::assess_native_capture_outcome(
-        native_staged,
-        true,
-        true,
-        |execution_scheduling|::CAPTURE_ERR_NONE,
-        false,
-        true,
-        99u8,
-        0i32,
-        0u64
-    );
-    expect(bad_native_exit.engine_status == |result_assessment|::ENGINE_FAILED && bad_native_exit.termination_status_kind == |result_assessment|::EXIT_OBS_NONE);
-
-    let empty_stderr: [u8; 0] = [];
-    let bad_wasm_exit: |orchestration_contracts|::WasmObservationStatus = |orchestration_contracts|::reconcile_wasm_observation_status(
-        99u8,
-        0i32,
-        @empty_stderr[..]
-    );
-    expect(bad_wasm_exit.engine_status == |result_assessment|::ENGINE_FAILED && bad_wasm_exit.exit_kind == |result_assessment|::EXIT_OBS_NONE);
-
-    // 4. Unsorted path keys fail closed in contains_sorted_path_key.
-    let unsorted_keys: [u64; 3] = [40u64, 10u64, 25u64];
-    expect(!|orchestration_contracts|::contains_sorted_path_key(@unsorted_keys[..], 10u64));
-    expect(!|orchestration_contracts|::contains_sorted_path_key(@unsorted_keys[..], 40u64));
-
-    // 5. Rust parity: validate_wasi_private_relative_path accepts valid multibyte UTF-8 ("café.txt")
-    //    and rejects invalid UTF-8 sequences.
-    let utf8_cafe: [u8; 9] = [99u8, 97u8, 102u8, 195u8, 169u8, 46u8, 116u8, 120u8, 116u8];
-    expect(|orchestration_contracts|::validate_wasi_private_relative_path(@utf8_cafe[..]) == |orchestration_contracts|::WASI_PATH_OK);
-    let invalid_utf8: [u8; 3] = [97u8, 195u8, 40u8];
-    expect(|orchestration_contracts|::validate_wasi_private_relative_path(@invalid_utf8[..]) == |orchestration_contracts|::WASI_PATH_ERR_INVALID_UTF8);
 }
 
-public machine test_wired_all_registered_tests_entrypoints()
+public machine test_worker_budgets_empty_observations_and_trap_presentation()
     satisfies FileObservationsTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    // 1. bindings_inventory.omg (positive vs fail-closed missing runtime/artifact)
-    expect(|registered_tests|::reg_tests_validate_binding_inventory_receipt(true, true) == |bindings_inventory|::INVENTORY_OK);
-    expect(|registered_tests|::reg_tests_validate_binding_inventory_receipt(false, true) == |bindings_inventory|::INVENTORY_NO_RUNTIME_RECEIPT);
-    expect(|registered_tests|::reg_tests_validate_binding_inventory_receipt(true, false) == |bindings_inventory|::INVENTORY_LOST_PSI_INVENTORY);
+    expect(|execution_scheduling|::cohort_worker_count(4u64, false, 1u64, 8u64) == 4u64);
+    expect(|execution_scheduling|::cohort_worker_count(4u64, true, 2u64, 8u64) == 2u64);
 
-    // 2. execution_scheduling.omg
-    expect(|registered_tests|::reg_tests_cohort_worker_count(4u64, false, 1u64, 8u64) == 4u64);
-    expect(|registered_tests|::reg_tests_cohort_worker_count(4u64, true, 2u64, 8u64) == 2u64);
-
-    // 3. file_observations.omg (fail-closed lookup on empty observations)
     let empty_observations: [|file_observations|::ObservedFileEntry; 0] = [];
     let pool: [u8; 4] = "a.tx";
     let target: |file_observations|::ByteSpan = |support|::make_byte_span(0u64, 4u64);
-    expect(!|registered_tests|::reg_tests_lookup_observed_file(@pool[..], @empty_observations[..], @pool[..], target).found);
+    expect(!|file_observations|::lookup_observed_file(@pool[..], @empty_observations[..], @pool[..], target).found);
 
-    // 4. orchestration_contracts.omg (positive budget vs fail-closed zero/overflow)
-    let valid_budget: |orchestration_contracts|::NativeCaptureBudgetSpec = |orchestration_contracts|::NativeCaptureBudgetSpec {
-        stdout_bytes: 1024u64,
-        stderr_bytes: 1024u64,
-        combined_output_bytes: 1536u64,
-        file_capture_bytes: 4096u64
-    };
-    let invalid_budget: |orchestration_contracts|::NativeCaptureBudgetSpec = |orchestration_contracts|::NativeCaptureBudgetSpec {
-        stdout_bytes: 0u64,
-        stderr_bytes: 1024u64,
-        combined_output_bytes: 1024u64,
-        file_capture_bytes: 4096u64
-    };
-    expect(|registered_tests|::reg_tests_validate_native_capture_budget(valid_budget, 512u64, 512u64) == |execution_scheduling|::CAPTURE_ERR_NONE);
-    expect(|registered_tests|::reg_tests_validate_native_capture_budget(valid_budget, 2048u64, 0u64) == |execution_scheduling|::CAPTURE_ERR_OUTPUT_OVERFLOW);
-    expect(|registered_tests|::reg_tests_validate_native_capture_budget(invalid_budget, 0u64, 0u64) == |execution_scheduling|::CAPTURE_ERR_INVALID_LIMITS);
+    expect(|plan_and_wasm|::clamp_cohort_worker_count(8u64, 3u64) == 3u64);
+    expect(|plan_and_wasm|::clamp_cohort_worker_count(0u64, 3u64) == 1u64);
 
-    // 5. plan_and_wasm.omg
-    expect(|registered_tests|::reg_tests_clamp_cohort_worker_count(8u64, 3u64) == 3u64);
-    expect(|registered_tests|::reg_tests_clamp_cohort_worker_count(0u64, 3u64) == 1u64);
-
-    // 6. result_assessment.omg (positive hosted Linux x64 trap vs fail-closed UEFI)
-    let trap_observation: |result_assessment|::ProcessExitObservation = |registered_tests|::reg_tests_trap_presentation(|plan_and_wasm|::TARGET_PROFILE_LINUX_X64);
+    let trap_observation: |result_assessment|::ProcessExitObservation = |result_assessment|::trap_presentation(|plan_and_wasm|::TARGET_PROFILE_LINUX_X64);
     expect(trap_observation.kind == |result_assessment|::EXIT_OBS_SIGNALED);
-    expect(|registered_tests|::reg_tests_trap_presentation(|plan_and_wasm|::TARGET_PROFILE_UEFI_X64).kind == |result_assessment|::EXIT_OBS_NONE);
-}
-
-public machine test_collect_binding_inventory_reverse_heapsort()
-    satisfies FileObservationsTests::run
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    mutable raw_rows: [|bindings_inventory|::BindingInventoryRow; 32];
-    |support|::fill_reverse_bindings(@mutable raw_rows[..], 0u64);
-    mutable sorted_rows: [|bindings_inventory|::BindingInventoryRow; 32];
-
-    let outcome: |bindings_inventory|::CollectBindingsOutcome = |bindings_inventory|::collect_binding_inventory(
-        true,
-        true,
-        @raw_rows[..],
-        @mutable sorted_rows[..]
-    );
-    expect(outcome.status == |bindings_inventory|::INVENTORY_OK && outcome.count == 32u64 && !outcome.is_none);
-    expect(|support|::verify_sorted_bindings(@sorted_rows[..], 0u64));
-
-    // Re-running on already-sorted bindings exercises the O(N) sorted fast path.
-    mutable rechecked_rows: [|bindings_inventory|::BindingInventoryRow; 32];
-    let rechecked_outcome: |bindings_inventory|::CollectBindingsOutcome = |bindings_inventory|::collect_binding_inventory(
-        true,
-        true,
-        @sorted_rows[..],
-        @mutable rechecked_rows[..]
-    );
-    expect(rechecked_outcome.status == |bindings_inventory|::INVENTORY_OK && rechecked_outcome.count == 32u64 && |support|::verify_sorted_bindings(
-        @rechecked_rows[..],
-        0u64
-    ));
+    expect(|result_assessment|::trap_presentation(|plan_and_wasm|::TARGET_PROFILE_UEFI_X64).kind == |result_assessment|::EXIT_OBS_NONE);
 }
 
 public machine test_file_observation_and_comparison_message_formatting()

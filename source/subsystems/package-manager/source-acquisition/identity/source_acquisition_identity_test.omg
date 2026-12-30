@@ -1,7 +1,6 @@
 use {wire}/hashes/digest_encoder.omg as digest;
 use git_locator_and_lineage.omg;
 use immutable_resolution.omg;
-use identity.omg;
 
 public trait SourceAcquisitionIdentityTests {
     machine run()
@@ -169,11 +168,11 @@ public machine test_local_resolution_families()
     );
 }
 
-public machine test_wired_source_acquisition_identity_entrypoints()
+public machine test_rejects_empty_git_locator()
     satisfies SourceAcquisitionIdentityTests::run
     crashes? Trap
 {
-    let parsed_bad: |git_locator_and_lineage|::ParsedGitLocatorSpan = |identity|::identity_parse_git_locator_slice("");
+    let parsed_bad: |git_locator_and_lineage|::ParsedGitLocatorSpan = |git_locator_and_lineage|::parse_git_locator_slice("");
     assert_true(parsed_bad.err != |git_locator_and_lineage|::ID_OK);
 }
 
@@ -183,7 +182,7 @@ public machine test_unbounded_slice_git_locators_and_lineage()
 {
     // 84-byte GitHub HTTPS URL (> legacy 64-byte Str64 cap)
     let gh_long: @[u8] = "HTTPS://GitHub.COM/CathedralOS-Systems-Org/omega-package-manager-source-registry.git";
-    let gh_norm: |git_locator_and_lineage|::NormalizedGitLineageSpan = |identity|::identity_normalize_git_lineage_slice(gh_long);
+    let gh_norm: |git_locator_and_lineage|::NormalizedGitLineageSpan = |git_locator_and_lineage|::normalize_git_lineage_slice(gh_long);
     assert_true(gh_norm.err == |git_locator_and_lineage|::ID_OK);
     assert_true(gh_norm.kind == |git_locator_and_lineage|::LINEAGE_GITHUB);
     assert_true(gh_norm.transport == |git_locator_and_lineage|::TRANSPORT_HTTPS);
@@ -201,7 +200,7 @@ public machine test_unbounded_slice_git_locators_and_lineage()
 
     // 88-byte generic SSH URL with explicit port (> 64 bytes)
     let ssh_long: @[u8] = "ssh://builder_ci@git.internal.cathedral.example:2222/platform/packages/omega-runtime.git";
-    let ssh_parsed: |git_locator_and_lineage|::ParsedGitLocatorSpan = |identity|::identity_parse_git_locator_slice(ssh_long);
+    let ssh_parsed: |git_locator_and_lineage|::ParsedGitLocatorSpan = |git_locator_and_lineage|::parse_git_locator_slice(ssh_long);
     assert_true(ssh_parsed.err == |git_locator_and_lineage|::ID_OK);
     assert_true(ssh_parsed.transport == |git_locator_and_lineage|::TRANSPORT_SSH_URL);
     assert_true(ssh_parsed.has_user && |git_locator_and_lineage|::span_eq_bytes(ssh_long, ssh_parsed.user, "builder_ci"));

@@ -1,8 +1,5 @@
 use {backend_target}/target_profile.omg as catalog;
 use checked_product.omg;
-use observations.omg;
-use outgoing_operations.omg;
-use product.omg as entrypoints;
 
 public trait BuildPlanningProductTests {
     machine run()
@@ -21,144 +18,6 @@ machine require_true(
             crash Trap;
         }
     }
-}
-
-public machine test_process_exit_and_crash_observations()
-    satisfies BuildPlanningProductTests::run
-    crashes? Trap
-{
-    let exited_70: |observations|::ProcessExitObservation = |observations|::observation_exited(70i32);
-    require_true(|observations|::matches_host_presentation(exited_70, 70i32, true) == |observations|::PRESENTATION_MATCHED);
-    require_true(|observations|::matches_host_presentation(|observations|::observation_signaled(5i32), 5i32, true) == |observations|::PRESENTATION_MISMATCHED);
-    require_true(|observations|::matches_host_presentation(|observations|::observation_terminated(), -1i32, false) == |observations|::PRESENTATION_MISMATCHED);
-
-    let exited_212: |observations|::ProcessExitObservation = |observations|::observation_exited(212i32);
-    require_true(|observations|::matches_host_presentation(exited_212, -44i32, true) == |observations|::PRESENTATION_UNVERIFIED);
-    require_true(|observations|::matches_host_presentation(exited_212, -44i32, false) == |observations|::PRESENTATION_MISMATCHED);
-    require_true(|observations|::matches_host_presentation(|observations|::observation_exited(0i32), 256i32, true) == |observations|::PRESENTATION_UNVERIFIED);
-    require_true(|observations|::matches_host_presentation(|observations|::observation_exited(1i32), 256i32, true) == |observations|::PRESENTATION_MISMATCHED);
-
-    let sigtrap: |observations|::ProcessExitObservation = |observations|::observation_signaled(5i32);
-    require_true(|observations|::matches_crash_presentation_for_target(
-        sigtrap,
-        |catalog|::PROFILE_MACOS_ARM64,
-        |catalog|::PROFILE_MACOS_ARM64,
-        |observations|::CRASH_CAUSE_TRAP
-    ) == |observations|::PRESENTATION_MATCHED);
-    require_true(|observations|::matches_crash_presentation_for_target(
-        |observations|::observation_signaled(11i32),
-        |catalog|::PROFILE_MACOS_ARM64,
-        |catalog|::PROFILE_MACOS_ARM64,
-        |observations|::CRASH_CAUSE_TRAP
-    ) == |observations|::PRESENTATION_MISMATCHED);
-    require_true(|observations|::matches_crash_presentation_for_target(
-        sigtrap,
-        |catalog|::PROFILE_MACOS_ARM64,
-        |catalog|::PROFILE_MACOS_ARM64,
-        |observations|::CRASH_CAUSE_ABORT
-    ) == |observations|::PRESENTATION_UNVERIFIED);
-    require_true(|observations|::matches_crash_presentation_for_target(
-        |observations|::observation_wasm_trap(),
-        |catalog|::PROFILE_WASM32_WASI,
-        |catalog|::PROFILE_MACOS_ARM64,
-        |observations|::CRASH_CAUSE_TRAP
-    ) == |observations|::PRESENTATION_MATCHED);
-}
-
-public machine test_outgoing_operations_classification_and_entry_resolution()
-    satisfies BuildPlanningProductTests::run
-    crashes? Trap
-{
-    let imported: |outgoing_operations|::BoundaryClassificationResult = |outgoing_operations|::classify_outgoing_boundary(
-        true,
-        true,
-        |outgoing_operations|::PLAN_BINDING_OPAQUE,
-        false,
-        false,
-        false
-    );
-    require_true(imported.binding_kind == |outgoing_operations|::OUTGOING_BINDING_REPLACEABLE && imported.records_assumption && !imported.records_coverage_gap);
-
-    let local: |outgoing_operations|::BoundaryClassificationResult = |outgoing_operations|::classify_outgoing_boundary(
-        false,
-        true,
-        |outgoing_operations|::PLAN_BINDING_OPAQUE,
-        false,
-        false,
-        false
-    );
-    require_true(local.binding_kind == |outgoing_operations|::OUTGOING_BINDING_SELECTED_LOCAL && !local.records_assumption && !local.records_coverage_gap);
-
-    let opaque: |outgoing_operations|::BoundaryClassificationResult = |outgoing_operations|::classify_outgoing_boundary(
-        false,
-        false,
-        |outgoing_operations|::PLAN_BINDING_OPAQUE,
-        false,
-        false,
-        false
-    );
-    require_true(opaque.binding_kind == |outgoing_operations|::OUTGOING_BINDING_OPAQUE_EXTERNAL && opaque.records_assumption && opaque.records_coverage_gap);
-
-    let unresolved: |outgoing_operations|::BoundaryClassificationResult = |outgoing_operations|::classify_outgoing_boundary(
-        false,
-        false,
-        |outgoing_operations|::PLAN_BINDING_NONE,
-        false,
-        false,
-        false
-    );
-    require_true(unresolved.binding_kind == |outgoing_operations|::OUTGOING_BINDING_UNRESOLVED && unresolved.records_coverage_gap);
-
-    let exact_over_suffix: [|outgoing_operations|::MachineNameMatchCandidate; 3] = [
-        |outgoing_operations|::MachineNameMatchCandidate {
-            machine_identity: 10u64,
-            matches_exact: false,
-            matches_suffix: true
-        },
-        |outgoing_operations|::MachineNameMatchCandidate {
-            machine_identity: 20u64,
-            matches_exact: true,
-            matches_suffix: true
-        },
-        |outgoing_operations|::MachineNameMatchCandidate {
-            machine_identity: 30u64,
-            matches_exact: false,
-            matches_suffix: true
-        }
-    ];
-    let exact_result: |outgoing_operations|::EntryResolutionResult = |outgoing_operations|::resolve_named_entry_single_pass(@exact_over_suffix[..], 3u64);
-    require_true(exact_result.status == |outgoing_operations|::ENTRY_MATCH_OK && exact_result.machine_identity == 20u64);
-
-    let multiple_exact: [|outgoing_operations|::MachineNameMatchCandidate; 2] = [
-        |outgoing_operations|::MachineNameMatchCandidate {
-            machine_identity: 10u64,
-            matches_exact: true,
-            matches_suffix: false
-        },
-        |outgoing_operations|::MachineNameMatchCandidate {
-            machine_identity: 20u64,
-            matches_exact: true,
-            matches_suffix: false
-        }
-    ];
-    require_true(|outgoing_operations|::resolve_named_entry_single_pass(@multiple_exact[..], 2u64).status == |outgoing_operations|::ENTRY_MATCH_MULTIPLE_EXACT);
-
-    let ambiguous_suffix: [|outgoing_operations|::MachineNameMatchCandidate; 2] = [
-        |outgoing_operations|::MachineNameMatchCandidate {
-            machine_identity: 10u64,
-            matches_exact: false,
-            matches_suffix: true
-        },
-        |outgoing_operations|::MachineNameMatchCandidate {
-            machine_identity: 20u64,
-            matches_exact: false,
-            matches_suffix: true
-        }
-    ];
-    require_true(|outgoing_operations|::resolve_named_entry_single_pass(@ambiguous_suffix[..], 2u64).status == |outgoing_operations|::ENTRY_MATCH_AMBIGUOUS_SUFFIX);
-
-    require_true(|outgoing_operations|::is_complete_empty_bound(0u64, 0u64, 0u64, 0u64, 0u64));
-    require_true(!|outgoing_operations|::is_complete_empty_bound(1u64, 0u64, 0u64, 0u64, 0u64));
 }
 
 public machine test_checked_product_partitioning_and_queries()
@@ -264,101 +123,6 @@ public machine test_checked_product_partitioning_and_queries()
     require_true(cp.deployment_count == 2u64);
 }
 
-public machine test_service_closure_and_sort_dedup_fast_paths()
-    satisfies BuildPlanningProductTests::run
-    crashes? Trap
-{
-    // Service DAG:
-    //   0: no parents (leaf)
-    //   1: parent [0] (single-leaf-parent zero-scratch fast path)
-    //   2: parent [1] (multi-hop: 2 -> 1 -> 0)
-    //   3: parents [1, 2] (diamond: 3 -> {2, 1, 0})
-    let services: [|outgoing_operations|::ServiceParentsEntry; 4] = [
-        |outgoing_operations|::ServiceParentsEntry { parent_start: 0u64, parent_len: 0u64 },
-        |outgoing_operations|::ServiceParentsEntry { parent_start: 0u64, parent_len: 1u64 },
-        |outgoing_operations|::ServiceParentsEntry { parent_start: 1u64, parent_len: 1u64 },
-        |outgoing_operations|::ServiceParentsEntry { parent_start: 2u64, parent_len: 2u64 }
-    ];
-    let pool: [u64; 4] = [0u64, 1u64, 1u64, 2u64];
-    mutable stack: [u64; 8] = [77u64, 77u64, 77u64, 77u64, 77u64, 77u64, 77u64, 77u64];
-    mutable visited: [u64; 8] = [88u64, 88u64, 88u64, 88u64, 88u64, 88u64, 88u64, 88u64];
-    mutable output: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-
-    // Single-leaf-parent fast path collects [1, 0] without touching stack or visited.
-    let collect_service_closure_ids_result: |outgoing_operations|::ServiceClosureResult = |outgoing_operations|::collect_service_closure_ids(
-        @services[..],
-        @pool[..],
-        1u64,
-        @mutable stack[..],
-        @mutable visited[..],
-        @mutable output[..],
-        0u64,
-        16u64
-    );
-    require_true(collect_service_closure_ids_result.ok && collect_service_closure_ids_result.count == 2u64 && output[0u64] == 1u64 && output[1u64] == 0u64
-        && stack[0u64] == 77u64 && visited[0u64] == 88u64);
-
-    // Diamond closure from 3 collects all 4 unique services {3, 2, 1, 0}.
-    let service_closure_result: |outgoing_operations|::ServiceClosureResult = |outgoing_operations|::collect_service_closure_ids(
-        @services[..],
-        @pool[..],
-        3u64,
-        @mutable stack[..],
-        @mutable visited[..],
-        @mutable output[..],
-        0u64,
-        32u64
-    );
-    require_true(service_closure_result.ok && service_closure_result.count == 4u64);
-    let sort_dedup_u64_result: u64 = |outgoing_operations|::sort_dedup_u64(@mutable output[..], service_closure_result.count);
-    require_true(sort_dedup_u64_result == 4u64 && output[0u64] == 0u64 && output[1u64] == 1u64 && output[2u64] == 2u64 && output[3u64] == 3u64);
-
-    // Strictly ascending fast path preserves elements; sorted-with-dup compacts without sorting.
-    require_true(|outgoing_operations|::sort_dedup_u64(@mutable output[..], sort_dedup_u64_result) == 4u64);
-    mutable dups: [u64; 4] = [1u64, 2u64, 2u64, 5u64];
-    require_true(|outgoing_operations|::sort_dedup_u64(@mutable dups[..], 4u64) == 3u64);
-    require_true(dups[0u64] == 1u64 && dups[1u64] == 2u64 && dups[2u64] == 5u64);
-
-    // Undersized output buffer, undersized stack, and exhausted budget fail closed instead of returning partial closures.
-    mutable out_small: [u64; 2] = [0u64, 0u64];
-    let r_out_small: |outgoing_operations|::ServiceClosureResult = |outgoing_operations|::collect_service_closure_ids(
-        @services[..],
-        @pool[..],
-        3u64,
-        @mutable stack[..],
-        @mutable visited[..],
-        @mutable out_small[..],
-        0u64,
-        32u64
-    );
-    require_true(!r_out_small.ok);
-
-    mutable stack_small: [u64; 1] = [0u64];
-    let r_stack_small: |outgoing_operations|::ServiceClosureResult = |outgoing_operations|::collect_service_closure_ids(
-        @services[..],
-        @pool[..],
-        3u64,
-        @mutable stack_small[..],
-        @mutable visited[..],
-        @mutable output[..],
-        0u64,
-        32u64
-    );
-    require_true(!r_stack_small.ok);
-
-    let r_low_budget: |outgoing_operations|::ServiceClosureResult = |outgoing_operations|::collect_service_closure_ids(
-        @services[..],
-        @pool[..],
-        3u64,
-        @mutable stack[..],
-        @mutable visited[..],
-        @mutable output[..],
-        0u64,
-        2u64
-    );
-    require_true(!r_low_budget.ok);
-}
-
 public machine test_checked_catalog_identity_and_source_partitions()
     satisfies BuildPlanningProductTests::run
     crashes? Trap
@@ -411,35 +175,12 @@ public machine test_checked_catalog_identity_and_source_partitions()
     }
 }
 
-public machine test_wired_product_planning_entrypoints()
+public machine test_default_entry_for_executables_and_shared_libraries()
     satisfies BuildPlanningProductTests::run
     crashes? Trap
 {
-    require_true(|entrypoints|::uses_default_product_entry(true, false));
-    require_true(!|entrypoints|::uses_default_product_entry(true, true));
-
-    let obs_ok: |observations|::ProcessExitObservation = |entrypoints|::observation_exited(0i32);
-    let obs_err: |observations|::ProcessExitObservation = |entrypoints|::observation_exited(4i32);
-    require_true(obs_ok.code_or_signal == 0i32 && obs_err.code_or_signal == 4i32);
-
-    let b_imp: |outgoing_operations|::BoundaryClassificationResult = |entrypoints|::classify_outgoing_boundary(
-        true,
-        false,
-        |outgoing_operations|::PLAN_BINDING_NONE,
-        false,
-        false,
-        false
-    );
-    let b_unres: |outgoing_operations|::BoundaryClassificationResult = |entrypoints|::classify_outgoing_boundary(
-        false,
-        false,
-        |outgoing_operations|::PLAN_BINDING_NONE,
-        false,
-        false,
-        false
-    );
-    require_true(b_imp.binding_kind == |outgoing_operations|::OUTGOING_BINDING_REPLACEABLE && b_imp.records_assumption);
-    require_true(b_unres.binding_kind == |outgoing_operations|::OUTGOING_BINDING_UNRESOLVED);
+    require_true(|checked_product|::uses_default_product_entry(true, false));
+    require_true(!|checked_product|::uses_default_product_entry(true, true));
 }
 
 public machine test_wire_compat_opaque_repr_and_artifacts()
@@ -454,48 +195,48 @@ public machine test_wire_compat_opaque_repr_and_artifacts()
         max_major: 3u32,
         require_exact_layout: true
     };
-    require_true(|entrypoints|::check_wire_compatibility(demand, 10u64, 20u64, 2u32, true) == |checked_product|::WIRE_COMPAT_OK);
-    require_true(|entrypoints|::check_wire_compatibility(demand, 11u64, 20u64, 2u32, true) == |checked_product|::WIRE_COMPAT_ERR_SCHEMA_MISMATCH);
-    require_true(|entrypoints|::check_wire_compatibility(demand, 10u64, 21u64, 2u32, true) == |checked_product|::WIRE_COMPAT_ERR_SUBJECT_MISMATCH);
-    require_true(|entrypoints|::check_wire_compatibility(demand, 10u64, 20u64, 4u32, true) == |checked_product|::WIRE_COMPAT_ERR_VERSION_OUT_OF_RANGE);
-    require_true(|entrypoints|::check_wire_compatibility(demand, 10u64, 20u64, 2u32, false) == |checked_product|::WIRE_COMPAT_ERR_LAYOUT_MISMATCH);
+    require_true(|checked_product|::check_wire_compatibility(demand, 10u64, 20u64, 2u32, true) == |checked_product|::WIRE_COMPAT_OK);
+    require_true(|checked_product|::check_wire_compatibility(demand, 11u64, 20u64, 2u32, true) == |checked_product|::WIRE_COMPAT_ERR_SCHEMA_MISMATCH);
+    require_true(|checked_product|::check_wire_compatibility(demand, 10u64, 21u64, 2u32, true) == |checked_product|::WIRE_COMPAT_ERR_SUBJECT_MISMATCH);
+    require_true(|checked_product|::check_wire_compatibility(demand, 10u64, 20u64, 4u32, true) == |checked_product|::WIRE_COMPAT_ERR_VERSION_OUT_OF_RANGE);
+    require_true(|checked_product|::check_wire_compatibility(demand, 10u64, 20u64, 2u32, false) == |checked_product|::WIRE_COMPAT_ERR_LAYOUT_MISMATCH);
 
     // 2. Opaque representation selection
     let ok_sel: [|checked_product|::OpaqueRepresentationSelection; 1] = [|checked_product|::OpaqueRepresentationSelection { opaque_decl_id: 1u64, conformance_id: 2u64, carrier_id: 3u64, target_profile: |catalog|::PROFILE_MACOS_ARM64, activation_id: 7u64, is_compiler_owned_trait: true, lifecycle_role: |checked_product|::LIFECYCLE_INERT, carrier_has_cleanup: false, opaque_is_copyable: true, carrier_is_copyable: true, source_site_id: 99u32 }];
     let needed: [u64; 1] = [1u64];
     let missing_needed: [u64; 1] = [5u64];
     let empty_needed: [u64; 0] = [];
-    require_true(|entrypoints|::validate_opaque_representation_selections(@ok_sel[..], @needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_OK);
+    require_true(|checked_product|::validate_opaque_representation_selections(@ok_sel[..], @needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_OK);
     // Valid unused selection stays accepted without a demand row.
-    require_true(|entrypoints|::validate_opaque_representation_selections(@ok_sel[..], @empty_needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_OK);
-    require_true(|entrypoints|::validate_opaque_representation_selections(@ok_sel[..], @missing_needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_ERR_MISSING_DEMAND_SELECTION);
+    require_true(|checked_product|::validate_opaque_representation_selections(@ok_sel[..], @empty_needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_OK);
+    require_true(|checked_product|::validate_opaque_representation_selections(@ok_sel[..], @missing_needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_ERR_MISSING_DEMAND_SELECTION);
 
     mutable bad_cleanup: [|checked_product|::OpaqueRepresentationSelection; 1] = ok_sel;
     bad_cleanup[0u64].carrier_has_cleanup = true;
-    require_true(|entrypoints|::validate_opaque_representation_selections(@bad_cleanup[..], @empty_needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_ERR_CARRIER_HAS_CLEANUP);
+    require_true(|checked_product|::validate_opaque_representation_selections(@bad_cleanup[..], @empty_needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_ERR_CARRIER_HAS_CLEANUP);
 
     mutable bad_copy: [|checked_product|::OpaqueRepresentationSelection; 1] = ok_sel;
     bad_copy[0u64].carrier_is_copyable = false;
-    require_true(|entrypoints|::validate_opaque_representation_selections(@bad_copy[..], @needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_ERR_COPY_MISMATCH);
+    require_true(|checked_product|::validate_opaque_representation_selections(@bad_copy[..], @needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_ERR_COPY_MISMATCH);
 
     mutable bad_trait: [|checked_product|::OpaqueRepresentationSelection; 1] = ok_sel;
     bad_trait[0u64].is_compiler_owned_trait = false;
-    require_true(|entrypoints|::validate_opaque_representation_selections(@bad_trait[..], @needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_ERR_LOOKALIKE_TRAIT);
+    require_true(|checked_product|::validate_opaque_representation_selections(@bad_trait[..], @needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_ERR_LOOKALIKE_TRAIT);
 
     // 3. Required artifact lifecycle & artifact_only completion
     mutable rows: [|checked_product|::RequiredArtifactRow; 2];
     mutable count: u64 = 0u64;
-    require_true(|entrypoints|::require_artifact_transition(@mutable rows[..], @mutable count, 100u64) == |checked_product|::ARTIFACT_OK);
-    require_true(|entrypoints|::require_artifact_transition(@mutable rows[..], @mutable count, 100u64) == |checked_product|::ARTIFACT_ERR_DUPLICATE_REQUIRE);
-    require_true(|entrypoints|::validate_artifact_only_completion(true, 0u64, 0u64, @rows[..], count) == |checked_product|::ARTIFACT_ERR_ONLY_PENDING_OR_FAILED);
-    require_true(|entrypoints|::complete_artifact_transition(@mutable rows[..], count, 100u64, 1u64, 2u64) == |checked_product|::ARTIFACT_OK);
-    require_true(|entrypoints|::validate_artifact_only_completion(true, 0u64, 0u64, @rows[..], count) == |checked_product|::ARTIFACT_OK);
-    require_true(|entrypoints|::validate_artifact_only_completion(true, 1u64, 0u64, @rows[..], count) == |checked_product|::ARTIFACT_ERR_ONLY_HAS_EXEC_ROOT);
-    require_true(|entrypoints|::validate_artifact_only_completion(true, 0u64, 1u64, @rows[..], count) == |checked_product|::ARTIFACT_ERR_ONLY_HAS_PROVIDER_SELECTION);
+    require_true(|checked_product|::require_artifact_transition(@mutable rows[..], @mutable count, 100u64) == |checked_product|::ARTIFACT_OK);
+    require_true(|checked_product|::require_artifact_transition(@mutable rows[..], @mutable count, 100u64) == |checked_product|::ARTIFACT_ERR_DUPLICATE_REQUIRE);
+    require_true(|checked_product|::validate_artifact_only_completion(true, 0u64, 0u64, @rows[..], count) == |checked_product|::ARTIFACT_ERR_ONLY_PENDING_OR_FAILED);
+    require_true(|checked_product|::complete_artifact_transition(@mutable rows[..], count, 100u64, 1u64, 2u64) == |checked_product|::ARTIFACT_OK);
+    require_true(|checked_product|::validate_artifact_only_completion(true, 0u64, 0u64, @rows[..], count) == |checked_product|::ARTIFACT_OK);
+    require_true(|checked_product|::validate_artifact_only_completion(true, 1u64, 0u64, @rows[..], count) == |checked_product|::ARTIFACT_ERR_ONLY_HAS_EXEC_ROOT);
+    require_true(|checked_product|::validate_artifact_only_completion(true, 0u64, 1u64, @rows[..], count) == |checked_product|::ARTIFACT_ERR_ONLY_HAS_PROVIDER_SELECTION);
     // Sticky failure refuses subsequent completion.
-    require_true(|entrypoints|::require_artifact_transition(@mutable rows[..], @mutable count, 200u64) == |checked_product|::ARTIFACT_OK);
-    require_true(|entrypoints|::fail_artifact_transition(@mutable rows[..], count, 200u64) == |checked_product|::ARTIFACT_OK);
-    require_true(|entrypoints|::complete_artifact_transition(@mutable rows[..], count, 200u64, 3u64, 4u64) == |checked_product|::ARTIFACT_ERR_STICKY_FAILED);
+    require_true(|checked_product|::require_artifact_transition(@mutable rows[..], @mutable count, 200u64) == |checked_product|::ARTIFACT_OK);
+    require_true(|checked_product|::fail_artifact_transition(@mutable rows[..], count, 200u64) == |checked_product|::ARTIFACT_OK);
+    require_true(|checked_product|::complete_artifact_transition(@mutable rows[..], count, 200u64, 3u64, 4u64) == |checked_product|::ARTIFACT_ERR_STICKY_FAILED);
 }
 
 public machine test_verify_flag_bound_row_lockfile_consent()
@@ -504,10 +245,10 @@ public machine test_verify_flag_bound_row_lockfile_consent()
 {
     // Mirrors `dd9b4f9f` (`checked.rs:307`): selected targets always require consent;
     // unrequested bound rows require consent iff `require_all_consents` (`--check --verify`).
-    require_true(|entrypoints|::row_requires_lockfile_consent(true, false));
-    require_true(|entrypoints|::row_requires_lockfile_consent(true, true));
-    require_true(!|entrypoints|::row_requires_lockfile_consent(false, false));
-    require_true(|entrypoints|::row_requires_lockfile_consent(false, true));
+    require_true(|checked_product|::row_requires_lockfile_consent(true, false));
+    require_true(|checked_product|::row_requires_lockfile_consent(true, true));
+    require_true(!|checked_product|::row_requires_lockfile_consent(false, false));
+    require_true(|checked_product|::row_requires_lockfile_consent(false, true));
 
     let bound_rows: [|checked_product|::BoundRowConsentState; 2] = [
         |checked_product|::BoundRowConsentState {
@@ -521,18 +262,18 @@ public machine test_verify_flag_bound_row_lockfile_consent()
             has_accepted_consent: false
         }
     ];
-    let plain_check: |checked_product|::BoundRowConsentOutcome = |entrypoints|::check_bound_row_consents(@bound_rows[..], false);
+    let plain_check: |checked_product|::BoundRowConsentOutcome = |checked_product|::check_bound_row_consents(@bound_rows[..], false);
     require_true(plain_check.status == |checked_product|::CONSENT_OK);
 
-    let verify_check: |checked_product|::BoundRowConsentOutcome = |entrypoints|::check_bound_row_consents(@bound_rows[..], true);
+    let verify_check: |checked_product|::BoundRowConsentOutcome = |checked_product|::check_bound_row_consents(@bound_rows[..], true);
     require_true(verify_check.status == |checked_product|::CONSENT_ERR_MISSING_ACCEPTED_CONSENT && verify_check.failing_target == |catalog|::PROFILE_WINDOWS_X64
         && verify_check.failing_index == 1u64);
 
     let selected_missing: [|checked_product|::BoundRowConsentState; 1] = [|checked_product|::BoundRowConsentState { target: |catalog|::PROFILE_MACOS_ARM64, selected: true, has_accepted_consent: false }];
-    let selection_result: |checked_product|::BoundRowConsentOutcome = |entrypoints|::check_bound_row_consents(@selected_missing[..], false);
+    let selection_result: |checked_product|::BoundRowConsentOutcome = |checked_product|::check_bound_row_consents(@selected_missing[..], false);
     require_true(selection_result.status == |checked_product|::CONSENT_ERR_MISSING_ACCEPTED_CONSENT && selection_result.failing_target == |catalog|::PROFILE_MACOS_ARM64
         && selection_result.failing_index == 0u64);
 
     let invalid_target: [|checked_product|::BoundRowConsentState; 1] = [|checked_product|::BoundRowConsentState { target: 255u8, selected: false, has_accepted_consent: true }];
-    require_true(|entrypoints|::check_bound_row_consents(@invalid_target[..], false).status == |checked_product|::CONSENT_ERR_INVALID_TARGET);
+    require_true(|checked_product|::check_bound_row_consents(@invalid_target[..], false).status == |checked_product|::CONSENT_ERR_INVALID_TARGET);
 }

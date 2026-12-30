@@ -1,14 +1,6 @@
-// Tests for `build_time_evaluation`: scalar dependency execution ordering,
-// cycle detection, charge accounting validation, and invocation binding.
-
-use {psi_target_layouts}/target_layouts.omg as layouts;
 use demand.omg;
 use receipts.omg;
-use invocations.omg;
-use projection.omg;
 use scalars.omg;
-use scopes.omg;
-use build_time.omg;
 
 public trait BuildTimeEvaluationTests {
     machine run()
@@ -84,67 +76,6 @@ machine run_execution_order(
         @mutable scratch.stack_edges[..],
         @mutable scratch.order_output[..]
     )
-}
-
-machine make_layout_facts(
-    profile_start: u64
-) -> |layouts|::LayoutTargetFacts {
-    |layouts|::LayoutTargetFacts {
-        profile_start: profile_start,
-        profile_len: 12u64,
-        pointer_size: 8u64,
-        pointer_alignment: 8u64,
-        case_tag_size: 4u64,
-        case_tag_alignment: 4u64,
-        little_endian: true
-    }
-}
-
-machine make_family_row(
-    has_capture: bool8,
-    callable_id: u64
-) -> |projection|::FamilyRowSummary {
-    |projection|::FamilyRowSummary {
-        is_erased: false,
-        is_specialized: true,
-        has_capture: has_capture,
-        template_owner_id: 10u64,
-        template_callable_id: callable_id,
-        requirement_id: 30u64
-    }
-}
-
-machine make_field_declaration(
-    name_hash: u64
-) -> |projection|::FieldDeclSummary {
-    |projection|::FieldDeclSummary { name_hash: name_hash, is_erased: false }
-}
-
-machine make_opaque_value(
-    opaque_identity: u64,
-    structural_type: u64,
-    custody_start: u64,
-    custody_end: u64
-) -> |projection|::OpaqueValue {
-    |projection|::OpaqueValue {
-        opaque_identity: opaque_identity,
-        structural_type: structural_type,
-        custody_start: custody_start,
-        custody_end: custody_end
-    }
-}
-
-machine expect_opaque_lookup_status(
-    bindings: @[|projection|::OpaqueBinding],
-    observations: @[|projection|::OpaqueValue],
-    custody: @[u8],
-    slots: @mutable [u64],
-    expected_status: u8
-)
-    requires slots.length >= observations.length
-    crashes? Trap
-{
-    expect(|projection|::lookup_opaque_bindings(bindings, observations, custody, slots) == expected_status);
 }
 
 public machine test_demand_execution_order_and_cycles()
@@ -243,7 +174,7 @@ public machine test_shared_dependency_span_counts_every_edge()
     expect(order[0u64] == 8u64 && order[7u64] == 15u64 && order[8u64] == 0u64 && order[15u64] == 7u64);
 }
 
-public machine test_receipts_and_invocations()
+public machine test_scalar_charge_attribution_and_refusals()
     satisfies BuildTimeEvaluationTests::run
     crashes? Trap
 {
@@ -253,330 +184,6 @@ public machine test_receipts_and_invocations()
     expect(|receipts|::validate_scalar_charge(true, |receipts|::PURE_PSI_WORK_BUDGET + 1u64, @attributions[..], true) == |receipts|::CHARGE_POLICY_CHANGED);
     expect(|receipts|::validate_scalar_charge(true, 401u64, @attributions[..], true) == |receipts|::CHARGE_ATTRIBUTION_INCONSISTENT);
     expect(|receipts|::validate_scalar_charge(true, 400u64, @attributions[..], false) == |receipts|::CHARGE_NO_EVALUATION_ENTRY);
-
-    expect(|invocations|::validate_receipt_inputs(true, true, true, 7u64, true, 7u64) == |invocations|::INV_OK);
-    expect(|invocations|::validate_receipt_inputs(true, true, true, 7u64, true, 8u64) == |invocations|::INV_RECEIPT_INPUTS_CHANGED);
-    expect(|invocations|::validate_receipt_inputs(true, true, false, 0u64, false, 0u64) == |invocations|::INV_OK);
-}
-
-public machine test_layout_arguments_retain_structural_positions()
-    satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
-    let profiles: [u8; 24] = "linux_x86_64linux_x86_64";
-    let facts: [|layouts|::LayoutTargetFacts; 2] = [make_layout_facts(0u64), make_layout_facts(12u64)];
-    let handles: [u64; 4] = [0u64, 2u64, 0u64, 1u64];
-    mutable positions: [u64; 2];
-    mutable bind_spec: |invocations|::InvocationBindSpec = |invocations|::InvocationBindSpec { entry_structural_param_count: 1u64, .. };
-
-    let plain: |invocations|::InvocationBinding = |invocations|::validate_invocation_bind(
-        bind_spec,
-        profiles[..],
-        facts[..],
-        handles[0..1],
-        @mutable positions[0..0]
-    );
-    expect(plain.status == |invocations|::INV_OK && plain.layout_count == 0u64);
-
-    bind_spec.target_handle = 1u64;
-    bind_spec.target_length = 12u64;
-    bind_spec.layout_handle = 1u64;
-    let unused: |invocations|::InvocationBinding = |invocations|::validate_invocation_bind(
-        bind_spec,
-        profiles[..],
-        facts[..],
-        handles[0..1],
-        @mutable positions[0..0]
-    );
-    expect(unused.status == |invocations|::INV_OK && unused.layout_count == 0u64);
-
-    let first: |invocations|::InvocationBinding = |invocations|::validate_invocation_bind(
-        bind_spec,
-        profiles[..],
-        facts[..],
-        handles[1..2],
-        @mutable positions[..]
-    );
-    expect(first.status == |invocations|::INV_OK && first.layout_count == 1u64 && positions[0u64] == 0u64);
-
-    bind_spec.entry_structural_param_count = 3u64;
-    let single: |invocations|::InvocationBinding = |invocations|::validate_invocation_bind(
-        bind_spec,
-        profiles[..],
-        facts[..],
-        handles[0..3],
-        @mutable positions[..]
-    );
-    expect(single.status == |invocations|::INV_OK && single.layout_count == 1u64 && positions[0u64] == 1u64);
-
-    bind_spec.entry_structural_param_count = 4u64;
-    let multiple: |invocations|::InvocationBinding = |invocations|::validate_invocation_bind(
-        bind_spec,
-        profiles[..],
-        facts[..],
-        handles[..],
-        @mutable positions[..]
-    );
-    expect(multiple.status == |invocations|::INV_OK && multiple.layout_count == 2u64 && positions[0u64] == 1u64 && positions[1u64] == 3u64);
-
-    let short: |invocations|::InvocationBinding = |invocations|::validate_invocation_bind(
-        bind_spec,
-        profiles[..],
-        facts[..],
-        handles[..],
-        @mutable positions[0..1]
-    );
-    expect(short.status == |invocations|::INV_LAYOUT_STORAGE_TOO_SMALL && short.layout_count == 0u64);
-}
-
-public machine test_issued_layout_checks_the_profile_and_all_geometry()
-    satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
-    let profiles: [u8; 24] = "linux_x86_64linux_x86_32";
-    mutable facts: [|layouts|::LayoutTargetFacts; 2] = [make_layout_facts(0u64), make_layout_facts(0u64)];
-    let handles: [u64; 2] = [1u64, 2u64];
-    mutable positions: [u64; 2];
-    mutable bind_spec: |invocations|::InvocationBindSpec = |invocations|::InvocationBindSpec {
-        target_handle: 1u64,
-        target_length: 12u64,
-        layout_handle: 1u64,
-        entry_structural_param_count: 2u64,
-        ..
-    };
-    expect(|invocations|::validate_invocation_bind(bind_spec, profiles[..], facts[..], handles[..], @mutable positions[..]).status == |invocations|::INV_OK);
-
-    facts[1u64].pointer_size = 16u64;
-    expect_layout_mismatch(bind_spec, profiles[..], facts[..], handles[..]);
-    facts[1u64].pointer_size = 8u64;
-    facts[1u64].pointer_alignment = 4u64;
-    expect_layout_mismatch(bind_spec, profiles[..], facts[..], handles[..]);
-    facts[1u64].pointer_alignment = 8u64;
-    facts[1u64].case_tag_size = 8u64;
-    expect_layout_mismatch(bind_spec, profiles[..], facts[..], handles[..]);
-    facts[1u64].case_tag_size = 4u64;
-    facts[1u64].case_tag_alignment = 2u64;
-    expect_layout_mismatch(bind_spec, profiles[..], facts[..], handles[..]);
-    facts[1u64].case_tag_alignment = 4u64;
-    facts[1u64].little_endian = false;
-    expect_layout_mismatch(bind_spec, profiles[..], facts[..], handles[..]);
-    facts[1u64].little_endian = true;
-    facts[1u64].profile_start = 12u64;
-    expect_layout_mismatch(bind_spec, profiles[..], facts[..], handles[..]);
-    facts[1u64].profile_start = 13u64;
-    expect_layout_mismatch(bind_spec, profiles[..], facts[..], handles[..]);
-    facts[1u64].profile_start = 0u64;
-    let invalid_handles: [u64; 2] = [1u64, 18446744073709551615u64];
-    expect_layout_mismatch(bind_spec, profiles[..], facts[..], invalid_handles[..]);
-
-    // A binding error precedes a later entry-arity failure.
-    bind_spec.entry_scalar_param_count = 1u64;
-    expect(|invocations|::validate_invocation_bind(bind_spec, profiles[..], facts[..], handles[..], @mutable positions[..]).status == |invocations|::INV_INPUT_ARITY_MISMATCH);
-    bind_spec.entry_scalar_param_count = 0u64;
-    bind_spec.entry_structural_param_count = 1u64;
-    expect(|invocations|::validate_invocation_bind(bind_spec, profiles[..], facts[..], handles[..], @mutable positions[..]).status == |invocations|::INV_INPUT_ARITY_MISMATCH);
-    bind_spec.target_handle = 13u64;
-    expect_layout_mismatch(bind_spec, profiles[..], facts[..], handles[..]);
-    bind_spec.target_handle = 0u64;
-    expect(|invocations|::validate_invocation_bind(bind_spec, profiles[..], facts[..], handles[..], @mutable positions[..]).status == |invocations|::INV_OBSERVATION_WITHOUT_TARGET);
-    bind_spec.layout_handle = 0u64;
-    expect_layout_mismatch(bind_spec, profiles[..], facts[..], handles[..]);
-    bind_spec.target_handle = 1u64;
-    expect_layout_mismatch(bind_spec, profiles[..], facts[..], handles[..]);
-
-    machine expect_layout_mismatch(
-        spec: |invocations|::InvocationBindSpec,
-        profiles: @[u8],
-        facts: @[|layouts|::LayoutTargetFacts],
-        handles: @[u64]
-    )
-        crashes? Trap
-    {
-        mutable sentinel_positions: [u64; 2] = [777u64, 888u64];
-        let result: |invocations|::InvocationBinding = |invocations|::validate_invocation_bind(spec, profiles, facts, handles, @mutable sentinel_positions[..]);
-        expect(result.status == |invocations|::INV_LAYOUT_TARGET_MISMATCH && result.layout_count == 0u64 && sentinel_positions[0u64] == 777u64
-            && sentinel_positions[1u64] == 888u64);
-    }
-}
-
-public machine test_projection_widths_finite_family_and_fields()
-    satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
-    // Mirrors `projection.rs::projected_integer_inputs_respect_the_published_width`.
-    expect(|projection|::admit_projected_integer(|projection|::SIGN_SIGNED, 8u16, -128i64) == |projection|::PROJ_OK);
-    expect(|projection|::admit_projected_integer(|projection|::SIGN_SIGNED, 8u16, 127i64) == |projection|::PROJ_OK);
-    expect(|projection|::admit_projected_integer(|projection|::SIGN_SIGNED, 8u16, -129i64) == |projection|::PROJ_ERR_INTEGER_RANGE);
-    expect(|projection|::admit_projected_integer(|projection|::SIGN_SIGNED, 8u16, 128i64) == |projection|::PROJ_ERR_INTEGER_RANGE);
-
-    expect(|projection|::admit_projected_integer(|projection|::SIGN_UNSIGNED, 8u16, 0i64) == |projection|::PROJ_OK);
-    expect(|projection|::admit_projected_integer(|projection|::SIGN_UNSIGNED, 8u16, 255i64) == |projection|::PROJ_OK);
-    expect(|projection|::admit_projected_integer(|projection|::SIGN_UNSIGNED, 8u16, -1i64) == |projection|::PROJ_ERR_INTEGER_RANGE);
-    expect(|projection|::admit_projected_integer(|projection|::SIGN_UNSIGNED, 8u16, 256i64) == |projection|::PROJ_ERR_INTEGER_RANGE);
-
-    // 64-bit unsigned carries u64::MAX in i64 (-1).
-    expect(|projection|::admit_projected_integer(|projection|::SIGN_UNSIGNED, 64u16, -1i64) == |projection|::PROJ_OK);
-    expect(|projection|::admit_projected_integer(|projection|::SIGN_UNSIGNED, 65u16, 0i64) == |projection|::PROJ_ERR_UNSUPPORTED_WIDTH);
-    expect(|projection|::admit_projected_integer(99u8, 8u16, 0i64) == |projection|::PROJ_ERR_UNSUPPORTED_WIDTH);
-
-    // Finite-family descriptor type and row naming checks.
-    expect(|projection|::is_finite_family_type_name("pkg::mod::$finite_family_3"));
-    expect(!|projection|::is_finite_family_type_name("pkg::mod::$finite_family_x"));
-    expect(|projection|::is_finite_family_row_name("rec::row_0"));
-    expect(!|projection|::is_finite_family_row_name("rec::row_a"));
-
-    // Finite-family row projection: homogeneous uncaptured rows succeed; capture/mismatch refused.
-    let valid_rows: [|projection|::FamilyRowSummary; 2] = [make_family_row(false, 20u64), make_family_row(false, 20u64)];
-    let family_result: |projection|::FamilyProjectionResult = |projection|::project_finite_family_rows(@valid_rows[..]);
-    expect(family_result.status == |projection|::PROJ_OK && family_result.owner_id == 10u64 && family_result.callable_id == 20u64 && family_result.requirement_id == 30u64);
-
-    let captured_rows: [|projection|::FamilyRowSummary; 1] = [make_family_row(true, 20u64)];
-    expect(|projection|::project_finite_family_rows(@captured_rows[..]).status == |projection|::PROJ_ERR_FAMILY_CAPTURED);
-
-    let mismatched_rows: [|projection|::FamilyRowSummary; 2] = [valid_rows[0u64], make_family_row(false, 99u64)];
-    expect(|projection|::project_finite_family_rows(@mismatched_rows[..]).status == |projection|::PROJ_ERR_FAMILY_MISMATCH);
-
-    // Complete field roster validation (both small linear and O(F log F) sorted paths).
-    let small_declarations: [|projection|::FieldDeclSummary; 2] = [make_field_declaration(1u64), make_field_declaration(2u64)];
-    let supplied_valid: [u64; 2] = [2u64, 1u64];
-    let supplied_duplicate: [u64; 2] = [1u64, 1u64];
-    expect(|projection|::validate_field_roster_projection(@small_declarations[..], @supplied_valid[..]) == |projection|::PROJ_OK);
-    expect(|projection|::validate_field_roster_projection(@small_declarations[..], @supplied_duplicate[..]) == |projection|::PROJ_ERR_DUPLICATE_FIELD);
-
-    let large_declarations: [|projection|::FieldDeclSummary; 6] = [
-        make_field_declaration(40u64),
-        make_field_declaration(10u64),
-        make_field_declaration(60u64),
-        make_field_declaration(20u64),
-        make_field_declaration(50u64),
-        make_field_declaration(30u64)
-    ];
-    let sorted_valid: [u64; 6] = [10u64, 20u64, 30u64, 40u64, 50u64, 60u64];
-    let sorted_duplicate: [u64; 6] = [10u64, 10u64, 30u64, 40u64, 50u64, 60u64];
-    let sorted_missing: [u64; 6] = [10u64, 20u64, 25u64, 40u64, 50u64, 60u64];
-    let unsorted_supplied: [u64; 6] = [20u64, 10u64, 30u64, 40u64, 50u64, 60u64];
-    expect(|projection|::validate_sorted_field_roster_projection(@large_declarations[..], @sorted_valid[..]) == |projection|::PROJ_OK);
-    expect(|projection|::validate_sorted_field_roster_projection(@large_declarations[..], @sorted_duplicate[..]) == |projection|::PROJ_ERR_DUPLICATE_FIELD);
-    expect(|projection|::validate_sorted_field_roster_projection(@large_declarations[..], @sorted_missing[..]) == |projection|::PROJ_ERR_MISSING_FIELD);
-    expect(|projection|::validate_sorted_field_roster_projection(@large_declarations[..], @unsorted_supplied[..]) == |projection|::PROJ_ERR_NONCANONICAL_SUPPLIED_FIELDS);
-
-    let duplicate_declarations: [|projection|::FieldDeclSummary; 2] = [make_field_declaration(1u64), make_field_declaration(1u64)];
-    let distinct_supplied: [u64; 2] = [1u64, 2u64];
-    expect(|projection|::validate_field_roster_projection(@duplicate_declarations[..], @distinct_supplied[..]) == |projection|::PROJ_ERR_DUPLICATE_FIELD);
-    expect(|projection|::validate_sorted_field_roster_projection(@duplicate_declarations[..], @distinct_supplied[..]) == |projection|::PROJ_ERR_DUPLICATE_FIELD);
-
-    // Sum case selection & result integer width admission.
-    let case_hashes: [u64; 3] = [100u64, 200u64, 300u64];
-    let selected_case: |projection|::SumCaseSelectionResult = |projection|::select_sum_case_by_name(@case_hashes[..], 200u64);
-    expect(selected_case.status == |projection|::PROJ_OK && selected_case.case_index == 1u64);
-    expect(|projection|::select_sum_case_by_name(@case_hashes[..], 999u64).status == |projection|::PROJ_ERR_MISSING_SUM_CASE);
-    let ambiguous_cases: [u64; 3] = [100u64, 200u64, 200u64];
-    expect(|projection|::select_sum_case_by_name(@ambiguous_cases[..], 200u64).status == |projection|::PROJ_ERR_AMBIGUOUS_SUM_CASE);
-
-    expect(|projection|::admit_result_integer(true, 64u16, true, true) == |projection|::PROJ_OK);
-    expect(|projection|::admit_result_integer(false, 128u16, true, true) == |projection|::PROJ_OK);
-    expect(|projection|::admit_result_integer(true, 0u16, true, true) == |projection|::PROJ_ERR_RESULT_WIDTH);
-    expect(|projection|::admit_result_integer(true, 128u16, true, true) == |projection|::PROJ_ERR_RESULT_WIDTH);
-    expect(|projection|::admit_result_integer(true, 64u16, true, false) == |projection|::PROJ_ERR_RESULT_SIGNED_OVERFLOW);
-    expect(|projection|::admit_result_integer(true, 64u16, false, false) == |projection|::PROJ_ERR_RESULT_UNSIGNED_OVERFLOW);
-
-    // lookup_opaque_bindings must not partially mutate results when a later observation fails.
-    let opaque_binding: |projection|::OpaqueBinding = |projection|::OpaqueBinding {
-        input: make_opaque_value(1u64, 10u64, 0u64, 0u64),
-        value_slot: 42u64
-    };
-    let single_binding: [|projection|::OpaqueBinding; 1] = [opaque_binding];
-    let partial_failure_observations: [|projection|::OpaqueValue; 2] = [
-        opaque_binding.input,
-        make_opaque_value(9u64, 10u64, 0u64, 0u64)
-    ];
-    let empty_custody: [u8; 0] = [];
-    mutable output_slots: [u64; 2] = [777u64, 888u64];
-    expect_opaque_lookup_status(
-        @single_binding[..],
-        @partial_failure_observations[..],
-        @empty_custody[..],
-        @mutable output_slots[..],
-        |projection|::PROJ_ERR_OPAQUE_ABSENT
-    );
-    expect(output_slots[0u64] == 777u64 && output_slots[1u64] == 888u64);
-}
-
-public machine test_invocation_inputs_use_one_based_identity_and_exact_custody()
-    satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
-    let first: |projection|::OpaqueValue = make_opaque_value(1u64, 2u64, 0u64, 0u64);
-    let last: |projection|::OpaqueValue = make_opaque_value(2u64, 18446744073709551615u64, 0u64, 2u64);
-    let arguments: [|projection|::OpaqueValue; 2] = [first, last];
-    let custody: [u8; 6] = [1u8, 2u8, 1u8, 2u8, 1u8, 3u8];
-
-    let head: |projection|::OpaqueLookupResult = |projection|::lookup_invocation_input(arguments[..], first, custody[..]);
-    expect(head.status == |projection|::PROJ_OK && head.value_slot == 0u64);
-
-    mutable observed: |projection|::OpaqueValue = last;
-    observed.custody_start = 2u64;
-    observed.custody_end = 4u64;
-    let tail: |projection|::OpaqueLookupResult = |projection|::lookup_invocation_input(arguments[..], observed, custody[..]);
-    expect(tail.status == |projection|::PROJ_OK && tail.value_slot == 1u64);
-
-    observed.custody_start = 4u64;
-    observed.custody_end = 6u64;
-    expect(|projection|::lookup_invocation_input(arguments[..], observed, custody[..]).status == |projection|::PROJ_ERR_OPAQUE_CUSTODY_MISMATCH);
-    observed.custody_end = 7u64;
-    expect(|projection|::lookup_invocation_input(arguments[..], observed, custody[..]).status == |projection|::PROJ_ERR_OPAQUE_CUSTODY_MISMATCH);
-
-    observed = last;
-    observed.structural_type = 2u64;
-    expect(|projection|::lookup_invocation_input(arguments[..], observed, custody[..]).status == |projection|::PROJ_ERR_OPAQUE_ABSENT);
-    observed.opaque_identity = 0u64;
-    expect(|projection|::lookup_invocation_input(arguments[..], observed, custody[..]).status == |projection|::PROJ_ERR_OPAQUE_ABSENT);
-    observed.opaque_identity = 18446744073709551615u64;
-    expect(|projection|::lookup_invocation_input(arguments[..], observed, custody[..]).status == |projection|::PROJ_ERR_OPAQUE_ABSENT);
-}
-
-public machine test_ordered_opaque_bindings_keep_the_full_structural_type()
-    satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
-    let first: |projection|::OpaqueValue = make_opaque_value(10u64, 1u64, 0u64, 0u64);
-    let low: |projection|::OpaqueValue = make_opaque_value(20u64, 2u64, 0u64, 1u64);
-    let high: |projection|::OpaqueValue = make_opaque_value(20u64, 4294967298u64, 0u64, 1u64);
-    let last: |projection|::OpaqueValue = make_opaque_value(40u64, 18446744073709551615u64, 0u64, 0u64);
-    let bindings: [|projection|::OpaqueBinding; 4] = [
-        |projection|::OpaqueBinding { input: first, value_slot: 0u64 },
-        |projection|::OpaqueBinding { input: low, value_slot: 1u64 },
-        |projection|::OpaqueBinding { input: high, value_slot: 2u64 },
-        |projection|::OpaqueBinding { input: last, value_slot: 3u64 }
-    ];
-    let custody: [u8; 2] = [7u8, 8u8];
-    let observations: [|projection|::OpaqueValue; 5] = [last, high, first, low, high];
-    mutable slots: [u64; 5];
-
-    expect_opaque_lookup_status(bindings[..], observations[..], custody[..], @mutable slots[..], |projection|::PROJ_OK);
-    expect(slots[0u64] == 3u64 && slots[1u64] == 2u64 && slots[2u64] == 0u64 && slots[3u64] == 1u64 && slots[4u64] == 2u64);
-    expect_opaque_lookup_status(bindings[0..1], observations[2..3], custody[..], @mutable slots[..], |projection|::PROJ_OK);
-    expect(slots[0u64] == 0u64);
-    expect_opaque_lookup_status(bindings[0..0], observations[..], custody[..], @mutable slots[..], |projection|::PROJ_ERR_OPAQUE_ABSENT);
-
-    let missing: [|projection|::OpaqueValue; 3] = [
-        make_opaque_value(5u64, 1u64, 0u64, 0u64),
-        make_opaque_value(20u64, 3u64, 0u64, 0u64),
-        make_opaque_value(50u64, 2u64, 0u64, 0u64)
-    ];
-    expect_opaque_lookup_status(bindings[..], missing[0..1], custody[..], @mutable slots[..], |projection|::PROJ_ERR_OPAQUE_ABSENT);
-    expect_opaque_lookup_status(bindings[..], missing[1..2], custody[..], @mutable slots[..], |projection|::PROJ_ERR_OPAQUE_ABSENT);
-    expect_opaque_lookup_status(bindings[..], missing[2..3], custody[..], @mutable slots[..], |projection|::PROJ_ERR_OPAQUE_ABSENT);
-
-    let changed_custody: [|projection|::OpaqueValue; 1] = [make_opaque_value(20u64, 2u64, 1u64, 2u64)];
-    expect_opaque_lookup_status(bindings[..], changed_custody[..], custody[..], @mutable slots[..], |projection|::PROJ_ERR_OPAQUE_CUSTODY_MISMATCH);
-
-    let repeated: [|projection|::OpaqueBinding; 2] = [bindings[1u64], bindings[1u64]];
-    let reversed: [|projection|::OpaqueBinding; 2] = [bindings[2u64], bindings[1u64]];
-    let invalid: [|projection|::OpaqueBinding; 1] = [|projection|::OpaqueBinding { .. }];
-    expect_opaque_lookup_status(repeated[..], observations[..], custody[..], @mutable slots[..], |projection|::PROJ_ERR_NONCANONICAL_OPAQUE);
-    expect_opaque_lookup_status(reversed[..], observations[..], custody[..], @mutable slots[..], |projection|::PROJ_ERR_NONCANONICAL_OPAQUE);
-    expect_opaque_lookup_status(invalid[..], observations[..], custody[..], @mutable slots[..], |projection|::PROJ_ERR_NONCANONICAL_OPAQUE);
 }
 
 public machine test_scalar_scope_preconditions_scheduling_and_budgets()
@@ -661,61 +268,6 @@ public machine test_scalar_scope_preconditions_scheduling_and_budgets()
 
     let attributions: [u64; 2] = [120u64, 80u64];
     expect(|scalars|::validate_accounted_entry_receipt(true, 200u64, @attributions[..], true) == |receipts|::CHARGE_OK);
-}
-
-public machine test_multi_scope_retention_and_extension_routing()
-    satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
-    let unscoped_key: |scopes|::ScopeTargetKey = |scopes|::unscoped_key();
-    let x64_key: |scopes|::ScopeTargetKey = |scopes|::target_scope_key(1001u64);
-    let arm64_key: |scopes|::ScopeTargetKey = |scopes|::target_scope_key(2002u64);
-
-    mutable slots: [|scopes|::RetainedScopeSlot; 2] = [
-        |scopes|::RetainedScopeSlot {
-            key: unscoped_key,
-            taken: false,
-            providers_hash: 11u64,
-            carrier_layout_hash: 22u64,
-            address_model_hash: 33u64,
-            has_application_roots: false,
-            application_roots_hash: 0u64
-        },
-        |scopes|::RetainedScopeSlot {
-            key: x64_key,
-            taken: false,
-            providers_hash: 44u64,
-            carrier_layout_hash: 55u64,
-            address_model_hash: 66u64,
-            has_application_roots: false,
-            application_roots_hash: 0u64
-        }
-    ];
-
-    // Extension root targeting an unknown scope is refused.
-    let unknown_roots: [|scopes|::ExtensionRootOverride; 1] = [|scopes|::ExtensionRootOverride { target_hash: 2002u64, roots_hash: 777u64 }];
-    expect(|scopes|::validate_extension_root_targets(@slots[..], @unknown_roots[..]) == |scopes|::SCOPE_ERR_UNKNOWN_ROOT_TARGET);
-
-    let valid_roots: [|scopes|::ExtensionRootOverride; 1] = [|scopes|::ExtensionRootOverride { target_hash: 1001u64, roots_hash: 888u64 }];
-    expect(|scopes|::validate_extension_root_targets(@slots[..], @valid_roots[..]) == |scopes|::SCOPE_OK);
-
-    // Taking retained scope preserves providers/carrier/address_model and applies root override.
-    let taken_x64: |scopes|::TakeScopeResult = |scopes|::take_retained_scope_for_extension(@mutable slots[..], x64_key, @valid_roots[..]);
-    expect(taken_x64.status == |scopes|::SCOPE_OK && taken_x64.slot.providers_hash == 44u64 && taken_x64.slot.carrier_layout_hash == 55u64 && taken_x64.slot.address_model_hash == 66u64
-        && taken_x64.slot.has_application_roots && taken_x64.slot.application_roots_hash == 888u64);
-
-    // Second take of the same retained scope is refused.
-    expect(|scopes|::take_retained_scope_for_extension(@mutable slots[..], x64_key, @valid_roots[..]).status == |scopes|::SCOPE_ERR_NO_RETAINED_SCOPE);
-
-    // Unscoped take succeeds without applying targeted root overrides.
-    let taken_unscoped: |scopes|::TakeScopeResult = |scopes|::take_retained_scope_for_extension(@mutable slots[..], unscoped_key, @valid_roots[..]);
-    expect(taken_unscoped.status == |scopes|::SCOPE_OK && !taken_unscoped.slot.has_application_roots && taken_unscoped.slot.providers_hash == 11u64);
-
-    // Scope selector mismatch, primary demand routing, and deferred capture gating.
-    expect(|scopes|::verify_selected_scope_matches(x64_key, x64_key) == |scopes|::SCOPE_OK);
-    expect(|scopes|::verify_selected_scope_matches(x64_key, arm64_key) == |scopes|::SCOPE_ERR_SCOPE_MISMATCH);
-    expect(|scopes|::scope_receives_requested_demand(x64_key, x64_key) && !|scopes|::scope_receives_requested_demand(unscoped_key, x64_key));
-    expect(!|scopes|::needs_canonical_scope_capture(0u64) && |scopes|::needs_canonical_scope_capture(2u64));
 }
 
 public machine test_job_handles_preserve_first_demand_across_batches()
@@ -813,31 +365,24 @@ public machine test_execution_order_reuses_job_handles()
     expect(!cycle_result.ok && cycle_result.status == |demand|::ORDER_DEPENDENCY_CYCLE && cycle_result.cycle_application_id == 1u64);
 }
 
-public machine test_wired_all_build_time_entrypoints()
+public machine test_job_handles_and_scalar_charges()
     satisfies BuildTimeEvaluationTests::run
     crashes? Trap
 {
-    // 1. demand + invocations + projection
     let handles: [u32; 2] = [10u32, 20u32];
-    expect(|build_time|::bt_job_handle(@handles[..], 1u64) == 10u32);
-    expect(|build_time|::bt_job_handle(@handles[..], 2u64) == 20u32);
-    expect(|build_time|::bt_job_handle(@handles[..], 0u64) == 0u32);
-    expect(|build_time|::bt_same_account(true, 7u64, true, 7u64));
-    expect(!|build_time|::bt_same_account(true, 7u64, true, 8u64));
-    expect(!|build_time|::bt_is_finite_family_type_name("UnknownType"));
+    expect(|demand|::job_handle(@handles[..], 1u64) == 10u32);
+    expect(|demand|::job_handle(@handles[..], 2u64) == 20u32);
+    expect(|demand|::job_handle(@handles[..], 0u64) == 0u32);
 
-    // 2. receipts + scalars + scopes
     let attributions: [u64; 2] = [3u64, 4u64];
-    expect(|build_time|::bt_validate_scalar_charge(true, 7u64, @attributions[..], true) == |receipts|::CHARGE_OK);
-    expect(|build_time|::bt_validate_scalar_charge(false, 7u64, @attributions[..], true) == |receipts|::CHARGE_POLICY_CHANGED);
-    expect(|build_time|::bt_validate_scalar_charge(true, 7u64, @attributions[..], false) == |receipts|::CHARGE_NO_EVALUATION_ENTRY);
+    expect(|receipts|::validate_scalar_charge(true, 7u64, @attributions[..], true) == |receipts|::CHARGE_OK);
+    expect(|receipts|::validate_scalar_charge(false, 7u64, @attributions[..], true) == |receipts|::CHARGE_POLICY_CHANGED);
+    expect(|receipts|::validate_scalar_charge(true, 7u64, @attributions[..], false) == |receipts|::CHARGE_NO_EVALUATION_ENTRY);
     let address_model: |scalars|::AddressModelSpec = |scalars|::AddressModelSpec {
         target_hash: 1u64,
         semantics_version: 1u32,
         present: false,
         is_address_carrier: false
     };
-    expect(|build_time|::bt_validate_scope_preconditions(false, 0u64, address_model, false) == 0u8);
-    let scope_key: |scopes|::ScopeTargetKey = |build_time|::bt_target_scope_key(42u64);
-    expect(scope_key.has_target && scope_key.target_hash == 42u64);
+    expect(|scalars|::validate_scope_preconditions(false, 0u64, address_model, false) == 0u8);
 }

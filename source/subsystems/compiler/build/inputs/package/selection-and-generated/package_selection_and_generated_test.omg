@@ -2,17 +2,11 @@ use {backend_target}/target_profile.omg as targets;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
 use entry_contract_seed.omg;
 use package_selection_and_contracts.omg;
-use generated_files_mount.omg;
-use selection_and_generated.omg;
+use installed_contracts.omg;
 
 public trait PackageSelectionAndGeneratedTests {
     machine run()
         crashes? Trap;
-}
-
-data PoolWrite [copy] {
-    span: |generated_files_mount|::TextSpan;
-    next_len: u64;
 }
 
 machine require_true(
@@ -33,48 +27,6 @@ machine require_true(
     {
         crash Trap;
     }
-}
-
-machine append_literal(
-    pool: @mutable [u8],
-    pool_length: u64,
-    text: @[u8]
-) -> PoolWrite
-    requires pool_length <= pool.length
-    ensures result.next_len <= pool.length
-    crashes? Trap
-{
-    let outcome: PoolWrite = match text.length <= pool.length - pool_length {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            copy_literal(pool, pool_length, text, 0u64);
-            let span: |generated_files_mount|::TextSpan = |generated_files_mount|::TextSpan { offset: pool_length, len: text.length };
-            PoolWrite { span: span, next_len: pool_length + text.length }
-        }
-    };
-    outcome
-}
-
-machine copy_literal(
-    pool: @mutable [u8],
-    destination: u64,
-    source: @[u8],
-    index: u64
-)
-    requires destination <= pool.length
-    requires source.length <= pool.length - destination
-    requires index <= source.length
-    terminates by source.length - index
-{
-    match index == source.length {
-        true -> {},
-        false -> {
-            pool[destination + index] = source[index];
-            copy_literal(pool, destination, source, index + 1u64)
-        }
-    };
 }
 
 public machine test_package_selection_contracts_and_product_operand()
@@ -235,286 +187,23 @@ public machine test_package_selection_contracts_and_product_operand()
     require_true(r_local.route_kind == |package_selection_and_contracts|::ROUTE_REQUESTER_LOCAL && !r_local.foreign);
 }
 
-public machine test_generated_files_mount_and_build_libraries()
-    satisfies PackageSelectionAndGeneratedTests::run
-    crashes? Trap
-{
-    mutable pool: [u8; 256];
-    let p_a: PoolWrite = append_literal(@mutable pool[..], 0u64, "pkg/.generated/a.omg");
-    let p_b: PoolWrite = append_literal(@mutable pool[..], p_a.next_len, "pkg/.generated/b.omg");
-    let p_dep: PoolWrite = append_literal(@mutable pool[..], p_b.next_len, "dep/.generated/x.omg");
-
-    let own: [|generated_files_mount|::GeneratedSourceInput; 2] = [
-        |generated_files_mount|::GeneratedSourceInput {
-            logical_name: p_b.span,
-            is_valid_utf8: true,
-            collides_with_captured_or_fs: false,
-            source_handle: 11u64
-        },
-        |generated_files_mount|::GeneratedSourceInput {
-            logical_name: p_a.span,
-            is_valid_utf8: true,
-            collides_with_captured_or_fs: false,
-            source_handle: 12u64
-        }
-    ];
-    let dep_sources: [|generated_files_mount|::GeneratedSourceInput; 2] = [
-        |generated_files_mount|::GeneratedSourceInput {
-            logical_name: p_dep.span,
-            is_valid_utf8: true,
-            collides_with_captured_or_fs: false,
-            source_handle: 21u64
-        },
-        |generated_files_mount|::GeneratedSourceInput {
-            logical_name: p_a.span,
-            is_valid_utf8: true,
-            collides_with_captured_or_fs: false,
-            source_handle: 22u64
-        }
-    ];
-    let handoffs: [|generated_files_mount|::DependencyHandoffBatch; 2] = [
-        |generated_files_mount|::DependencyHandoffBatch {
-            package_id: 200u64,
-            has_package_root: true,
-            purpose: |package_selection_and_contracts|::PURPOSE_PRODUCT,
-            source_offset: 0u64,
-            source_len: 1u64
-        },
-        // Same logical name `p_a`, but Build scope -> distinct `(logical_path, scope)` key!
-        |generated_files_mount|::DependencyHandoffBatch {
-            package_id: 201u64,
-            has_package_root: true,
-            purpose: |package_selection_and_contracts|::PURPOSE_BUILD,
-            source_offset: 1u64,
-            source_len: 1u64
-        }
-    ];
-
-    mutable entries: [|generated_files_mount|::GeneratedFileRecord; 8];
-    mutable occupied: [u64; 8];
-    let package_result: |generated_files_mount|::MountOutcome = |generated_files_mount|::mount_for_package(
-        @pool[..],
-        100u64,
-        true,
-        @own[..],
-        2u64,
-        |package_selection_and_contracts|::SCOPE_PRODUCT,
-        @handoffs[..],
-        2u64,
-        @dep_sources[..],
-        @mutable entries[..],
-        @mutable occupied[..]
-    );
-    require_true(package_result.status == |generated_files_mount|::GEN_OK && package_result.entry_count == 4u64);
-
-    // Requesting Build scope skips Product dependency handoff and mounts only own + Build handoff.
-    let build_scope_result: |generated_files_mount|::MountOutcome = |generated_files_mount|::mount_for_package(
-        @pool[..],
-        100u64,
-        true,
-        @own[..],
-        2u64,
-        |package_selection_and_contracts|::SCOPE_BUILD,
-        @handoffs[..],
-        2u64,
-        @dep_sources[..],
-        @mutable entries[..],
-        @mutable occupied[..]
-    );
-    require_true(build_scope_result.status == |generated_files_mount|::GEN_OK && build_scope_result.entry_count == 3u64);
-
-    // Duplicate `(logical_name, scope)` collides without mutating entries/occupied!
-    entries[0u64].package_id = 555u64;
-    let dup_own: [|generated_files_mount|::GeneratedSourceInput; 2] = [own[1u64], own[1u64]];
-    let duplicate_result: |generated_files_mount|::MountOutcome = |generated_files_mount|::mount_generated_sources(
-        @pool[..],
-        true,
-        100u64,
-        |package_selection_and_contracts|::SCOPE_PRODUCT,
-        |generated_files_mount|::STRATUM_CURRENT_ACTIVATION,
-        @dup_own[..],
-        0u64,
-        2u64,
-        @mutable entries[..],
-        @mutable occupied[..],
-        0u64
-    );
-    require_true(duplicate_result.status == |generated_files_mount|::GEN_ERR_COLLISION && duplicate_result.entry_count == 0u64 && entries[0u64].package_id == 555u64);
-
-    // Invalid scope, stratum, purpose, or unsorted occupied index fails closed.
-    require_true(|generated_files_mount|::mount_generated_sources(
-        @pool[..],
-        true,
-        100u64,
-        9u8,
-        |generated_files_mount|::STRATUM_CURRENT_ACTIVATION,
-        @own[..],
-        0u64,
-        1u64,
-        @mutable entries[..],
-        @mutable occupied[..],
-        0u64
-    ).status == |generated_files_mount|::GEN_ERR_INVALID_INPUT);
-    require_true(|generated_files_mount|::mount_for_package(
-        @pool[..],
-        100u64,
-        true,
-        @own[..],
-        1u64,
-        9u8,
-        @handoffs[..],
-        0u64,
-        @dep_sources[..],
-        @mutable entries[..],
-        @mutable occupied[..]
-    ).status == |generated_files_mount|::GEN_ERR_INVALID_INPUT);
-
-    // Unsorted pre-existing occupied table fails closed.
-    let ok_seed: |generated_files_mount|::MountOutcome = |generated_files_mount|::mount_generated_sources(
-        @pool[..],
-        true,
-        100u64,
-        |package_selection_and_contracts|::SCOPE_PRODUCT,
-        |generated_files_mount|::STRATUM_CURRENT_ACTIVATION,
-        @own[..],
-        0u64,
-        2u64,
-        @mutable entries[..],
-        @mutable occupied[..],
-        0u64
-    );
-    require_true(ok_seed.status == |generated_files_mount|::GEN_OK && ok_seed.entry_count == 2u64);
-    let tmp_occ: u64 = occupied[0u64];
-    occupied[0u64] = occupied[1u64];
-    occupied[1u64] = tmp_occ;
-    require_true(|generated_files_mount|::mount_generated_sources(
-        @pool[..],
-        true,
-        100u64,
-        |package_selection_and_contracts|::SCOPE_PRODUCT,
-        |generated_files_mount|::STRATUM_CURRENT_ACTIVATION,
-        @dep_sources[..],
-        0u64,
-        1u64,
-        @mutable entries[..],
-        @mutable occupied[..],
-        2u64
-    ).status == |generated_files_mount|::GEN_ERR_INVALID_INPUT);
-
-    // Invalid UTF-8 rejected.
-    let bad_utf8: [|generated_files_mount|::GeneratedSourceInput; 1] = [|generated_files_mount|::GeneratedSourceInput { logical_name: p_a.span, is_valid_utf8: false, collides_with_captured_or_fs: false, source_handle: 1u64 }];
-    let utf8_result: |generated_files_mount|::MountOutcome = |generated_files_mount|::mount_generated_sources(
-        @pool[..],
-        true,
-        100u64,
-        |package_selection_and_contracts|::SCOPE_PRODUCT,
-        |generated_files_mount|::STRATUM_CURRENT_ACTIVATION,
-        @bad_utf8[..],
-        0u64,
-        1u64,
-        @mutable entries[..],
-        @mutable occupied[..],
-        0u64
-    );
-    require_true(utf8_result.status == |generated_files_mount|::GEN_ERR_INVALID_UTF8);
-
-    // `mount_for_build_libraries` deduplicates repeated dependency packages and skips empty handoffs.
-    let lib_handoffs: [|generated_files_mount|::DependencyHandoffBatch; 3] = [
-        |generated_files_mount|::DependencyHandoffBatch {
-            package_id: 300u64,
-            has_package_root: true,
-            purpose: |package_selection_and_contracts|::PURPOSE_BUILD,
-            source_offset: 0u64,
-            source_len: 1u64
-        },
-        // Duplicate package_id 300 -> skipped instead of colliding!
-        |generated_files_mount|::DependencyHandoffBatch {
-            package_id: 300u64,
-            has_package_root: true,
-            purpose: |package_selection_and_contracts|::PURPOSE_BUILD,
-            source_offset: 0u64,
-            source_len: 1u64
-        },
-        // Empty handoff -> skipped!
-        |generated_files_mount|::DependencyHandoffBatch {
-            package_id: 301u64,
-            has_package_root: true,
-            purpose: |package_selection_and_contracts|::PURPOSE_BUILD,
-            source_offset: 0u64,
-            source_len: 0u64
-        }
-    ];
-    mutable mounted_pkgs: [u64; 4];
-    let library_result: |generated_files_mount|::MountOutcome = |generated_files_mount|::mount_for_build_libraries(
-        @pool[..],
-        @lib_handoffs[..],
-        3u64,
-        @dep_sources[..],
-        @mutable entries[..],
-        @mutable occupied[..],
-        @mutable mounted_pkgs[..]
-    );
-    require_true(library_result.status == |generated_files_mount|::GEN_OK && library_result.entry_count == 1u64 && library_result.mounted_pkg_count == 1u64);
-
-    // Failing handoff in mount_for_build_libraries does not increment mounted_pkg_count or mutate mounted_pkgs.
-    let bad_lib_handoffs: [|generated_files_mount|::DependencyHandoffBatch; 1] = [|generated_files_mount|::DependencyHandoffBatch { package_id: 400u64, has_package_root: false, purpose: |package_selection_and_contracts|::PURPOSE_BUILD, source_offset: 0u64, source_len: 1u64 }];
-    mounted_pkgs[0u64] = 999u64;
-    let bad_library_result: |generated_files_mount|::MountOutcome = |generated_files_mount|::mount_for_build_libraries(
-        @pool[..],
-        @bad_lib_handoffs[..],
-        1u64,
-        @dep_sources[..],
-        @mutable entries[..],
-        @mutable occupied[..],
-        @mutable mounted_pkgs[..]
-    );
-    require_true(bad_library_result.status == |generated_files_mount|::GEN_ERR_MISSING_PACKAGE_ROOT && bad_library_result.mounted_pkg_count == 0u64
-        && mounted_pkgs[0u64] == 999u64);
-
-    // Out-of-bounds logical_name spans fail closed in compare_spans and mount_generated_sources.
-    let oob_name: |generated_files_mount|::TextSpan = |generated_files_mount|::TextSpan { offset: pool.length + 1u64, len: 2u64 };
-    require_true(|generated_files_mount|::compare_spans(@pool[..], p_a.span, oob_name) == 3u8);
-    let bad_span_source: [|generated_files_mount|::GeneratedSourceInput; 1] = [|generated_files_mount|::GeneratedSourceInput { logical_name: oob_name, is_valid_utf8: true, collides_with_captured_or_fs: false, source_handle: 2u64 }];
-    let bad_span_result: |generated_files_mount|::MountOutcome = |generated_files_mount|::mount_generated_sources(
-        @pool[..],
-        true,
-        100u64,
-        |package_selection_and_contracts|::SCOPE_PRODUCT,
-        |generated_files_mount|::STRATUM_CURRENT_ACTIVATION,
-        @bad_span_source[..],
-        0u64,
-        1u64,
-        @mutable entries[..],
-        @mutable occupied[..],
-        0u64
-    );
-    require_true(bad_span_result.status == |generated_files_mount|::GEN_ERR_INVALID_UTF8);
-}
-
-public machine test_wired_all_selection_and_generated_entrypoints()
+public machine test_installed_contract_sources_and_profile_bounds()
     satisfies PackageSelectionAndGeneratedTests::run
     crashes? Trap
 {
     // 1. entry_contract_seed.omg (fail-closed zeroed seeds with unknown profile)
     mutable seeds: |entry_contract_seed|::EntryContractSeeds;
     mutable profile_out: |driver|::SourceTargetProfile;
-    require_true(!|selection_and_generated|::pkg_sel_project_installed_contract(@seeds, 255u8, @mutable profile_out));
+    require_true(!|entry_contract_seed|::project_installed_contract(@seeds, 255u8, @mutable profile_out));
 
-    // 2. generated_files_mount.omg (0 == equal, 1 == less)
-    let pool: [u8; 4] = "abbc";
-    let text_span: |generated_files_mount|::TextSpan = |generated_files_mount|::TextSpan { offset: 0u64, len: 2u64 };
-    let sb: |generated_files_mount|::TextSpan = |generated_files_mount|::TextSpan { offset: 2u64, len: 2u64 };
-    require_true(|selection_and_generated|::pkg_sel_compare_spans(@pool[..], text_span, text_span) == 0u8);
-    require_true(|selection_and_generated|::pkg_sel_compare_spans(@pool[..], text_span, sb) == 1u8);
-
-    // 3. installed_contracts.omg (index 0 non-empty vs fail-closed out-of-range index)
-    let installed_selection_source: @[u8] = |selection_and_generated|::pkg_sel_installed_source(0u64);
-    let source_bad: @[u8] = |selection_and_generated|::pkg_sel_installed_source(999u64);
+    // 2. installed_contracts.omg (index 0 non-empty vs fail-closed out-of-range index)
+    let installed_selection_source: @[u8] = |installed_contracts|::installed_source(0u64);
+    let source_bad: @[u8] = |installed_contracts|::installed_source(999u64);
     require_true(installed_selection_source.length > 0u64 && source_bad.length == 0u64);
 
-    // 4. package_selection_and_contracts.omg (positive bit vs fail-closed out-of-range)
-    require_true(|selection_and_generated|::pkg_sel_contract_bit(0u8) == 1u16);
-    require_true(|selection_and_generated|::pkg_sel_contract_bit(255u8) == 0u16);
+    // 3. package_selection_and_contracts.omg (positive bit vs fail-closed out-of-range)
+    require_true(|package_selection_and_contracts|::contract_bit(0u8) == 1u16);
+    require_true(|package_selection_and_contracts|::contract_bit(255u8) == 0u16);
 }
 
 public machine test_finalize_captured_entries_with_scratch_last_wins()

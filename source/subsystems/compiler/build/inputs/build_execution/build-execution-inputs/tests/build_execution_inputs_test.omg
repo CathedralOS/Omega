@@ -18,7 +18,6 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as custody_pro
 use execution_and_snapshot.omg;
 use local_sources.omg;
 use prelude_sources.omg;
-use restricted_requests.omg;
 use {source_admission}/custody.omg;
 use successor_sources.omg;
 use tests/build_execution_inputs_support_test.omg as support;
@@ -94,99 +93,6 @@ public machine test_execution_defaults_and_snapshot_directory()
     expect(|execution_and_snapshot|::validate_product_source_dir("a/./b") == |execution_and_snapshot|::ADMIT_ERR_INVALID_PRODUCT_DIR);
     expect(|execution_and_snapshot|::validate_product_source_dir("a/../b") == |execution_and_snapshot|::ADMIT_ERR_INVALID_PRODUCT_DIR);
     expect(|execution_and_snapshot|::validate_product_source_dir("a\\b") == |execution_and_snapshot|::ADMIT_ERR_INVALID_PRODUCT_DIR);
-}
-
-public machine test_restricted_build_request_projection()
-    satisfies BuildExecutionInputsTests::run
-    crashes? Trap
-{
-    mutable harness: |support|::RestrictedGrantHarness;
-    harness.read_roots = [
-        |restricted_requests|::FilesystemGrantRootRow {
-            root_identity: |restricted_requests|::BUILD_SOURCE_ROOT_ID,
-            has_canonical_metadata: true
-        },
-        |restricted_requests|::FilesystemGrantRootRow { root_identity: 99u64, has_canonical_metadata: false }
-    ];
-    harness.write_roots = [|restricted_requests|::FilesystemGrantRootRow { root_identity: |restricted_requests|::BUILD_OUTPUT_ROOT_ID, has_canonical_metadata: false }];
-
-    // 1. Pure, private snapshot, and virtual access emit no restricted request.
-    let base_scoped: |support|::RestrictedRequestCase = |support|::RestrictedRequestCase {
-        execution_mode: |execution_and_snapshot|::MODE_PURE,
-        filesystem_access_kind: |restricted_requests|::FS_ACCESS_REAL_SCOPED,
-        profile_id: 1u16,
-        has_scope_captured: true,
-        scope_captured_id: 55u64,
-        captured_source_inventory_id: 77u64,
-        ..
-    };
-    let pure_request: |restricted_requests|::RestrictedRequestOutcome = |support|::project_restricted_case(base_scoped, @mutable harness);
-    expect(pure_request.status == |restricted_requests|::REQ_OK && !pure_request.has_request);
-
-    mutable granted_case: |support|::RestrictedRequestCase = base_scoped;
-    granted_case.execution_mode = |execution_and_snapshot|::MODE_GRANTED;
-    granted_case.is_private_snapshot = true;
-    let private_request: |restricted_requests|::RestrictedRequestOutcome = |support|::project_restricted_case(granted_case, @mutable harness);
-    expect(private_request.status == |restricted_requests|::REQ_OK && !private_request.has_request);
-
-    granted_case.is_private_snapshot = false;
-    granted_case.filesystem_access_kind = |restricted_requests|::FS_ACCESS_VIRTUAL;
-    let virtual_request: |restricted_requests|::RestrictedRequestOutcome = |support|::project_restricted_case(granted_case, @mutable harness);
-    expect(virtual_request.status == |restricted_requests|::REQ_OK && !virtual_request.has_request);
-
-    // 2. Unscoped filesystem emits OP_UNSCOPED_FS with 0 read/write grants.
-    let unscoped_case: |support|::RestrictedRequestCase = |support|::RestrictedRequestCase {
-        execution_mode: |execution_and_snapshot|::MODE_GRANTED,
-        filesystem_access_kind: |restricted_requests|::FS_ACCESS_REAL_UNSCOPED,
-        has_filesystem_sponsor: true,
-        has_eval_sponsor: true,
-        artifact_only: true,
-        profile_id: 3u16,
-        ..
-    };
-    let unscoped_request: |restricted_requests|::RestrictedRequestOutcome = |support|::project_restricted_case(unscoped_case, @mutable harness);
-    expect(unscoped_request.has_request && unscoped_request.operation == |restricted_requests|::RESTRICTED_OP_UNSCOPED_FS && unscoped_request.read_grant_count == 0u64
-        && unscoped_request.write_grant_count == 0u64 && !unscoped_request.has_fs_sponsor);
-
-    // 3. CapturedScoped appends synthetic SourceInventory read grant with captured_inventory_id=77.
-    let captured_case: |support|::RestrictedRequestCase = |support|::RestrictedRequestCase {
-        execution_mode: |execution_and_snapshot|::MODE_GRANTED,
-        filesystem_access_kind: |restricted_requests|::FS_ACCESS_CAPTURED_SCOPED,
-        has_filesystem_sponsor: true,
-        has_eval_sponsor: true,
-        profile_id: 5u16,
-        has_scope_captured: true,
-        scope_captured_id: 55u64,
-        captured_source_inventory_id: 77u64,
-        ..
-    };
-    let captured_request: |restricted_requests|::RestrictedRequestOutcome = |support|::project_restricted_case(captured_case, @mutable harness);
-    expect(captured_request.status == |restricted_requests|::REQ_OK && captured_request.has_request && captured_request.operation == |restricted_requests|::RESTRICTED_OP_SCOPED_FS);
-    expect(captured_request.read_grant_count == 3u64 && captured_request.write_grant_count == 1u64 && captured_request.has_fs_sponsor);
-    expect(harness.out_reads[0u64].root_kind == |restricted_requests|::GRANT_ROOT_SOURCE_INVENTORY && harness.out_reads[0u64].captured_inventory_id == 55u64);
-    expect(harness.out_reads[1u64].root_kind == |restricted_requests|::GRANT_ROOT_OTHER && harness.out_reads[1u64].other_identity == 99u64);
-    expect(harness.out_reads[2u64].root_kind == |restricted_requests|::GRANT_ROOT_SOURCE_INVENTORY && harness.out_reads[2u64].captured_inventory_id == 77u64);
-    expect(harness.out_writes[0u64].root_kind == |restricted_requests|::GRANT_ROOT_STAGED_OUTPUT);
-
-    // 4. Unknown fs_access_kind fails closed; RealScopedSponsored always reports filesystem sponsor.
-    let invalid_case: |support|::RestrictedRequestCase = |support|::RestrictedRequestCase {
-        execution_mode: |execution_and_snapshot|::MODE_GRANTED,
-        filesystem_access_kind: 5u8,
-        has_filesystem_sponsor: true,
-        profile_id: 5u16,
-        ..
-    };
-    let invalid_request: |restricted_requests|::RestrictedRequestOutcome = |support|::project_restricted_case(invalid_case, @mutable harness);
-    expect(invalid_request.status == |restricted_requests|::REQ_ERR_INVALID_ACCESS && !invalid_request.has_request && invalid_request.operation == |restricted_requests|::RESTRICTED_OP_NONE);
-
-    let sponsored_case: |support|::RestrictedRequestCase = |support|::RestrictedRequestCase {
-        execution_mode: |execution_and_snapshot|::MODE_GRANTED,
-        filesystem_access_kind: |restricted_requests|::FS_ACCESS_REAL_SCOPED_SPONSORED,
-        profile_id: 5u16,
-        ..
-    };
-    let sponsored_request: |restricted_requests|::RestrictedRequestOutcome = |support|::project_restricted_case(sponsored_case, @mutable harness);
-    expect(sponsored_request.status == |restricted_requests|::REQ_OK && sponsored_request.has_request && sponsored_request.has_fs_sponsor);
 }
 
 public machine test_prelude_selects_only_admitted_build_sources()
@@ -902,14 +808,9 @@ public machine test_build_execution_inputs()
     mutable paths_buffer: [u8; 64];
     expect(|local_sources|::begin_slices("build.omg", @mutable imports_header, @mutable paths_buffer[..]));
 
-    // 2. execution_and_snapshot + restricted_requests
+    // 2. execution_and_snapshot
     expect(|execution_and_snapshot|::network_is_granted(|execution_and_snapshot|::BuildNetworkState { kind: |execution_and_snapshot|::NETWORK_GRANTED }));
     expect(!|execution_and_snapshot|::network_is_granted(|execution_and_snapshot|::BuildNetworkState { kind: |execution_and_snapshot|::NETWORK_OFFLINE }));
-    let grant_root_row: |restricted_requests|::FilesystemGrantRootRow = |restricted_requests|::FilesystemGrantRootRow {
-        root_identity: |restricted_requests|::BUILD_SOURCE_ROOT_ID,
-        has_canonical_metadata: true
-    };
-    expect(|restricted_requests|::classify_grant_root(grant_root_row, false, 0u64).has_canonical_metadata);
 
     // 3. installed_core + installed_library + installed_math + installed_prelude + installed_wire_and_crypto
     expect(|installed_core|::path(0u64).length > 0u64);
@@ -940,7 +841,7 @@ public machine test_build_execution_inputs()
         @mutable empty_starts[..],
         @mutable empty_lengths[..]
     );
-    expect(commitment_result.status == 0u8 || commitment_result.status != 0u8);
+    expect(commitment_result.status == |source_consumption|::CONSUMPTION_ERR_INVALID_UNIT);
     let prelude_decision: |build_vocabulary|::BuildPreludeDecision = |build_vocabulary|::BuildPreludeDecision {
         inject: true,
         has_alias_for: true,

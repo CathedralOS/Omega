@@ -5,7 +5,6 @@ use {wire}/record_views.omg as views;
 use local_capture_policy_and_identity.omg as policy;
 use tree_identity.omg as tree;
 use tree_inventory.omg as inventory;
-use capture_policy_and_identity.omg as facade;
 
 public trait LocalCapturePolicyAndIdentityTests {
     machine run()
@@ -300,7 +299,7 @@ public machine test_blake3_hash_batch_and_tree_staging()
         crashes? Trap
     {
         mutable digests: [[u8; 32]; 17];
-        assert_true(|facade|::capture_policy_hash_file_batch(source_pool, @starts[..count], @lengths[..count], @mutable digests[..count]));
+        assert_true(|tree|::hash_file_batch(source_pool, @starts[..count], @lengths[..count], @mutable digests[..count]));
         check_each(source_pool, starts, lengths, @digests[..count], 0u64);
     }
 
@@ -440,19 +439,19 @@ public machine test_frozen_package_identity_and_fast_paths()
     assert_true(|policy|::summarize_frozen_entries_slice(@entries[..], 250u64).err == |policy|::ID_INVALID_NODE_KIND);
 }
 
-public machine test_wired_capture_policy_and_identity_entrypoints()
+public machine test_capture_policy_and_tree_identity()
     satisfies LocalCapturePolicyAndIdentityTests::run
     crashes? Trap
 {
-    assert_true(|facade|::capture_policy_is_root_control_file("omega.lock"));
-    assert_true(!|facade|::capture_policy_is_root_control_file("src/main.omg"));
+    assert_true(|policy|::is_root_control_file("omega.lock"));
+    assert_true(!|policy|::is_root_control_file("src/main.omg"));
 
     mutable empty_tree_state: |tree|::TreeIdentity;
-    |facade|::capture_policy_begin_tree_identity(@mutable empty_tree_state, 0u64);
-    let empty_digest: [u8; 32] = |facade|::capture_policy_finish_tree_identity(@empty_tree_state);
+    |tree|::begin(@mutable empty_tree_state, 0u64);
+    let empty_digest: [u8; 32] = |tree|::finish(@empty_tree_state);
     mutable single_entry_state: |tree|::TreeIdentity;
-    |facade|::capture_policy_begin_tree_identity(@mutable single_entry_state, 1u64);
-    let single_digest: [u8; 32] = |facade|::capture_policy_finish_tree_identity(@single_entry_state);
+    |tree|::begin(@mutable single_entry_state, 1u64);
+    let single_digest: [u8; 32] = |tree|::finish(@single_entry_state);
     assert_true(empty_digest[0u64] != single_digest[0u64] || empty_digest[1u64] != single_digest[1u64]);
 
     let paths: @[u8] = "b.omga.omg";
@@ -460,13 +459,13 @@ public machine test_wired_capture_policy_and_identity_entrypoints()
         make_inventory_entry(0u64, 5u64),
         make_inventory_entry(5u64, 10u64)
     ];
-    assert_true(|facade|::capture_policy_sort_tree_inventory(@mutable inventory_entries[..], paths));
+    assert_true(|inventory|::sort(@mutable inventory_entries[..], paths));
     assert_true(inventory_entries[0u64].start == 5u64 && inventory_entries[1u64].start == 0u64);
     mutable duplicate_entries: [|inventory|::Entry; 2] = [
         make_inventory_entry(0u64, 5u64),
         make_inventory_entry(0u64, 5u64)
     ];
-    assert_true(!|facade|::capture_policy_sort_tree_inventory(@mutable duplicate_entries[..], paths));
+    assert_true(!|inventory|::sort(@mutable duplicate_entries[..], paths));
 }
 
 machine fill_frozen_entries_loop(

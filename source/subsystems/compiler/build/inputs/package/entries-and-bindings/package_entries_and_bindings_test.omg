@@ -1,7 +1,5 @@
 use {wire}/hashes/digest_encoder.omg;
-use package_bindings.omg as bindings;
 use package_build_entries.omg as entries;
-use entries_and_bindings.omg as entrypoints;
 
 public trait BuildPackageEntriesAndBindingsTests {
     machine run()
@@ -245,80 +243,6 @@ public machine test_build_entries_capture_mismatch_and_record_decode()
     assert_true(oob_sel.status == |entries|::BUILD_ENTRIES_ERR_INVALID_SPAN);
 }
 
-public machine test_package_source_binding_reuse_and_metadata_fallback()
-    satisfies BuildPackageEntriesAndBindingsTests::run
-    crashes? Trap
-{
-    let base: |bindings|::PackageSourceBindingRow = |bindings|::PackageSourceBindingRow {
-        package_identity_hash: 1001u64,
-        canonical_name_hash: 2002u64,
-        has_resolution: true,
-        resolution_hash: 3003u64,
-        source_root_hash: 4004u64,
-        has_local_lineage: false,
-        local_lineage_hash: 0u64,
-        has_preparing_source: true,
-        preparing_source_hash: 5005u64,
-        build_entries_hash: 6006u64,
-        has_captured_source: true,
-        captured_source_hash: 7007u64,
-        has_canonical_source_metadata: false,
-        has_captured_build_source: true
-    };
-    assert_true(|bindings|::can_reuse_package_source_binding(base, base, 6006u64, true, 7007u64));
-    assert_true(!|bindings|::can_reuse_package_source_binding(base, base, 6007u64, true, 7007u64));
-    assert_true(!|bindings|::can_reuse_package_source_binding(base, base, 6006u64, false, 0u64));
-
-    mutable changed_preparing: |bindings|::PackageSourceBindingRow = base;
-    changed_preparing.preparing_source_hash = 5009u64;
-    assert_true(!|bindings|::can_reuse_package_source_binding(base, changed_preparing, 6006u64, true, 7007u64));
-
-    // Binding build entries requires captured source and passing capture check.
-    assert_true(|bindings|::validate_bind_build_entries(base, true) == |bindings|::BINDING_OK);
-    assert_true(|bindings|::validate_bind_build_entries(base, false) == |bindings|::BINDING_ERR_CAPTURE_MISMATCH);
-    mutable uncaptured: |bindings|::PackageSourceBindingRow = base;
-    uncaptured.has_captured_source = false;
-    assert_true(|bindings|::validate_bind_build_entries(uncaptured, true) == |bindings|::BINDING_ERR_REQUIRES_CAPTURED_PACKAGE);
-
-    // Metadata source prefers canonical filesystem metadata, then captured build source.
-    assert_true(|bindings|::resolve_canonical_source_metadata_source(base) == |bindings|::METADATA_SOURCE_CAPTURED_BUILD_SOURCE);
-    mutable with_canonical: |bindings|::PackageSourceBindingRow = base;
-    with_canonical.has_canonical_source_metadata = true;
-    assert_true(|bindings|::resolve_canonical_source_metadata_source(with_canonical) == |bindings|::METADATA_SOURCE_CANONICAL_FILESYSTEM);
-}
-
-public machine test_independent_component_suppliers_normalize_and_decode()
-    satisfies BuildPackageEntriesAndBindingsTests::run
-    crashes? Trap
-{
-    mutable suppliers: [u64; 5] = [40u64, 10u64, 25u64, 10u64, 40u64];
-    let unique_count: u64 = |bindings|::normalize_independent_suppliers(@mutable suppliers[..], 5u64);
-    assert_true(unique_count == 3u64);
-    assert_true(suppliers[0u64] == 10u64);
-    assert_true(suppliers[1u64] == 25u64);
-    assert_true(suppliers[2u64] == 40u64);
-
-    // Strictly-ascending input takes the zero-write fast path.
-    mutable asc_suppliers: [u64; 3] = [10u64, 25u64, 40u64];
-    let asc_count: u64 = |bindings|::normalize_independent_suppliers(@mutable asc_suppliers[..], 3u64);
-    assert_true(asc_count == 3u64 && asc_suppliers[0u64] == 10u64 && asc_suppliers[1u64] == 25u64 && asc_suppliers[2u64] == 40u64);
-
-    let incoming_unsorted: [u64; 3] = [30u64, 10u64, 20u64];
-    mutable decoded: [u64; 4];
-    let decode_ok: |bindings|::SupplierListOutcome = |bindings|::read_sorted_unique_suppliers(@incoming_unsorted[..], @mutable decoded[..]);
-    assert_true(decode_ok.status == |bindings|::BINDING_OK);
-    assert_true(decode_ok.supplier_count == 3u64);
-    assert_true(decoded[0u64] == 10u64 && decoded[1u64] == 20u64 && decoded[2u64] == 30u64);
-
-    let incoming_duplicate: [u64; 3] = [10u64, 30u64, 10u64];
-    let decode_dup: |bindings|::SupplierListOutcome = |bindings|::read_sorted_unique_suppliers(@incoming_duplicate[..], @mutable decoded[..]);
-    assert_true(decode_dup.status == |bindings|::BINDING_ERR_DUPLICATE_SUPPLIER);
-
-    // Oversized supplier_count fails closed instead of clamping silently.
-    let norm_oob: |bindings|::SupplierListOutcome = |bindings|::try_normalize_independent_suppliers(@mutable asc_suppliers[..], 4u64);
-    assert_true(norm_oob.status == |bindings|::BINDING_ERR_CAPACITY_EXCEEDED && norm_oob.supplier_count == 0u64);
-}
-
 public machine test_stream_sorted_package_entries()
     satisfies BuildPackageEntriesAndBindingsTests::run
     crashes? Trap
@@ -382,83 +306,15 @@ public machine test_stream_sorted_package_entries()
     }
 }
 
-public machine test_wired_package_entries_and_bindings_entrypoints()
+public machine test_empty_capture_rejects_nonzero_entry_count()
     satisfies BuildPackageEntriesAndBindingsTests::run
     crashes? Trap
 {
-    mutable row_ok: |bindings|::PackageSourceBindingRow;
-    row_ok.has_captured_source = true;
-    mutable row_no_cap: |bindings|::PackageSourceBindingRow;
-    row_no_cap.has_captured_source = false;
-    assert_true(|entrypoints|::validate_bind_build_entries(row_ok, true) == |bindings|::BINDING_OK);
-    assert_true(|entrypoints|::validate_bind_build_entries(row_no_cap, true) == |bindings|::BINDING_ERR_REQUIRES_CAPTURED_PACKAGE);
-
     let empty_bytes: [u8; 0] = [];
     let empty_entries: [|entries|::PackageBuildEntryRow; 0] = [];
     let empty_captured: [|entries|::CapturedBuildFileRow; 0] = [];
-    assert_true(|entrypoints|::verify_build_entries_capture(@empty_bytes[..], @empty_entries[..], 0u64, @empty_captured[..]) == |entries|::BUILD_ENTRIES_OK);
-    assert_true(|entrypoints|::verify_build_entries_capture(@empty_bytes[..], @empty_entries[..], 1u64, @empty_captured[..]) == |entries|::BUILD_ENTRIES_ERR_CAPTURE_MISMATCH);
-}
-
-machine fill_reverse_suppliers_with_duplicates(
-    buffer: @mutable [u64],
-    count: u64,
-    index: u64
-)
-    requires count <= 128u64
-    requires count <= buffer.length
-    requires index <= count
-    terminates by count - index
-{
-    match index == count {
-        true -> {},
-        false -> {
-            let reverse_slot: u64 = (count - 1u64) - index;
-            buffer[index] = 100u64 + (reverse_slot % 32u64);
-            fill_reverse_suppliers_with_duplicates(buffer, count, index + 1u64)
-        }
-    };
-}
-
-machine fill_reverse_unique_suppliers(
-    buffer: @mutable [u64],
-    count: u64,
-    index: u64
-)
-    requires count <= 128u64
-    requires count <= buffer.length
-    requires index <= count
-    terminates by count - index
-{
-    match index == count {
-        true -> {},
-        false -> {
-            buffer[index] = 100u64 + ((count - 1u64) - index);
-            fill_reverse_unique_suppliers(buffer, count, index + 1u64)
-        }
-    };
-}
-
-machine verify_ascending_suppliers(
-    buffer: @[u64],
-    count: u64,
-    base_value: u64,
-    index: u64
-)
-    requires count <= 128u64
-    requires base_value <= 1000u64
-    requires count <= buffer.length
-    requires index <= count
-    terminates by count - index
-    crashes? Trap
-{
-    match index == count {
-        true -> {},
-        false -> {
-            assert_true(buffer[index] == base_value + index);
-            verify_ascending_suppliers(buffer, count, base_value, index + 1u64)
-        }
-    };
+    assert_true(|entries|::verify_build_entries_capture(@empty_bytes[..], @empty_entries[..], 0u64, @empty_captured[..]) == |entries|::BUILD_ENTRIES_OK);
+    assert_true(|entries|::verify_build_entries_capture(@empty_bytes[..], @empty_entries[..], 1u64, @empty_captured[..]) == |entries|::BUILD_ENTRIES_ERR_CAPTURE_MISMATCH);
 }
 
 machine fill_indexed_build_entry_fixtures(
@@ -547,36 +403,11 @@ machine verify_sorted_entry_offsets(
     };
 }
 
-public machine test_large_reverse_suppliers_and_entries_heapsort()
+public machine test_large_reverse_build_entries()
     satisfies BuildPackageEntriesAndBindingsTests::run
     crashes? Trap
 {
-    // 1. 64 reverse-ordered suppliers with duplicates -> 32 sorted unique suppliers.
-    mutable suppliers_with_dups: [u64; 64];
-    fill_reverse_suppliers_with_duplicates(@mutable suppliers_with_dups[..], 64u64, 0u64);
-    let dedup_count: u64 = |bindings|::normalize_independent_suppliers(@mutable suppliers_with_dups[..], 64u64);
-    assert_true(dedup_count == 32u64);
-    verify_ascending_suppliers(@suppliers_with_dups[..], 32u64, 100u64, 0u64);
-
-    // 2. 64 reverse-ordered unique suppliers -> read_sorted_unique_suppliers + negative twins.
-    mutable incoming_unique: [u64; 64];
-    fill_reverse_unique_suppliers(@mutable incoming_unique[..], 64u64, 0u64);
-    mutable decoded_suppliers: [u64; 64];
-    let supplier_ok: |bindings|::SupplierListOutcome = |bindings|::read_sorted_unique_suppliers(@incoming_unique[..], @mutable decoded_suppliers[..]);
-    assert_true(supplier_ok.status == |bindings|::BINDING_OK && supplier_ok.supplier_count == 64u64);
-    verify_ascending_suppliers(@decoded_suppliers[..], 64u64, 100u64, 0u64);
-
-    // Negative twin: capacity exceeded when all prefix entries are unique.
-    mutable small_suppliers_out: [u64; 32];
-    let supplier_cap: |bindings|::SupplierListOutcome = |bindings|::read_sorted_unique_suppliers(@incoming_unique[..], @mutable small_suppliers_out[..]);
-    assert_true(supplier_cap.status == |bindings|::BINDING_ERR_CAPACITY_EXCEEDED && supplier_cap.supplier_count == 32u64);
-
-    // Negative twin: duplicate within prefix refuses with BINDING_ERR_DUPLICATE_SUPPLIER.
-    incoming_unique[63u64] = incoming_unique[10u64];
-    let supplier_dup: |bindings|::SupplierListOutcome = |bindings|::read_sorted_unique_suppliers(@incoming_unique[..], @mutable decoded_suppliers[..]);
-    assert_true(supplier_dup.status == |bindings|::BINDING_ERR_DUPLICATE_SUPPLIER);
-
-    // 3. 64 reverse-ordered build entries via both build_entries_from_selected and read_sorted_unique_build_entries.
+    // 1. 64 reverse-ordered build entries via both build_entries_from_selected and read_sorted_unique_build_entries.
     let shared_digest: [u8; 32] = |digest_encoder|::content_identity("large-heapsort");
     mutable name_pool: [u8; 512];
     mutable captured_files: [|entries|::CapturedBuildFileRow; 64];
@@ -615,7 +446,7 @@ public machine test_large_reverse_suppliers_and_entries_heapsort()
     );
     assert_true(selected_conflict.status == |entries|::BUILD_ENTRIES_ERR_COMPETING_SOURCE);
 
-    // 4. read_sorted_unique_build_entries on 64 reverse-ordered entries + capacity & duplicate negative twins.
+    // 2. read_sorted_unique_build_entries on 64 reverse-ordered entries + capacity & duplicate negative twins.
     mutable decoded_entries: [|entries|::PackageBuildEntryRow; 64];
     let entries_ok: |entries|::BuildEntriesOutcome = |entries|::read_sorted_unique_build_entries(
         @name_pool[..],

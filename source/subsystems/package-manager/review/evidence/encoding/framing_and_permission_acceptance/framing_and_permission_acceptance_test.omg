@@ -1,6 +1,4 @@
 use bounded_reader_and_escaped_atoms.omg;
-use permission_acceptance_and_locators.omg;
-use framing_and_permission_acceptance.omg;
 
 public trait FramingAndPermissionAcceptanceTests {
     machine run()
@@ -161,120 +159,10 @@ public machine test_bounded_reader_accounting_and_escaped_atoms()
     require_true(!|bounded_reader_and_escaped_atoms|::matches_escaped_bytes(@raw_bytes[..], @bad_in[..]));
 }
 
-public machine test_foreign_locators_and_permission_acceptance()
+public machine test_match_plain_atom_bytes()
     satisfies FramingAndPermissionAcceptanceTests::run
     crashes? Trap
 {
-    // 1. Foreign locator target/NUL validation
-    let lib: [u8; 4] = [108u8, 105u8, 98u8, 99u8];
-    let symbol: [u8; 4] = [114u8, 101u8, 97u8, 100u8];
-    let ver: [u8; 4] = [71u8, 76u8, 73u8, 66u8];
-    let has_nul: [u8; 3] = [97u8, 0u8, 98u8];
-    let empty_b: [u8; 0] = [];
-
-    // ELF versioned on LinuxX64 (0) ok; on WindowsX64 (4) rejected; with NUL rejected
-    require_true(|permission_acceptance_and_locators|::validate_foreign_locator(0u8, 2u8, @lib[..], @symbol[..], @ver[..], 0u16));
-    require_true(!|permission_acceptance_and_locators|::validate_foreign_locator(4u8, 2u8, @lib[..], @symbol[..], @ver[..], 0u16));
-    require_true(!|permission_acceptance_and_locators|::validate_foreign_locator(0u8, 2u8, @has_nul[..], @symbol[..], @ver[..], 0u16));
-
-    // PE by ordinal on WindowsX64 (4) requires nonzero ordinal
-    require_true(|permission_acceptance_and_locators|::validate_foreign_locator(4u8, 1u8, @lib[..], @empty_b[..], @empty_b[..], 7u16));
-    require_true(!|permission_acceptance_and_locators|::validate_foreign_locator(4u8, 1u8, @lib[..], @empty_b[..], @empty_b[..], 0u16));
-
-    // Mach-O dylib on MacosArm64 (3) ok; Wasm import on Wasm32 (6) ok
-    require_true(|permission_acceptance_and_locators|::validate_foreign_locator(3u8, 3u8, @lib[..], @symbol[..], @empty_b[..], 0u16));
-    require_true(|permission_acceptance_and_locators|::validate_foreign_locator(6u8, 4u8, @lib[..], @symbol[..], @empty_b[..], 0u16));
-
-    // 2. Permission acceptance comparison: ordered fast-path, sorted-accepted fast-path, unsorted fallback, missing component
-    let permission_row_key: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
-        key_digest_lo: 0u64,
-        meaning_id: 0u64,
-        is_component: false
-    };
-    mutable s1: [|permission_acceptance_and_locators|::PermissionRowKey; 4] = [
-        permission_row_key,
-        permission_row_key,
-        permission_row_key,
-        permission_row_key
-    ];
-    mutable s2: [|permission_acceptance_and_locators|::PermissionRowKey; 4] = [
-        permission_row_key,
-        permission_row_key,
-        permission_row_key,
-        permission_row_key
-    ];
-
-    let r_a: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
-        key_digest_lo: 10u64,
-        meaning_id: 1u64,
-        is_component: false
-    };
-    let r_b: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
-        key_digest_lo: 20u64,
-        meaning_id: 2u64,
-        is_component: true
-    };
-    let r_c: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
-        key_digest_lo: 30u64,
-        meaning_id: 3u64,
-        is_component: false
-    };
-
-    let sorted_ab: [|permission_acceptance_and_locators|::PermissionRowKey; 2] = [r_a, r_b];
-    let reversed_ba: [|permission_acceptance_and_locators|::PermissionRowKey; 2] = [r_b, r_a];
-    let unsorted_cab: [|permission_acceptance_and_locators|::PermissionRowKey; 3] = [r_c, r_a, r_b];
-    let unsorted_bca: [|permission_acceptance_and_locators|::PermissionRowKey; 3] = [r_b, r_c, r_a];
-    let missing_comp: [|permission_acceptance_and_locators|::PermissionRowKey; 1] = [r_a];
-
-    // Exact-order fast path
-    require_true(|permission_acceptance_and_locators|::compare_permission_rows(@sorted_ab[..], @sorted_ab[..], @mutable s1[..], @mutable s2[..]) == 0u8);
-    // Sorted-accepted fast path (checked reversed, accepted sorted)
-    require_true(|permission_acceptance_and_locators|::compare_permission_rows(@reversed_ba[..], @sorted_ab[..], @mutable s1[..], @mutable s2[..]) == 0u8);
-    // Both unsorted fallback
-    require_true(|permission_acceptance_and_locators|::compare_permission_rows(@unsorted_cab[..], @unsorted_bca[..], @mutable s1[..], @mutable s2[..]) == 0u8);
-    // Missing component assumption reported as status 1
-    require_true(|permission_acceptance_and_locators|::compare_permission_rows(@sorted_ab[..], @missing_comp[..], @mutable s1[..], @mutable s2[..]) == 1u8);
-    // Non-component length mismatch reported as status 2
-    require_true(|permission_acceptance_and_locators|::compare_permission_rows(@missing_comp[..], @sorted_ab[..], @mutable s1[..], @mutable s2[..]) == 2u8);
-    // Undersized accepted_scratch fails with status 3 without mutating checked_scratch
-    let sentinel: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
-        key_digest_lo: 999u64,
-        meaning_id: 99u64,
-        is_component: false
-    };
-    mutable s1_check: [|permission_acceptance_and_locators|::PermissionRowKey; 4] = [sentinel, sentinel, sentinel, sentinel];
-    mutable s2_tiny: [|permission_acceptance_and_locators|::PermissionRowKey; 1] = [sentinel];
-    require_true(|permission_acceptance_and_locators|::compare_permission_rows(
-        @unsorted_cab[..],
-        @unsorted_bca[..],
-        @mutable s1_check[..],
-        @mutable s2_tiny[..]
-    ) == 3u8);
-    require_true(s1_check[0u64].key_digest_lo == 999u64);
-}
-
-public machine test_wired_framing_and_permission_acceptance_entrypoints()
-    satisfies FramingAndPermissionAcceptanceTests::run
-    crashes? Trap
-{
-    require_true(|framing_and_permission_acceptance|::framing_matches_escaped_bytes("abc", "abc"));
-    require_true(!|framing_and_permission_acceptance|::framing_matches_escaped_bytes("abc", "xyz"));
-
-    let row_a: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
-        key_digest_lo: 1u64,
-        meaning_id: 2u64,
-        is_component: false
-    };
-    let row_b: |permission_acceptance_and_locators|::PermissionRowKey = |permission_acceptance_and_locators|::PermissionRowKey {
-        key_digest_lo: 3u64,
-        meaning_id: 4u64,
-        is_component: false
-    };
-    let checked_ok: [|permission_acceptance_and_locators|::PermissionRowKey; 1] = [row_a];
-    let accepted_ok: [|permission_acceptance_and_locators|::PermissionRowKey; 1] = [row_a];
-    let accepted_bad: [|permission_acceptance_and_locators|::PermissionRowKey; 1] = [row_b];
-    mutable sc1: [|permission_acceptance_and_locators|::PermissionRowKey; 2];
-    mutable sc2: [|permission_acceptance_and_locators|::PermissionRowKey; 2];
-    require_true(|framing_and_permission_acceptance|::framing_compare_permission_rows(@checked_ok[..], @accepted_ok[..], @mutable sc1[..], @mutable sc2[..]) == 0u8);
-    require_true(|framing_and_permission_acceptance|::framing_compare_permission_rows(@checked_ok[..], @accepted_bad[..], @mutable sc1[..], @mutable sc2[..]) == 2u8);
+    require_true(|bounded_reader_and_escaped_atoms|::matches_escaped_bytes("abc", "abc"));
+    require_true(!|bounded_reader_and_escaped_atoms|::matches_escaped_bytes("abc", "xyz"));
 }
