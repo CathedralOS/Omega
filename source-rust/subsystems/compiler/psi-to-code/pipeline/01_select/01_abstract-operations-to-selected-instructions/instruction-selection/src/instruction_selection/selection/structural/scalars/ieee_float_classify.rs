@@ -2,17 +2,18 @@
 // its packed 8-byte classification result into a dedicated structural local slot.
 
 use super::super::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
-    SelectedMemoryAccessRole, invalid, local_storage, memory, provenance, transport_register,
+    Builder, LegalizedScalarInstructionKind, SelectedInstructionKind, SelectedMemoryAccessRole,
+    invalid, local_storage, memory, provenance, transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use selected_instructions::{IeeeFloatArithmeticForm, LocalStorageSlotId, MachineSemanticKind};
 use target_vocabulary::IeeeFloatArithmeticOperation;
 
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::IeeeFloatClassify {
         format,
@@ -20,7 +21,7 @@ pub(crate) fn establish(
         result,
         layout,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };

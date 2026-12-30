@@ -77,146 +77,104 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
         machine: plan.entry,
         reason,
     })?;
-    // Prepare the immutable signature and storage tables while the solver
-    // and publication pass read the same post-inlining roster.
-    let prepare_tables = || {
-        let profile = verified_input
-            .and_then(|input| input.target_context())
-            .map(|selections| {
-                target::TargetProfile::from_canonical_target_name(selections.target())
-            })
-            .transpose()
-            .map_err(|_| {
-                LoweringError::ForeignLoweringFacts("unknown selected deployment profile")
-            })?;
-        if profile.is_some_and(|profile| profile.native_realization() != Some(target)) {
-            return Err(LoweringError::ForeignLoweringFacts(
-                "selected deployment profile has different native geometry",
-            ));
-        }
-        if !plan
-            .functions
-            .iter()
-            .any(|function| function.machine == plan.entry)
-        {
-            return Err(LoweringError::EntryFunctionMissing(plan.entry));
-        }
-        let functions_by_machine = plan
-            .functions
-            .iter()
-            .map(|function| (function.machine, function))
-            .collect::<DenseIdMap<_, _>>();
-        let scalar_abis = {
-            let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
-                plan.functions.len(),
-                |range| {
-                    let mut entries = Vec::with_capacity(range.len());
-                    for function in &plan.functions[range] {
-                        let selected = verified_input
-                            .and_then(|facts| facts.assembly_call_plan(function.machine))
-                            .map(|checked| &checked.call);
-                        if let Some(abi) = derive_fixed_scalar_function_abi(
-                            function,
-                            target,
-                            selected,
-                            verified_input.is_some_and(|facts| {
-                                facts.permits_extended_arguments(function.machine)
-                            }),
-                        )? {
-                            entries.push((function.machine, abi));
-                        }
-                    }
-                    Ok::<_, LoweringError>(entries)
-                },
-            );
-            let mut map = DenseIdMap::new();
-            for part in parts {
-                for (machine, abi) in part? {
-                    map.insert(machine, abi);
-                }
-            }
-            map
-        };
-        let structural_types = StructuralTypeLookup::build::<Workers>(
-            &plan.structural_types,
-            target,
-            verified_input,
-            borrowed_layouts.layouts(),
-            layouts,
-        )
-        .map_err(LoweringError::NonDenseStructuralTypes)?;
-        let signature_resolver = structural_types.signature_worker_factory();
-
-        let mixed_by_function = {
-            let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
-                plan.functions.len(),
-                |range| {
-                    let worker_structural = signature_resolver();
-                    let mut entries = Vec::with_capacity(range.len());
-                    for function in &plan.functions[range] {
-                        entries.push(derive_mixed_structural_scalar_function_abi(
-                            function,
-                            target,
-                            &worker_structural,
-                        )?);
-                    }
-                    Ok::<_, LoweringError>(entries)
-                },
-            );
-            let mut all = Vec::with_capacity(plan.functions.len());
-            for part in parts {
-                all.extend(part?);
-            }
-            all
-        };
-        let borrowed_reference_sources = super::control_flow::references::borrowed_source_catalog::<
-            Workers,
-        >(&unit.functions, structural_types.layouts());
-        let frozen =
-            legalized_operations::native_geometry::FrozenNativeGeometries::from_layouts::<Workers>(
-                &plan.structural_types,
-                plan.structural_types.storage_inputs(),
-                target,
-                structural_types.layouts(),
-            )
-            .map_err(LoweringError::NonDenseStructuralTypes)?;
-        Ok::<_, LoweringError>((
-            profile,
-            functions_by_machine,
-            scalar_abis,
-            signature_resolver,
-            mixed_by_function,
-            borrowed_reference_sources,
-            frozen,
-        ))
-    };
-    let (invocations, (publication, prepared)) = Workers::join(
-        move || callable_projection.solve::<Workers>(&unit.callables),
-        || {
-            Workers::join(
-                || {
-                    crate::preparation::capture_source_publication_from_unit::<Workers>(
-                        plan, unit, &ranges,
-                    )
-                },
-                prepare_tables,
-            )
-        },
-    );
+    // Each phase dispatches across the same worker pool. Finish one before
+    // starting the next so no branch waits on another branch's mailboxes.
+    let invocations = callable_projection.solve::<Workers>(&unit.callables);
     let invocations = invocations.map_err(|reason| {
         super::optimized::preparation_error(
             crate::preparation::TargetOperationAuditError::CallableValueProvenance { reason },
         )
     })?;
-    let (
-        profile,
-        functions_by_machine,
-        scalar_abis,
-        resolver,
-        mixed_by_function,
-        borrowed_reference_sources,
-        frozen,
-    ) = prepared?;
+    let publication =
+        crate::preparation::capture_source_publication_from_unit::<Workers>(plan, unit, &ranges);
+    let profile = verified_input
+        .and_then(|input| input.target_context())
+        .map(|selections| target::TargetProfile::from_canonical_target_name(selections.target()))
+        .transpose()
+        .map_err(|_| LoweringError::ForeignLoweringFacts("unknown selected deployment profile"))?;
+    if profile.is_some_and(|profile| profile.native_realization() != Some(target)) {
+        return Err(LoweringError::ForeignLoweringFacts(
+            "selected deployment profile has different native geometry",
+        ));
+    }
+    if !plan
+        .functions
+        .iter()
+        .any(|function| function.machine == plan.entry)
+    {
+        return Err(LoweringError::EntryFunctionMissing(plan.entry));
+    }
+    let functions_by_machine = plan
+        .functions
+        .iter()
+        .map(|function| (function.machine, function))
+        .collect::<DenseIdMap<_, _>>();
+    let scalar_abis = {
+        let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+            plan.functions.len(),
+            |range| {
+                let mut entries = Vec::with_capacity(range.len());
+                for function in &plan.functions[range] {
+                    let selected = verified_input
+                        .and_then(|facts| facts.assembly_call_plan(function.machine))
+                        .map(|checked| &checked.call);
+                    if let Some(abi) = derive_fixed_scalar_function_abi(
+                        function,
+                        target,
+                        selected,
+                        verified_input.is_some_and(|facts| {
+                            facts.permits_extended_arguments(function.machine)
+                        }),
+                    )? {
+                        entries.push((function.machine, abi));
+                    }
+                }
+                Ok::<_, LoweringError>(entries)
+            },
+        );
+        let mut map = DenseIdMap::new();
+        for part in parts {
+            for (machine, abi) in part? {
+                map.insert(machine, abi);
+            }
+        }
+        map
+    };
+    let structural_types = StructuralTypeLookup::build(
+        &plan.structural_types,
+        target,
+        verified_input,
+        borrowed_layouts.layouts(),
+        layouts,
+    )
+    .map_err(LoweringError::NonDenseStructuralTypes)?;
+    let resolver = structural_types.signature_worker_factory();
+
+    let mixed_by_function = {
+        let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+            plan.functions.len(),
+            |range| {
+                let worker_structural = resolver();
+                let mut entries = Vec::with_capacity(range.len());
+                for function in &plan.functions[range] {
+                    entries.push(derive_mixed_structural_scalar_function_abi(
+                        function,
+                        target,
+                        &worker_structural,
+                    )?);
+                }
+                Ok::<_, LoweringError>(entries)
+            },
+        );
+        let mut all = Vec::with_capacity(plan.functions.len());
+        for part in parts {
+            all.extend(part?);
+        }
+        all
+    };
+    let borrowed_reference_sources = super::control_flow::references::borrowed_source_catalog::<
+        Workers,
+    >(&unit.functions, structural_types.layouts());
     let boundary_machines = plan
         .boundary_machines
         .iter()
@@ -456,7 +414,9 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
         chunk
     });
     let parts = optimization_core::function_ranges::ordered::<Workers, _, _>(chunks, |chunk| {
-        let types = resolver().with_frozen_geometry(&frozen);
+        let types = resolver()
+            .with_geometry(target)
+            .map_err(LoweringError::NonDenseStructuralTypes)?;
         let mut scratch = super::control_flow::GraphScratch::default();
         let mut projector = Ok(projection.range());
         let mut originals = Vec::new();
@@ -823,14 +783,15 @@ fn parallel_lowering_retains_each_machines_calling_contract() {
         WorkScheduleIdentity::new(1).unwrap(),
     )
     .unwrap();
-    assert_eq!(crate::operation_ranges::<Parallel<4>>(&unit).len(), 16);
-    assert_eq!(crate::operation_ranges::<Parallel<16>>(&unit).len(), 64);
+    assert_eq!(crate::operation_ranges::<Parallel<4>>(&unit).len(), 4);
+    assert_eq!(crate::operation_ranges::<Parallel<16>>(&unit).len(), 16);
     let serial = lower_fixture::<legalized_operations::function_ranges::SingleRange>(
         &plan,
         Cow::Borrowed(&unit),
         HOST(),
     )
     .unwrap();
+    assert_eq!(serial.1.plan().optimization_unit, unit.identity);
     assert!(serial.0.functions[0].scalar_abi.is_some());
     assert!(serial.0.functions[0].mixed_structural_scalar_abi.is_none());
     assert!(serial.0.functions[1].scalar_abi.is_none());
@@ -839,9 +800,14 @@ fn parallel_lowering_retains_each_machines_calling_contract() {
         serial,
         lower_fixture::<Parallel<4>>(&plan, Cow::Borrowed(&unit), HOST()).unwrap()
     );
+    assert_eq!(
+        serial,
+        lower_fixture::<Parallel<16>>(&plan, Cow::Borrowed(&unit), HOST()).unwrap()
+    );
     let (_, streamed_four) =
         lower_fixture::<Parallel<4>>(&plan, Cow::Owned(unit.clone()), HOST()).unwrap();
     assert_eq!(streamed_four.scalar_slabs(), serial.1.scalar_slabs());
+    assert_eq!(streamed_four, serial.1);
     let (consumed, streamed) =
         lower_fixture::<Parallel<16>>(&plan, Cow::Owned(unit), HOST()).unwrap();
     assert_eq!(streamed.scalar_slabs(), serial.1.scalar_slabs());

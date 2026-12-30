@@ -462,7 +462,7 @@ machine expand_expression(
     let machine_symbol: u32 = local_ctx.machine_symbol;
     let index: u64 = item.handle.arena_index as u64;
     match {
-        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > |typed_syntax_side_table|::PAGE_ROW_LIMIT ->
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > |typed_syntax_side_table|::PAGE_ROW_LIMIT || (item.index != 0 && item.handle.generation != tables.text.sources[0].generation) ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
             // Expression nodes, symbols and call routes share the same slot.
@@ -471,7 +471,7 @@ machine expand_expression(
             let is_pattern: bool8 = item.kind == |work|::WORK_PATTERN_EXPAND;
             // Fast-finish leaf expressions and plain-int binary ops inline without
             // pushing/popping WORK_EXPR_FINISH or re-matching `nodes[slot]`.
-            let leaf_done: bool8 = match is_pattern {
+            let leaf_done: bool8 = match is_pattern || item.index != 0 {
                 true -> false,
                 false ->
                     match node {
@@ -498,7 +498,7 @@ machine expand_expression(
                         |exprs|::ExpressionNode::Name { .. } ->
                             try_finish_leaf_type(tables, resolved, item.handle, local_ctx, pending.length, typed) != |typed_syntax_side_table|::TYPE_NONE,
                         |exprs|::ExpressionNode::Binary { expression } ->
-                            match item.index == 0u32 && |resolved_syntax_side_table|::expr_syms_get(resolved, slot) == |resolved_syntax_side_table|::SYMBOL_NONE
+                            match local_ctx.predicate.arena_index == 0u32 && |resolved_syntax_side_table|::expr_syms_get(resolved, slot) == |resolved_syntax_side_table|::SYMBOL_NONE
                                     && (typed.symbol_dirty & (|typed_syntax_side_table|::COLD_POLICY_OPERATORS | |typed_syntax_side_table|::COLD_BINDING_DOMAINS)) == 0u32 {
                                 false -> false,
                                 true -> {
@@ -633,7 +633,7 @@ machine expand_expression(
                                 false -> 0u32
                             };
                             let r_slot: u64 = (expression.right.arena_index -| 1u32) as u64;
-                            let right_needs_expand: bool8 = expression.right.arena_index == 0u32 || r_slot >= |typed_syntax_side_table|::PAGE_ROW_LIMIT
+                            let right_needs_expand: bool8 = item.index != 0 || expression.right.arena_index == 0u32 || r_slot >= |typed_syntax_side_table|::PAGE_ROW_LIMIT
                                 || |typed_syntax_side_table|::expr_types_get(typed, r_slot) == |typed_syntax_side_table|::TYPE_NONE;
                             let narrow_rhs: bool8 = right_needs_expand && expression.operator in |exprs|::BinaryOperator::And && !expression.negation
                                 && symbol == |resolved_syntax_side_table|::SYMBOL_NONE && expression.left.arena_index != 0u32 && |members|::has_variant_membership_candidate(
@@ -653,10 +653,8 @@ machine expand_expression(
                                     }
                             };
                             let l_slot: u64 = (expression.left.arena_index -| 1u32) as u64;
-                            match expression.left.arena_index == 0u32 || l_slot >= |typed_syntax_side_table|::PAGE_ROW_LIMIT || |typed_syntax_side_table|::expr_types_get(
-                                    typed,
-                                    l_slot
-                                ) == |typed_syntax_side_table|::TYPE_NONE {
+                            match item.index != 0 || expression.left.arena_index == 0u32 || l_slot >= |typed_syntax_side_table|::PAGE_ROW_LIMIT
+                                    || |typed_syntax_side_table|::expr_types_get(typed, l_slot) == |typed_syntax_side_table|::TYPE_NONE {
                                 true -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.left, left_expected, item.index, typed),
                                 false -> {}
                             };
@@ -669,7 +667,8 @@ machine expand_expression(
                                         true -> expected,
                                         false -> |typed_syntax_side_table|::TYPE_NONE
                                     };
-                                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.value, carrier, 0u32, typed);
+                                    let natural_embed: u32 = |work|::natural_operand_embed(tables, resolved, expression, expected, local_ctx, typed);
+                                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.value, carrier, natural_embed, typed);
                                 },
                                 false -> {}
                             },
@@ -682,7 +681,7 @@ machine expand_expression(
                                         |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64),
                                         |resolved_syntax_side_table|::call_routes_get(resolved, slot),
                                         symbol,
-                                        item.index,
+                                        |work|::expression_embed(local_ctx, item),
                                         stack,
                                         typed
                                     ),

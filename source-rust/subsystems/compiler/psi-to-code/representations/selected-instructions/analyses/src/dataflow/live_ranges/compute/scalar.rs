@@ -167,11 +167,8 @@ pub fn compute_scalar_ranges(
     if let Some((value, _, _)) = reads.next() {
         return Err(format!("undefined scalar {value:?}"));
     }
-    let interference = super::InterferenceScratch::default().compute(
-        &virtual_registers,
-        &virtual_fragments,
-        &block_domains,
-    );
+    let interference =
+        super::InterferenceScratch::default().compute(&virtual_registers, &virtual_fragments);
     Ok(ScalarRanges {
         values,
         crosses_call,

@@ -222,24 +222,24 @@ machine test_bridge_roster_all_suites_and_twins()
     crashes? Trap
     crashes? Abort
 {
-    let all_15_ok: bool8 = check_all_15_suites(0u64, "linux_x86_64");
+    let all_suites_ok: bool8 = check_all_suites(0u64, "linux_x86_64");
 
-    // Suite 13 (`optimizer-shift-images`) expects 2 tests in group `ShiftImageTests::run`.
+    // Suite 9 (`optimizer-shift-images`) expects 2 tests in group `ShiftImageTests::run`.
     let valid_report: @[u8] = "target: windows_x86_64\ntest plan for `test_aarch64_shifted_alu_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): Psi interpreter scheduled (required); native scheduled (required); bindings: none\ntest plan for `test_aarch64_trapping_shift_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): Psi interpreter scheduled (required); native scheduled (required); bindings: none\ntest `test_aarch64_shifted_alu_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): passed on Psi interpreter, native; native/Psi comparison agrees\ntest `test_aarch64_trapping_shift_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): passed on Psi interpreter, native; native/Psi comparison agrees\n";
     let wrong_target_report: @[u8] = "target: linux_x86_64\ntest plan for `test_aarch64_shifted_alu_image_words` in group `ShiftImageTests::run` (target `linux_x86_64`): Psi interpreter scheduled (required); native scheduled (required); bindings: none\ntest plan for `test_aarch64_trapping_shift_image_words` in group `ShiftImageTests::run` (target `linux_x86_64`): Psi interpreter scheduled (required); native scheduled (required); bindings: none\ntest `test_aarch64_shifted_alu_image_words` in group `ShiftImageTests::run` (target `linux_x86_64`): passed on Psi interpreter, native; native/Psi comparison agrees\ntest `test_aarch64_trapping_shift_image_words` in group `ShiftImageTests::run` (target `linux_x86_64`): passed on Psi interpreter, native; native/Psi comparison agrees\n";
     let missing_second_test_report: @[u8] = "target: windows_x86_64\ntest plan for `test_aarch64_shifted_alu_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): Psi interpreter scheduled (required); native scheduled (required); bindings: none\ntest `test_aarch64_shifted_alu_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): passed on Psi interpreter, native; native/Psi comparison agrees\n";
 
-    let bindings_twin: bool8 = reject_mutated_report(13u64, valid_report, "bindings: none", "bindings: foo", "windows_x86_64");
+    let bindings_twin: bool8 = reject_mutated_report(9u64, valid_report, "bindings: none", "bindings: foo", "windows_x86_64");
     let unavailable_twin: bool8 = reject_mutated_report(
-        13u64,
+        9u64,
         valid_report,
         "Psi interpreter scheduled (required); native scheduled (required); bindings: none",
         "native unavailable",
         "windows_x86_64"
     );
-    let wrong_group_twin: bool8 = reject_mutated_report(13u64, valid_report, "ShiftImageTests::run", "AegraphBridgeTests::run", "windows_x86_64");
+    let wrong_group_twin: bool8 = reject_mutated_report(9u64, valid_report, "ShiftImageTests::run", "AegraphBridgeTests::run", "windows_x86_64");
     let failed_status_twin: bool8 = reject_mutated_report(
-        13u64,
+        9u64,
         valid_report,
         "passed on Psi interpreter, native; native/Psi comparison agrees",
         "passed on Psi interpreter",
@@ -248,13 +248,13 @@ machine test_bridge_roster_all_suites_and_twins()
     let extra_test_report: @[u8] = "target: windows_x86_64\ntest plan for `test_aarch64_shifted_alu_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): Psi interpreter scheduled (required); native scheduled (required); bindings: none\ntest plan for `test_aarch64_trapping_shift_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): Psi interpreter scheduled (required); native scheduled (required); bindings: none\ntest `test_aarch64_shifted_alu_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): passed on Psi interpreter, native; native/Psi comparison agrees\ntest `test_aarch64_trapping_shift_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): passed on Psi interpreter, native; native/Psi comparison agrees\ntest `test_aarch64_shifted_alu_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): passed on Psi interpreter, native; native/Psi comparison agrees\n";
     let unexpected_extra_report: @[u8] = "target: windows_x86_64\ntest plan for `test_aarch64_shifted_alu_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): Psi interpreter scheduled (required); native scheduled (required); bindings: none\ntest plan for `test_aarch64_trapping_shift_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): Psi interpreter scheduled (required); native scheduled (required); bindings: none\ntest `test_aarch64_shifted_alu_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): passed on Psi interpreter, native; native/Psi comparison agrees\ntest `test_aarch64_trapping_shift_image_words` in group `ShiftImageTests::run` (target `windows_x86_64`): passed on Psi interpreter, native; native/Psi comparison agrees\ntest `test_unrelated` in group `ShiftImageTests::run` (target `windows_x86_64`): passed on Psi interpreter, native; native/Psi comparison agrees\n";
 
-    expect_true(all_15_ok && |bridge|::compare_roster_report(13u64, valid_report, "windows_x86_64") && !|bridge|::compare_roster_report(
-        13u64,
+    expect_true(all_suites_ok && |bridge|::compare_roster_report(9u64, valid_report, "windows_x86_64") && !|bridge|::compare_roster_report(
+        9u64,
         wrong_target_report,
         "windows_x86_64"
-    ) && !|bridge|::compare_roster_report(13u64, missing_second_test_report, "windows_x86_64") && bindings_twin && unavailable_twin && wrong_group_twin
-        && failed_status_twin && !|bridge|::compare_roster_report(13u64, extra_test_report, "windows_x86_64") && !|bridge|::compare_roster_report(
-        13u64,
+    ) && !|bridge|::compare_roster_report(9u64, missing_second_test_report, "windows_x86_64") && bindings_twin && unavailable_twin && wrong_group_twin
+        && failed_status_twin && !|bridge|::compare_roster_report(9u64, extra_test_report, "windows_x86_64") && !|bridge|::compare_roster_report(
+        9u64,
         unexpected_extra_report,
         "windows_x86_64"
     ));
@@ -276,7 +276,7 @@ machine test_bridge_roster_all_suites_and_twins()
         rejected
     }
 
-    machine check_all_15_suites(
+    machine check_all_suites(
         suite_index: u64,
         host: @[u8]
     ) -> bool8
@@ -292,7 +292,7 @@ machine test_bridge_roster_all_suites_and_twins()
                 let suite_valid: bool8 = |bridge|::compare_roster_report(suite_index, |byte_buffer|::buffer_as_bytes(@report), host);
                 |byte_buffer|::buffer_release(move report);
                 match suite_valid {
-                    true -> check_all_15_suites(suite_index + 1u64, host),
+                    true -> check_all_suites(suite_index + 1u64, host),
                     false -> false
                 }
             }

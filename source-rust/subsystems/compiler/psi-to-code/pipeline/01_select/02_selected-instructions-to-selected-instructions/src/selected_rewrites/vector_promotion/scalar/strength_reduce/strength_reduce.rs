@@ -54,13 +54,13 @@ mod shifted_word;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use constant_multiplies::reduce_products_with_ranges;
 #[cfg(test)]
 pub(crate) use constant_multiplies::strength_reduce_constant_multiplies;
-pub(crate) use range_checks::fold_range_checks;
+pub(crate) use constant_multiplies::{reduce_product_blocks, reduce_products_with_ranges};
 #[cfg(test)]
 use range_checks::*;
-pub(crate) use shifted_alu::fuse_shifted_alu_and_adds;
+pub(crate) use range_checks::{fold_branch_range_checks, fold_range_checks, fold_select_blocks};
+pub(crate) use shifted_alu::{fuse_shifted_alu_and_adds, fuse_shifted_blocks};
 use shifted_alu::{immediate_shift_kind, shifted_and};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -183,7 +183,7 @@ const fn decompose_mul_constant(
     None
 }
 
-const fn is_strength_reduce_candidate_kind(kind: &SelectedInstructionKind) -> bool {
+pub(super) const fn is_strength_reduce_candidate_kind(kind: &SelectedInstructionKind) -> bool {
     matches!(
         kind,
         SelectedInstructionKind::MultiplyAddI64

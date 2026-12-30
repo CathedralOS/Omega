@@ -49,16 +49,10 @@ pub(crate) struct Construction {
 
 /// An index or payload value where a running machine names evidence: one
 /// of the machine's own value parameters, a number, or integer arithmetic.
-#[allow(dead_code)] // Matched by `indexed_families`; awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EvidenceTerm {
     Parameter(u32),
     Literal(i128),
-    Binary(
-        IndexOp,
-        std::sync::Arc<EvidenceTerm>,
-        std::sync::Arc<EvidenceTerm>,
-    ),
 }
 
 /// A data declaration indexed by values, as the signature needs it.
@@ -95,11 +89,9 @@ pub(crate) struct FamilyValue {
 /// What an index or a payload value of a family ranges over: an integer,
 /// or mathematical data (`data Lookup<C: Ctx, T: Ty>`, a derivation indexed
 /// by a context and a type).
-#[allow(dead_code)] // Matched by `indexed_families`; awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FamilyDomain {
     Integer(IntegerType),
-    Data(StructuralTypeId),
 }
 
 impl FamilyValue {
@@ -107,16 +99,8 @@ impl FamilyValue {
     pub(crate) fn integer(&self) -> Option<IntegerType> {
         match self.domain {
             FamilyDomain::Integer(integer) => Some(integer),
-            FamilyDomain::Data(_) => None,
         }
     }
-}
-
-/// The place that stands for index `position` of a family when it is
-/// data, in a clause over the family: after `self`, which is place 1
-/// (`body::self_place`).
-pub(crate) fn index_place(position: usize) -> Option<semantic_vocabulary::PlaceId> {
-    semantic_vocabulary::PlaceId::new(position as u64 + 2)
 }
 
 #[derive(Debug, Clone)]
@@ -137,33 +121,12 @@ pub(crate) struct FamilyChild {
     pub(crate) at: Vec<FamilyTerm>,
 }
 
-/// An integer operator in a computed index (`Length + 1`, `Length - 1`, `2 * N`).
-#[allow(dead_code)] // Matched by `indexed_families`; awaiting `side_table_lowering` wiring.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IndexOp {
-    Add,
-    Sub,
-    Mul,
-}
-
 /// What a type argument of the family is, where a case or a formal names
 /// the family at arguments.
-#[allow(dead_code)] // Matched by `indexed_families`; awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FamilyTerm {
-    /// The declaration's own parameter at this position.
-    Index(u32),
     /// The payload value at this position of the case that holds the child.
     Payload(u32),
-    Literal(i128),
-    /// Any other name: a formal or a local of the machine that names the
-    /// type, by its symbol.
-    Name(SymbolHandle),
-    Binary(
-        IndexOp,
-        std::sync::Arc<FamilyTerm>,
-        std::sync::Arc<FamilyTerm>,
-    ),
 }
 
 /// A theorem over a family, as the signature needs it.
@@ -187,17 +150,12 @@ pub(crate) struct FamilyTheorem {
 /// termination.md, "Ranking": a ranking view may be "a proper subtree",
 /// and contracts.md, "Citation and induction": "Proof/compile-time
 /// recursion may rank on mathematical structure".
-#[allow(dead_code)] // Matched by `indexed_families`; awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FamilyRank {
     /// One of the family's indices, by position, of an unsigned type
     /// (`terminates by Length`). Each cited child's value of it is shown
     /// to be smaller.
     Index(u32),
-    /// The evidence itself (`terminates by evidence`). The theorem is cited
-    /// only at a child of the case it dispatched on, which is a proper part
-    /// of the evidence, so nothing more is owed.
-    Evidence,
 }
 
 /// What a theorem's body does in one case of the family.

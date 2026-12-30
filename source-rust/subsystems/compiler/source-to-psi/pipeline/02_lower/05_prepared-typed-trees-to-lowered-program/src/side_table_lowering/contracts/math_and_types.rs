@@ -1867,11 +1867,6 @@ fn lower_open_callback_result_relation(
                         ),
                     });
                 }
-                ValueType::Rigid(_) => {
-                    return Err(unavailable(
-                        "callback result relation over rigid type parameter",
-                    ));
-                }
             }
         }
         argument_indices.push(index);

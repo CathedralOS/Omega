@@ -172,6 +172,109 @@ fn inspecting_a_record_calls_the_callback_once_per_field_when_interpreted_and_bu
 }
 
 #[test]
+fn transparent_aliases_keep_the_records_identity_and_runtime_fields() {
+    let build = include_str!("../../fixtures/reflection/run/inspect_record_fields/build.omg");
+    let source = r#"
+use {omega}/language/core/types/reflect.omg;
+
+data Peer [copy] {
+    # 4 port: u64;
+    # 19 network: u64;
+}
+data Endpoint = Peer;
+data Remote = Endpoint;
+
+machine describe<Kind>(total: @mutable u64, info: @|reflect|::FieldInfo) requires Kind == u64 {
+    $total = $total +% match info.has_stable_number && info.owner_identity == "Peer" {
+        true -> info.stable_number,
+        false -> 0u64
+    };
+}
+machine read<Kind>(total: @mutable u64, info: @|reflect|::FieldInfo, value: @Kind) requires Kind == u64 {
+    $total = $total +% $value;
+}
+machine increment<Kind>(total: @mutable u64, info: @|reflect|::FieldInfo, value: @mutable Kind) requires Kind == u64 {
+    $value = $value +% info.stable_number;
+    $total = $total +% 1u64;
+}
+
+public machine main() crashes? Trap {
+    mutable total: u64;
+    mutable peer: Peer = Peer { port: 80, network: 3 };
+    |reflect|::inspect_record_fields::<Remote, describe>(@mutable total);
+    |reflect|::visit_runtime_fields::<Endpoint, read>(@peer, @mutable total);
+    |reflect|::visit_runtime_fields_mut::<Remote, increment>(@mutable peer, @mutable total);
+    transition total == 108 && peer.port == 84 && peer.network == 22 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    let project = project::stage(
+        "reflection-record-alias",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+    for command in ["run", "build"] {
+        let (status, report) = run_project(&[command], project.path());
+        assert_eq!(status, Some(0), "{command}: {report}");
+    }
+}
+
+#[test]
+fn field_type_guards_select_the_typed_value_after_earlier_runtime_arms() {
+    let build = include_str!("../../fixtures/reflection/run/inspect_record_fields/build.omg");
+    let source = r"
+use {omega}/language/core/types/reflect.omg;
+data Observation {
+    # 20 high: u64;
+    # 35 online: bool8;
+    # 48 other: bool8;
+}
+data Sample = Observation;
+
+machine boolean(value: bool8) -> u64 {
+    transition value {
+        true -> 1,
+        false -> 0
+    }
+}
+
+machine visit<Kind>(seen: @mutable u64, info: @|reflect|::FieldInfo, value: @Kind)
+    requires Kind == u64 || Kind == bool8
+{
+    let decoded: u64 = match {
+        info.stable_number == 48 -> 5,
+        Kind == bool8 -> boolean($value),
+        _ -> $value as u64
+    };
+    $seen = $seen +| decoded;
+}
+
+public machine main() crashes? Trap {
+    mutable found: u64;
+    let input: Observation = Observation { high: 12, online: true, other: false };
+    |reflect|::visit_runtime_fields::<Sample, visit>(@input, @mutable found);
+    transition found == 18 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+";
+    let project = project::stage(
+        "reflection-type-guard",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+    for command in ["run", "build"] {
+        let (status, report) = run_project(&[command], project.path());
+        assert_eq!(status, Some(0), "{command}: {report}");
+    }
+}
+
+#[test]
 fn a_callback_with_a_precondition_the_binder_does_not_publish_is_refused() {
     let name = "source-rust/application/tests/fixtures/reflection/fail/inspect_record_fields_input_precondition";
     let expected = std::fs::read_to_string(fixture(name).join("expected.txt")).unwrap();

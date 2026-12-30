@@ -5,6 +5,7 @@ use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance_for;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use selected_instructions::{FrameStorageSlotId, LocalStorageSlotId};
 
 /// Reserve the operation's one `Boundary` local slot and return a pointer
@@ -12,7 +13,7 @@ use selected_instructions::{FrameStorageSlotId, LocalStorageSlotId};
 /// reserved by this operation.
 pub(crate) fn boundary_scratch(
     builder: &mut Builder<'_>,
-    row: &legalized_operations::LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     anchor: PlaceId,
     byte_size: u32,
     alignment: u16,

@@ -10,22 +10,23 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use crate::instruction_selection::selection::construction::scalar_graph::structural::scaled_element_index;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, IntegerSign, LegalizedScalarInstruction, LegalizedScalarInstructionKind, PlaceId,
-    SelectedInstructionProvenance, SelectedMemoryAccessRole, VirtualRegisterId, memory,
+    Builder, IntegerSign, LegalizedScalarInstructionKind, PlaceId, SelectedInstructionProvenance,
+    SelectedMemoryAccessRole, VirtualRegisterId, memory,
 };
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::structural_inputs::structural_reference_input::element_leaf_geometry;
 use terminal_psi::StructuralTypeShape;
 
 pub(crate) fn element_observation(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match &row.kind {
+    match row.payload() {
         LegalizedScalarInstructionKind::ElementViewRead { .. } => {
             element_view_read(function, builder, row)
         }
@@ -79,7 +80,7 @@ pub(crate) struct ElementViewReadLocation {
 pub(crate) fn element_view_read_location(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<ElementViewReadLocation, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::ElementViewRead {
         source: ref descriptor,
@@ -89,7 +90,7 @@ pub(crate) fn element_view_read_location(
         accepted_fact,
         ref path,
         ref indices,
-    } = row.kind
+    } = *row.payload()
     else {
         return Err(invalid());
     };
@@ -193,7 +194,7 @@ pub(crate) fn element_view_read_location(
 fn element_view_read(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let location = element_view_read_location(function, builder, row)?;
     let output = builder.register(
@@ -239,7 +240,7 @@ fn element_view_read(
 
 fn element_view_length_from_view(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     view: crate::instruction_selection::selection::element_view_homes::ElementViewHomes,
     length_byte_offset: u32,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {

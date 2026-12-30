@@ -1,13 +1,11 @@
 // Package entry point for Stage 01 `assembly`.
 //
 // Directory map:
-// - `assembly.omg`: package entry point wiring assembly contract and signature/fact clause parsers.
+// - `assembly.omg`: package entry point wiring inline assembly contract clause parsing.
 // - `assembly_contracts.omg`: inline assembly contract clause parsing.
-// - `signature_and_fact_clauses.omg`: machine signature and fact clause parsing.
 // - `assembly_and_signatures_test.omg`: Psi + native verification suite.
 
 use assembly_contracts.omg;
-use signature_and_fact_clauses.omg as signature_clauses;
 
 public machine stage01_assembly_is_instruction_end(
     token_kind: u32
@@ -20,20 +18,4 @@ public machine stage01_assembly_label_starts(
     second_token_kind: u32
 ) -> bool8 {
     |assembly_contracts|::assembly_label_starts(first_is_name_like, second_token_kind)
-}
-
-public machine stage01_assembly_validate_signature_clauses(
-    has_named_binding: bool8,
-    proposition_count: u32,
-    suspends_clause_count: u32,
-    blocks_clause_count: u32,
-    terminates_opt_out_count: u32
-) -> u32 {
-    |signature_clauses|::validate_signature_clauses(has_named_binding, proposition_count, suspends_clause_count, blocks_clause_count, terminates_opt_out_count)
-}
-
-public machine stage01_assembly_classify_membership_fact_rhs(
-    token_kinds: @[u32]
-) -> u32 {
-    |signature_clauses|::classify_membership_fact_rhs(token_kinds)
 }

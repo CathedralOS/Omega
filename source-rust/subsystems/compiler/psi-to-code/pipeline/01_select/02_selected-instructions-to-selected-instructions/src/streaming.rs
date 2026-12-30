@@ -88,7 +88,6 @@ pub struct Stage05Pass0Worker<'a> {
     encoded_scratch: EncodedScalarAnalyzeScratch,
     machines: MachineContexts<'a>,
     promote_scratch: PackedPromotionWorkerScratch,
-    slab: selected_instructions::SelSlab,
     emit_rows: Option<crate::aegraph::EmitRows<'a>>,
 }
 
@@ -563,7 +562,6 @@ impl PreparedSelectedOptimization {
             encoded_scratch: EncodedScalarAnalyzeScratch::default(),
             machines: MachineContexts::new(&self.base_contracts, &self.register_environment),
             promote_scratch: PackedPromotionWorkerScratch::default(),
-            slab: selected_instructions::SelSlab::default(),
             emit_rows,
         }
     }
@@ -738,7 +736,6 @@ impl PreparedSelectedOptimization {
                 needs_late_x86: false,
             });
         };
-        worker.slab.clear_retain_capacity();
         let deployment = self.base_contracts.x86_deployment_features().with_implied();
         let entry_implied = entry_features.with_implied();
         let run_late_x86 = deployment.contains(X86TargetFeature::Avx512f)
@@ -761,7 +758,6 @@ impl PreparedSelectedOptimization {
             worker.emit_rows.as_ref(),
             &mut worker.machines,
             &mut worker.promote_scratch,
-            &mut worker.slab,
         )
         .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
         let x86_post_avx_dispatch = Some(summarize_x86_dispatch(
@@ -945,6 +941,7 @@ impl PreparedSelectedOptimization {
         scratch: &mut SelectedOptWorkerScratch<'_>,
         slab: &mut selected_instructions::SelSlab,
     ) -> Result<OptimizedFunctionOutput, SelectedInstructionOptimizationError> {
+        slab.clear_retain_capacity();
         let initial_snapshot =
             capture_snapshots.then(|| (function.clone(), selected_value_ranges.clone()));
 
@@ -962,7 +959,6 @@ impl PreparedSelectedOptimization {
                 self.allow_address_offset_fold,
                 &mut scratch.baseline,
             );
-            slab.clear_retain_capacity();
         }
         let after_addressing_snapshot =
             capture_snapshots.then(|| (function.clone(), selected_value_ranges.clone()));
@@ -1015,9 +1011,6 @@ impl PreparedSelectedOptimization {
                                 f.run_late_x86,
                             )
                         });
-                    if mutated {
-                        slab.clear_retain_capacity();
-                    }
                     let outcome = promote_and_simplify_one_function(
                         &mut function,
                         promo_entry,
@@ -1031,7 +1024,6 @@ impl PreparedSelectedOptimization {
                         scratch.emit_rows.as_ref(),
                         &mut scratch.machines,
                         &mut scratch.promote,
-                        slab,
                     )
                     .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
                     mutated |= outcome.may_have_mutated;
@@ -1097,11 +1089,7 @@ impl PreparedSelectedOptimization {
                 }
                 StructuralRewrite::ReductionReassociation
                 | StructuralRewrite::PressureAwareScheduling => {
-                    let before = (rewrite == StructuralRewrite::ReductionReassociation
-                        && selected_value_ranges.is_some()
-                        && !function.calls.is_empty())
-                    .then(|| function.blocks.clone());
-                    let changed = crate::pressure_order::apply_with_capacity(
+                    crate::pressure_order::apply_observing_changes(
                         std::slice::from_mut(&mut function),
                         crate::pressure_order::Mode {
                             schedule: rewrite == StructuralRewrite::PressureAwareScheduling,
@@ -1118,17 +1106,19 @@ impl PreparedSelectedOptimization {
                                 &self.register_environment,
                             )
                         },
+                        |original, candidate| {
+                            if rewrite == StructuralRewrite::ReductionReassociation
+                                && !original.calls.is_empty()
+                                && let Some(ranges) = selected_value_ranges.as_mut()
+                            {
+                                crate::selected_rewrites::invalidate_reassociated_partials(
+                                    &original.blocks,
+                                    candidate,
+                                    Arc::make_mut(ranges),
+                                );
+                            }
+                        },
                     );
-                    if !changed.is_empty()
-                        && let Some(before) = before
-                        && let Some(ranges) = selected_value_ranges.as_mut()
-                    {
-                        crate::selected_rewrites::invalidate_reassociated_partials(
-                            &before,
-                            &function,
-                            Arc::make_mut(ranges),
-                        );
-                    }
                 }
                 StructuralRewrite::LoopOptimization => {
                     if !self.base_contracts.allows_opportunistic_vector_registers() {

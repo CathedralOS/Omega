@@ -275,7 +275,7 @@ impl<'a> ClauseScope<'a> {
                         .structural_result_place()
                         .map(|place_id| (place_id, record_id)),
                 ),
-                Some(ValueType::Rigid(_)) | None => (None, None, None),
+                None => (None, None, None),
             }
         } else {
             (None, None, None)
@@ -1016,7 +1016,6 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
                             structural_type,
                         });
                     }
-                    ValueType::Rigid(_) => {}
                 }
                 parameters.push(value_type);
             }
@@ -1220,7 +1219,6 @@ fn lower_contract_layout_type_reference(
                     context.intern_scalar_element_record(scalar_type, qual),
                     terminal_psi::StructuralMultiplicity::Unrestricted,
                 ),
-                ValueType::Rigid(_) => return Ok(None),
             };
             let array_record = context.intern_fixed_array_record(
                 elem_record,
@@ -1510,7 +1508,6 @@ pub(super) fn collect_contract_layout_queries(
                             }
                         }
                     }
-                    Some(ValueType::Rigid(_)) => return Ok(()),
                 };
                 out.push((expression_handle, term));
             } else {

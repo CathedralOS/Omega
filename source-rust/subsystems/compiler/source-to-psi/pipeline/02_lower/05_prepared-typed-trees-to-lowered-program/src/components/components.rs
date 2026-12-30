@@ -201,7 +201,7 @@ pub(crate) fn components<'a>(
         }
     }
     let mut non_tail_ranked = Vec::new();
-    for (machine, body) in bodies.iter() {
+    for (machine, _body) in bodies.iter() {
         let this = index(machine);
         let signature =
             terminal_check_tables::row(signatures, machine, machine, Construct::Machine)?;
@@ -255,15 +255,6 @@ pub(crate) fn components<'a>(
             // unchanged. Jumps still prove substituted `requires` and descent.
             if let Some(reason) = cyclic_theorems(&calls, &table, this, members, theorems) {
                 return unserved(Unserved::Call(reason));
-            }
-            let rigid = |value_type: &ValueType| matches!(value_type, ValueType::Rigid(_));
-            if signature.parameters.iter().any(rigid)
-                || signature.result.as_ref().is_some_and(rigid)
-                || body.slots.iter().any(rigid)
-            {
-                return unserved(Unserved::Machine(
-                    "value of a type parameter on a call cycle",
-                ));
             }
             if let CrashCeiling::Authored(routes) = &signature.crashes
                 && routes.iter().any(|bucket| {
@@ -937,7 +928,6 @@ fn unchanged_inputs(body: &Body, signature: &Signature) -> Vec<bool> {
             | Statement::GlobalDescriptorTable { .. }
             | Statement::FxState { .. }
             | Statement::PrivilegeExit { .. }
-            | Statement::AssemblyAdjacent { .. }
             | Statement::AssemblyGraph { .. }
             | Statement::Witness { .. }
             | Statement::Decompose { .. }
@@ -1010,7 +1000,6 @@ fn needs_separate_entry(
             | Statement::GlobalDescriptorTable { .. }
             | Statement::FxState { .. }
             | Statement::PrivilegeExit { .. }
-            | Statement::AssemblyAdjacent { .. }
             | Statement::AssemblyGraph { .. }
             | Statement::Witness { .. }
             | Statement::Decompose { .. }
@@ -1191,7 +1180,6 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
             }
             // Declarations, erased terms, and reference captures make no calls.
             Statement::AssemblyRegister { .. }
-            | Statement::AssemblyAdjacent { .. }
             | Statement::Declare { .. }
             | Statement::Witness { .. }
             | Statement::CaptureReference { .. } => {}
@@ -1312,7 +1300,7 @@ fn call<'body>(
 
 fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyWalk<'body, '_>) {
     match &value.kind {
-        ExpressionKind::TheoremApplication { .. } | ExpressionKind::Applied { .. } => {}
+        ExpressionKind::TheoremApplication { .. } => {}
         ExpressionKind::Atomic(operation) => {
             for operand in operation.inputs() {
                 expression(operand, false, sites);
@@ -1323,16 +1311,10 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
                 expression(input, false, sites);
             }
         }
-        ExpressionKind::DescriptorControl(operation) => {
-            for (input, _) in operation.inputs() {
-                expression(input, false, sites);
-            }
-        }
         ExpressionKind::SavedSubject(_)
         | ExpressionKind::Integer(_)
         | ExpressionKind::WideInteger(_)
         | ExpressionKind::Float(_)
-        | ExpressionKind::ErasedApplication(_)
         | ExpressionKind::ScalarApplication { .. }
         | ExpressionKind::ByteLiteral(_)
         | ExpressionKind::MachineValue { .. }

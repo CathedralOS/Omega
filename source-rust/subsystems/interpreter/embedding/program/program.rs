@@ -4,9 +4,11 @@
 // We share a canonical module (`ProgramStorage::Borrowed` or `Retained`) across
 // independent `TerminalInstance` activations via `Arc<AdmittedTerminalProgram>`.
 // Declaration lookups (`machines`, `structural_types`, `boundary_machines`)
-// return zero-copy `ProgramDeclarations` views that overlay admitted
-// `target_layouts` or `scalar_geometry` replacements without cloning the
-// module. Derived tables (`memberships`, `package_sites`, `primitive_stores`,
+// return zero-copy single-slice `ProgramDeclarations` views. When admitted
+// `target_layouts` or `scalar_geometry` override base structural types,
+// `AdmittedTerminalProgram` merges them once at construction into ONE frozen
+// sorted slice so every read performs a single lookup with zero runtime overlay
+// shadowing. Derived tables (`memberships`, `package_sites`, `primitive_stores`,
 // `claim_roster`, `compiled` VM bytecode, and `callable_values`) initialize
 // lazily inside `OnceLock`s so invocations that never touch a feature pay
 // nothing for it; `with_context` shares `catalogs` and module-level
@@ -45,7 +47,8 @@ pub(crate) struct AdmittedTerminalProgram<'artifact> {
     pub(crate) identity: terminal_codec::TerminalExecutionIdentity,
     pub(crate) catalogs: std::sync::Arc<ProgramStorage<'artifact>>,
     pub(crate) target_layouts: Option<std::sync::Arc<psi_target_layouts::AdmittedTargetLayouts>>,
-    pub(crate) scalar_geometry: Option<std::sync::Arc<[StructuralTypeDeclaration]>>, // Shadows `target_layouts.resolved_records()` when present.
+    /// Single frozen merged structural-type table for this execution context.
+    structural_types_overlay: StructuralTypeOverlay,
 
     // Lazily derived per-context caches (bypassed for mutable `ProgramStorage::Fixture`)
     /// Prepared from this exact declaration view, including any layout
@@ -95,6 +98,58 @@ pub(crate) struct AdmittedTerminalProgram<'artifact> {
     /// Whether any declared structural type in this execution context carries a
     /// `FixedArray` with an `ArrayExtent::Application` length.
     has_application_array_extents: std::sync::OnceLock<bool>,
+}
+
+/// Context-specific frozen structural-type table materialized once at program
+/// admission or context binding. All declaration lookups read one sorted slice
+/// with zero runtime overlay shadowing.
+enum StructuralTypeOverlay {
+    Base,
+    TargetLayouts(Option<std::sync::Arc<[StructuralTypeDeclaration]>>),
+    ScalarGeometry {
+        source: std::sync::Arc<[StructuralTypeDeclaration]>,
+        merged: Option<std::sync::Arc<[StructuralTypeDeclaration]>>,
+    },
+}
+
+impl StructuralTypeOverlay {
+    fn materialize(
+        base: &[StructuralTypeDeclaration],
+        target_layouts: Option<&psi_target_layouts::AdmittedTargetLayouts>,
+        scalar_geometry: Option<std::sync::Arc<[StructuralTypeDeclaration]>>,
+    ) -> Self {
+        if let Some(source) = scalar_geometry {
+            let merged = declarations::merge_declarations(base, &source);
+            Self::ScalarGeometry { source, merged }
+        } else if let Some(layouts) = target_layouts {
+            let merged = declarations::merge_declarations(base, layouts.resolved_records());
+            Self::TargetLayouts(merged)
+        } else {
+            Self::Base
+        }
+    }
+
+    #[inline]
+    fn merged_slice(&self) -> Option<&[StructuralTypeDeclaration]> {
+        match self {
+            Self::Base => None,
+            Self::TargetLayouts(merged) | Self::ScalarGeometry { merged, .. } => merged.as_deref(),
+        }
+    }
+
+    fn matches_scalar_geometry(
+        &self,
+        requested: Option<&std::sync::Arc<[StructuralTypeDeclaration]>>,
+    ) -> bool {
+        match (self, requested) {
+            (Self::ScalarGeometry { source, .. }, Some(requested)) => {
+                std::sync::Arc::ptr_eq(source, requested) || source == requested
+            }
+            (Self::Base | Self::TargetLayouts(_), None) => true,
+            (Self::ScalarGeometry { .. }, None)
+            | (Self::Base | Self::TargetLayouts(_), Some(_)) => false,
+        }
+    }
 }
 
 /// One `WriteOnlyPrimitiveStore` of this program, by machine and
@@ -211,11 +266,16 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
         target_layouts: Option<std::sync::Arc<psi_target_layouts::AdmittedTargetLayouts>>,
         scalar_geometry: Option<std::sync::Arc<[StructuralTypeDeclaration]>>,
     ) -> Self {
+        let structural_types_overlay = StructuralTypeOverlay::materialize(
+            &catalogs.types.structural_types,
+            target_layouts.as_deref(),
+            scalar_geometry,
+        );
         Self {
             identity,
             catalogs,
             target_layouts,
-            scalar_geometry,
+            structural_types_overlay,
             memberships: std::sync::OnceLock::new(),
             package_sites: std::sync::Arc::new(std::sync::OnceLock::new()),
             primitive_stores: std::sync::OnceLock::new(),
@@ -234,11 +294,16 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
         target_layouts: Option<std::sync::Arc<psi_target_layouts::AdmittedTargetLayouts>>,
         scalar_geometry: Option<std::sync::Arc<[StructuralTypeDeclaration]>>,
     ) -> Self {
+        let structural_types_overlay = StructuralTypeOverlay::materialize(
+            &self.catalogs.types.structural_types,
+            target_layouts.as_deref(),
+            scalar_geometry,
+        );
         Self {
             identity: self.identity.clone(),
             catalogs: std::sync::Arc::clone(&self.catalogs),
             target_layouts,
-            scalar_geometry,
+            structural_types_overlay,
             memberships: std::sync::OnceLock::new(),
             package_sites: std::sync::Arc::clone(&self.package_sites),
             primitive_stores: std::sync::OnceLock::new(),
@@ -279,12 +344,19 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
             .as_ref()
     }
 
+    pub(crate) fn matches_scalar_geometry(
+        &self,
+        requested: Option<&std::sync::Arc<[StructuralTypeDeclaration]>>,
+    ) -> bool {
+        self.structural_types_overlay
+            .matches_scalar_geometry(requested)
+    }
+
     pub(crate) fn reserved_structural_identities(
         &self,
     ) -> Option<&crate::memory::primitives::structural_identities::ReservedStructuralIdentities>
     {
-        #[cfg(test)]
-        if matches!(*self.catalogs, ProgramStorage::Fixture(_)) {
+        if self.is_fixture() {
             return None;
         }
         Some(self.reserved_structural_identities.get_or_init(|| {
@@ -297,8 +369,7 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
     }
 
     pub(crate) fn has_application_array_extents(&self) -> bool {
-        #[cfg(test)]
-        if matches!(*self.catalogs, ProgramStorage::Fixture(_)) {
+        if self.is_fixture() {
             return true;
         }
         *self.has_application_array_extents.get_or_init(|| {
@@ -315,8 +386,7 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
     }
 
     pub(crate) fn compiled(&self) -> Option<&crate::instructions::vm::CompiledProgram> {
-        #[cfg(test)]
-        if matches!(*self.catalogs, ProgramStorage::Fixture(_)) {
+        if self.is_fixture() {
             return None;
         }
         Some(
@@ -405,8 +475,7 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
     pub(crate) fn intrinsic_memberships(
         &self,
     ) -> std::borrow::Cow<'_, terminal_semantics::IntrinsicMemberships> {
-        #[cfg(test)]
-        if matches!(*self.catalogs, ProgramStorage::Fixture(_)) {
+        if self.is_fixture() {
             return std::borrow::Cow::Owned(self.prepare_memberships());
         }
         std::borrow::Cow::Borrowed(self.memberships.get_or_init(|| self.prepare_memberships()))
@@ -423,8 +492,7 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
                 self.structural_types().values(),
             )
         };
-        #[cfg(test)]
-        if matches!(*self.catalogs, ProgramStorage::Fixture(_)) {
+        if self.is_fixture() {
             return prepare().map(std::borrow::Cow::Owned);
         }
         self.claim_roster
@@ -479,11 +547,7 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
         std::borrow::Cow<'_, crate::storage::primitive_storage::PrimitiveStorePlan>,
         TerminalInterpretError,
     > {
-        #[cfg(test)]
-        let fixture = matches!(*self.catalogs, ProgramStorage::Fixture(_));
-        #[cfg(not(test))]
-        let fixture = false;
-        if !fixture {
+        if !self.is_fixture() {
             let stores = self
                 .primitive_stores
                 .get_or_init(|| self.prepare_primitive_stores());
@@ -512,6 +576,7 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
 impl AdmittedTerminalProgram<'_> {
     #[cfg(test)]
     pub(crate) fn fixture_module_mut(&mut self) -> &mut TerminalModule {
+        self.structural_types_overlay = StructuralTypeOverlay::Base;
         self.package_sites = std::sync::Arc::new(std::sync::OnceLock::new());
         self.callable_values = std::sync::Arc::new(std::sync::OnceLock::new());
         let storage = std::sync::Arc::get_mut(&mut self.catalogs)
@@ -644,14 +709,12 @@ impl AdmittedTerminalProgram<'_> {
         )
     }
 
+    #[inline]
     pub(crate) fn structural_types(&self) -> ProgramDeclarations<'_, StructuralTypeDeclaration> {
-        ProgramDeclarations::with_replacements(
-            &self.catalogs.types.structural_types,
-            self.scalar_geometry.as_deref().unwrap_or_else(|| {
-                self.target_layouts
-                    .as_ref()
-                    .map_or(&[], |layouts| layouts.resolved_records())
-            }),
+        ProgramDeclarations::new(
+            self.structural_types_overlay
+                .merged_slice()
+                .unwrap_or(&self.catalogs.types.structural_types),
         )
     }
 

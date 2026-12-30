@@ -1,9 +1,10 @@
 // Scalar array establishment lowering and contiguous shared byte-slice aliasing analysis
 // so `[u8; N]` arrays read sequentially from an immutable `@[u8]` view alias its backing bytes directly.
 
-use super::super::{Builder, LegalizedScalarInstruction, local_storage};
+use super::super::{Builder, local_storage};
 use super::place_aliasing::PlaceAliasingFacts;
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use calling_conventions::terminal_layout::ScalarArrayStorage;
 use legalized_operations::LegalizedScalarInstructionKind as Kind;
 use semantic_vocabulary::{
@@ -720,7 +721,8 @@ impl ByteSliceArrayAliasPlan {
                             ctx.source, read_place,
                         )
                         .and_then(|root_ty| ctx.source.geometry().shape(root_ty).ok())
-                        .is_none_or(|shape| shape.byte_size <= 16)
+                        .map(|shape| shape.byte_size <= 16)
+                        .unwrap_or(true)
                     {
                         continue;
                     }
@@ -778,10 +780,12 @@ impl ByteSliceArrayAliasPlan {
                     let total_bytes = storage.shape().byte_size;
                     let dest_spec = ctx.vector_ssa.spec(result.place);
                     if !block_reads.is_empty()
-                        && dest_spec.is_none_or(|spec| {
-                            spec.total_bytes == total_bytes
-                                && matches!(spec.chunk_bytes, 16 | 32 | 64)
-                        })
+                        && dest_spec
+                            .map(|spec| {
+                                spec.total_bytes == total_bytes
+                                    && matches!(spec.chunk_bytes, 16 | 32 | 64)
+                            })
+                            .unwrap_or(true)
                         && result.claims.is_empty()
                         && result.qualification_establishments.is_empty()
                         && ctx
@@ -910,7 +914,9 @@ impl ByteSliceArrayAliasPlan {
                                         && chunk_bytes == 32
                                         && chunk_count == 2
                                         && block_has_512_join
-                                        && dest_spec.is_none_or(|spec| spec.chunk_bytes == 64);
+                                        && dest_spec
+                                            .map(|spec| spec.chunk_bytes == 64)
+                                            .unwrap_or(true);
                                     self.packed_chunk_copies.push(PackedChunkArrayCopy {
                                         operation: row.operation,
                                         chunk_bytes,
@@ -1098,7 +1104,7 @@ fn instruction_preserves_scalar_reads(kind: &Kind) -> bool {
 
 fn load_packed_chunk_array_copy_chunks(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     copy: PackedChunkArrayCopy,
     prov_slot: &mut Option<selected_instructions::SelectedInstructionProvenance>,
@@ -1196,7 +1202,7 @@ fn load_packed_chunk_array_copy_chunks(
 
 fn emit_packed_chunk_array_copy_into_vector_ssa(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     dest_place: PlaceId,
     vec_spec: super::super::vector_ssa::VectorSsaSpec,
@@ -1251,7 +1257,7 @@ fn emit_packed_chunk_array_copy_into_vector_ssa(
 
 fn emit_packed_chunk_array_copy(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     slot: selected_instructions::LocalStorageSlotId,
     dest_place: PlaceId,
@@ -1366,7 +1372,7 @@ pub(super) fn fragment_width(storage: ScalarArrayStorage) -> Option<u32> {
 
 fn establish_in_fragments(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     established: &terminal_psi::StructuralOperationResult,
     storage: ScalarArrayStorage,
@@ -1388,7 +1394,8 @@ fn establish_in_fragments(
                 && !fact.escapes_address
         }) && facts
             .get(index + 1)
-            .is_none_or(|next| next.place != candidate)
+            .map(|next| next.place != candidate)
+            .unwrap_or(true)
     };
     if !transport.place_facts_sorted
         || !non_escaping(place)
@@ -1459,13 +1466,13 @@ fn establish_in_fragments(
 
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let (established, storage, elements) =
         crate::instruction_selection::selection::scalar_array_input::storage(
             source,
-            Some(&row.kind),
+            Some(row.payload()),
             row.result,
         )
         .ok_or_else(|| SelectedInstructionError::custody())?;
@@ -1882,7 +1889,7 @@ mod tests {
             let (declaration, inputs) = fixture.header().native_layout_inputs();
             let source =
                 NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
-            establish(&source, &row, builder).unwrap();
+            establish(&source, &super::EmissionRow::fixture(&row), builder).unwrap();
             let has_image_address = builder.instructions.iter().any(|ins| {
                 matches!(
                     ins.kind,
@@ -2532,16 +2539,21 @@ SelectedInstructionKind::ImageAddress {reference} if builder.payloads.image(refe
             let source =
                 NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
             builder.transport.place_aliasing = super::PlaceAliasingFacts::analyze(&source, false);
-            establish(&source, &row, builder).unwrap();
+            establish(&source, &super::EmissionRow::fixture(&row), builder).unwrap();
             if usage == ArrayUse::DeferredRead {
                 let instructions = &legalized.blocks[0].instructions;
                 super::super::super::structural_local::establish(
                     &source,
-                    &instructions[1],
+                    &super::EmissionRow::fixture(&instructions[1]),
                     builder,
                 )
                 .unwrap();
-                super::super::leaf_copy::reseat(&source, &instructions[2], builder).unwrap();
+                super::super::leaf_copy::reseat(
+                    &source,
+                    &super::EmissionRow::fixture(&instructions[2]),
+                    builder,
+                )
+                .unwrap();
             }
             if matches!(usage, ArrayUse::Read | ArrayUse::DeferredRead) && shape.byte_size <= 64 {
                 assert!(builder.transport.local_slots.is_empty());
@@ -2552,7 +2564,9 @@ SelectedInstructionKind::ImageAddress {reference} if builder.payloads.image(refe
                         .contains(&array_op)
                 );
                 let read = legalized.blocks[0].instructions.last().unwrap();
-                let output = super::super::super::read(&source, builder, read).unwrap();
+                let output =
+                    super::super::super::read(&source, builder, &super::EmissionRow::fixture(read))
+                        .unwrap();
                 assert!(
                     output == second_register
                         || builder.instructions.last().unwrap().operands[0].virtual_register

@@ -848,7 +848,7 @@ fn finish_storage_inner(
 /// `Err(_)` when the stores it plans cannot be validated, which ends storage.
 #[allow(clippy::too_many_arguments)]
 fn storage_plan(
-    walks: &lower::machine_order::ModuleWalks<'_>,
+    walks: &lower::machine_order::PlanningWave<'_>,
     machine: &terminal_psi::TerminalMachine,
     names: &terminal_check_tables::CheckingRows<MachineId, MachineNames>,
     sources: &terminal_check_tables::CheckingRows<MachineId, MachineSources>,
@@ -1068,7 +1068,7 @@ fn cleanup_effects(
     }
     let place_type = |place| indexed_slot(&places, place).and_then(|slot| places[slot].1);
     let place_has_borrowed =
-        |place| tracks_native_addresses || place_type(place).is_none_or(type_id_has_borrowed);
+        |place| tracks_native_addresses || place_type(place).into_iter().all(type_id_has_borrowed);
     let mut candidates = Vec::new();
     let mut successor_edges = Vec::new();
     for block in &machine.blocks {
@@ -1102,7 +1102,7 @@ fn cleanup_effects(
                     TerminalAffineCleanupAction::DiscardRoot(_)
                         | TerminalAffineCleanupAction::DiscardResidual(_)
                 ) && module_has_disposable_type_parameter
-                    && place_type(place).is_none_or(type_id_is_disposable)
+                    && place_type(place).into_iter().all(type_id_is_disposable)
                 {
                     effects.disposable_param = true;
                 }

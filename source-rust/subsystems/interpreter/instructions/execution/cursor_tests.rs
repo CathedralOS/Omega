@@ -50,7 +50,7 @@ fn paused_return(units: u64) -> TerminalExecution<'static> {
     let first_machine = program.compiled_machine(0).unwrap();
     assert!(matches!(
         first_machine.blocks[0].ops.slice(&first_machine.pools.ops)[0],
-        CompiledOp::Generic
+        CompiledOp::Cold
     ));
     assert!(matches!(
         program.compiled_machine(1).unwrap().blocks[0].terminator,

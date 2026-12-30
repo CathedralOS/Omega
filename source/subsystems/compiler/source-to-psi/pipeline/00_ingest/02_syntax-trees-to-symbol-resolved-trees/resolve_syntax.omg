@@ -36,7 +36,7 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
 use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as lookup;
-use {stage02_declared_types}/declared_types.omg as decl_types;
+use resolve/declared_types.omg as decl_types;
 use {symbol_table}/resolved_syntax_side_table.omg;
 
 public const SYMBOL_NONE: u32 = |resolved_syntax_side_table|::SYMBOL_NONE;

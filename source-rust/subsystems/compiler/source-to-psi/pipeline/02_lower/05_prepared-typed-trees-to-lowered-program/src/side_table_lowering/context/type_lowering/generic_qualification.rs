@@ -494,7 +494,6 @@ impl<'a> SideTableContext<'a> {
             ValueType::Scalar(scalar, qualification) => {
                 format!("s{}", self.scalar_identity(scalar, qualification))
             }
-            ValueType::Rigid(rigid) => format!("g{}", rigid.0),
         }
     }
 
@@ -1094,7 +1093,6 @@ impl<'a> SideTableContext<'a> {
             (
                 StorageShape::Opaque
                 | StorageShape::BorrowingOpaque { .. }
-                | StorageShape::TypeParameter(..)
                 | StorageShape::Record(..)
                 | StorageShape::Sum(..)
                 | StorageShape::ByteSequence(..)
@@ -1105,7 +1103,6 @@ impl<'a> SideTableContext<'a> {
                 | StorageShape::PrimitiveScalar { .. },
                 StorageShape::Opaque
                 | StorageShape::BorrowingOpaque { .. }
-                | StorageShape::TypeParameter(..)
                 | StorageShape::Record(..)
                 | StorageShape::Sum(..)
                 | StorageShape::ByteSequence(..)
@@ -1174,7 +1171,6 @@ impl<'a> SideTableContext<'a> {
                 (
                     StorageShape::Opaque
                     | StorageShape::BorrowingOpaque { .. }
-                    | StorageShape::TypeParameter(..)
                     | StorageShape::Record(..)
                     | StorageShape::Sum(..)
                     | StorageShape::ByteSequence(..)
@@ -1185,7 +1181,6 @@ impl<'a> SideTableContext<'a> {
                     | StorageShape::PrimitiveScalar { .. },
                     StorageShape::Opaque
                     | StorageShape::BorrowingOpaque { .. }
-                    | StorageShape::TypeParameter(..)
                     | StorageShape::Record(..)
                     | StorageShape::Sum(..)
                     | StorageShape::ByteSequence(..)

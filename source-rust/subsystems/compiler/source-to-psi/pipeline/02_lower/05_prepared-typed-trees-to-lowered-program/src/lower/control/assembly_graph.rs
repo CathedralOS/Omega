@@ -405,7 +405,6 @@ impl Lowering<'_> {
                         | Statement::GlobalDescriptorTable { .. }
                         | Statement::FxState { .. }
                         | Statement::PrivilegeExit { .. }
-                        | Statement::AssemblyAdjacent { .. }
                         | Statement::AssemblyGraph { .. }
                         | Statement::Observe { .. }
                         | Statement::CaptureReference { .. }

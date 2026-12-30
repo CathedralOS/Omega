@@ -583,8 +583,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
         let mut arms = Vec::new();
         let mut default = None;
-        // Lower every row for diagnostics and result typing. Once a row
-        // matches unconditionally, later selectors and defaults are unreachable.
+        // Keep ordinary rows for diagnostics and result typing. Static type
+        // equations below restrict which values exist in this specialization.
         let mut push_arm = |selector: Option<Selector>, value: Expression| {
             if default.is_none() {
                 match selector {
@@ -607,15 +607,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         };
 
         if lowered_subjects.is_empty() {
-            // Subjectless match: `{ cond1 -> v1, cond2 -> v2, _ -> fallback }`
+            // A field visitor may perform different operations for each
+            // admitted type. As in a transition, decide a pure type test
+            // before lowering a value that depends on the equation.
             for arm in &arm_rows {
-                let arm_value = lower_arm(self, arm.value)?;
-                self.label_match_arm(&arm_value, &[], arm.guard);
-                if arm.guard.is_valid() {
-                    let guard_expr = self.lower_expression(arm.guard)?;
-                    push_arm(Some(Selector::Guard(guard_expr)), arm_value);
+                let mut selected = None;
+                let guard = if arm.guard.is_valid() {
+                    let condition = self.lower_expression(arm.guard)?;
+                    if self.is_compile_time_type_guard(arm.guard) {
+                        selected = eval_pure_constant_boolean(&condition);
+                    }
+                    match selected {
+                        Some(false) => continue,
+                        Some(true) => None,
+                        None => Some(Selector::Guard(condition)),
+                    }
                 } else {
-                    push_arm(None, arm_value);
+                    None
+                };
+                let value = lower_arm(self, arm.value)?;
+                self.label_match_arm(&value, &[], arm.guard);
+                push_arm(guard, value);
+                if selected == Some(true) {
+                    break;
                 }
             }
         } else if let [operand] = lowered_subjects.as_slice() {

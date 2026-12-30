@@ -101,7 +101,7 @@ fn operation(
 ) -> bool {
     use CompiledOp as F;
     use OperationKind as K;
-    if matches!(fast, F::Generic) {
+    if matches!(fast, F::Cold) {
         return true;
     }
     if op.suspension_crossing.is_some() {
@@ -116,7 +116,7 @@ fn operation(
         }) && loan_completion_ops.binary_search(&op.id).is_err()
     };
     match fast {
-        F::Generic => true,
+        F::Cold => true,
         F::FastEstablishPrimitiveLocal {
             place,
             structural_type,
@@ -572,7 +572,7 @@ fn terminator(
 ) -> bool {
     use CompiledTerminator as F;
     if block.assembly_exit.is_some() {
-        return matches!(fast, F::Generic);
+        return matches!(fast, F::Cold);
     }
     let cleanups_ok = |source: &[terminal_psi::TerminalAffineCleanupAction],
                        lowered: VmPoolRange| {
@@ -622,7 +622,7 @@ fn terminator(
         )
     };
     match fast {
-        F::Generic => true,
+        F::Cold => true,
         F::FastJump(f) => matches!(&block.terminator,
             Terminator::Jump { edge, target, cleanup_actions, arguments, .. }
             if edge_ok(f, *edge, *target, arguments, cleanup_actions)),
@@ -730,7 +730,7 @@ impl crate::embedding::program::TerminalProgram<'_> {
                 for op in block.ops.slice(&machine.pools.ops) {
                     use CompiledOp as F;
                     match op {
-                        F::Generic => out.push('g'),
+                        F::Cold => out.push('g'),
                         F::PureScalarCall { callee_idx, .. }
                         | F::FastBorrowedCall { callee_idx, .. } => {
                             write!(out, "c:{callee_idx}").unwrap()
@@ -790,7 +790,7 @@ fn write_terminator(out: &mut String, term: &CompiledTerminator) {
         .unwrap();
     };
     match term {
-        F::Generic => out.push('g'),
+        F::Cold => out.push('g'),
         F::FastJump(e) => {
             out.push('j');
             edge(out, e);

@@ -1332,7 +1332,7 @@ impl<'a> SideTableContext<'a> {
                                     }
                                     Some(self.scalar_home_identity(scalar, qualification))
                                 }
-                                ValueType::Record(..) | ValueType::Rigid(_) => None,
+                                ValueType::Record(..) => None,
                             }
                         };
                         borrowed.push(Borrowed {
@@ -1646,7 +1646,6 @@ impl<'a> SideTableContext<'a> {
         while let Some(value) = pending.pop() {
             let record = match value {
                 ValueType::Scalar(..) => continue,
-                ValueType::Rigid(_) => return Ok(true),
                 ValueType::Record(record, ..) => record,
             };
             if !visited.insert(record) {
@@ -1659,7 +1658,6 @@ impl<'a> SideTableContext<'a> {
             match &declaration.shape {
                 StorageShape::Reference { .. }
                 | StorageShape::ElementView { .. }
-                | StorageShape::TypeParameter(_)
                 | StorageShape::BorrowingOpaque { .. } => return Ok(true),
                 StorageShape::ByteSequence(carrier) => {
                     if carrier.is_borrowed() {

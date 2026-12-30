@@ -3,15 +3,16 @@
 use super::super::{Builder, SelectedInstructionKind, SelectedInstructionProvenance};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::structural_inputs::structural_reference_input::reference_source_geometry;
-use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use legalized_operations::LegalizedScalarInstructionKind;
 use selected_instructions::{
     AccessorScalarForm, MachineSemanticKind, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
 };
 
 pub(crate) fn emit(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<bool, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::AccessorScalarAccess {
@@ -20,7 +21,7 @@ pub(crate) fn emit(
         indices,
         transfer,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Ok(false);
     };

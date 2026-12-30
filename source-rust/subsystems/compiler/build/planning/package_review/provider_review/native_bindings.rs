@@ -1396,73 +1396,80 @@ fn project_unused_generic_import(
                 vocabulary::{Label, NameForm, OwnerForm},
             };
             let expected_trait_name = schema.surface.identity_text(schema.surface.trait_name);
-            let mut trait_matches = ast.root_item_handles().iter().filter_map(|&handle| {
-                let Item::Trait(trait_def) = ast.root_item(handle) else {
-                    return None;
-                };
-                if !trait_def.is_boundary {
-                    return None;
-                }
-                let trait_file = selected_file_at(files, trait_def.name.source_span())?;
-                if trait_file.package_identity != schema.surface.trait_package_identity {
-                    return None;
-                }
-                let raw_name = trait_def.name.as_str(ast);
-                let module_path = if !trait_file.origin.is_toolchain() {
-                    trait_file
-                        .logical_filename()
-                        .ok()
-                        .map(|filename| format!("{filename}::{raw_name}"))
-                } else {
-                    None
-                };
-                let nominal_path = module_path.as_deref().unwrap_or(raw_name);
-                let canonical_name = if let Some(pkg) = trait_file.package_identity {
-                    let owner_nominal = compound(
-                        NameForm::Nominal,
-                        [
-                            byte_atom(OwnerForm::Package, &pkg.digest()),
-                            atom(Label::Path, nominal_path),
-                        ],
-                    );
-                    Some(compound(
-                        Tag::TraitApplication,
-                        [
-                            atom(Tag::Declaration, &owner_nominal),
-                            compound(Tag::Arguments, std::iter::empty::<String>()),
-                            compound(Tag::Lifetimes, std::iter::empty::<String>()),
-                        ],
-                    ))
-                } else if trait_file.origin.is_toolchain() {
-                    let owner_nominal = compound(
-                        NameForm::Nominal,
-                        [atom(OwnerForm::Toolchain, ""), atom(Label::Path, raw_name)],
-                    );
-                    Some(compound(
-                        Tag::TraitApplication,
-                        [
-                            atom(Tag::Declaration, &owner_nominal),
-                            compound(Tag::Arguments, std::iter::empty::<String>()),
-                            compound(Tag::Lifetimes, std::iter::empty::<String>()),
-                        ],
-                    ))
-                } else {
-                    None
-                };
-                let declaration_name = match (trait_file.package_identity, module_path.as_deref()) {
-                    (Some(pkg), Some(path)) => Some(
-                        application_identity::type_identity::package_declaration_identity(
-                            pkg, path,
-                        ),
-                    ),
-                    (None, Some(path)) => Some(path.to_owned()),
-                    _ => None,
-                };
-                (raw_name == expected_trait_name
-                    || canonical_name.as_deref() == Some(expected_trait_name)
-                    || declaration_name.as_deref() == Some(expected_trait_name))
-                .then_some((trait_def, trait_file))
-            });
+            let mut trait_matches =
+                declarations
+                    .boundary_trait_items()
+                    .iter()
+                    .filter_map(|&handle| {
+                        let Item::Trait(trait_def) = ast.root_item(handle) else {
+                            return None;
+                        };
+                        if !trait_def.is_boundary {
+                            return None;
+                        }
+                        let trait_file = selected_file_at(files, trait_def.name.source_span())?;
+                        if trait_file.package_identity != schema.surface.trait_package_identity {
+                            return None;
+                        }
+                        let raw_name = trait_def.name.as_str(ast);
+                        let module_path = if !trait_file.origin.is_toolchain() {
+                            trait_file
+                                .logical_filename()
+                                .ok()
+                                .map(|filename| format!("{filename}::{raw_name}"))
+                        } else {
+                            None
+                        };
+                        let nominal_path = module_path.as_deref().unwrap_or(raw_name);
+                        let canonical_name = if let Some(pkg) = trait_file.package_identity {
+                            let owner_nominal = compound(
+                                NameForm::Nominal,
+                                [
+                                    byte_atom(OwnerForm::Package, &pkg.digest()),
+                                    atom(Label::Path, nominal_path),
+                                ],
+                            );
+                            Some(compound(
+                                Tag::TraitApplication,
+                                [
+                                    atom(Tag::Declaration, &owner_nominal),
+                                    compound(Tag::Arguments, std::iter::empty::<String>()),
+                                    compound(Tag::Lifetimes, std::iter::empty::<String>()),
+                                ],
+                            ))
+                        } else if trait_file.origin.is_toolchain() {
+                            let owner_nominal = compound(
+                                NameForm::Nominal,
+                                [atom(OwnerForm::Toolchain, ""), atom(Label::Path, raw_name)],
+                            );
+                            Some(compound(
+                                Tag::TraitApplication,
+                                [
+                                    atom(Tag::Declaration, &owner_nominal),
+                                    compound(Tag::Arguments, std::iter::empty::<String>()),
+                                    compound(Tag::Lifetimes, std::iter::empty::<String>()),
+                                ],
+                            ))
+                        } else {
+                            None
+                        };
+                        let declaration_name = match (
+                            trait_file.package_identity,
+                            module_path.as_deref(),
+                        ) {
+                            (Some(pkg), Some(path)) => Some(
+                                application_identity::type_identity::package_declaration_identity(
+                                    pkg, path,
+                                ),
+                            ),
+                            (None, Some(path)) => Some(path.to_owned()),
+                            _ => None,
+                        };
+                        (raw_name == expected_trait_name
+                            || canonical_name.as_deref() == Some(expected_trait_name)
+                            || declaration_name.as_deref() == Some(expected_trait_name))
+                        .then_some((trait_def, trait_file))
+                    });
             let (Some((trait_def, trait_file)), None) =
                 (trait_matches.next(), trait_matches.next())
             else {
@@ -1702,52 +1709,32 @@ fn selected_unused_calling_policy(
                     "the generic import's checked calling policy declaration",
                 ));
             };
-            let mut policy_matches = ast.root_item_handles().iter().filter_map(|&handle| {
-                let item_sym = syntax.resolved.item_symbol(&syntax.dense_index, handle)?;
-                match ast.root_item(handle) {
-                    Item::Machine(machine_def) if item_sym.raw() == *symbol_raw => Some((
-                        machine_def.name.source_span(),
-                        machine_def.name.as_str(ast).to_owned(),
-                    )),
-                    Item::Conformance(conformance) => {
-                        let members = ast.items.conformance_members(conformance.members);
-                        members.iter().enumerate().find_map(|(ordinal, member)| {
-                            let member_sym = syntax
-                                .resolved
-                                .conformance_member_symbol(item_sym.raw(), ordinal)?;
-                            if member_sym.raw() != *symbol_raw {
-                                return None;
-                            }
-                            let syntax_trees::item::ConformanceMember::Machine(machine) = member
-                            else {
-                                return None;
-                            };
-                            let owner_name = conformance
-                                .alias
-                                .as_ref()
-                                .map(|alias| alias.as_str(ast))
-                                .unwrap_or_else(|| conformance.trait_name.as_str(ast));
-                            Some((
-                                machine.name.source_span(),
-                                format!("{owner_name}::{}", machine.name.as_str(ast)),
-                            ))
-                        })
-                    }
-                    Item::Capability(_)
-                    | Item::Const(_)
-                    | Item::Data(_)
-                    | Item::Domain(_)
-                    | Item::Measure(_)
-                    | Item::Package(_)
-                    | Item::Use(_)
-                    | Item::Machine(_)
-                    | Item::Trait(_)
-                    | Item::TypeAlias(_) => None,
-                }
-            });
-            let (Some((policy_span, policy_suffix)), None) =
-                (policy_matches.next(), policy_matches.next())
-            else {
+            let (policy_span, policy_suffix) = if let Some(handle) =
+                declarations.unique_item_for_raw_symbol(*symbol_raw)
+                && let Item::Machine(machine_def) = ast.root_item(handle)
+            {
+                (
+                    machine_def.name.source_span(),
+                    machine_def.name.as_str(ast).to_owned(),
+                )
+            } else if let Some((owner_handle, ordinal)) =
+                declarations.conformance_member_location_for_raw_symbol(*symbol_raw)
+                && let Item::Conformance(conformance) = ast.root_item(owner_handle)
+                && let Some(syntax_trees::item::ConformanceMember::Machine(machine)) = ast
+                    .items
+                    .conformance_members(conformance.members)
+                    .get(ordinal)
+            {
+                let owner_name = conformance
+                    .alias
+                    .as_ref()
+                    .map(|alias| alias.as_str(ast))
+                    .unwrap_or_else(|| conformance.trait_name.as_str(ast));
+                (
+                    machine.name.source_span(),
+                    format!("{owner_name}::{}", machine.name.as_str(ast)),
+                )
+            } else {
                 return Err(unavailable(
                     "the generic import's checked calling policy declaration",
                 ));

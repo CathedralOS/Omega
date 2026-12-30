@@ -1,15 +1,13 @@
 // Package entry point for Stage 01 `contracts`.
 //
 // Directory map:
-// - `contracts.omg`: package entry point wiring effect clauses and outcome ensures validation.
+// - `contracts.omg`: package entry point wiring effect and contract clause parsing.
 // - `effects_and_clauses.omg`: effect and contract clause parsing.
-// - `outcome_ensures_validation.omg`: outcome ensures clause validation.
 // - `signature_clauses_and_facts/`: signature clause and fact subpackage.
 // - `contracts_test.omg`: Psi + native verification suite.
 
 use {stage01_signature_clauses_and_facts}/signature_clauses_and_facts.omg;
 use effects_and_clauses.omg;
-use outcome_ensures_validation.omg;
 
 public machine contracts_is_signature_clause_boundary(
     token_kind: u32,
@@ -60,18 +58,4 @@ public machine contracts_validate_same_stack_demand(
     declared_bytes: i64
 ) -> u32 {
     |effects_and_clauses|::validate_same_stack_demand(already_declared_bytes, declared_bytes)
-}
-
-public machine contracts_scan_ambiguous_outcome_ensures_guard(
-    token_classes: @[u32]
-) -> u32 {
-    |outcome_ensures_validation|::scan_ambiguous_outcome_ensures_guard(token_classes)
-}
-
-public machine contracts_validate_terminates_clause_state(
-    is_question_form: bool8,
-    already_saw_question: bool8,
-    already_saw_ranking: bool8
-) -> u32 {
-    |outcome_ensures_validation|::validate_terminates_clause_state(is_question_form, already_saw_question, already_saw_ranking)
 }

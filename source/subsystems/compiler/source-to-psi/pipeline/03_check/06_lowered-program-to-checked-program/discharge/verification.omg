@@ -3,7 +3,8 @@ use knowledge_index.omg as knowledge;
 use {stage06_proof_search}/translation.omg as graph;
 use {stage06_proof_search}/transport.omg;
 use {stage06_proof_search}/fact_tables.omg as tables;
-use {stage06_proof_search}/prove_combinators.omg as search;
+use {stage06_proof_search}/structural.omg;
+use {stage06_proof_search}/splitting.omg;
 
 // Proof DAG kernel rule tags (strictly exhaustive; any unknown tag fails closed).
 public const PROOF_RULE_ASSUMPTION: u8 = 0u8;
@@ -196,7 +197,26 @@ public machine verify(
                                 false -> false,
                                 true -> {
                                     retain(cells, cells.length);
-                                    |search|::prove_combinators(cells, goal)
+                                    let valid_search: bool8 = cells.length <= 4294967295u64 && slot < cells.length && cells[slot].node.kind != |graph|::TERM
+                                        && |structural|::initialize(cells, cells.length);
+                                    match !valid_search || slot >= cells.length || cells[slot].pruned {
+                                        true -> false,
+                                        false ->
+                                            match cells[slot].level != 0u64 {
+                                                true -> true,
+                                                false ->
+                                                    |splitting|::prove_under(
+                                                        cells,
+                                                        |graph|::Frame {
+                                                            goal: goal,
+                                                            extra: |graph|::INVALID,
+                                                            cases: |splitting|::CASE_COMBINATION_BUDGET,
+                                                            ..
+                                                        },
+                                                        cells.length *| cells.length *| |splitting|::CASE_COMBINATION_BUDGET *| 4u64
+                                                    )
+                                            }
+                                    }
                                 }
                             }
                         }

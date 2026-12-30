@@ -10,7 +10,7 @@ use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
     obligation_provenance, operation_provenance,
 };
-use legalized_operations::LegalizedScalarInstruction;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use register_model::RegisterClassId;
 use selected_instructions::{
     IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation as FloatOp, SelectedInstructionId,
@@ -129,7 +129,7 @@ fn ensure_vec_operand(
 }
 
 pub(crate) fn try_emit_immediate_constant(
-    operation: &LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     state: &mut Builder<'_>,
 ) -> Result<bool, SelectedInstructionError> {
     let Some(reg_keys) = state.scalar_float_plan.keys else {
@@ -145,7 +145,7 @@ pub(crate) fn try_emit_immediate_constant(
         return Ok(false);
     }
     let Some((format, bits)) = encodable_float_constant(
-        &operation.kind,
+        operation.payload(),
         operation.result,
         state.environment.target().architecture,
     ) else {
@@ -210,7 +210,7 @@ pub(crate) fn fusable_branch_compare(
 }
 
 pub(crate) fn emit_branch_compare(
-    operation: &LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     state: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let result = operation
@@ -220,11 +220,12 @@ pub(crate) fn emit_branch_compare(
         realization,
         arguments: values,
         ..
-    } = &operation.kind
+    } = operation.payload()
     else {
         return Err(SelectedInstructionError::custody());
     };
-    let Some((format, cmp)) = fusable_branch_compare(&operation.kind, state.environment.target())
+    let Some((format, cmp)) =
+        fusable_branch_compare(operation.payload(), state.environment.target())
     else {
         return Err(SelectedInstructionError::custody());
     };
@@ -280,7 +281,7 @@ pub(crate) fn emit_branch_compare(
 }
 
 pub(crate) fn emit(
-    operation: &LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     state: &mut Builder<'_>,
 ) -> Result<Option<VirtualRegisterId>, SelectedInstructionError> {
     let result = operation
@@ -290,7 +291,7 @@ pub(crate) fn emit(
         realization,
         arguments: values,
         ..
-    } = &operation.kind
+    } = operation.payload()
     else {
         return Err(SelectedInstructionError::custody());
     };
@@ -310,7 +311,7 @@ pub(crate) fn emit(
 
     if let Some(reg_keys) = state.scalar_float_plan.keys
         && let Some(supported) =
-            classify_supported_float_op(&operation.kind, state.environment.target())
+            classify_supported_float_op(operation.payload(), state.environment.target())
     {
         let mut vec_operands = [VirtualRegisterId(0); 3];
         let mut vec_operand_len = 0usize;

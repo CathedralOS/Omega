@@ -9,13 +9,14 @@ use super::super::structural::{
 use super::super::{Builder, SelectedInstructionKind, SelectedInstructionProvenance};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
-use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
+use legalized_operations::LegalizedScalarInstructionKind;
 use selected_instructions::{MachineSemanticKind, SelectedMemoryAccessOrigin};
 
 pub(crate) fn emit(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<bool, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::AtomicAccess {
@@ -25,7 +26,7 @@ pub(crate) fn emit(
         event,
         outcome,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Ok(false);
     };

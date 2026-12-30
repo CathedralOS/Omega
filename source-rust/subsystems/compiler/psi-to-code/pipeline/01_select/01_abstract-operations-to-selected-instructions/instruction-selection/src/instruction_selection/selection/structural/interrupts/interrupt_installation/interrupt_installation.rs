@@ -10,6 +10,7 @@
 // Any validation failure branches to the refusal region's exit with the pre-materialized
 // `false` result without touching TR, IDTR, or the control root's `ACTIVE` state.
 
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::operation_control;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::fragmented_scalar::{
@@ -19,7 +20,7 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
     self as guards, GuardEntry,
 };
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+    Builder, LegalizedScalarInstructionKind,
     SelectedInstructionKind, VirtualRegisterId,
 };
 use runtime_abi::static_interrupts::{
@@ -39,7 +40,7 @@ fn failure(reason: &'static str) -> SelectedInstructionError {
 pub(crate) fn emit(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::InstallStaticInterrupt {
@@ -47,7 +48,7 @@ pub(crate) fn emit(
         indices,
         calls,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(failure(
             "installation emitter received a different operation",
@@ -275,7 +276,7 @@ pub(crate) fn emit(
 
 fn control_home(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     anchor: semantic_vocabulary::PlaceId,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let (_, pointer) = crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage::boundary_scratch(
@@ -291,13 +292,14 @@ fn control_home(
 
 fn publish(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     home: VirtualRegisterId,
     completion: u64,
     provider: VirtualRegisterId,
     checked: guards::ValidatedInstallation,
 ) -> Result<(), SelectedInstructionError> {
-    let LegalizedScalarInstructionKind::InstallStaticInterrupt { arguments, .. } = &row.kind else {
+    let LegalizedScalarInstructionKind::InstallStaticInterrupt { arguments, .. } = row.payload()
+    else {
         return Err(failure("installation publication lost its source operands"));
     };
     let anchor = arguments[0].place;

@@ -589,6 +589,10 @@ machine supports_call(
                 operation.result.scalar_type,
                 |scalar_body|::signed_type(32)
             ),
+        |scalar_body|::ExternalCall::AlphaWriteByte ->
+            alpha_target && operation.callee == 0 && (operation.kind == |scalar_body|::DIRECT_CALL && operation.call_kind == |scalar_body|::CALL_UNIT)
+                && operation.argument_count == 1 && operation.record_arguments.count == 0 && rec_result.count == 0 && operation.argument_start < arguments.length
+                && |scalar_body|::same_type(|value_types|::get(types, arguments[operation.argument_start]), |scalar_body|::unsigned_type(8)),
         |scalar_body|::ExternalCall::FloatBuiltin { semantic, format } -> {
             let sub_op: u8 = float_builtin_sub_op(semantic, format);
             let expected_arity: u64 = |abstract_ir|::float_op_arity(sub_op) as u64;

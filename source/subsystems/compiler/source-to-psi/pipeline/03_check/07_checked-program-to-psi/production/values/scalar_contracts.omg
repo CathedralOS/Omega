@@ -2745,8 +2745,11 @@ machine try_emit_stage06_param_ensure(
         // equality has one carrier, so retain the checked conversion and
         // publish only its independently verifiable result bounds here.
         !|scalar|::same_type(parameter.scalar_type, return_scalar_type) ->
-            match kind in ParameterEnsure::Embedding && relation_tag == |facts|::SCALAR_PROP_EQUAL && |scalar|::fixed_integer(parameter.scalar_type)
-                    && |scalar|::fixed_integer(return_scalar_type) {
+            match kind in ParameterEnsure::Embedding && relation_tag == |facts|::SCALAR_PROP_EQUAL && (|scalar|::fixed_integer(parameter.scalar_type)
+                    || |scalar|::same_type(parameter.scalar_type, |scalar|::address_type())) && (|scalar|::fixed_integer(return_scalar_type) || |scalar|::same_type(
+                    return_scalar_type,
+                    |scalar|::address_type()
+                )) {
                 true -> Stage06WireEnsures { ok: true, has_valid_row: true, .. },
                 false -> invalid
             },
@@ -4083,7 +4086,8 @@ machine has_non_wire_stage06_postcondition(
         true -> (machine_slot + 1u64) as u32,
         false -> 0u32
     };
-    |lowered_program|::result_binary_at(program, machine_slot).left != 0 || has_result_bool_guard(program, machine_slot, 0u64) || has_result_sum_bound(
+    |lowered_program|::result_binary_at(program, machine_slot).left != 0 || |lowered_program|::result_embedding_at(program, machine_slot) != 0u32
+        || has_valid_deref_ensure(program, machine_slot) || has_result_bool_guard(program, machine_slot, 0u64) || has_result_sum_bound(
         program,
         machine_slot,
         0u64
@@ -4096,6 +4100,32 @@ machine has_non_wire_stage06_postcondition(
         machine_slot,
         0u64
     ) || has_result_excluded_variant(program, machine_slot, 0u64) || has_result_case_disjunction(program, machine_slot, 0u64)
+
+    machine has_valid_deref_ensure(
+        program: @|lowered_program|::LoweredProgram,
+        machine_slot: u64
+    ) -> bool8 {
+        let post: |lowered_program|::DerefPostcondition = |lowered_program|::deref_ensure_at(program, machine_slot);
+        let outcome: bool8 = match post.param_local == 0u32 || machine_slot >= program.machines.length || machine_slot >= (program.machine_count as u64) {
+            true -> false,
+            false -> {
+                let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot);
+                let parameter: u64 = post.param_local as u64;
+                let first: u64 = row.param_start as u64;
+                let in_params: bool8 = parameter > first && parameter <= first +| (row.param_count as u64) && parameter <= program.locals.length
+                    && parameter <= (program.local_count as u64);
+                match in_params && |lowered_program|::locals_at(program, parameter - 1u64).is_param {
+                    false -> false,
+                    true ->
+                        match post.range {
+                            |lowered_program|::EntryRange::Bounded { minimum, maximum } -> minimum <= maximum,
+                            |lowered_program|::EntryRange::Unrestricted -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine tail_exts_are_invoke_no_normal(

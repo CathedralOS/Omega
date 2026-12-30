@@ -34,7 +34,6 @@ use {psi_artifact_codec}/integer_evidence.omg as int_facts;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
-use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use {psi_wire_block_wire}/block_wire.omg;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
@@ -440,8 +439,8 @@ machine emit_one_inst(
         |lowered_ir|::OP_CONST_BOOL -> emit_const_bool_op(typed, original, instruction_slot, state, workspace, arenas),
         |lowered_ir|::OP_CONST_INTEGER128 -> emit_const_int128(typed, original, instruction_slot, state, workspace, arenas),
         |lowered_ir|::OP_CONST_FLOAT -> emit_const_float(typed, original, instruction_slot, state, workspace, arenas),
-        |lowered_ir|::OP_SIZE_OF -> emit_layout_const_op(typed, verdict, original, instruction_slot, state, workspace, arenas),
-        |lowered_ir|::OP_ALIGN_OF -> emit_layout_const_op(typed, verdict, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_SIZE_OF -> emit_layout_const_op(resolved, typed, program, verdict, original, instruction_slot, state, workspace, arenas),
+        |lowered_ir|::OP_ALIGN_OF -> emit_layout_const_op(resolved, typed, program, verdict, original, instruction_slot, state, workspace, arenas),
         |lowered_ir|::OP_PARAM ->
             emit_load_or_param(resolved, typed, verdict, program, original, instruction_slot, inst_base, local_start, local_count, state, workspace, arenas),
         |lowered_ir|::OP_LOAD_LOCAL ->
@@ -955,7 +954,9 @@ machine emit_const_int_op(
 }
 
 machine emit_layout_const_op(
+    resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     original: |lowered_ir|::LoweredInst,
     inst_slot: u64,
@@ -965,12 +966,12 @@ machine emit_layout_const_op(
 ) {
     let instruction: |lowered_ir|::LoweredInst = |scalar_operations|::layout_constant(typed, original, |checked_verdict|::value_range_at(verdict, inst_slot));
     workspace.diagnostic_op = instruction.op;
-    match (instruction.op == |lowered_ir|::OP_CONST_UINT || instruction.op == |lowered_ir|::OP_CONST_INT) && |typed_table|::type_data_b(
-            @typed.pool,
-            instruction.type_id as u32
-        ) == 128u32 {
-        true -> emit_const_int128(typed, instruction, inst_slot, state, workspace, arenas),
-        false -> emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas)
+    match {
+        instruction.op == 0u8 ->
+            |scalar_operations|::emit_layout_observation_op(resolved, typed, program, verdict, original, inst_slot, state, workspace, arenas),
+        (instruction.op == |lowered_ir|::OP_CONST_UINT || instruction.op == |lowered_ir|::OP_CONST_INT) && |typed_table|::type_data_b(@typed.pool, instruction.type_id as u32) == 128u32 ->
+            emit_const_int128(typed, instruction, inst_slot, state, workspace, arenas),
+        _ -> emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas)
     };
 }
 
@@ -1338,29 +1339,21 @@ machine copy_array_referent(
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
     let operand: u64 = instruction.arg_a as u64;
     let array_type: u32 = instruction.type_id as u32;
-    let type_slot: u64 = (array_type as u64) -| 1;
     let outcome: |block_state|::MachineBlockState = match {
         operand == 0 || operand > slot || operand > program.insts.length || operand > arenas.value_places.length -> invalid,
-        instruction.arg_b != 0 || instruction.imm_u64 != 0 || instruction.selection != 0 || type_slot >= arenas.storage_types.ids.length -> invalid,
+        instruction.arg_b != 0 || instruction.imm_u64 != 0 || instruction.selection != 0 -> invalid,
         _ -> {
             let reference: u32 = |lowered_ir|::insts_at(program, operand - 1).type_id as u32;
             let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, reference));
             let source: |projection|::Place = |arenas_mod|::value_places_at(arenas, operand - 1);
-            let storage_id: u64 = |storage|::id_at(@arenas.storage_types, type_slot);
             match {
                 |typed_table|::type_kind(@typed.pool, reference) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_a(@typed.pool, reference) != array_type ->
                     invalid,
                 access != |declaration|::ACCESS_SHARED_BORROW && access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
-                |projection|::whole(source) == 0 || source.access != access || source.storage != storage_id -> invalid,
-                storage_id == 0 || storage_id > workspace.input.structural_type_count || storage_id > workspace.input.structural_types.length -> invalid,
+                source.access != access || !|places|::copyable_array(array_type, source, @workspace.input, @arenas.storage_types) -> invalid,
                 _ -> {
-                    let shape: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[storage_id - 1];
                     mutable empty: |projection|::Projection;
-                    match shape.id == storage_id && shape.shape_tag == |type_wire|::TAG_FIXED_ARRAY && shape.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED
-                            && !shape.owns_linear_claim && shape.descriptor_cleanup {
-                        true -> |place_uses|::capture_field(array_type, |declaration|::ACCESS_OWNED, slot, source.id, @empty, state, workspace, arenas),
-                        false -> invalid
-                    }
+                    |place_uses|::capture_field(array_type, |declaration|::ACCESS_OWNED, slot, source.id, @empty, state, workspace, arenas)
                 }
             }
         }

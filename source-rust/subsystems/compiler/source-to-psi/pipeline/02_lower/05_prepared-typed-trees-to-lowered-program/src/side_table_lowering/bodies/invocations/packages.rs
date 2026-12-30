@@ -204,7 +204,6 @@ impl BodyLowerer<'_, '_> {
                     let carrier = match *value_type {
                         ValueType::Record(rec, _, _) => Some(ValueType::record(rec)),
                         ValueType::Scalar(scalar, _) => Some(ValueType::plain(scalar)),
-                        ValueType::Rigid(_) => None,
                     };
                     if !context
                         .issued_domains
@@ -226,7 +225,6 @@ impl BodyLowerer<'_, '_> {
                 *value_type = match *value_type {
                     ValueType::Record(rec, _, regions) => ValueType::Record(rec, new_qual, regions),
                     ValueType::Scalar(scalar, _) => ValueType::Scalar(scalar, new_qual),
-                    other => other,
                 };
             }
         };
@@ -275,7 +273,6 @@ impl BodyLowerer<'_, '_> {
             }
             StorageShape::Opaque
             | StorageShape::BorrowingOpaque { .. }
-            | StorageShape::TypeParameter(_)
             | StorageShape::ByteSequence(_)
             | StorageShape::Reference { .. }
             | StorageShape::ElementView { .. }
@@ -962,23 +959,17 @@ impl BodyLowerer<'_, '_> {
                                 }
                             }
                             (
-                                ValueType::Scalar(..)
-                                | ValueType::Record(..)
-                                | ValueType::Rigid(..),
-                                ValueType::Scalar(..)
-                                | ValueType::Record(..)
-                                | ValueType::Rigid(..),
+                                ValueType::Scalar(..),
+                                ValueType::Scalar(..) | ValueType::Record(..),
                             ) => {}
                         }
                     }
                 }
                 (
-                    ValueType::Scalar(..) | ValueType::Rigid(..),
+                    ValueType::Scalar(..),
                     ExpressionKind::CpuSupports(..)
                     | ExpressionKind::Atomic(..)
                     | ExpressionKind::RegisterAccess { .. }
-                    | ExpressionKind::DescriptorControl(..)
-                    | ExpressionKind::Applied { .. }
                     | ExpressionKind::TheoremApplication { .. }
                     | ExpressionKind::SavedSubject(..)
                     | ExpressionKind::TestMembership { .. }
@@ -993,7 +984,6 @@ impl BodyLowerer<'_, '_> {
                     | ExpressionKind::CollectionMeasure { .. }
                     | ExpressionKind::PackedInteger { .. }
                     | ExpressionKind::ByteSequencePredicate { .. }
-                    | ExpressionKind::ErasedApplication(..)
                     | ExpressionKind::ScalarApplication { .. }
                     | ExpressionKind::ByteElement { .. }
                     | ExpressionKind::ByteWordLoad { .. }
@@ -1040,7 +1030,6 @@ impl BodyLowerer<'_, '_> {
                     .context
                     .intern_scalar_element_record(scalar, qualification),
                 ValueType::Record(record, ..) => record,
-                ValueType::Rigid(_) => return Err(invalid()),
             };
             if *arguments[index].get_or_insert(record) != record {
                 return Err(invalid());
@@ -1367,7 +1356,7 @@ impl BodyLowerer<'_, '_> {
                 );
                 ValueType::Scalar(ScalarType::Callable(selected), qualification)
             }
-            ValueType::Scalar(..) | ValueType::Rigid(_) => {
+            ValueType::Scalar(..) => {
                 return Ok(stored);
             }
         };

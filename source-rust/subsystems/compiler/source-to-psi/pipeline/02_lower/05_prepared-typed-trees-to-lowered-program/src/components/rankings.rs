@@ -178,8 +178,6 @@ fn forwarded_inputs_into(
             ExpressionKind::CpuSupports(_)
             | ExpressionKind::Atomic(_)
             | ExpressionKind::RegisterAccess { .. }
-            | ExpressionKind::DescriptorControl(_)
-            | ExpressionKind::Applied { .. }
             | ExpressionKind::TheoremApplication { .. }
             | ExpressionKind::SavedSubject(_)
             | ExpressionKind::TestMembership { .. }
@@ -194,7 +192,6 @@ fn forwarded_inputs_into(
             | ExpressionKind::CollectionMeasure { .. }
             | ExpressionKind::PackedInteger { .. }
             | ExpressionKind::ByteSequencePredicate { .. }
-            | ExpressionKind::ErasedApplication(_)
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::ByteElement { .. }
             | ExpressionKind::ByteWordLoad { .. }

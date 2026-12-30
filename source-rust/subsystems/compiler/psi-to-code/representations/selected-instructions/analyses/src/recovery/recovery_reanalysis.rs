@@ -350,6 +350,7 @@ impl ReanalysisScratch {
             function,
             abi,
             unit_filter,
+            false,
         )
     }
 
@@ -360,6 +361,7 @@ impl ReanalysisScratch {
         function: &selected_instructions::SelectedFunction,
         abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
         unit_filter: Option<register_model::RegisterMask>,
+        defer_interference: bool,
     ) -> Result<selected_instructions::FunctionLiveRanges, RecoveryReanalysisError> {
         let mut flow = flow_scratch.take_flow();
         liveness::compute::compute_function_flow_compact_into(
@@ -370,8 +372,14 @@ impl ReanalysisScratch {
             flow_scratch,
         )
         .map_err(RecoveryReanalysisError::Liveness)?;
-        let ranges =
-            from_flow.compute_function_with_unit_filter(index, function, &flow, abi, unit_filter);
+        let ranges = from_flow.compute_function_with_unit_filter(
+            index,
+            function,
+            &flow,
+            abi,
+            unit_filter,
+            defer_interference,
+        );
         liveness::compute::recycle_function_flow(flow_scratch, flow);
         ranges.map_err(RecoveryReanalysisError::Ranges)
     }
@@ -460,67 +468,105 @@ pub fn analyze_function_legality(
     physical: &register_model::ValidatedPhysicalRegisterModel,
     reservations: &register_model::ValidatedRegisterReservationProfile,
 ) -> Result<Result<FunctionFacts, NoCandidateViewsSite>, RecoveryReanalysisError> {
-    if availability.receipt().physical() != physical.identity()
-        || availability.receipt().reservations != reservations.identity()
-    {
-        return Err(RecoveryReanalysisError::Legality(
-            AllocationLegalityError::RootMismatch,
-        ));
-    }
-    let abi = contracts.function_abi(function.machine);
-    let unit_filter = availability.function_used_unit_mask(function);
-    let ranges = ReanalysisScratch::ranges_with_flow(
-        flow.unwrap_or(&mut scratch.flow),
-        &mut scratch.from_flow,
-        0,
+    let result = scratch.analyze_for_placement(
+        flow,
         function,
-        abi,
-        unit_filter,
+        contracts,
+        availability,
+        physical,
+        reservations,
     )?;
-    if reservations.target().architecture == target::Architecture::X86_64
-        && function
-            .opt_flags()
-            .contains(selected_instructions::FunctionOptFlags::HAS_PACKED)
-    {
-        allocation_legality::compute::EvexVl::single(
-            function,
-            contracts,
-            reservations.target().architecture,
-            &mut scratch.evex_eligible,
-            &mut scratch.evex_scratch,
-        );
-    } else {
-        scratch.evex_eligible.clear();
+    Ok(result.map(|mut facts| {
+        facts.ranges.interference = scratch.placement_interference(&facts.ranges).materialize();
+        facts
+    }))
+}
+
+impl ReanalysisScratch {
+    /// Borrow the last placement's graph until the next analysis. The
+    /// caller must materialize it before passing the ranges to recovery.
+    pub fn placement_interference<'a>(
+        &'a self,
+        ranges: &'a selected_instructions::FunctionLiveRanges,
+    ) -> live_ranges::compute::InterferenceView<'a> {
+        self.from_flow.interference(ranges)
     }
-    match scratch
-        .legality
-        .compute_function(allocation_legality::compute::FunctionLegalityInputs {
-            function_index: 0,
-            function: &ranges,
-            blocks: &function.blocks,
-            evex_eligible: &scratch.evex_eligible,
-            availability,
-            physical,
-            reservations,
-            previous: None,
-        }) {
-        Ok(legality) => {
-            allocation_legality::validate::count_function(&legality, 0)
-                .map_err(RecoveryReanalysisError::Legality)?;
-            Ok(Ok(FunctionFacts { ranges, legality }))
+
+    /// Streamed placement consumes the graph from this workspace. The
+    /// published interference column stays empty until recovery needs it.
+    pub fn analyze_for_placement(
+        &mut self,
+        flow: Option<&mut liveness::compute::FlowScratch>,
+        function: &selected_instructions::SelectedFunction,
+        contracts: &selected_instructions::SelectedProgramContracts,
+        availability: &ValidatedAllocatorAvailability,
+        physical: &register_model::ValidatedPhysicalRegisterModel,
+        reservations: &register_model::ValidatedRegisterReservationProfile,
+    ) -> Result<Result<FunctionFacts, NoCandidateViewsSite>, RecoveryReanalysisError> {
+        let scratch = self;
+        if availability.receipt().physical() != physical.identity()
+            || availability.receipt().reservations != reservations.identity()
+        {
+            return Err(RecoveryReanalysisError::Legality(
+                AllocationLegalityError::RootMismatch,
+            ));
         }
-        Err(AllocationLegalityError::NoCandidateViews {
-            function: func_index,
-            register,
-            block,
-            point,
-        }) => Ok(Err(NoCandidateViewsSite {
-            function: func_index,
-            register,
-            block,
-            point,
-        })),
-        Err(error) => Err(RecoveryReanalysisError::Legality(error)),
+        let abi = contracts.function_abi(function.machine);
+        let unit_filter = availability.function_used_unit_mask(function);
+        let ranges = ReanalysisScratch::ranges_with_flow(
+            flow.unwrap_or(&mut scratch.flow),
+            &mut scratch.from_flow,
+            0,
+            function,
+            abi,
+            unit_filter,
+            true,
+        )?;
+        if reservations.target().architecture == target::Architecture::X86_64
+            && function
+                .opt_flags()
+                .contains(selected_instructions::FunctionOptFlags::HAS_PACKED)
+        {
+            allocation_legality::compute::EvexVl::single(
+                function,
+                contracts,
+                reservations.target().architecture,
+                &mut scratch.evex_eligible,
+                &mut scratch.evex_scratch,
+            );
+        } else {
+            scratch.evex_eligible.clear();
+        }
+        match scratch.legality.compute_function(
+            allocation_legality::compute::FunctionLegalityInputs {
+                function_index: 0,
+                function: &ranges,
+                blocks: &function.blocks,
+                evex_eligible: &scratch.evex_eligible,
+                availability,
+                physical,
+                reservations,
+                previous: None,
+            },
+        ) {
+            Ok(legality) => {
+                allocation_legality::validate::count_function(&legality, 0)
+                    .map_err(RecoveryReanalysisError::Legality)?;
+                Ok(Ok(FunctionFacts { ranges, legality }))
+            }
+            Err(AllocationLegalityError::NoCandidateViews {
+                function: func_index,
+                register,
+                block,
+                point,
+            }) => Ok(Err(NoCandidateViewsSite {
+                function: func_index,
+                register,
+                block,
+                point,
+            })),
+            Err(error) => Err(RecoveryReanalysisError::Legality(error)),
+        }
     }
 }
 

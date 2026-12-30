@@ -27,7 +27,7 @@ keeps the public call site and status through the transfer, rejects a changed
 status or a second completion, and retires the grants on the next launch.
 Record calls and test callbacks receive no implicit exit authority.
 
-[Block bindings](instructions/execution/block-bindings/arrival_memberships.omg)
+[Argument memberships](engine/argument_memberships.omg)
 look up qualification changes in the admitted catalog by machine, edge, and
 argument position. The interpreter checks the source while evaluating the
 argument and the destination when entering the block. That distinction matters
@@ -43,10 +43,10 @@ Execution charges work against the [portable meter](../compiler/psi/semantics/wo
 
 | During execution | Follow |
 | --- | --- |
-| Enter a block, make a call or return | [Execution](instructions/execution) |
-| Read a value or construct a record | [Values](instructions/values.omg) and [structural operations](instructions/structural) |
+| Enter a block, make a call or return | [Dispatch](engine/op_dispatch.omg) and [calls and control](engine/calls_and_control.omg) |
+| Read a value or construct a record | [Values](instructions/values.omg) and [structural operations](engine/structural_ops.omg) |
 | Check storage and bounds | [Storage](memory/storage.omg) and [initial contents](memory/initial_contents.omg) |
-| Cross a host boundary | [Boundary checks](boundaries.omg), [host imports](host/host-imports/host_imports_dispatch.omg) and [numeric imports](numeric-imports) |
+| Cross a host boundary | [Boundary checks](boundaries.omg), [filesystem I/O](engine/filesystem_io.omg) and [numeric imports](numeric-imports) |
 
-[Embedding](embedding) supplies the surrounding instance.
+[Crash and loan helpers](embedding/boundary-effects/crash_and_loans.omg) support host boundary transitions.
 [Package plan](build.omg) · [Rust interpreter](../../../source-rust/subsystems/interpreter/README.md)

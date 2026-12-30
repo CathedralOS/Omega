@@ -7,7 +7,7 @@
 //   - `state.rs`: copy-on-write `State`, `Slots` with indirect `AliasIndex`,
 //     `FlatSortedMap`, `StorageResolution`, and lattice joins (`merge_state`).
 //   - `states.rs`: worklist fixed-point solver in reverse postorder (`RankTable`,
-//     `PendingRanks`), pruned case-arm fallback snapshots, and shared `PermissionStates`.
+//     `PendingRanks`), tagged pruned case-arm snapshots, and shared `PermissionStates`.
 //   - `transfer.rs`: per-operation and per-edge state transfer functions.
 //   - `storage_resolution.rs`: canonical storage coordinate resolution across borrows.
 //   - `substitution.rs`: instantiating callee `Summary` origins and effects at call sites.
@@ -47,12 +47,12 @@ pub(crate) use origin_set::OriginSet;
 use state::Slots;
 pub(in crate::descriptors::dataflow) use state::StorageCoordinate;
 use state::{
-    AliasIndex, MutableStates, TransferDestination, is_empty_case_slot, merge_state,
+    AliasIndex, MutableStates, StateEntry, TransferDestination, is_empty_case_slot, merge_state,
     sort_and_merge_assigned,
 };
 pub(crate) use state::{
-    EffectObservations, InvocationStates, ResultObservations, State, States, StorageFrame,
-    StorageResolution, UnobservedWrite,
+    EffectObservations, InvocationStates, Reachability, ResultObservations, State, States,
+    StorageFrame, StorageResolution, UnobservedWrite,
 };
 use substitution::CallInputs;
 pub(crate) use summaries::Summary;
@@ -82,12 +82,9 @@ pub(crate) type Value = Option<OriginSet>;
 /// for its cleanup-action or normal-exit history.
 #[derive(Clone)]
 pub(crate) struct PreparedStates {
+    /// Unified per-position pre-operation snapshots tagged with
+    /// [`Reachability::Reachable`] or [`Reachability::PrunedCaseArm`].
     pub(crate) before: Arc<States>,
-    /// Pre-operation snapshots for case-pruned (provably unreachable) blocks,
-    /// kept separate from `before` so frames, summaries, effects, and
-    /// reachability stay strictly over reachable executions while per-position
-    /// loan and storage checks on exhaustive arms still see live outer borrows.
-    pub(crate) pruned_before: Arc<MutableStates>,
     pub(crate) arrivals: MutableStates,
     pub(crate) invocations: InvocationStates,
     pub(crate) normal_exits: MutableStates,
@@ -99,9 +96,7 @@ pub(crate) struct PreparedStates {
 
 impl PreparedStates {
     pub(crate) fn state_at(&self, position: &DescriptorPosition) -> Option<&State> {
-        self.before
-            .get(position)
-            .or_else(|| self.pruned_before.get(position))
+        self.before.get(position)
     }
 }
 
@@ -386,8 +381,9 @@ impl<'state> HistoryStates<'state> {
                 state_id_by_rank,
                 ranks,
             } => ranks.get(position).and_then(|rank| {
-                let id = *state_id_by_rank.get(rank)?;
-                (id != u32::MAX).then(|| &unique_states[id as usize])
+                let raw = *state_id_by_rank.get(rank)?;
+                (raw != u32::MAX)
+                    .then(|| &unique_states[(raw & !states::PRUNED_STATE_TAG) as usize])
             }),
         }
     }
@@ -401,7 +397,6 @@ pub(crate) struct DescriptorReadDepth<'state> {
     depth: std::cell::Cell<usize>, // Incremented by `enter()`; refuses reads at `DATAFLOW_CALL_DEPTH_LIMIT`.
     pub(super) captured: std::cell::Cell<Option<(MachineId, DescriptorPosition)>>, // Active frozen snapshot cut for reading captured return rosters.
     pub(super) history: Option<(&'state DescriptorMachine, HistoryStates<'state>)>, // In-progress or completed per-position states for the machine being read.
-    pub(super) history_fallback: Option<&'state MutableStates>, // Pruned-arm states consulted only when `history` has no entry for a position.
     pub(super) live: Option<(&'state DescriptorMachine, &'state State)>, // Current live state to restore when crossing a reference out of a captured cut.
 }
 
@@ -416,41 +411,10 @@ impl<'state> DescriptorReadDepth<'state> {
     pub(crate) fn at(
         machine: &'state DescriptorMachine,
         live: &'state State,
-        history: Option<&'state States>,
-    ) -> Self {
-        Self::at_history(machine, live, history.map(HistoryStates::Map))
-    }
-
-    pub(crate) fn at_history(
-        machine: &'state DescriptorMachine,
-        live: &'state State,
         history: Option<HistoryStates<'state>>,
     ) -> Self {
         Self {
             history: history.map(|history| (machine, history)),
-            live: Some((machine, live)),
-            ..Default::default()
-        }
-    }
-
-    pub(crate) fn at_with_fallback(
-        machine: &'state DescriptorMachine,
-        live: &'state State,
-        history: &'state States,
-        fallback: &'state MutableStates,
-    ) -> Self {
-        Self::at_history_with_fallback(machine, live, HistoryStates::Map(history), fallback)
-    }
-
-    pub(crate) fn at_history_with_fallback(
-        machine: &'state DescriptorMachine,
-        live: &'state State,
-        history: HistoryStates<'state>,
-        fallback: &'state MutableStates,
-    ) -> Self {
-        Self {
-            history: Some((machine, history)),
-            history_fallback: Some(fallback),
             live: Some((machine, live)),
             ..Default::default()
         }

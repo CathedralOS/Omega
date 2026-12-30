@@ -132,9 +132,8 @@ mod tests;
 use dependencies::{declaration_scope_checks, dependency_calls, dependency_reach, layout_demand};
 use pipeline::{execution, preparation, publication, resolution};
 use providers::{native_supplies, provider_binding};
-use selection::{
-    judge_product_roster, package_review, package_selections, product_members, root_selection,
-};
+pub(crate) use selection::package_review;
+use selection::{judge_product_roster, package_selections, product_members, root_selection};
 
 use bindings::native_binding_declarations::{self, SideTableNativeBindingSelection};
 pub use bindings::native_bindings::{

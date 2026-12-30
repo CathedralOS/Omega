@@ -3,19 +3,20 @@
 
 use super::super::runtime_address::{cross_references, footprint, projection_origin, scale};
 use super::super::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedMemoryAccessRole,
-    invalid, memory, place_pointer, provenance_for, transport_at_byte_offset, transport_register,
+    Builder, LegalizedScalarInstructionKind, SelectedMemoryAccessRole, invalid, memory,
+    place_pointer, provenance_for, transport_at_byte_offset, transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let address = crate::instruction_selection::selection::reference_input::establishment(
         source,
-        Some(&row.kind),
+        Some(row.payload()),
         row.result,
         row.operation,
     )
@@ -24,7 +25,7 @@ pub(crate) fn establish(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let result = match &row.kind {
+    let result = match row.payload() {
         LegalizedScalarInstructionKind::EstablishReference { result, .. }
         | LegalizedScalarInstructionKind::UpgradeMutability { result, .. }
         | LegalizedScalarInstructionKind::EstablishAccessReference { result, .. } => result,
@@ -158,13 +159,13 @@ pub(crate) fn establish(
 
 pub(crate) fn borrow_at(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let (result, address, element_count, codec) =
         crate::instruction_selection::selection::reference_input::native_address(
             source,
-            Some(&row.kind),
+            Some(row.payload()),
             row.result,
             row.operation,
         )
@@ -204,7 +205,7 @@ pub(crate) fn borrow_at(
 
 pub(in super::super) fn write_descriptor(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     result: &terminal_psi::StructuralOperationResult,
     value: super::super::VirtualRegisterId,
     second_word: Option<super::super::VirtualRegisterId>,
@@ -245,7 +246,7 @@ pub(in super::super) fn write_descriptor(
 /// incoming view's backing already starts at its first element.
 pub(crate) fn establish_view_window(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::ElementViewFixedArray {
@@ -255,7 +256,7 @@ pub(crate) fn establish_view_window(
         length,
         obligation,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };

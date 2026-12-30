@@ -238,7 +238,7 @@ pub(super) fn can_assign_folded_fallthrough(
     false
 }
 
-pub(super) fn fold_branch_range_checks(
+pub(crate) fn fold_branch_range_checks(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
@@ -729,6 +729,16 @@ pub(super) fn fold_select_range_checks(
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
 ) -> bool {
+    fold_select_blocks(function, environment, keys, gpr64_class, None)
+}
+
+pub(crate) fn fold_select_blocks(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    positions: Option<&[usize]>,
+) -> bool {
     let Some(sub_row) = environment.constraint(keys.subtract_i64_immediate) else {
         return false;
     };
@@ -753,27 +763,29 @@ pub(super) fn fold_select_range_checks(
     }
     // Zero-allocation early exit when no block with len >= 4 has both a SelectI64
     // and a CompareI64Immediate.
-    if !function.blocks.iter().any(|block| {
-        if block.instructions.len() < 4 {
-            return false;
-        }
-        let mut has_sel = false;
-        let mut has_cmp = false;
-        for inst in &block.instructions {
-            if matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. }) {
-                has_sel = true;
-            } else if matches!(
-                inst.kind,
-                SelectedInstructionKind::CompareI64Immediate { .. }
-            ) {
-                has_cmp = true;
+    if positions.is_none()
+        && !function.blocks.iter().any(|block| {
+            if block.instructions.len() < 4 {
+                return false;
             }
-            if has_sel && has_cmp {
-                return true;
+            let mut has_sel = false;
+            let mut has_cmp = false;
+            for inst in &block.instructions {
+                if matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. }) {
+                    has_sel = true;
+                } else if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::CompareI64Immediate { .. }
+                ) {
+                    has_cmp = true;
+                }
+                if has_sel && has_cmp {
+                    return true;
+                }
             }
-        }
-        false
-    }) {
+            false
+        })
+    {
         return false;
     }
 
@@ -798,14 +810,15 @@ pub(super) fn fold_select_range_checks(
     let mut deleted: Vec<bool> = Vec::new();
     let mut insertions: Vec<(usize, SelectedInstruction)> = Vec::new();
 
-    for block_index in 0..function.blocks.len() {
+    for block_index in super::super::block_positions(positions, function.blocks.len()) {
         let len = function.blocks[block_index].instructions.len();
         if len < 4
             || (has_settlements && settled_blocks.contains(function.blocks[block_index].id.0))
-            || !function.blocks[block_index]
-                .instructions
-                .iter()
-                .any(|inst| matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. }))
+            || positions.is_none()
+                && !function.blocks[block_index]
+                    .instructions
+                    .iter()
+                    .any(|inst| matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. }))
         {
             continue;
         }

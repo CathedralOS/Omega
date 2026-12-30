@@ -25,10 +25,11 @@
 // `access_admission`'s Rust reference validators across all four native targets.
 
 use super::{
-    Builder, ImageHome, LegalizedScalarInstruction, SelectedInstructionError,
-    SelectedInstructionKind, VirtualRegisterId, failure, fragmented_scalar,
+    Builder, ImageHome, SelectedInstructionError, SelectedInstructionKind, VirtualRegisterId,
+    failure, fragmented_scalar,
 };
 use crate::instruction_selection::selection::construction::scalar_graph::operation_control;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) mod compatibility;
 pub(crate) mod geometry;
@@ -53,7 +54,7 @@ const SERVICE: u32 = 40; // Reach-service loop counter.
 
 #[derive(Clone, Copy)]
 struct Emission<'row> {
-    row: &'row LegalizedScalarInstruction,
+    row: &'row EmissionRow<'row>,
     profile: ImageHome<'row>, // Read-only source buffer holding the runtime `ResourceProfile`.
     profile_bytes: u32,       // Total profile byte size used for read footprint declarations.
     scratch: ImageHome<'row>, // Operation-owned local scratch slot for loop counters and accumulators.
@@ -337,7 +338,7 @@ fn validate(
     declarations: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
     profile_type: semantic_vocabulary::StructuralTypeId,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     profile: ImageHome,
     scratch: ImageHome,
     available: VirtualRegisterId,
@@ -349,7 +350,7 @@ fn validate(
 fn validate_layout(
     layout: &ProfileLayout,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     profile: ImageHome,
     scratch: ImageHome,
     available: VirtualRegisterId,

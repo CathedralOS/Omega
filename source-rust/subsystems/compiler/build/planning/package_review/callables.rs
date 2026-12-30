@@ -877,33 +877,17 @@ fn record_boundary_trait_for_symbol(
 ) {
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
-    for &item_handle in ast.root_item_handles() {
-        let Some(item_sym) = syntax
-            .resolved
-            .item_symbol(&syntax.dense_index, item_handle)
-        else {
-            continue;
-        };
+    if let Some(item_handle) = declarations.unique_item_for_raw_symbol(symbol_raw) {
         match ast.root_item(item_handle) {
             syntax_trees::item::Item::Trait(trait_def) if trait_def.is_boundary => {
-                let matches_owner = item_sym.raw() == symbol_raw
-                    || ast
-                        .items
-                        .state_signatures(trait_def.machines)
-                        .iter()
-                        .any(|&sig| {
-                            syntax.resolved.boundary_member(sig).map(|sym| sym.raw())
-                                == Some(symbol_raw)
-                        });
-                if matches_owner && !out_traits.contains(&item_sym.raw()) {
-                    out_traits.push(item_sym.raw());
+                if !out_traits.contains(&symbol_raw) {
+                    out_traits.push(symbol_raw);
                 }
             }
-            syntax_trees::item::Item::Machine(callee_machine) if item_sym.raw() == symbol_raw => {
+            syntax_trees::item::Item::Machine(callee_machine) => {
                 collect_called_boundary_traits(declarations, callee_machine, visited, out_traits);
             }
             syntax_trees::item::Item::Trait(_)
-            | syntax_trees::item::Item::Machine(_)
             | syntax_trees::item::Item::Data(_)
             | syntax_trees::item::Item::TypeAlias(_)
             | syntax_trees::item::Item::Domain(_)
@@ -914,6 +898,19 @@ fn record_boundary_trait_for_symbol(
             | syntax_trees::item::Item::Use(_)
             | syntax_trees::item::Item::Package(_) => {}
         }
+    }
+    if let Some((owner_raw, ordinal)) = declarations.boundary_trait_owner_for_raw_symbol(symbol_raw)
+        && let Some(owner_handle) = declarations.unique_item_for_raw_symbol(owner_raw)
+        && let syntax_trees::item::Item::Trait(trait_def) = ast.root_item(owner_handle)
+        && trait_def.is_boundary
+        && let Some(&sig) = ast
+            .items
+            .state_signatures(trait_def.machines)
+            .get(ordinal as usize)
+        && syntax.resolved.boundary_member(sig).map(|sym| sym.raw()) == Some(symbol_raw)
+        && !out_traits.contains(&owner_raw)
+    {
+        out_traits.push(owner_raw);
     }
 }
 
@@ -2401,18 +2398,10 @@ pub(super) fn declared_type(
         syntax.ast.type_references.type_reference(reference)
         && let Some(symbol) = syntax.resolved.type_symbol(&syntax.dense_index, reference)
     {
-        let mut matches = syntax
-            .ast
-            .root_item_handles()
-            .iter()
-            .copied()
-            .filter(|&handle| {
-                syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
-            });
-        if let Some(handle) = matches.next() {
-            if matches.next().is_some() {
-                return Err(unavailable("one resolved type owner"));
-            }
+        let resolved_handle = declarations
+            .lookup_unique_or_ambiguous_item(symbol)
+            .map_err(|_| unavailable("one resolved type owner"))?;
+        if let Some(handle) = resolved_handle {
             let (name, public) = match syntax.ast.root_item(handle) {
                 Item::Data(data)
                     if data.generic_instance.is_none()
@@ -2516,9 +2505,8 @@ pub(super) fn declared_type(
                         .rsplit("::")
                         .next()
                         .unwrap_or_default();
-                    let mut domain_matches = syntax
-                        .ast
-                        .root_item_handles()
+                    let mut domain_matches = declarations
+                        .domain_items()
                         .iter()
                         .copied()
                         .filter_map(|handle| {

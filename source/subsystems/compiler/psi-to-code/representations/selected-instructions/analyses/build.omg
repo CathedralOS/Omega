@@ -1,9 +1,4 @@
 use {omega}/build/dependency.omg;
-use dataflow/dataflow_test.omg as dt;
-use auto_vectorize/auto_vectorize_test.omg as avt;
-use analyses_parity_test.omg as apt;
-use loop_optimization/loop_optimization_test.omg as lot;
-use auto_vectorize/auto_vectorize_pipeline_test.omg as avpt;
 
 machine build(
     builder: @mutable BuildPlan
@@ -11,14 +6,4 @@ machine build(
     builder.product = BuildProduct::Package { name: "selected_analyses_dataflow" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "admission" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "live-ranges" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "liveness-flow" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "precolored" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "recovery" }));
-    _ = builder.tests.group::<|dt|::DataflowTests::run, |dt|::with_dataflow_bufs>();
-    _ = builder.tests.group::<|avt|::AutoVectorizeAnalysisTests::run>();
-    _ = builder.tests.group::<|apt|::AnalysesParityTests::run>();
-    _ = builder.tests.group::<|lot|::LoopOptimizationAnalysisTests::run>();
-    _ = builder.tests.group::<|avpt|::AutoVectorizePipelineTests::run>();
 }

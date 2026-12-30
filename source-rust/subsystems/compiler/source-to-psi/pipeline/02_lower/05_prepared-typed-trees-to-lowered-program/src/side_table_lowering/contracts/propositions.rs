@@ -1492,7 +1492,6 @@ pub(super) fn lower_scalar_term(
                     }
                     StorageShape::Opaque
                     | StorageShape::BorrowingOpaque { .. }
-                    | StorageShape::TypeParameter(_)
                     | StorageShape::Record(_)
                     | StorageShape::Sum(_)
                     | StorageShape::Reference { .. }
@@ -1714,7 +1713,6 @@ pub(super) fn lower_scalar_term(
                         }
                         StorageShape::Opaque
                         | StorageShape::BorrowingOpaque { .. }
-                        | StorageShape::TypeParameter(_)
                         | StorageShape::Record(_)
                         | StorageShape::Sum(_)
                         | StorageShape::ByteSequence(_)

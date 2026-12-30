@@ -9,6 +9,7 @@ use super::super::{
 use super::value_slots::ValueSlots;
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use target_vocabulary::arithmetic::fixed_integer_word;
 
 /// Return the bit width `w` when `mask == (1 << w) - 1` and the target encodes
@@ -58,7 +59,7 @@ enum ConstantUse {
     Folded(semantic_vocabulary::OperationId),
 }
 
-struct ConstantEntry<'a> {
+pub(crate) struct ConstantEntry<'a> {
     value: semantic_vocabulary::ValueId,
     constant: IntegerValue,
     scalar_type: semantic_vocabulary::ClosedScalarType,
@@ -295,6 +296,7 @@ impl<'a> ImmediateConstants<'a> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn analyze_with_scoped_ranges(
         source: &legalized_operations::native_geometry::NativeBody<'a>,
         capabilities: ImmediateCapabilities,
@@ -309,12 +311,46 @@ impl<'a> ImmediateConstants<'a> {
         scoped_ranges: super::scoped_ranges::ScopedValueRanges,
         folding_policy: ImmediateFoldingPolicy,
     ) -> Self {
-        let mut entries = Vec::new();
+        Self::analyze_in(
+            source,
+            capabilities,
+            branch_suffix_starts,
+            pinned_values,
+            required_values,
+            publication,
+            byte_slice_aliases,
+            absorbed_branch_constants,
+            scoped_ranges,
+            folding_policy,
+            Vec::new(),
+        )
+    }
+
+    pub(crate) fn into_entries(self) -> Vec<ConstantEntry<'a>> {
+        self.constants.entries
+    }
+
+    pub(crate) fn analyze_in(
+        source: &legalized_operations::native_geometry::NativeBody<'a>,
+        capabilities: ImmediateCapabilities,
+        branch_suffix_starts: &[usize],
+        pinned_values: &[semantic_vocabulary::ValueId],
+        required_values: &crate::instruction_selection::selection::value_transport::RequiredValues,
+        publication: Option<&target_vocabulary::NativeFunctionPublication>,
+        byte_slice_aliases: Option<
+            &crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
+        >,
+        absorbed_branch_constants: &[semantic_vocabulary::OperationId],
+        scoped_ranges: super::scoped_ranges::ScopedValueRanges,
+        folding_policy: ImmediateFoldingPolicy,
+        mut entries: Vec<ConstantEntry<'a>>,
+    ) -> Self {
         let mut subslice_byte_places = Vec::new();
         for (block_index, block) in source.blocks.iter().enumerate() {
             for (index, row) in block.instructions.iter().enumerate() {
-                if let LegalizedScalarInstructionKind::ByteSequenceSubslice { result, .. } =
-                    &*row.kind()
+                if let Some(LegalizedScalarInstructionKind::ByteSequenceSubslice {
+                    result, ..
+                }) = row.structural()
                 {
                     subslice_byte_places.push(result.place);
                 }
@@ -354,6 +390,10 @@ impl<'a> ImmediateConstants<'a> {
             return Self {
                 folding_policy,
                 scoped_ranges,
+                constants: ConstantTable {
+                    entries,
+                    ..Default::default()
+                },
                 ..Self::default()
             };
         }
@@ -463,7 +503,7 @@ impl<'a> ImmediateConstants<'a> {
 
     pub(crate) fn byte_subslice_index(
         &self,
-        operation: &legalized_operations::LegalizedScalarInstruction,
+        operation: &EmissionRow<'_>,
     ) -> Option<FoldedByteSubsliceIndex<'a>> {
         if !self.add_i64_immediate {
             return None;
@@ -472,7 +512,7 @@ impl<'a> ImmediateConstants<'a> {
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        let index = match &operation.kind {
+        let index = match operation.payload() {
             LegalizedScalarInstructionKind::ByteSequenceRead { source, index, .. }
             | LegalizedScalarInstructionKind::ByteSequenceWrite {
                 destination: source,
@@ -521,7 +561,7 @@ impl<'a> ImmediateConstants<'a> {
 
     fn bitwise_and_mask(
         &self,
-        operation: &legalized_operations::LegalizedScalarInstruction,
+        operation: &EmissionRow<'_>,
         architecture: target::Architecture,
     ) -> Option<FoldedBitwiseAndMask<'a>> {
         match_bitwise_and_mask(&FoldInput::from(operation), &self.constants, architecture)
@@ -529,21 +569,18 @@ impl<'a> ImmediateConstants<'a> {
 
     fn bitwise_logical_immediate(
         &self,
-        operation: &legalized_operations::LegalizedScalarInstruction,
+        operation: &EmissionRow<'_>,
         architecture: target::Architecture,
     ) -> Option<FoldedBitwiseLogicalImmediate<'a>> {
         match_bitwise_logical_immediate(&FoldInput::from(operation), &self.constants, architecture)
     }
 
-    fn shift_immediate(
-        &self,
-        operation: &legalized_operations::LegalizedScalarInstruction,
-    ) -> Option<FoldedShiftImmediate<'a>> {
+    fn shift_immediate(&self, operation: &EmissionRow<'_>) -> Option<FoldedShiftImmediate<'a>> {
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        let count = match operation.kind {
+        let count = match *operation.payload() {
             LegalizedScalarInstructionKind::WrappingShiftLeft { count, .. }
             | LegalizedScalarInstructionKind::WrappingShiftRight { count, .. }
             | LegalizedScalarInstructionKind::ExactShiftLeft { count, .. }
@@ -554,7 +591,8 @@ impl<'a> ImmediateConstants<'a> {
         let value_integer = fixed_integer_word(result.scalar_type)?;
         let entry = self.entry(count)?;
         fixed_integer_word(entry.scalar_type)?;
-        let shift = decode_shift_constant(&operation.kind, value_integer.bits(), entry.constant)?;
+        let shift =
+            decode_shift_constant(operation.payload(), value_integer.bits(), entry.constant)?;
         Some(FoldedShiftImmediate {
             shift,
             folded_constant: entry.folded_for(operation.operation),
@@ -563,7 +601,7 @@ impl<'a> ImmediateConstants<'a> {
 
     fn exact_add_subtract_immediate(
         &self,
-        operation: &legalized_operations::LegalizedScalarInstruction,
+        operation: &EmissionRow<'_>,
         capabilities: ImmediateCapabilities,
     ) -> Option<FoldedExactAddSubImmediate<'a>> {
         match_exact_add_subtract_immediate(
@@ -575,7 +613,7 @@ impl<'a> ImmediateConstants<'a> {
 
     fn power_of_two_multiply_or_divide(
         &self,
-        operation: &legalized_operations::LegalizedScalarInstruction,
+        operation: &EmissionRow<'_>,
     ) -> Option<FoldedPowerOfTwoShift<'a>> {
         if !self.folding_policy.power_of_two_multiply_or_divide {
             return None;
@@ -597,7 +635,7 @@ impl<'a> ImmediateConstants<'a> {
 
     fn power_of_two_remainder(
         &self,
-        operation: &legalized_operations::LegalizedScalarInstruction,
+        operation: &EmissionRow<'_>,
     ) -> Option<FoldedPowerOfTwoRemainder<'a>> {
         if !self.folding_policy.signed_power_of_two_remainder {
             return None;
@@ -618,7 +656,7 @@ impl<'a> ImmediateConstants<'a> {
 
     pub(crate) fn static_compare(
         &self,
-        operation: &legalized_operations::LegalizedScalarInstruction,
+        operation: &EmissionRow<'_>,
     ) -> Option<FoldedStaticCompare<'a>> {
         if !self.folding_policy.static_compare {
             return None;
@@ -641,7 +679,7 @@ impl<'a> ImmediateConstants<'a> {
 
     pub(crate) fn compare_immediate(
         &self,
-        operation: &legalized_operations::LegalizedScalarInstruction,
+        operation: &EmissionRow<'_>,
         capabilities: ImmediateCapabilities,
         is_branch_compare: bool,
     ) -> Option<FoldedCompareImmediate<'a>> {
@@ -698,12 +736,12 @@ struct FoldInput<'a> {
     result: Option<legalized_operations::LegalizedValueDefinition>,
     kind: &'a LegalizedScalarInstructionKind,
 }
-impl<'a> From<&'a legalized_operations::LegalizedScalarInstruction> for FoldInput<'a> {
-    fn from(input: &'a legalized_operations::LegalizedScalarInstruction) -> Self {
+impl<'a> From<&'a EmissionRow<'a>> for FoldInput<'a> {
+    fn from(input: &'a EmissionRow<'a>) -> Self {
         Self {
             operation: input.operation,
             result: input.result,
-            kind: &input.kind,
+            kind: input.payload(),
         }
     }
 }
@@ -1321,7 +1359,7 @@ pub(crate) fn visit_terminator_values(
 
 pub(crate) fn merged_operation_provenance(
     folded_constant: Option<legalized_operations::native_geometry::NativeRow<'_>>,
-    operation: &legalized_operations::LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     values: Vec<semantic_vocabulary::ValueId>,
     obligations: Vec<semantic_vocabulary::ObligationId>,
 ) -> SelectedInstructionProvenance {
@@ -1348,7 +1386,7 @@ pub(crate) fn merged_operation_provenance(
 pub(crate) fn emit(
     function: usize,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
-    operation: &legalized_operations::LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     immediate_constants: &ImmediateConstants<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
@@ -1380,7 +1418,7 @@ pub(crate) fn emit(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    Ok(match &operation.kind {
+    Ok(match operation.payload() {
         LegalizedScalarInstructionKind::Constant(value) => {
             if matches!(
                 scalar_type,
@@ -1503,7 +1541,7 @@ pub(crate) fn emit(
                 reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
             )]
             builder.emit_integer(
-                match operation.kind {
+                match *operation.payload() {
                     LegalizedScalarInstructionKind::BitwiseOr { .. } => {
                         SelectedInstructionKind::BitwiseOrI64
                     }
@@ -1781,7 +1819,7 @@ pub(crate) fn emit(
             accepted_fact,
         } => {
             let divides = matches!(
-                operation.kind,
+                *operation.payload(),
                 LegalizedScalarInstructionKind::WrappingDivide { .. }
             );
             if divides
@@ -1955,7 +1993,7 @@ pub(crate) fn emit(
                 clippy::wildcard_enum_match_arm,
                 reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
             )]
-            let (kind, key) = match operation.kind {
+            let (kind, key) = match *operation.payload() {
                 LegalizedScalarInstructionKind::WrappingSubtract { .. } => (
                     SelectedInstructionKind::WrappingSubtractI64,
                     constraints.subtract_i64,
@@ -1997,7 +2035,7 @@ pub(crate) fn emit(
                 clippy::wildcard_enum_match_arm,
                 reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
             )]
-            let proof = match operation.kind {
+            let proof = match *operation.payload() {
                 LegalizedScalarInstructionKind::ExactShiftLeft {
                     obligation,
                     accepted_fact,
@@ -2011,7 +2049,7 @@ pub(crate) fn emit(
                 _ => None,
             };
             let left_shift = matches!(
-                operation.kind,
+                *operation.payload(),
                 LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
                     | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
             );
@@ -2406,7 +2444,7 @@ pub(crate) fn emit(
 fn emit_folded_power_of_two_remainder(
     function: usize,
     builder: &mut Builder<'_>,
-    operation: &legalized_operations::LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     result: legalized_operations::LegalizedValueDefinition,
     left: semantic_vocabulary::ValueId,
     right: semantic_vocabulary::ValueId,
@@ -2466,7 +2504,7 @@ fn emit_folded_power_of_two_remainder(
 
 fn power_of_two_remainder(
     builder: &mut Builder<'_>,
-    operation: &legalized_operations::LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     result: legalized_operations::LegalizedValueDefinition,
     left: semantic_vocabulary::ValueId,
     left_register: VirtualRegisterId,
@@ -2546,7 +2584,7 @@ fn binary_operands(
 }
 
 fn obligated_binary_provenance(
-    operation: &legalized_operations::LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     left: semantic_vocabulary::ValueId,
     right: semantic_vocabulary::ValueId,
     result: semantic_vocabulary::ValueId,

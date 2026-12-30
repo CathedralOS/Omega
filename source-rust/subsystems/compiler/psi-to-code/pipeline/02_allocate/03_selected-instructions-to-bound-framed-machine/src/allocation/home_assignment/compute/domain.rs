@@ -4,9 +4,9 @@
 
 use crate::register_mask::RegisterMask;
 use register_model::RegisterViewId;
+use selected_instruction_analyses::live_ranges::compute::InterferenceView;
 use selected_instructions::VirtualRegisterId;
 
-use super::conflicts::registers_interfere;
 use crate::allocation::RegisterHomeError;
 use register_homes::{FunctionAllocationLegality, VirtualRegisterAllocationLegality};
 use selected_instructions::{FunctionLiveRanges, LiveRangePoint};
@@ -81,6 +81,7 @@ pub(crate) fn build_domains_reusing<'a>(
     function: usize,
     legality: &FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
+    interference: InterferenceView<'_>,
     scratch: &'a mut DomainScratch,
 ) -> Result<&'a [AllocationDomain], RegisterHomeError> {
     scratch.domains.reset_retain_capacity();
@@ -94,7 +95,7 @@ pub(crate) fn build_domains_reusing<'a>(
         .virtual_registers
         .iter()
         .any(|register| register.spans.is_empty())
-        .then(|| super::super::physical_requirement::referenced_in_relations(ranges));
+        .then(|| super::super::physical_requirement::referenced_in_relations(ranges, interference));
     for (register, range) in legality
         .virtual_registers
         .iter()
@@ -147,7 +148,7 @@ pub(crate) fn build_domains_reusing<'a>(
         return Ok(scratch.domains.storage_slice());
     }
 
-    validate_and_group_tied_components(function, legality, ranges, scratch)?;
+    validate_and_group_tied_components(function, legality, ranges, interference, scratch)?;
     let virtual_registers = &legality.virtual_registers;
     let mut extra_refs: Vec<&VirtualRegisterAllocationLegality> = Vec::new();
     for &first_idx in &scratch.member_head {
@@ -216,6 +217,7 @@ fn validate_and_group_tied_components(
     function: usize,
     legality: &FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
+    interference: InterferenceView<'_>,
     scratch: &mut DomainScratch,
 ) -> Result<(), RegisterHomeError> {
     scratch.positions.clear();
@@ -307,11 +309,9 @@ fn validate_and_group_tied_components(
     // component iff their SameHomeComponents leaders match. On valid programs
     // this skips all O(sum(K^2) * log E) pair binary searches while preserving
     // exact component-order error reporting whenever an interference exists.
-    let check_interference = !ranges.interference.is_empty()
-        && ranges.interference.iter().any(|edge| {
-            edge.lower != edge.higher
-                && components.leader(edge.lower) == components.leader(edge.higher)
-        });
+    let check_interference = interference.iter().any(|edge| {
+        edge.lower != edge.higher && components.leader(edge.lower) == components.leader(edge.higher)
+    });
     if !clobbered_leaders.is_empty() || check_interference {
         let virtual_registers = &legality.virtual_registers;
         let has_member = |head: u32, reg: VirtualRegisterId| {
@@ -356,10 +356,12 @@ fn validate_and_group_tied_components(
             }
             if has_extra && check_interference {
                 let reject = |left: VirtualRegisterId, right: VirtualRegisterId| {
-                    if !registers_interfere(left, right, &ranges.interference) {
+                    let (lower, higher) = ordered_pair(left, right);
+                    if !interference
+                        .contains(selected_instructions::VirtualInterference { lower, higher })
+                    {
                         return Ok(());
                     }
-                    let (lower, higher) = ordered_pair(left, right);
                     if let Some(edge) = ranges
                         .edge_transfers
                         .iter()
@@ -944,7 +946,14 @@ mod fast_path_tests {
             early_clobbers: Vec::new(),
         };
         let mut scratch = DomainScratch::default();
-        let domains = build_domains_reusing(0, &legality, &ranges, &mut scratch).unwrap();
+        let domains = build_domains_reusing(
+            0,
+            &legality,
+            &ranges,
+            InterferenceView::published(&ranges.interference),
+            &mut scratch,
+        )
+        .unwrap();
         assert_eq!(domains.len(), 1);
         assert_eq!(domains[0].leader(), VirtualRegisterId(0));
         assert_eq!(domains[0].candidates_mask, RegisterMask::bit(1));
@@ -1019,8 +1028,14 @@ mod fast_path_tests {
         // Negative 1: tied component with no edge transfers collides on early-clobber def/use.
         let tied_conflict = base_ranges(true, mk_early(1, 0));
         assert_eq!(
-            build_domains_reusing(0, &legality, &tied_conflict, &mut DomainScratch::default())
-                .unwrap_err(),
+            build_domains_reusing(
+                0,
+                &legality,
+                &tied_conflict,
+                InterferenceView::published(&tied_conflict.interference),
+                &mut DomainScratch::default()
+            )
+            .unwrap_err(),
             RegisterHomeError::TiedRegistersInterfere {
                 function: 0,
                 lower: 0,
@@ -1031,8 +1046,14 @@ mod fast_path_tests {
         // Negative 2: singleton fast-path (no ties or edge transfers) rejects self-early-clobber.
         let self_conflict = base_ranges(false, mk_early(0, 0));
         assert_eq!(
-            build_domains_reusing(0, &legality, &self_conflict, &mut DomainScratch::default())
-                .unwrap_err(),
+            build_domains_reusing(
+                0,
+                &legality,
+                &self_conflict,
+                InterferenceView::published(&self_conflict.interference),
+                &mut DomainScratch::default()
+            )
+            .unwrap_err(),
             RegisterHomeError::TiedRegistersInterfere {
                 function: 0,
                 lower: 0,
@@ -1043,7 +1064,14 @@ mod fast_path_tests {
         // Positive: early-clobber between distinct domains (v2 vs tied {v0, v1}) succeeds.
         let disjoint = base_ranges(true, mk_early(2, 0));
         let mut scratch = DomainScratch::default();
-        let domains = build_domains_reusing(0, &legality, &disjoint, &mut scratch).unwrap();
+        let domains = build_domains_reusing(
+            0,
+            &legality,
+            &disjoint,
+            InterferenceView::published(&disjoint.interference),
+            &mut scratch,
+        )
+        .unwrap();
         assert_eq!(domains.len(), 2);
     }
 }

@@ -10,8 +10,10 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 use installed_application.omg as installed;
+use portable_ledger.omg;
 use {compiler_facade_installed_entry}/entry_candidates.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg;
 use {compiler_facade}/publication/installed_publication.omg as publication_api;
 use {compiler_facade}/publication/native_image.omg as native;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
@@ -52,12 +54,19 @@ public data WorkspaceStorage {
     wasm_workspace: |native|::WasmWorkspace;
 }
 
+public data ProofCertificates [copy] {
+    case MissingIdentity;
+    case Include(compiler_identity: [u8; 32]);
+    case Omit;
+}
+
 public data Workspace [linear]
     requires self.storage.count == 1u64
 {
     storage: |vm_pages|::PageBuffer<WorkspaceStorage>;
     publication: |frontend|::ApplicationPublicationWorkspace;
     optimizations: |native|::OptimizationSelections;
+    certificates: ProofCertificates;
     sealed: |canonical|::CanonicalPublishResult;
 }
 
@@ -91,6 +100,7 @@ public machine workspace_create(
                                     storage: move storage,
                                     publication: move pub_ws,
                                     optimizations: |native|::OptimizationSelections { .. },
+                                    certificates: ProofCertificates::MissingIdentity,
                                     sealed: |canonical|::CanonicalPublishResult { .. }
                                 }
                             }
@@ -210,7 +220,7 @@ public machine emit_default_application(
         !admits_slot(checked, slot) -> Outcome::UnsupportedEntry,
         _ -> {
             let staged: |frontend|::ApplicationPublication = |frontend|::stage_checked_application("main", slot.owner, checked, @mutable workspace.publication);
-            finish_staged_application(staged, slot, portable, false, installed_policy, workspace, artifact_buf, image)
+            finish_staged_application(staged, slot, portable, checked, installed_policy, workspace, artifact_buf, image)
         }
     };
     outcome
@@ -282,14 +292,14 @@ public machine emit_bound_application(
     crashes? Trap
 {
     let staged: |frontend|::ApplicationPublication = stage_bound_application(checked, slot, name, expected, @mutable workspace.publication);
-    finish_staged_application(staged, slot, portable, false, installed_policy, workspace, artifact_buf, image)
+    finish_staged_application(staged, slot, portable, checked, installed_policy, workspace, artifact_buf, image)
 }
 
 public machine finish_staged_application(
     staged: |frontend|::ApplicationPublication,
     slot: |targets|::EntrySlotInfo,
     portable: bool8,
-    omit_proof_certificates: bool8,
+    checked: @|frontend|::Stage06Workspace,
     installed_policy: @mutable |entry_candidates|::InstalledProjection,
     workspace: @mutable Workspace,
     artifact_buf: @mutable [u8],
@@ -300,6 +310,7 @@ public machine finish_staged_application(
 {
     let outcome: Outcome = match {
         !staged.ok || staged.entry_machine_id == 0 -> Outcome::PublicationFailed,
+        portable && workspace.certificates in ProofCertificates::MissingIdentity -> Outcome::PublicationFailed,
         !portable && image.length == 0 -> Outcome::ImageBufferTooSmall,
         _ -> {
             // Preserve the checked machine identities and installed policy in
@@ -317,13 +328,26 @@ public machine finish_staged_application(
             match {
                 !sealed.ok -> Outcome::PublicationFailed,
                 portable -> {
+                    let written: u64 = match workspace.certificates {
+                        ProofCertificates::MissingIdentity -> 0u64,
+                        ProofCertificates::Omit -> sealed.written,
+                        ProofCertificates::Include { compiler_identity } ->
+                            |installed_publication|::append_hosted_proof_ledger(
+                                checked,
+                                @mutable installed_policy.helpers,
+                                @mutable workspace.publication.publication,
+                                @compiler_identity,
+                                sealed.written,
+                                artifact_buf
+                            )
+                    };
                     let published: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication {
-                        ok: sealed.ok,
-                        written: sealed.written,
+                        ok: written > 0u64,
+                        written: written,
                         fingerprint: sealed.fingerprint,
                         entry_machine_id: staged.entry_machine_id
                     };
-                    verify_portable_application(published, slot.owner, omit_proof_certificates, workspace, artifact_buf)
+                    verify_portable_application(published, slot.owner, workspace.certificates in ProofCertificates::Omit, workspace, artifact_buf)
                 },
                 _ ->
                     match |native|::allocate_imports() {
@@ -719,6 +743,7 @@ machine verify_portable_with_slots(
     published: |frontend|::ApplicationPublication,
     target: u8,
     omit_proof_certificates: bool8,
+    catalog: |portable_ledger|::CatalogInput,
     artifact: @[u8],
     identity_slots: @mutable [|prefix|::IdentitySlot],
     verification: @mutable |verify|::VerificationState
@@ -730,6 +755,7 @@ machine verify_portable_with_slots(
         ManifestScratchOutcome::Ok { bufs as ready_scratch } -> {
             mutable manifest_scratch: ManifestScratchBuffers = move ready_scratch;
             mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+            policy.limits = catalog.limits;
             policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
             policy.bodies = |verify|::BodyInspection::Catalog;
             let verify_result: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
@@ -748,10 +774,14 @@ machine verify_portable_with_slots(
                         _ -> Outcome::PublicationFailed
                     },
                 |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
-                    match summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(@summary.program_fingerprint, @published.fingerprint) {
+                    match summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(@summary.program_fingerprint, @published.fingerprint)
+                            && (catalog.machine_count == 0 || catalog.machine_count == summary.machine_count) {
                         true ->
                             Outcome::Portable {
-                                length: |envelope|::portable_output_length(published.written, summary.proof_ledger_len, omit_proof_certificates),
+                                length: match omit_proof_certificates {
+                                    true -> |envelope|::portable_output_length(catalog.length, summary.proof_ledger_len, true),
+                                    false -> published.written
+                                },
                                 manifest: summary.artifact_identity
                             },
                         false -> Outcome::IdentityMismatch
@@ -776,7 +806,27 @@ public machine verify_portable_application(
     let outcome: Outcome = match {
         !published.ok || published.written == 0 || published.written > artifact_buf.length -> Outcome::PublicationFailed,
         _ -> {
-            let artifact: @[u8] = @artifact_buf[..published.written];
+            let catalog: |portable_ledger|::CatalogInput = |portable_ledger|::catalog_input(@artifact_buf[..published.written], |closed|::default_load_limits());
+            verify_portable_catalog(published, target, omit_proof_certificates, workspace, artifact_buf, catalog)
+        }
+    };
+    outcome
+}
+
+machine verify_portable_catalog(
+    published: |frontend|::ApplicationPublication,
+    target: u8,
+    omit_proof_certificates: bool8,
+    workspace: @mutable Workspace,
+    artifact_buf: @[u8],
+    catalog: |portable_ledger|::CatalogInput
+) -> Outcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: Outcome = match {
+        catalog.length == 0 || catalog.length > artifact_buf.length -> Outcome::PublicationFailed,
+        _ -> {
+            let artifact: @[u8] = @artifact_buf[..catalog.length];
             let identity_slot_capacity: u64 = sized_identity_slots(artifact);
             let ws_v: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
             match identity_slot_capacity <= 256u64 {
@@ -786,6 +836,7 @@ public machine verify_portable_application(
                         published,
                         target,
                         omit_proof_certificates,
+                        catalog,
                         artifact,
                         @mutable stack_identity_slots[..identity_slot_capacity],
                         @mutable ws_v[0].verification
@@ -800,6 +851,7 @@ public machine verify_portable_application(
                                 published,
                                 target,
                                 omit_proof_certificates,
+                                catalog,
                                 artifact,
                                 |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slot_buffer),
                                 @mutable ws_v[0].verification
@@ -827,7 +879,7 @@ machine copy_artifact(
 // checked publication or supplies a host-authorized artifact digest.
 data Origin [copy] {
     case Published(entry: u64, fingerprint: [u8; 32]);
-    case Saved(manifest: [u8; 32]);
+    case Saved(manifest: [u8; 32], catalog: |portable_ledger|::CatalogInput);
 }
 
 public machine emit_saved_application(
@@ -839,23 +891,8 @@ public machine emit_saved_application(
 ) -> Outcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: Outcome = match |native|::allocate_imports() {
-        |native|::ExternalImportsOutcome::Failed -> Outcome::PublicationFailed,
-        |native|::ExternalImportsOutcome::Ok { imports as empty_imports } -> {
-            let emitted: Outcome = emit_artifact(
-                artifact,
-                Origin::Saved { manifest: manifest },
-                target,
-                |selections|::opt_selections_default_enabled(),
-                @empty_imports,
-                workspace,
-                image
-            );
-            |native|::release_imports(move empty_imports);
-            emitted
-        }
-    };
-    outcome
+    mutable no_slots: [|prefix|::IdentitySlot; 0] = [];
+    emit_saved_with_slots(artifact, manifest, target, @mutable no_slots[..], workspace, image)
 }
 
 public machine emit_saved_with_slots(
@@ -871,16 +908,15 @@ public machine emit_saved_with_slots(
     let outcome: Outcome = match |native|::allocate_imports() {
         |native|::ExternalImportsOutcome::Failed -> Outcome::PublicationFailed,
         |native|::ExternalImportsOutcome::Ok { imports as empty_imports } -> {
-            let emitted: Outcome = emit_with_slots(
-                artifact,
-                Origin::Saved { manifest: manifest },
-                target,
-                |selections|::opt_selections_default_enabled(),
-                @empty_imports,
-                ids,
-                workspace,
-                image
-            );
+            let catalog: |portable_ledger|::CatalogInput = |portable_ledger|::catalog_input(artifact, |closed|::default_load_limits());
+            let origin: Origin = Origin::Saved { manifest: manifest, catalog: catalog };
+            let optimizations: |native|::OptimizationSelections = |selections|::opt_selections_default_enabled();
+            let emitted: Outcome = match {
+                catalog.length == 0 || catalog.length > artifact.length -> Outcome::PublicationFailed,
+                ids.length == 0 || catalog.machine_count != 0 ->
+                    emit_artifact(@artifact[..catalog.length], origin, target, optimizations, @empty_imports, workspace, image),
+                _ -> emit_with_slots(artifact, origin, target, optimizations, @empty_imports, ids, workspace, image)
+            };
             |native|::release_imports(move empty_imports);
             emitted
         }
@@ -1253,8 +1289,9 @@ machine admit_for_emit(
                     }
             }
         },
-        Origin::Saved { manifest } -> {
+        Origin::Saved { manifest, catalog } -> {
             mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+            policy.limits = catalog.limits;
             policy.manifest = |verify|::ManifestRequirement::Identity { digest: manifest };
             policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
             match |verify|::verify_psiart_v4_module_with_machines(
@@ -1291,9 +1328,12 @@ machine admit_for_emit(
                         _ -> Admission::Refused { outcome: Outcome::PublicationFailed }
                     },
                 |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
-                    Admission::Ready {
-                        entry: summary.entry_machine_id,
-                        fingerprint: summary.program_fingerprint
+                    match catalog.machine_count == 0 || catalog.machine_count == summary.machine_count {
+                        true -> Admission::Ready {
+                                entry: summary.entry_machine_id,
+                                fingerprint: summary.program_fingerprint
+                            },
+                        false -> Admission::Refused { outcome: Outcome::IdentityMismatch }
                     }
             }
         }
@@ -1756,12 +1796,30 @@ public machine inspect_saved_application(
 ) -> SavedInspection
     reaches |virtual_memory|::OsPageMemory
 {
+    let catalog: |portable_ledger|::CatalogInput = |portable_ledger|::catalog_input(artifact, |closed|::default_load_limits());
+    let outcome: SavedInspection = match (catalog.length > 0 || artifact.length == 0) && catalog.length <= artifact.length {
+        true -> inspect_saved_catalog(@artifact[..catalog.length], manifest, catalog.limits, workspace),
+        false -> SavedInspection::Malformed {
+                reason: |inspection|::ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() }
+            }
+    };
+    outcome
+}
+
+machine inspect_saved_catalog(
+    artifact: @[u8],
+    manifest: [u8; 32],
+    limits: |closed|::PsiLoadLimits,
+    workspace: @mutable Workspace
+) -> SavedInspection
+    reaches |virtual_memory|::OsPageMemory
+{
     let ws_saved: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
     let identity_slot_capacity: u64 = sized_identity_slots(artifact);
     let outcome: SavedInspection = match identity_slot_capacity <= 256u64 {
         true -> {
             mutable stack_identity_slots: [|prefix|::IdentitySlot; 256];
-            inspect_saved_input(artifact, manifest, @mutable stack_identity_slots[..identity_slot_capacity], @mutable ws_saved[0].verification)
+            inspect_saved_input(artifact, manifest, limits, @mutable stack_identity_slots[..identity_slot_capacity], @mutable ws_saved[0].verification)
         },
         false ->
             match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(identity_slot_capacity) {
@@ -1774,6 +1832,7 @@ public machine inspect_saved_application(
                     let res: SavedInspection = inspect_saved_input(
                         artifact,
                         manifest,
+                        limits,
                         |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slot_buffer),
                         @mutable ws_saved[0].verification
                     );
@@ -1793,13 +1852,25 @@ public machine inspect_saved_with_slots(
 ) -> SavedInspection
     reaches |virtual_memory|::OsPageMemory
 {
-    let ws_s: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
-    inspect_saved_input(artifact, manifest, ids, @mutable ws_s[0].verification)
+    let catalog: |portable_ledger|::CatalogInput = |portable_ledger|::catalog_input(artifact, |closed|::default_load_limits());
+    let outcome: SavedInspection = match {
+        (catalog.length == 0 && artifact.length != 0) || catalog.length > artifact.length ->
+            SavedInspection::Malformed {
+                reason: |inspection|::ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() }
+            },
+        catalog.machine_count != 0 -> inspect_saved_catalog(@artifact[..catalog.length], manifest, catalog.limits, workspace),
+        _ -> {
+            let ws_s: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
+            inspect_saved_input(artifact, manifest, catalog.limits, ids, @mutable ws_s[0].verification)
+        }
+    };
+    outcome
 }
 
 machine inspect_saved_input(
     artifact: @[u8],
     manifest: [u8; 32],
+    limits: |closed|::PsiLoadLimits,
     identity_slots: @mutable [|prefix|::IdentitySlot],
     verification: @mutable |verify|::VerificationState
 ) -> SavedInspection
@@ -1814,7 +1885,7 @@ machine inspect_saved_input(
             mutable mscratch: ManifestScratchBuffers = move ready_scratch;
             let inspected: |verify|::ManifestInspection = |verify|::inspect_artifact_manifest_with_slots(
                 artifact,
-                |closed|::default_load_limits(),
+                limits,
                 identity_slots,
                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable mscratch.decl),
                 |dynamic_buffer|::as_mut_slice::<|evidence|::GoalLink>(@mutable mscratch.goals),

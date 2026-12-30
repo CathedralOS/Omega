@@ -1,6 +1,6 @@
 // Stage 00 lexer (`source-lexer`): turns admitted UTF-8 source text into either
-// a 5-byte/token SoA `TokenStream` (`lex_unit_reusing`) or a 1-bit/byte
-// `BitmaskTokenIndex` / `NonTriviaBitmaskIndex` (`bitmask_index`).
+// a 5-byte/token SoA `TokenStream` (`lex_unit_reusing`) or a 2-bit/byte
+// `NonTriviaBitmaskIndex` (`bitmask_index`).
 //
 // Stage 1 emits one token-start mask per 64 source bytes. For full streams,
 // simd::compact_and_fill_kinds selects the host kernel. On AVX-512 VBMI2 it
@@ -38,8 +38,7 @@ mod simd_avx2_pass2;
 mod simd_neon_pass2;
 
 pub use bitmask_index::{
-    BitmaskTokenCursor, BitmaskTokenIndex, BitmaskTokenScratch, NonTriviaBitmaskIndex,
-    NonTriviaBitmaskScratch, index_unit_bitmask_reusing, index_unit_non_trivia_bitmask_reusing,
+    NonTriviaBitmaskIndex, NonTriviaBitmaskScratch, index_unit_non_trivia_bitmask_reusing,
 };
 
 use std::cell::RefCell;
@@ -875,7 +874,8 @@ mod tests {
 
     #[test]
     fn wave5_bitmask_pmull_and_comment_edge_cases_match_scalar_oracle() {
-        let mut bm_scratch = BitmaskTokenScratch::default();
+        let mut bm_scratch = NonTriviaBitmaskScratch::default();
+        let mut stream_scratch = TokenScratch::default();
         let mut scalar_scratch = TokenScratch::default();
         let cases = [
             "\\\"outside_backslash_before_string\"",
@@ -899,17 +899,37 @@ mod tests {
             let prefix = " ".repeat(pad);
             for case in cases {
                 let input = format!("{prefix}{case}");
-                let bm_res = index_unit_bitmask_reusing(&input, &mut bm_scratch);
+                let bm_res = index_unit_non_trivia_bitmask_reusing(&input, &mut bm_scratch);
                 let sc_res = lex_unit_scalar_oracle(&input, &mut scalar_scratch);
                 match (bm_res, sc_res) {
-                    (Ok(bm), Ok(sc)) => {
-                        let bm_tokens: Vec<_> = bm.cursor().collect();
-                        let sc_tokens: Vec<_> =
-                            sc.iter().map(|token| (token.kind, token.span)).collect();
+                    (Ok(mut bm), Ok(sc)) => {
+                        assert_eq!(
+                            bm.len(),
+                            sc.len(),
+                            "Wave 5 total token count mismatch at pad={pad}, case={case:?}"
+                        );
+                        let compacted = structural_tokens(&mut bm, &mut stream_scratch);
+                        let ends = bm.structure().ends();
+                        let bm_tokens: Vec<_> = (0..compacted.len())
+                            .map(|idx| {
+                                (
+                                    compacted.kind(idx),
+                                    Span::new(compacted.starts()[idx] as usize, ends[idx] as usize),
+                                )
+                            })
+                            .collect();
+                        let sc_tokens: Vec<_> = sc
+                            .iter()
+                            .filter(|token| {
+                                !matches!(token.kind, TokenKind::Whitespace | TokenKind::Comment(_))
+                            })
+                            .map(|token| (token.kind, token.span))
+                            .collect();
                         assert_eq!(
                             bm_tokens, sc_tokens,
                             "Wave 5 bitmask vs scalar mismatch at pad={pad}, case={case:?}"
                         );
+                        compacted.recycle(&mut stream_scratch);
                         bm.recycle(&mut bm_scratch);
                         sc.recycle(&mut scalar_scratch);
                     }

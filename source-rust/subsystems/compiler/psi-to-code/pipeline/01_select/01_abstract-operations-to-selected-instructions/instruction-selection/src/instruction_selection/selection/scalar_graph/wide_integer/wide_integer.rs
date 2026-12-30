@@ -25,7 +25,7 @@ use super::{
     VirtualRegisterId, VirtualRegisterOrigin, operation_control, operation_provenance,
 };
 use crate::instruction_selection::SelectedInstructionError;
-use legalized_operations::LegalizedScalarInstruction;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use selected_instructions::{FrameStorageSlotId, SelectedInstructionId, SelectedLocalStorageSlot};
 use semantic_vocabulary::{
     ClosedIntegerType, ClosedScalarType, IntegerType, IntegerValue, ScalarType,
@@ -164,7 +164,7 @@ impl super::KeyedByValueId for RegisterPair {
 
 pub(crate) struct WideEmitter<'a, 'b> {
     pub(crate) builder: &'a mut Builder<'b>,
-    pub(crate) row: &'a LegalizedScalarInstruction,
+    pub(crate) row: &'a EmissionRow<'a>,
     pub(crate) provenance: SelectedInstructionProvenance, // Work settlements are cleared after the first emitted instruction.
     pub(crate) next_scratch_slot: u32, // Monotonic per-operation index for `LocalStorageSlotId::WideScratch`.
     pub(crate) next_scratch_tag: u32, // Wrapping operand tag for `InstructionScratch` virtual registers.
@@ -173,7 +173,7 @@ pub(crate) struct WideEmitter<'a, 'b> {
 impl<'a, 'b> WideEmitter<'a, 'b> {
     pub(crate) fn new(
         builder: &'a mut Builder<'b>,
-        row: &'a LegalizedScalarInstruction,
+        row: &'a EmissionRow<'a>,
         values: Vec<ValueId>,
     ) -> Self {
         Self {
@@ -660,7 +660,7 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
 
     pub(crate) fn sub(
         builder: &'a mut Builder<'b>,
-        row: &'a LegalizedScalarInstruction,
+        row: &'a EmissionRow<'a>,
         mut provenance: SelectedInstructionProvenance,
         next_scratch_tag: u32,
     ) -> Self {
@@ -681,8 +681,7 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
 pub(crate) fn try_emit(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    operation: &LegalizedScalarInstruction,
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    operation: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<bool, SelectedInstructionError> {
     let Some(result) = operation.result else {
@@ -690,14 +689,8 @@ pub(crate) fn try_emit(
     };
     let result_wide = is_wide_integer(result.scalar_type);
 
-    match &operation.kind {
-        LegalizedScalarInstructionKind::Call(_) => {
-            if let Some(integer) = result_wide {
-                abi::emit_wide_call(function, source, operation, integer, environment, builder)?;
-                return Ok(true);
-            }
-            return Ok(false);
-        }
+    match operation.payload() {
+        LegalizedScalarInstructionKind::Call(_) => return Err(SelectedInstructionError::custody()),
         LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
         | LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. } => {
             if let Some(integer) = result_wide {
@@ -868,7 +861,7 @@ pub(crate) fn try_emit(
         return Ok(false);
     };
 
-    match &operation.kind {
+    match operation.payload() {
         LegalizedScalarInstructionKind::Constant(value) => {
             arithmetic::emit_constant(operation, *value, result, integer, builder)?;
         }

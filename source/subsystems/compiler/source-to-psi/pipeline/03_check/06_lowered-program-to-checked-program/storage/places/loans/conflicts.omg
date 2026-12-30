@@ -723,3 +723,375 @@ public machine competing_borrows(
     };
     outcome
 }
+
+// ---------------------------------------------------------------------------
+// Action cohort CSR (`CleanupCohorts`: `build_action_cohort_csr_with_scratch`
+// and `lookup_action_cohort_range`)
+// ---------------------------------------------------------------------------
+
+public data ActionCohortKey [copy] {
+    edge_id: u64;
+    action_ordinal: u32;
+}
+
+public data ActionCohortRow [copy] {
+    edge_id: u64;
+    action_ordinal: u32;
+    obligation_id: u64;
+}
+
+public data SliceRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine action_key_lt(
+    left_edge: u64,
+    left_ord: u32,
+    right_edge: u64,
+    right_ord: u32
+) -> bool8 {
+    left_edge < right_edge || (left_edge == right_edge && left_ord < right_ord)
+}
+
+public data ActionCohortCsrResult [copy] {
+    ok: bool8;
+    key_count: u64;
+}
+
+machine action_rows_are_sorted_loop(
+    rows: @[ActionCohortRow],
+    row_count: u64,
+    index: u64
+) -> bool8
+    requires row_count <= rows.length
+    requires index > 0u64 && index <= row_count
+    terminates by row_count - index
+{
+    let outcome: bool8 = match index < row_count {
+        false -> true,
+        true -> {
+            let current: ActionCohortRow = rows[index];
+            let previous: ActionCohortRow = rows[index - 1u64];
+            match action_key_lt(current.edge_id, current.action_ordinal, previous.edge_id, previous.action_ordinal) {
+                true -> false,
+                false -> action_rows_are_sorted_loop(rows, row_count, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine action_order_lt(
+    copy_scratch: @[ActionCohortRow],
+    left_orig: u64,
+    right_orig: u64
+) -> bool8 {
+    let outcome: bool8 = match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
+        false -> false,
+        true -> {
+            let left_row: ActionCohortRow = copy_scratch[left_orig];
+            let right_row: ActionCohortRow = copy_scratch[right_orig];
+            match action_key_lt(left_row.edge_id, left_row.action_ordinal, right_row.edge_id, right_row.action_ordinal) {
+                true -> true,
+                false ->
+                    match action_key_lt(right_row.edge_id, right_row.action_ordinal, left_row.edge_id, left_row.action_ordinal) {
+                        true -> false,
+                        false -> left_orig < right_orig
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine init_action_scratch_loop(
+    rows: @[ActionCohortRow],
+    row_count: u64,
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [ActionCohortRow],
+    index: u64
+)
+    requires row_count <= rows.length
+    requires row_count <= order_scratch.length
+    requires row_count <= copy_scratch.length
+    requires index <= row_count
+    terminates by row_count - index
+{
+    match index < row_count {
+        false -> {},
+        true -> {
+            order_scratch[index] = index;
+            copy_scratch[index] = rows[index];
+            init_action_scratch_loop(rows, row_count, order_scratch, copy_scratch, index + 1u64)
+        }
+    };
+}
+
+machine sift_down_action_order(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[ActionCohortRow],
+    heap_len: u64,
+    root: u64
+)
+    requires heap_len <= order_scratch.length
+    requires root < heap_len
+    terminates by heap_len - root
+{
+    let remaining_after_root: u64 = (heap_len - root) - 1u64;
+    match root < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root;
+            let left: u64 = heap_len - tail_count;
+            let best_left: u64 = match action_order_lt(copy_scratch, order_scratch[root], order_scratch[left]) {
+                true -> left,
+                false -> root
+            };
+            let best: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right: u64 = heap_len - (tail_count - 1u64);
+                    match action_order_lt(copy_scratch, order_scratch[best_left], order_scratch[right]) {
+                        true -> right,
+                        false -> best_left
+                    }
+                },
+                false -> best_left
+            };
+            match best != root && best < heap_len && heap_len - best < heap_len - root {
+                true -> {
+                    let saved: u64 = order_scratch[root];
+                    order_scratch[root] = order_scratch[best];
+                    order_scratch[best] = saved;
+                    sift_down_action_order(order_scratch, copy_scratch, heap_len, best)
+                },
+                false -> {}
+            }
+        }
+    };
+}
+
+machine build_action_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[ActionCohortRow],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= order_scratch.length
+    requires next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            sift_down_action_order(order_scratch, copy_scratch, heap_len, root);
+            build_action_order_heap(order_scratch, copy_scratch, heap_len, root)
+        }
+    };
+}
+
+machine extract_action_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[ActionCohortRow],
+    heap_len: u64
+)
+    requires heap_len <= order_scratch.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = order_scratch[0u64];
+            order_scratch[0u64] = order_scratch[last];
+            order_scratch[last] = top;
+            sift_down_action_order(order_scratch, copy_scratch, last, 0u64);
+            extract_action_order_heap(order_scratch, copy_scratch, last)
+        }
+    };
+}
+
+machine scatter_action_rows_loop(
+    rows: @mutable [ActionCohortRow],
+    row_count: u64,
+    order_scratch: @[u64],
+    copy_scratch: @[ActionCohortRow],
+    index: u64
+) -> bool8
+    requires row_count <= rows.length
+    requires row_count <= order_scratch.length
+    requires row_count <= copy_scratch.length
+    requires index <= row_count
+    terminates by row_count - index
+{
+    let outcome: bool8 = match index < row_count {
+        false -> true,
+        true -> {
+            let source: u64 = order_scratch[index];
+            match source < row_count {
+                false -> false,
+                true -> {
+                    rows[index] = copy_scratch[source];
+                    scatter_action_rows_loop(rows, row_count, order_scratch, copy_scratch, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine compress_action_csr_checked(
+    row_index: u64,
+    row_count: u64,
+    key_count: u64,
+    sorted_rows: @[ActionCohortRow],
+    action_keys: @mutable [ActionCohortKey],
+    action_offsets: @mutable [u64]
+) -> ActionCohortCsrResult
+    requires row_index <= row_count && row_count <= sorted_rows.length
+    requires key_count <= action_keys.length
+    requires key_count < action_offsets.length
+    ensures result.key_count <= action_keys.length && result.key_count < action_offsets.length
+    terminates by row_count - row_index
+{
+    let outcome: ActionCohortCsrResult = match row_index >= row_count {
+        true -> {
+            action_offsets[key_count] = row_count;
+            ActionCohortCsrResult { ok: true, key_count: key_count }
+        },
+        false -> {
+            let current: ActionCohortRow = sorted_rows[row_index];
+            let starts_new_key: bool8 = match key_count == 0u64 {
+                true -> true,
+                false -> {
+                    let previous_key: ActionCohortKey = action_keys[key_count - 1u64];
+                    previous_key.edge_id != current.edge_id || previous_key.action_ordinal != current.action_ordinal
+                }
+            };
+            match starts_new_key {
+                false -> compress_action_csr_checked(row_index + 1u64, row_count, key_count, sorted_rows, action_keys, action_offsets),
+                true ->
+                    match key_count < action_keys.length && key_count + 1u64 < action_offsets.length {
+                        false -> ActionCohortCsrResult { ok: false, key_count: 0u64 },
+                        true -> {
+                            action_keys[key_count] = ActionCohortKey {
+                                edge_id: current.edge_id,
+                                action_ordinal: current.action_ordinal
+                            };
+                            action_offsets[key_count] = row_index;
+                            compress_action_csr_checked(row_index + 1u64, row_count, key_count + 1u64, sorted_rows, action_keys, action_offsets)
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// O(N) fast-path + O(N log N) stable index-heapsort + fail-closed CSR builder for action cohorts.
+public machine build_action_cohort_csr_with_scratch(
+    rows: @mutable [ActionCohortRow],
+    row_count: u64,
+    action_keys: @mutable [ActionCohortKey],
+    action_offsets: @mutable [u64],
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [ActionCohortRow]
+) -> ActionCohortCsrResult
+    requires row_count <= rows.length
+    requires action_offsets.length >= 1u64
+    ensures result.key_count <= action_keys.length && result.key_count < action_offsets.length
+{
+    let outcome: ActionCohortCsrResult = match order_scratch.length < row_count || copy_scratch.length < row_count {
+        true -> ActionCohortCsrResult { ok: false, key_count: 0u64 },
+        false ->
+            match row_count == 0u64 {
+                true -> {
+                    action_offsets[0u64] = 0u64;
+                    ActionCohortCsrResult { ok: true, key_count: 0u64 }
+                },
+                false -> {
+                    let sort_ok: bool8 = match row_count <= 1u64 {
+                        true -> true,
+                        false ->
+                            match action_rows_are_sorted_loop(@rows[..], row_count, 1u64) {
+                                true -> true,
+                                false -> {
+                                    init_action_scratch_loop(@rows[..], row_count, order_scratch, copy_scratch, 0u64);
+                                    build_action_order_heap(order_scratch, @copy_scratch[..], row_count, row_count / 2u64);
+                                    extract_action_order_heap(order_scratch, @copy_scratch[..], row_count);
+                                    scatter_action_rows_loop(rows, row_count, @order_scratch[..], @copy_scratch[..], 0u64)
+                                }
+                            }
+                    };
+                    match sort_ok {
+                        false -> ActionCohortCsrResult { ok: false, key_count: 0u64 },
+                        true -> compress_action_csr_checked(0u64, row_count, 0u64, @rows[..], action_keys, action_offsets)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine bsearch_action_key(
+    action_keys: @[ActionCohortKey],
+    target_edge: u64,
+    target_ord: u32,
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64
+) -> u64
+    requires upper_bound <= action_keys.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_key: ActionCohortKey = action_keys[mid_index];
+                    match action_key_lt(mid_key.edge_id, mid_key.action_ordinal, target_edge, target_ord) {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = (remaining_span - half_span) - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> bsearch_action_key(action_keys, target_edge, target_ord, next_low, upper_bound, next_span),
+                                false -> next_low
+                            }
+                        },
+                        false -> bsearch_action_key(action_keys, target_edge, target_ord, low_index, upper_bound, half_span)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// O(log A) CSR slice lookup mirroring `CleanupCohorts::entries_for_action`.
+public machine lookup_action_cohort_range(
+    action_keys: @[ActionCohortKey],
+    action_offsets: @[u64],
+    key_count: u64,
+    target_edge: u64,
+    target_ord: u32
+) -> SliceRange
+    requires key_count <= action_keys.length
+    requires key_count < action_offsets.length
+{
+    let position: u64 = bsearch_action_key(action_keys, target_edge, target_ord, 0u64, key_count, key_count);
+    transition position < key_count && action_keys[position].edge_id == target_edge && action_keys[position].action_ordinal == target_ord {
+        true -> SliceRange {
+                start: action_offsets[position],
+                end: action_offsets[position + 1u64]
+            },
+        false -> SliceRange { start: 0u64, end: 0u64 }
+    }
+}

@@ -1,5 +1,6 @@
 // Lowers stores of borrowed 16-byte `(backing, length)` byte-view descriptors into structural fields or descriptor homes.
 
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
@@ -8,7 +9,7 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 };
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+    Builder, LegalizedScalarInstructionKind,
     SelectedInstructionProvenance, SelectedMemoryAccessRole, StructuralAccess, memory,
 };
 use crate::instruction_selection::selection::established_view_input::{descriptor_home, view_type};
@@ -16,14 +17,14 @@ use crate::instruction_selection::selection::established_view_input::{descriptor
 pub(crate) fn replace(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::StructuralByteViewFieldStore {
         destination,
         field,
         source,
         indices,
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };

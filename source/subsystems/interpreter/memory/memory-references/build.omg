@@ -7,7 +7,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_memory_references" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/psi/semantics/structural/projections" }));
     _ = builder.tests.group::<|mrtest|::InterpreterMemoryReferencesTests::run>();
     _ = builder.tests.group::<|memory_references_extra_test|::InterpreterMemoryReferencesExtraTests::run>();
 }

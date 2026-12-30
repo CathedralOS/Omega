@@ -7,58 +7,52 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use source_lexer::{
-    BitmaskTokenIndex, BitmaskTokenScratch, index_unit_bitmask_reusing, lex_unit_reusing,
-    lex_unit_scalar_oracle,
+    NonTriviaBitmaskIndex, NonTriviaBitmaskScratch, index_unit_non_trivia_bitmask_reusing,
+    lex_unit_reusing, lex_unit_scalar_oracle, structural_tokens,
 };
 use source_text::Span;
-use tokens::{TokenScratch, TokenStream};
+use tokens::{TokenKind, TokenScratch, TokenStream};
 
 #[test]
-fn deferred_literal_requires_one_complete_indexed_span() {
+fn structural_tokens_decode_quoted_literals_and_skip_hidden_comment_quotes() {
     let source = r#""A\x00" "" /* "hidden" */"#;
-    let mut scratch = BitmaskTokenScratch::default();
-    let index = index_unit_bitmask_reusing(source, &mut scratch).unwrap();
-    let mut cursor = index.cursor();
-    let (_, first) = cursor.next().unwrap();
-    let mut decoded = Vec::new();
-    assert_eq!(cursor.decode_literal_bytes(first, &mut decoded), Some(()));
-    assert_eq!(decoded, b"A\0");
-    for invalid in [
-        Span::new(0, 3),  // truncated escape
-        Span::new(0, 10), // two literals
-        Span::new(0, usize::MAX),
-        Span::new(6, 9),   // closing quote to opening quote
-        Span::new(14, 22), // quoted text inside a comment
-        Span::new(8, 7),   // reversed
-    ] {
-        assert_eq!(
-            cursor.decode_literal_bytes(invalid, &mut decoded),
-            None,
-            "{invalid:?}"
-        );
-        assert_eq!(decoded, b"A\0");
-    }
+    let mut scratch = NonTriviaBitmaskScratch::default();
+    let mut token_scratch = TokenScratch::default();
+    let mut index = index_unit_non_trivia_bitmask_reusing(source, &mut scratch).unwrap();
+    let tokens = structural_tokens(&mut index, &mut token_scratch);
+    let ends = index.structure().ends();
+    assert_eq!(tokens.len(), 2);
     assert_eq!(
-        cursor.decode_literal_bytes(Span::new(8, 10), &mut decoded),
-        Some(())
+        Span::new(tokens.starts()[0] as usize, ends[0] as usize),
+        Span::new(0, 7)
     );
-    assert!(decoded.is_empty());
+    assert_eq!(tokens.literal_slice(0), Some(b"A\0".as_slice()));
+    assert_eq!(
+        Span::new(tokens.starts()[1] as usize, ends[1] as usize),
+        Span::new(8, 10)
+    );
+    assert_eq!(tokens.literal_slice(1), Some(b"".as_slice()));
 }
 
 #[test]
-fn deferred_literal_can_start_at_the_last_bit_and_cross_empty_chunks() {
+fn structural_literal_can_start_at_the_last_bit_and_cross_empty_chunks() {
     let payload = "π".repeat(80);
     let source = format!("{}\"{payload}\"name", " ".repeat(63));
-    let mut scratch = BitmaskTokenScratch::default();
-    let index = index_unit_bitmask_reusing(&source, &mut scratch).unwrap();
-    let mut cursor = index.cursor();
-    let (_, literal) = cursor.nth(1).unwrap();
-    assert_eq!(literal, Span::new(63, 225));
-    let mut decoded = Vec::new();
-    assert_eq!(cursor.decode_literal_bytes(literal, &mut decoded), Some(()));
-    assert_eq!(decoded, payload.as_bytes());
-    assert_eq!(cursor.next().unwrap().1, Span::new(225, 229));
-    assert_eq!(cursor.decode_literal_bytes(literal, &mut decoded), Some(()));
+    let mut scratch = NonTriviaBitmaskScratch::default();
+    let mut token_scratch = TokenScratch::default();
+    let mut index = index_unit_non_trivia_bitmask_reusing(&source, &mut scratch).unwrap();
+    let tokens = structural_tokens(&mut index, &mut token_scratch);
+    let ends = index.structure().ends();
+    assert_eq!(tokens.len(), 2);
+    assert_eq!(
+        Span::new(tokens.starts()[0] as usize, ends[0] as usize),
+        Span::new(63, 225)
+    );
+    assert_eq!(tokens.literal_slice(0), Some(payload.as_bytes()));
+    assert_eq!(
+        Span::new(tokens.starts()[1] as usize, ends[1] as usize),
+        Span::new(225, 229)
+    );
 }
 
 fn collect_omg_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -120,42 +114,51 @@ fn fingerprint_stream(stream: &TokenStream<'_>) -> u64 {
 }
 
 fn assert_bitmask_matches_scalar(
-    index: &BitmaskTokenIndex<'_>,
+    index: &mut NonTriviaBitmaskIndex<'_>,
     scalar: &TokenStream<'_>,
     context: &str,
 ) {
     assert_eq!(
         index.len(),
         scalar.len(),
-        "bitmask vs scalar token count mismatch on {context}"
+        "bitmask vs scalar total token count mismatch on {context}"
     );
-    let mut cursor = index.cursor();
-    let mut decoded = Vec::new();
-    for (token_index, token) in scalar.iter().enumerate() {
-        let (kind, span) = cursor.next_token().unwrap_or_else(|| {
-            panic!("bitmask cursor ended early at token {token_index} on {context}")
-        });
+    let mut token_scratch = TokenScratch::default();
+    let tokens = structural_tokens(index, &mut token_scratch);
+    let ends = index.structure().ends();
+    let expected: Vec<(usize, TokenKind, Span)> = scalar
+        .iter()
+        .enumerate()
+        .filter(|(_, token)| !matches!(token.kind, TokenKind::Whitespace | TokenKind::Comment(_)))
+        .map(|(scalar_index, token)| (scalar_index, token.kind, token.span))
+        .collect();
+    assert_eq!(
+        tokens.len(),
+        expected.len(),
+        "bitmask vs scalar non-trivia token count mismatch on {context}"
+    );
+    for (token_index, (scalar_index, expected_kind, expected_span)) in
+        expected.into_iter().enumerate()
+    {
+        let actual_kind = tokens.kind(token_index);
+        let actual_span = Span::new(
+            tokens.starts()[token_index] as usize,
+            ends[token_index] as usize,
+        );
         assert_eq!(
-            kind, token.kind,
+            actual_kind, expected_kind,
             "bitmask vs scalar kind mismatch at token {token_index} on {context}"
         );
         assert_eq!(
-            span, token.span,
+            actual_span, expected_span,
             "bitmask vs scalar span mismatch at token {token_index} on {context}"
         );
-        let expected_bytes = scalar.literal_slice(token_index);
-        let actual_bytes = cursor
-            .decode_literal_bytes(span, &mut decoded)
-            .map(|()| decoded.as_slice());
         assert_eq!(
-            actual_bytes, expected_bytes,
+            tokens.literal_slice(token_index),
+            scalar.literal_slice(scalar_index),
             "bitmask vs scalar literal_bytes mismatch at token {token_index} on {context}"
         );
     }
-    assert!(
-        cursor.next_token().is_none(),
-        "bitmask cursor yielded extra token on {context}"
-    );
 }
 
 #[test]
@@ -163,17 +166,21 @@ fn bitmask_index_matches_scalar_oracle_on_real_omega_sources() {
     let files = load_real_omega_corpus_files();
     assert!(!files.is_empty(), "expected .omg files under source/");
 
-    let mut scratch_bitmask = BitmaskTokenScratch::default();
+    let mut scratch_bitmask = NonTriviaBitmaskScratch::default();
     let mut scratch_scalar = TokenScratch::default();
     let mut checked_tokens = 0usize;
 
     for (source_index, source_text) in files.iter().enumerate() {
         let scalar = lex_unit_scalar_oracle(source_text, &mut scratch_scalar)
             .expect("valid corpus file must lex with scalar oracle");
-        let bitmask = index_unit_bitmask_reusing(source_text, &mut scratch_bitmask)
+        let mut bitmask = index_unit_non_trivia_bitmask_reusing(source_text, &mut scratch_bitmask)
             .expect("bitmask index must succeed");
 
-        assert_bitmask_matches_scalar(&bitmask, &scalar, &format!("corpus file {source_index}"));
+        assert_bitmask_matches_scalar(
+            &mut bitmask,
+            &scalar,
+            &format!("corpus file {source_index}"),
+        );
 
         checked_tokens += scalar.len();
         bitmask.recycle(&mut scratch_bitmask);
@@ -221,7 +228,7 @@ fn simd_and_scalar_lexers_agree_on_real_omega_sources() {
 #[test]
 fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes() {
     let mut scratch_simd = TokenScratch::default();
-    let mut scratch_bitmask = BitmaskTokenScratch::default();
+    let mut scratch_bitmask = NonTriviaBitmaskScratch::default();
     let mut scratch_scalar = TokenScratch::default();
 
     let tricky_cases = [
@@ -263,13 +270,14 @@ fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes()
         for case in tricky_cases {
             let input = format!("{prefix}{case} tail_ident 99");
             let simd_result = lex_unit_reusing(&input, &mut scratch_simd);
-            let bitmask_result = index_unit_bitmask_reusing(&input, &mut scratch_bitmask);
+            let mut bitmask_result =
+                index_unit_non_trivia_bitmask_reusing(&input, &mut scratch_bitmask);
             let scalar_result = lex_unit_scalar_oracle(&input, &mut scratch_scalar);
             assert_eq!(
                 simd_result, scalar_result,
                 "SIMD vs scalar mismatch at pad={pad}, case={case:?}"
             );
-            match (&bitmask_result, &scalar_result) {
+            match (&mut bitmask_result, &scalar_result) {
                 (Ok(bitmask), Ok(scalar)) => {
                     assert_bitmask_matches_scalar(
                         bitmask,
@@ -301,22 +309,23 @@ fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes()
 #[test]
 fn quoted_bytes_preserve_nul_and_refuse_raw_line_breaks_at_their_byte() {
     let mut token_scratch = TokenScratch::default();
-    let mut bitmask_scratch = BitmaskTokenScratch::default();
+    let mut bitmask_scratch = NonTriviaBitmaskScratch::default();
     for position in [1usize, 15, 16, 17, 63, 64, 65] {
         let prefix = "a".repeat(position - 1);
         let source = format!("\"{prefix}\0\\r\\x00abcdefghijklmnop\"");
         let stream = lex_unit_reusing(&source, &mut token_scratch).unwrap();
         let expected = format!("{prefix}\0\r\0abcdefghijklmnop");
         assert_eq!(stream.literal_slice(0), Some(expected.as_bytes()));
-        let indexed = index_unit_bitmask_reusing(&source, &mut bitmask_scratch).unwrap();
-        assert_bitmask_matches_scalar(&indexed, &stream, &source);
+        let mut indexed =
+            index_unit_non_trivia_bitmask_reusing(&source, &mut bitmask_scratch).unwrap();
+        assert_bitmask_matches_scalar(&mut indexed, &stream, &source);
 
         for newline in ['\r', '\n'] {
             let source = format!("\"{prefix}{newline}abcdefghijklmnop\"");
             let error = lex_unit_reusing(&source, &mut token_scratch).unwrap_err();
             assert_eq!((error.span.start, error.span.end), (position, position + 1));
             assert_eq!(
-                index_unit_bitmask_reusing(&source, &mut bitmask_scratch).unwrap_err(),
+                index_unit_non_trivia_bitmask_reusing(&source, &mut bitmask_scratch).unwrap_err(),
                 error
             );
         }
@@ -331,7 +340,7 @@ fn quoted_escape_refusals_agree_across_chunk_boundaries() {
     };
 
     let mut token_scratch = TokenScratch::default();
-    let mut bitmask_scratch = BitmaskTokenScratch::default();
+    let mut bitmask_scratch = NonTriviaBitmaskScratch::default();
     // The escape starts at the last byte of a chunk or in the next chunk.
     for slash in [63usize, 64, 127, 128] {
         let body = "a".repeat(slash - 3);
@@ -347,7 +356,7 @@ fn quoted_escape_refusals_agree_across_chunk_boundaries() {
             let error = lex_unit_reusing(&source, &mut token_scratch).unwrap_err();
             assert_eq!(error.kind, kind);
             assert_eq!((error.span.start, error.span.end), (start, end));
-            let indexed = index_unit_bitmask_reusing(&source, &mut bitmask_scratch);
+            let indexed = index_unit_non_trivia_bitmask_reusing(&source, &mut bitmask_scratch);
             assert_eq!(indexed.unwrap_err(), error);
         }
     }
@@ -355,7 +364,7 @@ fn quoted_escape_refusals_agree_across_chunk_boundaries() {
 
 #[test]
 fn bitmask_radix_digits_match_scalar_across_chunk_boundaries() {
-    let mut bitmask_scratch = BitmaskTokenScratch::default();
+    let mut bitmask_scratch = NonTriviaBitmaskScratch::default();
     let mut oracle_scratch = TokenScratch::default();
     let long_binary = format!("0b{}2", "1_".repeat(70));
     let long_octal = format!("0o{}8.5", "7_".repeat(70));
@@ -378,9 +387,10 @@ fn bitmask_radix_digits_match_scalar_across_chunk_boundaries() {
         for pad in [0, 14, 15, 16, 61, 62, 63, 64, 65] {
             let input = format!("{}{literal}{}", " ".repeat(pad), " ".repeat(70));
             let oracle = lex_unit_scalar_oracle(&input, &mut oracle_scratch).unwrap();
-            let bitmask = index_unit_bitmask_reusing(&input, &mut bitmask_scratch).unwrap();
+            let mut bitmask =
+                index_unit_non_trivia_bitmask_reusing(&input, &mut bitmask_scratch).unwrap();
             let context = format!("{literal} at byte {pad}");
-            assert_bitmask_matches_scalar(&bitmask, &oracle, &context);
+            assert_bitmask_matches_scalar(&mut bitmask, &oracle, &context);
             bitmask.recycle(&mut bitmask_scratch);
             oracle.recycle(&mut oracle_scratch);
         }
@@ -389,7 +399,7 @@ fn bitmask_radix_digits_match_scalar_across_chunk_boundaries() {
 
 #[test]
 fn bitmask_operator_matches_are_longest_first_at_every_lane() {
-    let mut bitmask_scratch = BitmaskTokenScratch::default();
+    let mut bitmask_scratch = NonTriviaBitmaskScratch::default();
     let mut oracle_scratch = TokenScratch::default();
     let spellings = [
         "+%", "+|", "+!", "+=", "-%", "-|", "-!", "-=", "->", "*%", "*|", "*!", "*=", "/%", "/|",
@@ -403,9 +413,10 @@ fn bitmask_operator_matches_are_longest_first_at_every_lane() {
             for prefix in ["", "\"x\" ", "// x\n"] {
                 let input = format!("{prefix}{}{spelling}{}", " ".repeat(offset), " ".repeat(70),);
                 let oracle = lex_unit_scalar_oracle(&input, &mut oracle_scratch).unwrap();
-                let bitmask = index_unit_bitmask_reusing(&input, &mut bitmask_scratch).unwrap();
+                let mut bitmask =
+                    index_unit_non_trivia_bitmask_reusing(&input, &mut bitmask_scratch).unwrap();
                 let context = format!("{spelling} at byte {offset} after {prefix:?}");
-                assert_bitmask_matches_scalar(&bitmask, &oracle, &context);
+                assert_bitmask_matches_scalar(&mut bitmask, &oracle, &context);
                 bitmask.recycle(&mut bitmask_scratch);
                 oracle.recycle(&mut oracle_scratch);
             }
@@ -420,11 +431,16 @@ fn only_initial_bom_is_trivia_and_offsets_remain_file_relative() {
     assert_eq!(scalar.iter().next().unwrap().span.start, 3);
     let fast = lex_unit_reusing(source, &mut TokenScratch::default()).unwrap();
     assert_eq!(fingerprint_stream(&fast), fingerprint_stream(&scalar));
-    let index = index_unit_bitmask_reusing(source, &mut BitmaskTokenScratch::default()).unwrap();
-    assert_bitmask_matches_scalar(&index, &scalar, source);
+    let mut index =
+        index_unit_non_trivia_bitmask_reusing(source, &mut NonTriviaBitmaskScratch::default())
+            .unwrap();
+    assert_bitmask_matches_scalar(&mut index, &scalar, source);
     for invalid in [" \u{feff}", "\u{feff}\u{feff}"] {
         assert!(lex_unit_reusing(invalid, &mut TokenScratch::default()).is_err());
-        assert!(index_unit_bitmask_reusing(invalid, &mut BitmaskTokenScratch::default()).is_err());
+        assert!(
+            index_unit_non_trivia_bitmask_reusing(invalid, &mut NonTriviaBitmaskScratch::default())
+                .is_err()
+        );
     }
 }
 

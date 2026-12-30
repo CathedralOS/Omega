@@ -1,5 +1,4 @@
 use {omega}/build/dependency.omg;
-use verdict_planning_test.omg;
 use pass_two_reuse_test.omg;
 
 machine build(
@@ -8,6 +7,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "stage06_verdict" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verdict_checks" }));
-    _ = builder.tests.group::<|verdict_planning_test|::Stage06VerdictTests::run>();
     _ = builder.tests.group::<|pass_two_reuse_test|::Stage06PassTwoReuseTests::run>();
 }

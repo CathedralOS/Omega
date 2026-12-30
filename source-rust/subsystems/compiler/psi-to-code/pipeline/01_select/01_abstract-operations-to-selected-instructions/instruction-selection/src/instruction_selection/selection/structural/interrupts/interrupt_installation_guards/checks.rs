@@ -2,8 +2,9 @@
 // and refusal-region branches) shared by the static interrupt installation guards.
 
 use super::*;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 pub(crate) struct Checks<'a> {
-    pub(crate) row: &'a LegalizedScalarInstruction, // Enclosing `InstallStaticInterrupt` instruction.
+    pub(crate) row: &'a EmissionRow<'a>, // Enclosing `InstallStaticInterrupt` instruction.
     pub(crate) region: &'a RefusalRegion, // Active refusal region branched to whenever a guard fails.
     pub(crate) anchor: PlaceId, // IDT place used to tag transport registers and local scratch footprints.
     pub(crate) home: VirtualRegisterId, // Base pointer to the 144-byte `CONTROL_BYTES` boundary scratch block.

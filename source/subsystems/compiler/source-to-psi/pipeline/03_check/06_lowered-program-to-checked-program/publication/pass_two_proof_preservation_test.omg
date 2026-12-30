@@ -3,7 +3,6 @@
 
 use optimization.omg;
 use pass_two_proof_preservation.omg;
-use publication.omg;
 
 public trait Stage06PassTwoProofPreservationTests {
     machine run()
@@ -291,7 +290,7 @@ machine make_wrapping_add_op(
 }
 
 machine classify_with_scratch(
-    use_publication_entry: bool8,
+    _use_publication_entry: bool8,
     meta: |pass_two_proof_preservation|::MachinePreservationMeta,
     values: @[|pass_two_proof_preservation|::ScalarValueRow],
     idom: @[u32],
@@ -308,45 +307,23 @@ machine classify_with_scratch(
     mutable target_param_scratch: [|pass_two_proof_preservation|::TargetParamSubstitution; 8];
     mutable replaced_scratch: [u32; 4];
     mutable folded_scratch: [u32; 4];
-    let outcome: |pass_two_proof_preservation|::DetailedChange = match use_publication_entry {
-        false ->
-            |pass_two_proof_preservation|::classify_changes_detailed(
-                meta,
-                values,
-                idom,
-                obligations,
-                param_quals,
-                before_ops,
-                after_ops,
-                term_edits,
-                before_args,
-                after_args,
-                @mutable unwrap_scratch[..],
-                @mutable substitution_scratch[..],
-                @mutable target_param_scratch[..],
-                @mutable replaced_scratch[..],
-                @mutable folded_scratch[..]
-            ),
-        true ->
-            |publication|::publication_classify_changes_detailed(
-                meta,
-                values,
-                idom,
-                obligations,
-                param_quals,
-                before_ops,
-                after_ops,
-                term_edits,
-                before_args,
-                after_args,
-                @mutable unwrap_scratch[..],
-                @mutable substitution_scratch[..],
-                @mutable target_param_scratch[..],
-                @mutable replaced_scratch[..],
-                @mutable folded_scratch[..]
-            )
-    };
-    outcome
+    |pass_two_proof_preservation|::classify_changes_detailed(
+        meta,
+        values,
+        idom,
+        obligations,
+        param_quals,
+        before_ops,
+        after_ops,
+        term_edits,
+        before_args,
+        after_args,
+        @mutable unwrap_scratch[..],
+        @mutable substitution_scratch[..],
+        @mutable target_param_scratch[..],
+        @mutable replaced_scratch[..],
+        @mutable folded_scratch[..]
+    )
 }
 
 machine classify_terminator_case(

@@ -148,6 +148,8 @@ public machine test_constructor_lengths_keep_only_their_own_spans()
                             check(|constructors|::selected_set(@mutable lengths, 0u64, arg0));
                             check(|constructors|::selected_set(@mutable lengths, 1u64, arg1));
                             check(|constructors|::selected_set(@mutable lengths, 2u64, arg2));
+                            let capacity: u64 = |constructors|::selected_capacity(@lengths);
+                            check(!|constructors|::selected_set(@mutable lengths, capacity, arg0));
                             let first: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0);
                             check(first != 0 && typed.pool.args_count == 3);
                             check(|constructors|::finish(@resolved, @mutable typed, @mutable lengths, receiver, 0, 0) == first);
@@ -209,6 +211,8 @@ public machine test_constructor_arguments_fit_one_parameter_page()
                             let sel_cap: u64 = |constructors|::selected_capacity(@inferred);
                             check(sel_cap >= wide_param_count && sel_cap < 4294967295u64);
                             check(|constructors|::fill_selected(@mutable inferred, length, wide_param_count));
+                            check(|constructors|::selected_set(@mutable inferred, wide_param_count - 1u64, length));
+                            check(!|constructors|::selected_set(@mutable inferred, sel_cap, length));
                             let applied: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0);
                             check(applied != |types|::TYPE_NONE && |types|::type_data_c(@typed.pool, applied) == inferred.parameters.count);
                             let used: u32 = typed.pool.args_count;

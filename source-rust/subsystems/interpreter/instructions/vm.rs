@@ -30,7 +30,7 @@ mod compile;
 mod control;
 #[path = "vm/dispatch/dispatch.rs"]
 mod dispatch;
-pub(crate) use dispatch::{DispatchScratch, HotOpOutcome};
+pub(crate) use dispatch::DispatchScratch;
 
 #[cfg(test)]
 mod tests;
@@ -437,7 +437,7 @@ pub(crate) enum CompiledOp {
         result_type: StructuralTypeId,
     },
     /// Fallback to the general operation dispatcher.
-    Generic,
+    Cold,
 }
 
 impl CompiledOp {
@@ -477,7 +477,7 @@ impl CompiledOp {
             | Self::FastEstablishPlainRecord { .. }
             | Self::FastMovePlainValue { .. }
             | Self::FastCopyPlainInline { .. }
-            | Self::Generic => false,
+            | Self::Cold => false,
         }
     }
 }
@@ -846,7 +846,7 @@ pub(crate) enum CompiledTerminator {
         has_primitive_locals: bool,
         cleanup_actions: VmPoolRange,
     },
-    Generic,
+    Cold,
 }
 
 #[derive(Debug)]

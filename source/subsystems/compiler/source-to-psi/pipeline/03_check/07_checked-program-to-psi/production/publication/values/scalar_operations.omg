@@ -404,6 +404,84 @@ machine layout_constant(
     }
 }
 
+// Publishes a target-dependent `size_of` / `align_of` query (such as `address`
+// or structs containing `address`) as a Section 10 `ScalarApplication::LayoutObservation`
+// plus `OP_READ_SCALAR_APPLICATION` (tag 132). Target-independent primitives with
+// contradictory verdict intervals and malformed queries fail closed.
+machine emit_layout_observation_op(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    query: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    state: @mutable |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) {
+    let is_align: bool8 = query.op == |lowered_ir|::OP_ALIGN_OF;
+    let valid_op: bool8 = query.op == |lowered_ir|::OP_SIZE_OF || is_align;
+    let primitive: |typed_table|::LayoutQueryResult = |typed_table|::primitive_layout_query(@typed.pool, query.arg_a, is_align);
+    let range: |checked_verdict|::Interval = |checked_verdict|::value_range_at(verdict, inst_slot);
+    let range_consistent: bool8 = !range.known || (range.minimum <= range.maximum && range.minimum >= 0i128 && range.maximum <= 18446744073709551615i128
+        && (!is_align || range.maximum >= 1i128));
+    match {
+        !valid_op || query.type_id != |typed_table|::TYPE_U64 || query.arg_a == 0u32 || query.arg_b != 0u32 || query.imm_u64 != 0u64 || query.selection != 0u32 -> {
+            state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+        },
+        primitive.known || !range_consistent -> {
+            state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+        },
+        _ -> {
+            let declare_as_reference: bool8 = |typed_table|::type_kind(@typed.pool, query.arg_a) != |typed_table|::TY_KIND_REFERENCE;
+            match |storage|::declare(resolved, typed, program, query.arg_a, declare_as_reference, @mutable arenas.storage_types, @mutable workspace.input) {
+                |storage|::Declaration::Unsupported -> {
+                    state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE;
+                },
+                |storage|::Declaration::Full -> {
+                    state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
+                },
+                |storage|::Declaration::Ready { id as subject_id } -> {
+                    let measurement: u8 = match is_align {
+                        true -> |canonical_publish|::LAYOUT_MEASUREMENT_ALIGNMENT,
+                        false -> |canonical_publish|::LAYOUT_MEASUREMENT_SIZE
+                    };
+                    let application_id: u64 = |canonical_publish|::push_layout_observation(@mutable workspace.input, subject_id, measurement);
+                    match application_id == 0u64 {
+                        true -> {
+                            state.error_code = match workspace.input.exhausted {
+                                true -> |publisher|::CANONICAL_PUB_CAPACITY,
+                                false -> |publisher|::CANONICAL_PUB_INVALID_OPERAND
+                            };
+                        },
+                        false -> {
+                            let value_id: u64 = state.next_value_id;
+                            match |canonical_publish|::push_read_scalar_application(@mutable workspace.input, state.next_op_id, value_id, application_id) {
+                                false -> {
+                                    state.error_code = match workspace.input.exhausted {
+                                        true -> |publisher|::CANONICAL_PUB_CAPACITY,
+                                        false -> |publisher|::CANONICAL_PUB_INVALID_OPERAND
+                                    };
+                                },
+                                true -> {
+                                    |arenas_mod|::set_val_remap(arenas, inst_slot, value_id);
+                                    |arenas_mod|::set_val_types(
+                                        arenas,
+                                        inst_slot,
+                                        |value_bindings|::pack_scalar_type(|canonical_publish|::layout_observation_scalar_type())
+                                    );
+                                    state.next_op_id = |block_state|::increment_u64_clamped(state.next_op_id);
+                                    state.next_value_id = |block_state|::increment_u64_clamped(value_id);
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+}
+
 machine map_scalar_op_kind(
     opcode: u8,
     immediate: u64,

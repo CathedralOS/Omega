@@ -56,7 +56,6 @@ impl<'a> Lowering<'a> {
                 .get(*position)
                 .ok_or_else(|| self.internal("a literal names a field past its declaration"))?;
             let operand = match field.value_type {
-                ValueType::Rigid(_) => return Err(self.internal("a field of a rigid type")),
                 ValueType::Scalar(..) => Operand::Scalar(continuing!(self.scalar(expression))),
                 ValueType::Record(..) => Operand::Record(continuing!(self.record(expression))),
             };
@@ -364,7 +363,6 @@ impl<'a> Lowering<'a> {
                     }
                 }
                 ValueType::Record(_, _, _) => Operand::Record(continuing!(self.record(element))),
-                ValueType::Rigid(_) => return Err(self.internal("a rigid array element")),
             });
         }
         let kind =
@@ -403,7 +401,6 @@ impl<'a> Lowering<'a> {
                         })
                         .collect::<Checked<_>>()?,
                 },
-                ValueType::Rigid(_) => return Err(self.internal("a rigid array element")),
             };
         let operation = self.operation_identity(source);
         let (root, exact) = self.produce(operation, ValueType::record(array), kind)?;
@@ -679,7 +676,6 @@ impl<'a> Lowering<'a> {
             let mut payload_fields = Vec::new();
             for field in selected.fields.iter() {
                 parameters.push(match field.value_type {
-                    ValueType::Rigid(_) => return Err(self.internal("a field of a rigid type")),
                     ValueType::Scalar(scalar_type, _) => {
                         let payload_place = self.project(at.place, Segment::Case(selected.id))?;
                         let leaf_place = self.project(payload_place, Segment::Field(field.id))?;

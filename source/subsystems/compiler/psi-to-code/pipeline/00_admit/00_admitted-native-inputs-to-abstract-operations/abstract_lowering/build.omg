@@ -1,8 +1,5 @@
-use abstract_lowering_test.omg as test;
-
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "admit_abstract_lowering" };
-    _ = builder.tests.group::<|test|::AdmitAbstractLoweringTests::run, |test|::run_admit_abstract_lowering_test>();
 }

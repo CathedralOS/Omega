@@ -2,10 +2,11 @@
 // plus shared 64-bit immediate shift, low-bit mask, and byte-by-byte container I/O helpers.
 
 use super::super::{
-    Builder, LegalizedScalarInstruction, PlaceId, SelectedInstructionKind, VirtualRegisterId,
-    invalid, provenance, transport_register,
+    Builder, PlaceId, SelectedInstructionKind, VirtualRegisterId, invalid, provenance,
+    transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use legalized_operations::LegalizedRuntimeIndexOperand;
 use selected_instructions::{LocalStorageSlotId, SelectedMemoryAccessRole};
 use semantic_vocabulary::{AuthoredBitFragment, AuthoredBitFragments, IntegerValue, ValueId};
@@ -24,7 +25,7 @@ impl StorageAccess<'_> {
     pub(crate) fn footprint(
         self,
         builder: &mut Builder<'_>,
-        row: &LegalizedScalarInstruction,
+        row: &EmissionRow<'_>,
         place: PlaceId,
         offset: u32,
         width: u32,
@@ -110,7 +111,7 @@ pub(crate) fn binary(
 
 pub(crate) fn shift(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     input: VirtualRegisterId,
     count: u64,
@@ -121,7 +122,7 @@ pub(crate) fn shift(
 
 pub(crate) fn shift_into(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     input: VirtualRegisterId,
     count: u64,
@@ -161,7 +162,7 @@ pub(crate) fn shift_into(
 
 pub(crate) fn mask_low_bits(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     input: VirtualRegisterId,
     width: u64,
@@ -171,7 +172,7 @@ pub(crate) fn mask_low_bits(
 
 pub(crate) fn mask_low_bits_into(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     input: VirtualRegisterId,
     width: u64,
@@ -261,11 +262,13 @@ fn container_width(fragment: &AuthoredBitFragment) -> Result<u32, SelectedInstru
         || fragment
             .destination_lsb
             .checked_add(fragment.width)
-            .is_none_or(|end| end > fragment.container_width_bits)
+            .map(|end| end > fragment.container_width_bits)
+            .unwrap_or(true)
         || fragment
             .source_lsb
             .checked_add(fragment.width)
-            .is_none_or(|end| end > 64)
+            .map(|end| end > 64)
+            .unwrap_or(true)
     {
         return Err(invalid());
     }
@@ -317,7 +320,7 @@ impl<'indices> StorageTarget<'indices> {
 
 pub(crate) fn load_container(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     target: StorageTarget<'_>,
     offset: u32,
     width: u32,
@@ -383,7 +386,7 @@ pub(crate) fn load_container(
 
 pub(crate) fn read(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     target: StorageTarget<'_>,
     envelope_offset: u32,
     fragments: &AuthoredBitFragments,
@@ -419,7 +422,7 @@ pub(crate) fn read(
 
 pub(crate) fn read_register(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     target: StorageTarget<'_>,
     envelope_offset: u32,
     fragments: &AuthoredBitFragments,
@@ -467,7 +470,7 @@ pub(crate) fn read_register(
 
 pub(crate) fn write(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     target: StorageTarget<'_>,
     envelope_offset: u32,
     fragments: &AuthoredBitFragments,
@@ -494,7 +497,7 @@ pub(crate) fn write(
 
 pub(crate) fn write_register(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     target: StorageTarget<'_>,
     envelope_offset: u32,
     fragments: &AuthoredBitFragments,
@@ -551,7 +554,7 @@ pub(crate) fn write_register(
 
 pub(crate) fn store_container(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     target: StorageTarget<'_>,
     offset: u32,
     width: u32,

@@ -1024,7 +1024,9 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
     let wrong = crate::descriptors::dataflow::engine::DescriptorReadDepth::at(
         &foreign_graph[0],
         current,
-        Some(&other_states),
+        Some(crate::descriptors::dataflow::engine::HistoryStates::Map(
+            &other_states,
+        )),
     );
     assert!(
         dataflow
@@ -1589,7 +1591,9 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
     let wrong = crate::descriptors::dataflow::engine::DescriptorReadDepth::at(
         constructor,
         after_call,
-        Some(&constructor_states),
+        Some(crate::descriptors::dataflow::engine::HistoryStates::Map(
+            &constructor_states,
+        )),
     );
     assert!(
         dataflow

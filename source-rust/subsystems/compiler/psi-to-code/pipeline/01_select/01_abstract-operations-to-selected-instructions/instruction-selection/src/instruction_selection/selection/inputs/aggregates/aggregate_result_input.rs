@@ -5,12 +5,13 @@
 use crate::instruction_selection::selection::place_declaration::{
     arrivals, declares_block_parameter,
 };
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     PointerSlot, descriptor_source_geometry_at, leaf_copy_projection, owned_storage_shape,
     primitive_array_shape, stored_value_shape,
 };
 
-use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use legalized_operations::LegalizedScalarInstructionKind;
 use semantic_vocabulary::PlaceId;
 use terminal_psi::{StructuralAccess, StructuralTypeShape, structural_case_position};
 
@@ -71,7 +72,11 @@ pub(crate) fn parameter_homes(
                 .binary_search_by_key(&place, |&(candidate, _)| candidate)
             {
                 let slot = &mut self.required[self.eligible[index].1];
-                if !*slot && transport.is_none_or(argument_transport_requires_home) {
+                if !*slot
+                    && transport
+                        .map(argument_transport_requires_home)
+                        .unwrap_or(true)
+                {
                     *slot = true;
                     self.remaining_unmarked -= 1;
                 }
@@ -678,32 +683,26 @@ fn argument_transport_requires_home(
 
 pub(crate) fn call_completion<'a>(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    instruction: &'a LegalizedScalarInstruction,
+    instruction: &'a EmissionRow<'a>,
 ) -> Option<(
     &'a terminal_psi::StructuralOperationResult,
     &'a calling_conventions::ValuePlacement,
 )> {
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset query over full 110+ variant LegalizedScalarInstructionKind catalog"
-    )]
-    match &instruction.kind {
-        LegalizedScalarInstructionKind::Call(call) => call_result(source, call),
-        LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
-            let home = call.result.structural_home()?;
-            let (producer, result) = home.operation_result()?;
-            if producer != instruction.operation
-                || operation_result(source, result.place) != Some((producer, result))
-            {
-                return None;
-            }
-            Some((
-                result,
-                call.binding.boundary_entry_plan.call.result.as_ref()?,
-            ))
-        }
-        _ => None,
+    if let Some(call) = instruction.call_ref() {
+        return call_result(source, call);
     }
+    let call = instruction.foreign_call()?;
+    let home = call.result.structural_home()?;
+    let (producer, result) = home.operation_result()?;
+    if producer != instruction.operation
+        || operation_result(source, result.place) != Some((producer, result))
+    {
+        return None;
+    }
+    Some((
+        result,
+        call.binding.boundary_entry_plan.call.result.as_ref()?,
+    ))
 }
 
 pub(crate) fn call_result<'a>(
@@ -1312,7 +1311,7 @@ pub(crate) fn returned<'a>(
 
 pub(crate) fn fields(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Option<(
     usize,
     Vec<(
@@ -1326,7 +1325,7 @@ pub(crate) fn fields(
         result_case,
         fields,
         layout,
-    } = &row.kind
+    } = row.payload()
     else {
         return None;
     };

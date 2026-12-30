@@ -3,8 +3,8 @@
 
 use super::super::encoded_scalar::{backing_address, constant_codec};
 use super::super::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, PlaceId,
-    SelectedInstructionProvenance, SelectedMemoryAccessRole, VirtualRegisterId, memory,
+    Builder, LegalizedScalarInstructionKind, PlaceId, SelectedInstructionProvenance,
+    SelectedMemoryAccessRole, VirtualRegisterId, memory,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::ValueId;
@@ -12,17 +12,18 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     scalar_field_codec, scalar_field_fragments,
 };
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let fields = crate::instruction_selection::selection::record_input::fields(
         source,
-        Some(&row.kind),
+        Some(row.payload()),
         row.result,
     )
     .ok_or_else(|| invalid())?;
@@ -31,7 +32,7 @@ pub(crate) fn establish(
         fields: initializers,
         shape,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };
@@ -398,7 +399,7 @@ pub(crate) fn establish(
     Ok(())
 }
 pub(crate) fn initialize_storage(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     destination: PlaceId,
     shape: calling_conventions::ValueShape,
@@ -411,7 +412,7 @@ pub(crate) fn initialize_storage(
 /// field/element stores. Covered intervals are half-open `[start, end)` byte
 /// ranges within `[0, shape.byte_size)`.
 pub(crate) fn initialize_storage_with_covered(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     destination: PlaceId,
     shape: calling_conventions::ValueShape,
@@ -429,7 +430,7 @@ pub(crate) fn initialize_storage_with_covered(
 }
 
 fn zero_uncovered_storage(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     destination: PlaceId,
     pointer: VirtualRegisterId,
@@ -617,7 +618,7 @@ pub(crate) fn structural_operand_writes_whole_shape(
 /// storing/reloading every field.
 fn establish_in_fragments(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     result: &terminal_psi::StructuralOperationResult,
     initializers: &[terminal_psi::RecordFieldInitializer],
@@ -890,9 +891,12 @@ pub(crate) fn covered_field_ranges(
             | terminal_psi::RecordFieldValue::PendingScalar { .. } => {
                 // Only mark whole-field coverage when the scalar field is not
                 // split into disjoint sub-fragments.
-                let fragmented = declarations.is_none_or(|declarations| {
-                    scalar_field_fragments(parent, &[], initializer.field, declarations).is_some()
-                });
+                let fragmented = declarations
+                    .map(|declarations| {
+                        scalar_field_fragments(parent, &[], initializer.field, declarations)
+                            .is_some()
+                    })
+                    .unwrap_or(true);
                 if !fragmented {
                     covered.push((offset, end));
                 }
@@ -973,7 +977,7 @@ fn uncovered_zero_chunks(byte_size: u32, merged: &[(u32, u32)]) -> Vec<(u32, u8)
 }
 pub(crate) fn write_fields(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     destination: PlaceId,
     parent: semantic_vocabulary::StructuralTypeId,
@@ -1114,7 +1118,7 @@ pub(crate) fn chunk(remaining: u32, source_offset: u32, destination_offset: u32)
 }
 pub(crate) fn store(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     pointer: VirtualRegisterId,
     offset: u32,
@@ -1151,7 +1155,7 @@ pub(crate) fn store(
 
 pub(crate) fn write_structural_operand(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     destination: PlaceId,
     pointer: VirtualRegisterId,

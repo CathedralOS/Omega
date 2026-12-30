@@ -54,9 +54,6 @@ pub(in super::super) fn resolve_product_with_deferred_stdlib(
     ),
     Vec<Diagnostic>,
 > {
-    let syntax_nodes =
-        crate::driver::frontend_stats::SyntaxStageCounts::from_syntax_trees(&resolution.syntax)
-            .total_node_count;
     let groups = test_groups(&source.product, test_bindings);
     let stdlib_mask = if allow_deferred_stdlib {
         verified_stdlib_source_mask(&source.parsed.files, source.product.subject)
@@ -64,32 +61,18 @@ pub(in super::super) fn resolve_product_with_deferred_stdlib(
         None
     };
     let (mut resolved, mut deferred_stdlib) =
-        timings.record_scope(stages::RESOLVE_SOURCE, |timings| {
-            timings.record_scope_counted(
-                stages::RESOLVE,
-                |_| {
-                    syntax_trees_to_symbol_resolved_trees::resolve_side_table_with_deferred_stdlib(
-                        resolution,
-                        syntax_trees_to_symbol_resolved_trees::ResolutionOptions {
-                            imported_interfaces,
-                            deferred_test_groups: Some(&groups),
-                            deferred_stdlib_sources: stdlib_mask.as_deref(),
-                        },
-                    )
-                },
-                |(resolved, _)| {
-                    artifacts::compile_timings::BoundaryCounts::new(
-                        syntax_nodes,
-                        "syntax_nodes",
-                        crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
-                            &resolved.side_table,
-                        )
-                        .symbol_count,
-                        "symbols",
-                    )
-                },
-            )
-        });
+        crate::driver::frontend_pipeline::FrontendPipeline::new(
+            crate::driver::frontend_pipeline::FrontendMode::Product,
+            timings,
+        )
+        .stage02_resolve_with_deferred_stdlib(
+            resolution,
+            syntax_trees_to_symbol_resolved_trees::ResolutionOptions {
+                imported_interfaces,
+                deferred_test_groups: Some(&groups),
+                deferred_stdlib_sources: stdlib_mask.as_deref(),
+            },
+        );
     if !resolved.is_ok() {
         let files = &source.parsed.files;
         let all_in_build_scope = !resolved.side_table.refusals().is_empty()

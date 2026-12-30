@@ -640,7 +640,7 @@ fn address_promotion_rewrites_pending_edge_loads_before_compaction() {
         &mut function,
         &constraints,
         &environment,
-        work,
+        &mut work,
         false,
         target::X86FeatureSet::EMPTY,
     )

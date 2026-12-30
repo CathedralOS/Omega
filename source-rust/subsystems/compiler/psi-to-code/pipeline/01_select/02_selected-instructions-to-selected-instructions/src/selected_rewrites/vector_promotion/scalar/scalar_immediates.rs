@@ -390,4 +390,5 @@ mod tests;
 #[path = "scalar_immediates/walk.rs"]
 mod walk;
 pub use ScalarImmScratch as OptScratch;
+pub(super) use walk::promote_rows;
 pub use walk::promote_selected_slab;

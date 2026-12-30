@@ -3,6 +3,7 @@
 
 use crate::allocation::RegisterHomeError;
 use register_homes::VirtualRegisterAllocationLegality;
+use selected_instruction_analyses::live_ranges::compute::InterferenceView;
 use selected_instructions::{FunctionLiveRanges, VirtualLiveRange, VirtualRegisterId};
 
 // Dense bitset indexed by `VirtualRegisterId` tracking every register named in
@@ -28,7 +29,10 @@ impl ReferencedRegisters {
     }
 }
 
-pub(crate) fn referenced_in_relations(ranges: &FunctionLiveRanges) -> ReferencedRegisters {
+pub(crate) fn referenced_in_relations(
+    ranges: &FunctionLiveRanges,
+    interference: InterferenceView<'_>,
+) -> ReferencedRegisters {
     let max_register = ranges
         .virtual_registers
         .iter()
@@ -54,7 +58,7 @@ pub(crate) fn referenced_in_relations(ranges: &FunctionLiveRanges) -> Referenced
             referenced.insert(used.virtual_register);
         }
     }
-    for pair in &ranges.interference {
+    for pair in interference.iter() {
         referenced.insert(pair.lower);
         referenced.insert(pair.higher);
     }

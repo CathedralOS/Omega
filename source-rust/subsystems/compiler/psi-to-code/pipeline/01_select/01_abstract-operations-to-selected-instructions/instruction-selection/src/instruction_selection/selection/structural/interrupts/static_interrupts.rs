@@ -3,10 +3,10 @@
 
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, PlaceId,
-    SelectedInstructionKind, SelectedMemoryAccessRole, VirtualRegisterId, memory, provenance,
-    transport_register,
+    Builder, LegalizedScalarInstructionKind, PlaceId, SelectedInstructionKind,
+    SelectedMemoryAccessRole, VirtualRegisterId, memory, provenance, transport_register,
 };
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::structural_inputs::structural_reference_input;
 use language_core::static_interrupts::StaticInterruptOperation;
 use runtime_abi::static_interrupts::{self as abi, acknowledgement as ack, permit, root};
@@ -19,7 +19,7 @@ fn failure() -> SelectedInstructionError {
 
 pub(crate) fn emit(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::StaticInterrupt {
@@ -28,7 +28,7 @@ pub(crate) fn emit(
         indices,
         result,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(failure());
     };
@@ -284,7 +284,7 @@ fn is_shared_arrival_frame_reference(
 
 fn load(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     pointer: VirtualRegisterId,
     offset: u32,
@@ -313,7 +313,7 @@ fn load(
 
 fn store(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     pointer: VirtualRegisterId,
     offset: u32,
@@ -332,7 +332,7 @@ fn store(
 
 fn require_equal(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     left: VirtualRegisterId,
     right: VirtualRegisterId,

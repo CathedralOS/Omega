@@ -86,41 +86,25 @@ fn find_unique_access_policy_plan_state<'a>(
     files: &SourceMap,
     alias: &Identifier,
 ) -> Option<(&'a Identifier, &'a syntax_trees::item::State)> {
-    let ast = &declarations.syntax.ast;
-    let alias_name = alias.as_str(ast);
-    let caller_file = files.get(alias.source_span().source_id)?;
-    let mut matches = ast
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter_map(|handle| {
-            let Item::Conformance(witness) = ast.root_item(handle) else {
-                return None;
-            };
-            let witness_alias = witness.alias.as_ref()?;
-            if witness_alias.as_str(ast) != alias_name {
-                return None;
-            }
-            let witness_file = files.get(witness_alias.source_span().source_id)?;
-            if !files.source_is_selected(witness_file.source_id)
-                || witness_file.package_identity != caller_file.package_identity
-                || witness_file.origin != caller_file.origin
-            {
-                return None;
-            }
-            if !library_member(
-                declarations,
-                files,
-                std::slice::from_ref(&witness.trait_name),
-                LAYOUT_MODULE,
-                "AccessPolicy",
-            ) {
-                return None;
-            }
-            Some((witness_alias, witness))
-        });
-    let (policy_alias, witness) = matches.next()?;
-    if matches.next().is_some() {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let policy_symbol = syntax
+        .resolved
+        .static_conformance_symbol(alias.source_span())?;
+    let handle = declarations.unique_item_for_symbol(policy_symbol)?;
+    let Item::Conformance(witness) = ast.root_item(handle) else {
+        return None;
+    };
+    let policy_alias = witness.alias.as_ref()?;
+    if !files.source_is_selected(policy_alias.source_span().source_id)
+        || !library_member(
+            declarations,
+            files,
+            std::slice::from_ref(&witness.trait_name),
+            LAYOUT_MODULE,
+            "AccessPolicy",
+        )
+    {
         return None;
     }
     let mut plan_machines = ast
@@ -468,7 +452,7 @@ fn resolve_core_layout_policy(
     policy_name: &str,
 ) -> Result<PackageReviewNominalIdentity, Vec<Diagnostic>> {
     let ast = &declarations.syntax.ast;
-    for &item_handle in ast.root_item_handles() {
+    for &item_handle in declarations.named_conformance_items() {
         let Item::Conformance(witness) = ast.root_item(item_handle) else {
             continue;
         };
@@ -539,110 +523,58 @@ fn resolve_callable_route(
     else {
         return Err(incomplete());
     };
-    let target_path = ast.expressions.identifier_path_members(*target_members);
-    let source = target_path
-        .first()
-        .ok_or_else(incomplete)?
-        .source_span()
-        .source_id;
-
-    // First try direct resolution via resolved side-table expression symbol.
-    if let Some(symbol) = syntax
-        .resolved
-        .expression_symbol(&syntax.dense_index, *target)
+    if ast
+        .expressions
+        .identifier_path_members(*target_members)
+        .is_empty()
     {
-        for &item_handle in ast.root_item_handles() {
-            if syntax
-                .resolved
-                .item_symbol(&syntax.dense_index, item_handle)
-                == Some(symbol)
-                && let Item::Machine(machine) = ast.root_item(item_handle)
-            {
-                let machine_identity =
-                    nominal_for_span(files, machine.name.source_span(), machine.name.as_str(ast))?;
-                return Ok(ReviewedIssuer::ExactMachine { machine_identity });
-            }
-        }
-    }
-
-    // Fallback: match the authored path (Trait::requirement or machine) in the same package/source.
-    let (owner_name, member_name) = match target_path {
-        [single] => {
-            if let Some(locator) = single.locator(ast) {
-                if let Some((owner, member)) = locator.direct_member() {
-                    (Some(owner), member)
-                } else {
-                    (None, locator.declaration)
-                }
-            } else {
-                (None, single.as_str(ast))
-            }
-        }
-        [owner, member] => (Some(owner.as_str(ast)), member.as_str(ast)),
-        _ => return Err(incomplete()),
-    };
-
-    let caller_file = files.get(source).ok_or_else(incomplete)?;
-    let same_package = |span: source_text::SourceSpan| {
-        files.get(span.source_id).is_some_and(|file| {
-            files.source_is_selected(file.source_id)
-                && file.package_identity == caller_file.package_identity
-                && file.origin == caller_file.origin
-        })
-    };
-
-    if let Some(owner) = owner_name {
-        let mut found = Vec::new();
-        for &item_handle in ast.root_item_handles() {
-            let Item::Trait(trait_def) = ast.root_item(item_handle) else {
-                continue;
-            };
-            if trait_def.name.as_str(ast) != owner || !same_package(trait_def.name.source_span()) {
-                continue;
-            }
-            for &signature_handle in ast.items.state_signatures(trait_def.machines) {
-                let req = ast.items.state_signature(signature_handle);
-                if req.name.as_str(ast) == member_name {
-                    let trait_identity =
-                        nominal_for_span(files, trait_def.name.source_span(), owner)?;
-                    let requirement_identity = nominal_for_span(
-                        files,
-                        req.name.source_span(),
-                        &format!("{owner}::{member_name}"),
-                    )?;
-                    found.push(if trait_def.is_boundary {
-                        ReviewedIssuer::BoundaryRequirement {
-                            trait_identity,
-                            requirement_identity,
-                        }
-                    } else {
-                        ReviewedIssuer::CheckedRequirement {
-                            trait_identity,
-                            requirement_identity,
-                        }
-                    });
-                }
-            }
-        }
-        if found.len() == 1 {
-            return Ok(found.pop().expect("single route"));
-        }
         return Err(incomplete());
     }
-
-    let mut found = Vec::new();
-    for &item_handle in ast.root_item_handles() {
-        let Item::Machine(machine) = ast.root_item(item_handle) else {
-            continue;
+    // Resolve issuer routes solely from Stage 02's canonical side-table handles;
+    // fail closed instead of re-deriving authored paths by string-matching AST roots.
+    let symbol = syntax
+        .resolved
+        .expression_symbol(&syntax.dense_index, *target)
+        .ok_or_else(incomplete)?;
+    if let Some((trait_symbol, ordinal)) = syntax.resolved.trait_method(symbol) {
+        let trait_handle = declarations
+            .unique_item_for_symbol(trait_symbol)
+            .ok_or_else(incomplete)?;
+        let Item::Trait(trait_def) = ast.root_item(trait_handle) else {
+            return Err(incomplete());
         };
-        if machine.name.as_str(ast) == member_name && same_package(machine.name.source_span()) {
-            let machine_identity =
-                nominal_for_span(files, machine.name.source_span(), member_name)?;
-            found.push(ReviewedIssuer::ExactMachine { machine_identity });
-        }
+        let &signature_handle = ast
+            .items
+            .state_signatures(trait_def.machines)
+            .get(ordinal as usize)
+            .ok_or_else(incomplete)?;
+        let req = ast.items.state_signature(signature_handle);
+        let owner = trait_def.name.as_str(ast);
+        let member_name = req.name.as_str(ast);
+        let trait_identity = nominal_for_span(files, trait_def.name.source_span(), owner)?;
+        let requirement_identity = nominal_for_span(
+            files,
+            req.name.source_span(),
+            &format!("{owner}::{member_name}"),
+        )?;
+        return Ok(if trait_def.is_boundary {
+            ReviewedIssuer::BoundaryRequirement {
+                trait_identity,
+                requirement_identity,
+            }
+        } else {
+            ReviewedIssuer::CheckedRequirement {
+                trait_identity,
+                requirement_identity,
+            }
+        });
     }
-    if found.len() == 1 {
-        return Ok(found.pop().expect("single machine route"));
+    if let Some(item_handle) = declarations.unique_item_for_symbol(symbol)
+        && let Item::Machine(machine) = ast.root_item(item_handle)
+    {
+        let machine_identity =
+            nominal_for_span(files, machine.name.source_span(), machine.name.as_str(ast))?;
+        return Ok(ReviewedIssuer::ExactMachine { machine_identity });
     }
     Err(incomplete())
 }
@@ -1483,7 +1415,7 @@ pub(super) fn populate_domain_uses(
                         .map(|part| part.as_str(ast))
                         .collect::<Vec<_>>()
                         .join("::");
-                    for &candidate in ast.root_item_handles() {
+                    for &candidate in declarations.domain_items() {
                         let Item::Domain(other) = ast.root_item(candidate) else {
                             continue;
                         };
@@ -1864,4 +1796,237 @@ pub(super) fn populate_domain_uses(
         domain.uses.dedup();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use source_compiler::representations::source_inputs::SourceMap;
+    use std::path::PathBuf;
+    use syntax_trees::expression::ExpressionNode;
+
+    fn test_source_map() -> (
+        SourceMap,
+        Vec<source_compiler::representations::source_symbols::SourceScopedTopLevelBinding>,
+    ) {
+        use source_admission::{SourceOrigin, SourceResolutionStratum};
+        use source_compiler::representations::source_symbols::SourceScopedTopLevelBinding;
+
+        const CORE_OPTION: &str = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../source/library/core/types/option.omg"
+        ));
+        const CORE_INTEGER: &str = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../source/library/core/numeric/integer.omg"
+        ));
+        const CORE_NUMERIC_POLICY: &str = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../source/library/core/numeric/numeric_policy.omg"
+        ));
+        const CORE_REFLECT: &str = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../source/library/core/types/reflect.omg"
+        ));
+
+        let mut files = SourceMap::default();
+        let option_id = files
+            .add_checked_instance(
+                PathBuf::from("core/types/option.omg"),
+                CORE_OPTION,
+                PathBuf::from("core"),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let integer_id = files
+            .add_checked_instance(
+                PathBuf::from("core/numeric/integer.omg"),
+                CORE_INTEGER,
+                PathBuf::from("core"),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let numeric_policy_id = files
+            .add_checked_instance(
+                PathBuf::from("core/numeric/numeric_policy.omg"),
+                CORE_NUMERIC_POLICY,
+                PathBuf::from("core"),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let reflect_id = files
+            .add_checked_instance(
+                PathBuf::from("core/types/reflect.omg"),
+                CORE_REFLECT,
+                PathBuf::from("core"),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let layout_id = files
+            .add_checked_instance(
+                PathBuf::from("core/memory/layout.omg"),
+                "use types/reflect.omg as reflect;\n\
+                 public data AccessPlan [copy] { tag: u8; }\n\
+                 public trait AccessPolicy { machine plan(schema: u64) -> AccessPlan; }\n",
+                PathBuf::from("core"),
+                None,
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let pkg = semantic_vocabulary::PackageKeyIdentity::from_digest([0x42; 32])
+            .expect("package identity");
+        let app_id = files
+            .add_checked_instance(
+                PathBuf::from("app/app.omg"),
+                "use {omega}/language/core/types/reflect.omg as reflect;\n\
+                 use {omega}/language/core/memory/layout.omg as layout;\n\
+                 public data Handle [copy] { raw: u64; }\n\
+                 public trait Filesystem { machine open_dir() -> u64; }\n\
+                 public machine make_handle() -> u64 { 1u64 }\n\
+                 public domain Handle::Open access HandlePolicy;\n\
+                 HandlePolicy satisfies |layout|::AccessPolicy {\n\
+                     machine plan(schema: u64) -> |layout|::AccessPlan {\n\
+                         let _a: |reflect|::CallableInfo = |reflect|::callable(Filesystem::open_dir);\n\
+                         let _b: |reflect|::CallableInfo = |reflect|::callable(make_handle);\n\
+                         |layout|::AccessPlan { tag: 0u8 }\n\
+                     }\n\
+                 }\n",
+                PathBuf::from("app"),
+                Some(pkg),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let imports = vec![
+            SourceScopedTopLevelBinding::file_import(numeric_policy_id, integer_id, "integer"),
+            SourceScopedTopLevelBinding::file_import(reflect_id, option_id, "option"),
+            SourceScopedTopLevelBinding::file_import(
+                reflect_id,
+                numeric_policy_id,
+                "numeric_policy",
+            ),
+            SourceScopedTopLevelBinding::file_import(layout_id, reflect_id, "reflect"),
+            SourceScopedTopLevelBinding::file_import(app_id, reflect_id, "reflect"),
+            SourceScopedTopLevelBinding::file_import(app_id, layout_id, "layout"),
+        ];
+        (files, imports)
+    }
+
+    #[test]
+    fn callable_route_and_named_policy_use_resolved_handles_and_fail_closed_without_them() {
+        let (files, imports) = test_source_map();
+        let mut declarations = PackageDeclarations::from_test_source_map(&files, imports);
+
+        let domain_alias = declarations
+            .domain_items()
+            .iter()
+            .find_map(|&handle| {
+                let Item::Domain(def) = declarations.syntax.ast.root_item(handle) else {
+                    return None;
+                };
+                def.access_policy
+                    .as_deref()
+                    .and_then(|policy| policy.path.first().cloned())
+            })
+            .expect("domain access policy alias");
+
+        // Positive twin: named AccessPolicy resolves via Stage 02 static conformance handle.
+        let (_policy_alias, plan_state) =
+            find_unique_access_policy_plan_state(&declarations, &files, &domain_alias)
+                .expect("named access policy resolves via Stage 02 static conformance handle");
+
+        let mut trait_call_expr = None;
+        let mut machine_call_expr = None;
+        for &stmt in declarations
+            .syntax
+            .ast
+            .items
+            .statements(plan_state.statements)
+        {
+            if let StatementNode::LocalData(local_handle) =
+                declarations.syntax.ast.statements.statement(stmt)
+            {
+                let init = declarations
+                    .syntax
+                    .ast
+                    .statements
+                    .local_data(*local_handle)
+                    .initial_value;
+                if let ExpressionNode::Call(call) =
+                    declarations.syntax.ast.expressions.expression(init)
+                    && let [arg] = declarations
+                        .syntax
+                        .ast
+                        .expressions
+                        .expression_handles(call.arguments)
+                    && let ExpressionNode::Name { members, .. } =
+                        declarations.syntax.ast.expressions.expression(*arg)
+                {
+                    let parts = declarations
+                        .syntax
+                        .ast
+                        .expressions
+                        .identifier_path_members(*members);
+                    if parts.len() == 2 && parts[0].as_str(&declarations.syntax.ast) == "Filesystem"
+                    {
+                        trait_call_expr = Some((init, *arg));
+                    } else if parts.len() == 1
+                        && parts[0].as_str(&declarations.syntax.ast) == "make_handle"
+                    {
+                        machine_call_expr = Some((init, *arg));
+                    }
+                }
+            }
+        }
+        let (trait_call, trait_target) = trait_call_expr.expect("trait callable expression");
+        let (machine_call, machine_target) =
+            machine_call_expr.expect("machine callable expression");
+
+        // Positive twins: canonical Stage 02 handles resolve both Trait::requirement and Machine.
+        let trait_route = resolve_callable_route(&declarations, &files, trait_call)
+            .expect("trait requirement route resolves via Stage 02 symbol");
+        assert!(matches!(
+            trait_route,
+            ReviewedIssuer::CheckedRequirement { .. }
+        ));
+        let machine_route = resolve_callable_route(&declarations, &files, machine_call)
+            .expect("machine route resolves via Stage 02 symbol");
+        assert!(matches!(machine_route, ReviewedIssuer::ExactMachine { .. }));
+
+        // Fail-closed negative twins: clearing Stage 02 expression symbols MUST refuse both
+        // routes even though matching `Filesystem::open_dir` and `make_handle` exist in the AST.
+        declarations.clear_expression_symbol_for_test(trait_target);
+        declarations.clear_expression_symbol_for_test(machine_target);
+        assert!(
+            resolve_callable_route(&declarations, &files, trait_call).is_err(),
+            "missing Stage 02 expression symbol for Trait::requirement must fail closed"
+        );
+        assert!(
+            resolve_callable_route(&declarations, &files, machine_call).is_err(),
+            "missing Stage 02 expression symbol for Machine must fail closed"
+        );
+
+        // Fail-closed negative twin for named AccessPolicy: clearing Stage 02 static
+        // conformance descriptors MUST fail closed even though `HandlePolicy` exists.
+        declarations.clear_static_descriptors_for_test();
+        assert!(
+            find_unique_access_policy_plan_state(&declarations, &files, &domain_alias).is_none(),
+            "missing Stage 02 static conformance descriptor for AccessPolicy must fail closed"
+        );
+    }
 }

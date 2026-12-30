@@ -556,12 +556,9 @@ pub(super) fn project(
                 let implements_boundary_trait = syntax
                     .resolved
                     .conformance_trait(symbol)
-                    .is_some_and(|trait_sym| {
-                        ast.root_item_handles().iter().copied().any(|item_handle| {
-                            syntax.resolved.item_symbol(&syntax.dense_index, item_handle)
-                                == Some(trait_sym)
-                                && matches!(ast.root_item(item_handle), Item::Trait(def) if def.is_boundary)
-                        })
+                    .and_then(|trait_sym| declarations.unique_item_for_symbol(trait_sym))
+                    .is_some_and(|item_handle| {
+                        matches!(ast.root_item(item_handle), Item::Trait(def) if def.is_boundary)
                     });
                 let mut selected_for_review = false;
                 let mut selected_for_target = false;
@@ -1033,13 +1030,7 @@ pub(super) fn project(
                 .get((service.id.get() - 1) as usize)
                 .copied()
                 .flatten()?;
-            let handle = ast.root_item_handles().iter().copied().find(|&handle| {
-                syntax
-                    .resolved
-                    .item_symbol(&syntax.dense_index, handle)
-                    .map(|symbol| symbol.raw())
-                    == Some(owner_raw)
-            })?;
+            let handle = declarations::unique_root_item_for_symbol(declarations, owner_raw)?;
             let Item::Trait(definition) = ast.root_item(handle) else {
                 return None;
             };
@@ -1080,13 +1071,13 @@ pub(super) fn project(
                 if !active_for_target {
                     return false;
                 }
-                let is_local_selection = ast.root_item_handles().iter().copied().any(|handle| {
-                    syntax.resolved.item_symbol(&syntax.dense_index, handle)
-                        == Some(selection.provider.symbol)
-                        && matches!(ast.root_item(handle), Item::Conformance(item)
+                let is_local_selection = declarations
+                    .unique_item_for_symbol(selection.provider.symbol)
+                    .is_some_and(|handle| {
+                        matches!(ast.root_item(handle), Item::Conformance(item)
                             if item.alias.as_ref().and_then(|alias| files.file_at(alias.source_span()))
                                 .is_some_and(|file| file.package_identity == Some(package)))
-                });
+                    });
                 if !is_local_selection {
                     return false;
                 }
@@ -1109,16 +1100,15 @@ pub(super) fn project(
                 // A generic boundary trait with no local invocations produces no target
                 // provider plans in this package's own TerminalModule; monomorphic
                 // selections must still produce a reviewed plan.
-                let is_generic_boundary_trait =
-                    ast.root_item_handles().iter().copied().any(|handle| {
-                        syntax.resolved.item_symbol(&syntax.dense_index, handle)
-                            == Some(selection.subject.symbol)
-                            && matches!(
-                                ast.root_item(handle),
-                                Item::Trait(definition)
-                                    if definition.is_boundary
-                                        && !definition.type_parameters.is_empty()
-                            )
+                let is_generic_boundary_trait = declarations
+                    .unique_item_for_symbol(selection.subject.symbol)
+                    .is_some_and(|handle| {
+                        matches!(
+                            ast.root_item(handle),
+                            Item::Trait(definition)
+                                if definition.is_boundary
+                                    && !definition.type_parameters.is_empty()
+                        )
                     });
                 !is_generic_boundary_trait
             });
@@ -1345,10 +1335,10 @@ pub(super) fn project(
         (!all_native_bindings_covered, "native bindings"),
         (
             !policy.native_export_machines.iter().all(|exported| {
-                syntax.ast.root_item_handles().iter().copied().any(|handle| {
-                    syntax.resolved.item_symbol(&syntax.dense_index, handle)
-                        == Some(exported.symbol)
-                        && matches!(
+                declarations
+                    .unique_item_for_symbol(exported.symbol)
+                    .is_some_and(|handle| {
+                        matches!(
                             syntax.ast.root_item(handle),
                             Item::Machine(machine)
                                 if !machine.bodyless
@@ -1356,7 +1346,7 @@ pub(super) fn project(
                                     && machine.is_public
                                     && machine.type_parameters.is_empty()
                         )
-                }) && declarations
+                    }) && declarations
                     .bodies
                     .iter()
                     .find(|(candidate, _)| *candidate == exported.symbol.raw())
@@ -1366,14 +1356,14 @@ pub(super) fn project(
         ),
         (
             !policy.native_export_constants.iter().all(|exported| {
-                syntax.ast.root_item_handles().iter().copied().any(|handle| {
-                    syntax.resolved.item_symbol(&syntax.dense_index, handle)
-                        == Some(exported.symbol)
-                        && matches!(
+                declarations
+                    .unique_item_for_symbol(exported.symbol)
+                    .is_some_and(|handle| {
+                        matches!(
                             syntax.ast.root_item(handle),
                             Item::Const(constant) if constant.declaration.is_public
                         )
-                })
+                    })
             }),
             "native export constants",
         ),
@@ -2311,7 +2301,7 @@ fn domain_shape(
         };
         for constituent in &alias_def.constituents {
             let target_handle = find_unique_domain_alias_constituent(
-                ast,
+                declarations,
                 files,
                 owner_file.source_id,
                 *constituent,
@@ -2380,7 +2370,7 @@ fn domain_shape(
             PackageReviewDomainRequirements::Inherited(atoms)
         } else if let Some(owner_file) = files.file_at(definition.name.source_span())
             && let Some(parent_handle) = find_parent_domain_in_source(
-                ast,
+                declarations,
                 files,
                 owner_file.source_id,
                 definition.name.as_str(ast),
@@ -2442,11 +2432,12 @@ fn unwrap_single_constrained_type(
 }
 
 fn find_unique_domain_alias_constituent(
-    ast: &syntax_trees::SyntaxTrees,
+    declarations: &PackageDeclarations,
     files: &source_compiler::representations::source_inputs::SourceMap,
     owner_source_id: source_text::SourceId,
     constituent: arena::HandleSpan<syntax_trees::identifier::Identifier>,
 ) -> Option<syntax_trees::item::ItemHandle> {
+    let ast = &declarations.syntax.ast;
     let parts = ast.items.identifier_path_members(constituent);
     let leaf_name = parts.last()?.as_str(ast);
     let full_path = parts
@@ -2454,16 +2445,20 @@ fn find_unique_domain_alias_constituent(
         .map(|part| part.as_str(ast))
         .collect::<Vec<_>>()
         .join("::");
-    let mut matched = ast.root_item_handles().iter().copied().filter(|&handle| {
-        let Item::Domain(other) = ast.root_item(handle) else {
-            return false;
-        };
-        let other_name = other.name.as_str(ast);
-        (other_name == full_path || other_name == leaf_name)
-            && files
-                .file_at(other.name.source_span())
-                .is_some_and(|candidate_file| candidate_file.source_id == owner_source_id)
-    });
+    let mut matched = declarations
+        .domain_items()
+        .iter()
+        .copied()
+        .filter(|&handle| {
+            let Item::Domain(other) = ast.root_item(handle) else {
+                return false;
+            };
+            let other_name = other.name.as_str(ast);
+            (other_name == full_path || other_name == leaf_name)
+                && files
+                    .file_at(other.name.source_span())
+                    .is_some_and(|candidate_file| candidate_file.source_id == owner_source_id)
+        });
     let first_match = matched.next()?;
     if matched.next().is_some() {
         return None;
@@ -2472,13 +2467,14 @@ fn find_unique_domain_alias_constituent(
 }
 
 fn find_parent_domain_in_source(
-    ast: &syntax_trees::SyntaxTrees,
+    declarations: &PackageDeclarations,
     files: &source_compiler::representations::source_inputs::SourceMap,
     owner_source_id: source_text::SourceId,
     domain_name: &str,
 ) -> Option<syntax_trees::item::ItemHandle> {
+    let ast = &declarations.syntax.ast;
     let (parent_name, _) = domain_name.rsplit_once("::")?;
-    ast.root_item_handles().iter().copied().find(|&handle| {
+    declarations.domain_items().iter().copied().find(|&handle| {
         let Item::Domain(other) = ast.root_item(handle) else {
             return false;
         };
@@ -2517,9 +2513,13 @@ fn collect_domain_requirement_atoms(
     )?;
     if let Some(alias_def) = definition.alias.as_deref() {
         for constituent in &alias_def.constituents {
-            let target_handle =
-                find_unique_domain_alias_constituent(ast, files, file.source_id, *constituent)
-                    .ok_or_else(|| unavailable("a domain alias constituent"))?;
+            let target_handle = find_unique_domain_alias_constituent(
+                declarations,
+                files,
+                file.source_id,
+                *constituent,
+            )
+            .ok_or_else(|| unavailable("a domain alias constituent"))?;
             collect_domain_requirement_atoms(
                 declarations,
                 files,
@@ -2555,9 +2555,12 @@ fn collect_domain_requirement_atoms(
                 atoms,
             )?;
         }
-    } else if let Some(parent_handle) =
-        find_parent_domain_in_source(ast, files, file.source_id, definition.name.as_str(ast))
-    {
+    } else if let Some(parent_handle) = find_parent_domain_in_source(
+        declarations,
+        files,
+        file.source_id,
+        definition.name.as_str(ast),
+    ) {
         collect_domain_requirement_atoms(
             declarations,
             files,

@@ -622,6 +622,8 @@ pub fn prepare_member_query_base(request: ResolutionRequest) -> MemberQueryBase 
             &top_level_bindings,
         );
         declarations::index_all_declarations(ast, &mut sink, &mut symbol_index, sources.as_deref());
+        sink.side_table
+            .rebuild_symbol_root_items(ast, sink.dense_index);
     }
     MemberQueryBase {
         ast: program.ast,
@@ -927,6 +929,8 @@ fn resolve(
             &top_level_bindings,
         );
         declarations::index_all_declarations(ast, &mut sink, &mut symbol_index, sources.as_deref());
+        sink.side_table
+            .rebuild_symbol_root_items(ast, sink.dense_index);
         if index_only {
             // Wait until all files are indexed so forward and imported traits
             // have the same identity as they do during full body resolution.

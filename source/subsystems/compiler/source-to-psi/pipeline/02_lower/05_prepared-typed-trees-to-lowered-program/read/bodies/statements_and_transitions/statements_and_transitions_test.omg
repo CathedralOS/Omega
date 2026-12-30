@@ -1,5 +1,4 @@
 use statements.omg;
-use statements_and_transitions.omg;
 use transitions.omg as trans;
 
 public trait Stage05StatementsAndTransitionsTests {
@@ -262,23 +261,6 @@ public machine test_reference_capture_inferred_field_lifetimes()
     assert_true(!|statements|::reference_capture_matches_referent(true, no_borrow, no_borrow));
 }
 
-public machine test_wired_all_statements_and_transitions_entrypoints()
-    satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap
-{
-    // statements.omg through facade
-    assert_true(|statements_and_transitions|::check_whole_replacement(false, false, false) == |statements|::STMT_OK);
-    assert_true(|statements_and_transitions|::check_whole_replacement(true, false, false) == |statements|::STMT_REJECT);
-    assert_true(|statements_and_transitions|::classify_write_refusal(false, |statements|::BORROW_SHARED) == |statements|::STMT_REF_ACCESS_VIOLATION);
-
-    // transitions.omg through facade
-    assert_true(|statements_and_transitions|::validate_transition_header(false, 0u64) == |trans|::TRANS_OK);
-    assert_true(|statements_and_transitions|::validate_transition_header(false, 1u64) == |trans|::TRANS_UNSERVED);
-    assert_true(|statements_and_transitions|::validate_transition_header(true, 0u64) == |trans|::TRANS_FOREIGN);
-    assert_true(|statements_and_transitions|::pattern_names_case(true, true, false));
-    assert_true(!|statements_and_transitions|::pattern_names_case(true, true, true));
-}
-
 machine init_wide_generic_const_nodes_step(
     nodes: @mutable [|statements|::TypeRefNode],
     args: @mutable [u64],
@@ -357,7 +339,7 @@ public machine test_type_const_checks_unbounded_work_and_visited_twins()
     fill_bools_step(@mutable visited_96[..], true, 0u64);
 
     // Positive twin: >64 work slice and dirty visited slice collect all 80 exprs in order.
-    let valid_result: |statements|::ConstCheckResult = |statements_and_transitions|::collect_type_const_checks_into(
+    let valid_result: |statements|::ConstCheckResult = |statements|::collect_type_const_checks_into(
         false,
         true,
         false,
@@ -374,7 +356,7 @@ public machine test_type_const_checks_unbounded_work_and_visited_twins()
 
     // Negative twin 1: undersized 64-entry work stack fails closed.
     mutable work_64: [u64; 64];
-    let short_work: |statements|::ConstCheckResult = |statements_and_transitions|::collect_type_const_checks_into(
+    let short_work: |statements|::ConstCheckResult = |statements|::collect_type_const_checks_into(
         false,
         true,
         false,
@@ -390,7 +372,7 @@ public machine test_type_const_checks_unbounded_work_and_visited_twins()
 
     // Negative twin 2: undersized 64-entry visited slice fails closed for 82 nodes.
     mutable visited_64: [bool8; 64];
-    let short_visited: |statements|::ConstCheckResult = |statements_and_transitions|::collect_type_const_checks_into(
+    let short_visited: |statements|::ConstCheckResult = |statements|::collect_type_const_checks_into(
         false,
         true,
         false,
@@ -406,7 +388,7 @@ public machine test_type_const_checks_unbounded_work_and_visited_twins()
 
     // Negative twin 3: undersized 64-entry out_exprs fails closed instead of silently truncating.
     mutable output_64: [u64; 64];
-    let short_out: |statements|::ConstCheckResult = |statements_and_transitions|::collect_type_const_checks_into(
+    let short_out: |statements|::ConstCheckResult = |statements|::collect_type_const_checks_into(
         false,
         true,
         false,
@@ -445,18 +427,18 @@ public machine test_plan_transition_condition_above_128_tests()
     mutable flags: [bool8; 200];
     init_200_test_present(@mutable flags[..], 0u64);
 
-    let reduced: |trans|::TransitionConditionPlan = |statements_and_transitions|::plan_transition_condition(false, false, false, true, true, @flags[..]);
+    let reduced: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(false, false, false, true, true, @flags[..]);
     assert_true(reduced.status == |trans|::TRANS_OK && reduced.kind == |trans|::COND_REDUCED_TESTS && reduced.non_empty_tests == 50u64);
 
-    let guarded: |trans|::TransitionConditionPlan = |statements_and_transitions|::plan_transition_condition(true, true, true, true, true, @flags[..]);
+    let guarded: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(true, true, true, true, true, @flags[..]);
     assert_true(guarded.status == |trans|::TRANS_OK && guarded.kind == |trans|::COND_GUARD && guarded.non_empty_tests == 50u64);
 
     // Negative twin 1: non-bool guard rejects with TRANS_REJECT.
-    let bad_bool: |trans|::TransitionConditionPlan = |statements_and_transitions|::plan_transition_condition(true, true, true, true, false, @flags[..]);
+    let bad_bool: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(true, true, true, true, false, @flags[..]);
     assert_true(bad_bool.status == |trans|::TRANS_REJECT && bad_bool.non_empty_tests == 50u64);
 
     // Negative twin 2: mismatched row tests fails closed with TRANS_FOREIGN.
-    let bad_row: |trans|::TransitionConditionPlan = |statements_and_transitions|::plan_transition_condition(true, true, true, false, true, @flags[..]);
+    let bad_row: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(true, true, true, false, true, @flags[..]);
     assert_true(bad_row.status == |trans|::TRANS_FOREIGN && bad_row.non_empty_tests == 50u64);
 }
 

@@ -102,25 +102,7 @@ pub(in crate::planning::package_review) fn unique_root_item_for_symbol(
     declarations: &source_compiler::compile_product::PackageDeclarations,
     target_raw_symbol: u32,
 ) -> Option<syntax_trees::item::ItemHandle> {
-    let syntax = &declarations.syntax;
-    let mut matching_items =
-        syntax
-            .ast
-            .root_item_handles()
-            .iter()
-            .copied()
-            .filter(|&item_handle| {
-                syntax
-                    .resolved
-                    .item_symbol(&syntax.dense_index, item_handle)
-                    .map(|symbol| symbol.raw())
-                    == Some(target_raw_symbol)
-            });
-    let first_match = matching_items.next()?;
-    if matching_items.next().is_some() {
-        return None;
-    }
-    Some(first_match)
+    declarations.unique_item_for_raw_symbol(target_raw_symbol)
 }
 
 pub(in crate::planning::package_review) fn selected_file_at(

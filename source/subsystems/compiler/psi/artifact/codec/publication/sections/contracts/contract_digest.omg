@@ -1481,7 +1481,7 @@ machine math_binary_portable_tag(
 // --- Tail-recursive ScalarTerm table codec (zero fixed-capacity stack) ---
 
 machine valid_field_version(
-    version: |decl_wire|::ReadU8Result
+    version: @|decl_wire|::ReadU8Result
 ) -> bool8 {
     version.status == |decl_err|::CODEC_OK && (version.value == |field_leaves|::VERSION_ENTRY || version.value == |field_leaves|::VERSION_CURRENT)
 }
@@ -1566,12 +1566,10 @@ machine skip_scalar_term_row(
                         reader,
                         bytes
                     ).status == |decl_err|::CODEC_OK && |decl_wire|::read_u32(reader, bytes).status == |decl_err|::CODEC_OK,
-                row_tag == 34u8 || row_tag == 35u8 || row_tag == 38u8 ->
-                    valid_field_version(|decl_wire|::read_u8(reader, bytes)) && skip_canonical_field_stream(reader, bytes) && read_field_carrier(
-                        reader,
-                        bytes,
-                        row_tag
-                    ).status == |decl_err|::CODEC_OK,
+                row_tag == 34u8 || row_tag == 35u8 || row_tag == 38u8 -> {
+                    let version: |decl_wire|::ReadU8Result = |decl_wire|::read_u8(reader, bytes);
+                    valid_field_version(@version) && skip_canonical_field_stream(reader, bytes) && read_field_carrier(reader, bytes, row_tag).status == |decl_err|::CODEC_OK
+                },
                 row_tag == 36u8 ->
                     skip_canonical_field_stream(reader, bytes) && |decl_places|::decode_integer_type_wire(reader, bytes).status == |decl_err|::CODEC_OK,
                 _ -> false
@@ -1831,7 +1829,7 @@ machine emit_scalar_term_row_prefix(
                         row_tag == 34u8 || row_tag == 35u8 || row_tag == 38u8 -> {
                             let version: |decl_wire|::ReadU8Result = |decl_wire|::read_u8(@mutable row_reader, table_bytes);
                             let root_res: |decl_wire|::ReadU64Result = |decl_wire|::read_id(@mutable row_reader, table_bytes);
-                            match !valid_field_version(version) || root_res.status != |decl_err|::CODEC_OK {
+                            match !valid_field_version(@version) || root_res.status != |decl_err|::CODEC_OK {
                                 true -> RowChildrenInfo { .. },
                                 false -> {
                                     let portable_tag: u8 = match row_tag {

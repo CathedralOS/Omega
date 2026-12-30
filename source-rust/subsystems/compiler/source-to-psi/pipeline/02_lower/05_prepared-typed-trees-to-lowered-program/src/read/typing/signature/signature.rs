@@ -95,7 +95,6 @@ trait IndexedSource<'p> {
     fn records(&self) -> &'p [FamilyRecord];
     fn family_name(&self, declaration: SymbolHandle) -> String;
     fn theorem_source(&self, id: MachineId) -> Checked<(SymbolHandle, &'p crate::MachineNames)>;
-    fn index_data(&mut self, id: MachineId, record: StructuralTypeId) -> Checked<u32>;
     fn index_identity(
         &mut self,
         id: MachineId,
@@ -131,9 +130,6 @@ impl<'p> IndexedSource<'p> for SignatureBuilder<'p, &'p IndexedDeclarations> {
             .find(|row| row.0 == id)
             .map(|row| (row.1, &row.2))
             .ok_or_else(|| foreign_signature(id, "missing indexed theorem"))
-    }
-    fn index_data(&mut self, id: MachineId, _: StructuralTypeId) -> Checked<u32> {
-        Err(reject_signature(id, "non-integer index in a scalar family"))
     }
     fn index_identity(
         &mut self,

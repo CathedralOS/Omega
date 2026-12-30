@@ -311,33 +311,13 @@ where
 
     pub(super) fn family_term_kernel(
         &mut self,
-        id: MachineId,
+        _id: MachineId,
         term: &FamilyTerm,
-        index_terms: &[TermHandle],
+        _index_terms: &[TermHandle],
         payload_terms: &[(semantic_vocabulary::StructuralFieldId, TermHandle)],
     ) -> Checked<TermHandle> {
-        use crate::read::families::IndexOp;
         match term {
-            FamilyTerm::Index(index) => Ok(index_terms[*index as usize]),
             FamilyTerm::Payload(position) => Ok(payload_terms[*position as usize].1),
-            FamilyTerm::Literal(value) => {
-                self.integer_literal(id, bignum::BigInt::from_i128(*value))
-            }
-            FamilyTerm::Binary(operator, left, right) => {
-                let left = self.family_term_kernel(id, left, index_terms, payload_terms)?;
-                let right = self.family_term_kernel(id, right, index_terms, payload_terms)?;
-                let vocab = self.integer_vocabulary(id)?;
-                let head = self.constant(match operator {
-                    IndexOp::Add => vocab.add,
-                    IndexOp::Sub => vocab.subtract,
-                    IndexOp::Mul => vocab.multiply,
-                });
-                Ok(self.signature.arena.apply_arguments(head, &[left, right]))
-            }
-            FamilyTerm::Name(_) => Err(reject_signature(
-                id,
-                "child of indexed data at something other than an index, a payload value or a literal",
-            )),
         }
     }
 
@@ -347,22 +327,11 @@ where
         term: &crate::read::families::EvidenceTerm,
         open: &[TermHandle],
     ) -> Checked<TermHandle> {
-        use crate::read::families::{EvidenceTerm, IndexOp};
+        use crate::read::families::EvidenceTerm;
         match term {
             EvidenceTerm::Parameter(parameter) => Ok(open[*parameter as usize]),
             EvidenceTerm::Literal(value) => {
                 self.integer_literal(id, bignum::BigInt::from_i128(*value))
-            }
-            EvidenceTerm::Binary(operator, left, right) => {
-                let left = self.evidence_term_kernel(id, left, open)?;
-                let right = self.evidence_term_kernel(id, right, open)?;
-                let vocab = self.integer_vocabulary(id)?;
-                let head = self.constant(match operator {
-                    IndexOp::Add => vocab.add,
-                    IndexOp::Sub => vocab.subtract,
-                    IndexOp::Mul => vocab.multiply,
-                });
-                Ok(self.signature.arena.apply_arguments(head, &[left, right]))
             }
         }
     }
@@ -392,50 +361,22 @@ where
     ) -> Checked<TermHandle> {
         let entry = match value.domain {
             FamilyDomain::Integer(_) => self.integer_vocabulary(id)?.carrier,
-            FamilyDomain::Data(record) => self.index_data(id, record)?,
         };
         Ok(self.constant(entry))
     }
 
-    /// The input each data index stands at in a family's clauses, with
-    /// its term, and each data payload value of `case` at its field.
+    /// Non-integer data indices are absent; every family index is an integer.
     pub(super) fn family_inputs(
         &self,
-        id: MachineId,
-        family: &FamilyRecord,
-        index_terms: &[TermHandle],
-        payload: Option<(
+        _id: MachineId,
+        _family: &FamilyRecord,
+        _index_terms: &[TermHandle],
+        _payload: Option<(
             &crate::read::families::FamilyCase,
             &[(StructuralFieldId, TermHandle)],
         )>,
     ) -> Checked<Vec<(StructuralCaseSubject, TermHandle)>> {
-        let mut inputs = Vec::new();
-        for (position, (index, &term)) in family.indices.iter().zip(index_terms).enumerate() {
-            if let FamilyDomain::Data(_) = index.domain {
-                let place = crate::read::families::index_place(position)
-                    .ok_or_else(|| foreign_signature(id, "index place identity"))?;
-                inputs.push((StructuralCaseSubject::new(place, Vec::new()), term));
-            }
-        }
-        if let Some((case, terms)) = payload {
-            let root = crate::body::self_place()
-                .ok_or_else(|| foreign_signature(id, "self place identity"))?;
-            for (value, &(field, term)) in case.payload.iter().zip(terms) {
-                if let FamilyDomain::Data(_) = value.domain {
-                    inputs.push((
-                        StructuralCaseSubject::new(
-                            root,
-                            vec![
-                                CanonicalStructuralPathSegment::Case(case.case),
-                                CanonicalStructuralPathSegment::Field(field),
-                            ],
-                        ),
-                        term,
-                    ));
-                }
-            }
-        }
-        Ok(inputs)
+        Ok(Vec::new())
     }
 
     /// A theorem over indexed data: for every index and every value of the

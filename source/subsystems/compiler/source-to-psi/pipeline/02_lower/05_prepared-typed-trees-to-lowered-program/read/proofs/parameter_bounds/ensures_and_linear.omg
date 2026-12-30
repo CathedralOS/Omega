@@ -2508,13 +2508,10 @@ machine extract_ensures_field_path_mode(
                         let value: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
                         let receiver: u64 = value.receiver.arena_index as u64;
                         let field_symbol: u32 = |typed_syntax_side_table|::member_fields_get(typed, slot);
-                        let fslot: u64 = (field_symbol as u64) -| 1u64;
-                        match depth < 8u64 && receiver > 0u64 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation
-                                && field_symbol > 0u32 && fslot < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(resolved, fslot) == |resolved_syntax_side_table|::KIND_FIELD
-                                && fslot < prepared.sym_field_offset.length {
+                        match depth < reversed.length && receiver > 0u64 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation
+                                && |data_bounds|::write_field_offset(resolved, prepared, field_symbol, @mutable reversed[..], depth) {
                             false -> false,
                             true -> {
-                                reversed[depth] = |prepared_syntax_side_table|::get_sym_field_offset(prepared, field_symbol);
                                 walk(
                                     tables,
                                     resolved,

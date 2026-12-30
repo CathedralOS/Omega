@@ -568,7 +568,7 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
         | other @ CompiledTerminator::FastReturnScalar { .. }
         | other @ CompiledTerminator::FastReturnUnit { .. }
         | other @ CompiledTerminator::FastReturnStructural { .. }
-        | other @ CompiledTerminator::Generic => panic!("expected FastJump, got {other:?}"),
+        | other @ CompiledTerminator::Cold => panic!("expected FastJump, got {other:?}"),
     }
     // Conditional true edge swaps (3, 4) <- (4, 3): requires self-rebind staging.
     // Conditional false edge writes (8, 9) <- (3, 4): disjoint, no self-rebind.
@@ -627,7 +627,7 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
         | other @ CompiledTerminator::FastReturnScalar { .. }
         | other @ CompiledTerminator::FastReturnUnit { .. }
         | other @ CompiledTerminator::FastReturnStructural { .. }
-        | other @ CompiledTerminator::Generic => {
+        | other @ CompiledTerminator::Cold => {
             panic!("expected FastConditional, got {other:?}")
         }
     }
@@ -777,7 +777,7 @@ fn fast_return_rejects_mismatched_scalar_type_and_result_kind() {
         | other @ CompiledTerminator::FastConditional { .. }
         | other @ CompiledTerminator::FastReturnUnit { .. }
         | other @ CompiledTerminator::FastReturnStructural { .. }
-        | other @ CompiledTerminator::Generic => {
+        | other @ CompiledTerminator::Cold => {
             panic!("expected FastReturnScalar, got {other:?}")
         }
     }
@@ -821,7 +821,7 @@ fn fast_return_rejects_mismatched_scalar_type_and_result_kind() {
             .unwrap()
             .blocks[0]
             .terminator,
-        CompiledTerminator::Generic
+        CompiledTerminator::Cold
     ));
 
     let mut mismatched_scalar = module;
@@ -842,7 +842,7 @@ fn fast_return_rejects_mismatched_scalar_type_and_result_kind() {
             .unwrap()
             .blocks[0]
             .terminator,
-        CompiledTerminator::Generic
+        CompiledTerminator::Cold
     ));
 }
 
@@ -909,7 +909,7 @@ fn integer_constant_rejects_out_of_range_literal_on_fast_and_slow_paths() {
             let machine = compiled.machine(&program, 0).unwrap();
             &machine.blocks[0].ops.slice(&machine.pools.ops)[0]
         },
-        CompiledOp::Generic
+        CompiledOp::Cold
     ));
     let mut execution =
         TerminalExecution::start_with_program(program, &[], Default::default(), None, None)
@@ -1075,9 +1075,9 @@ fn fast_record_paths_enforce_write_only_read_and_linear_store_custody() {
     let compiled = CompiledProgram::compile(&program);
     let machine = compiled.machine(&program, 0).unwrap();
     let ops = machine.blocks[0].ops.slice(&machine.pools.ops);
-    assert!(matches!(ops[0], CompiledOp::Generic));
-    assert!(matches!(ops[1], CompiledOp::Generic));
-    assert!(matches!(ops[2], CompiledOp::Generic));
+    assert!(matches!(ops[0], CompiledOp::Cold));
+    assert!(matches!(ops[1], CompiledOp::Cold));
+    assert!(matches!(ops[2], CompiledOp::Cold));
 
     let arguments = [TerminalStructuralValue {
         opaque_identity: 1,
@@ -1561,13 +1561,21 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
             None,
         )
         .unwrap();
-        for op in &main_ops[..5] {
-            assert!(matches!(
-                probe
-                    .try_execute_compiled_op(op, &main_compiled.pools, &program)
-                    .unwrap(),
-                Some(OperationFlow::Advance)
-            ));
+        let source_ops = &program.catalogs.machines[0].blocks[0].operations;
+        for (op, source_op) in main_ops[..5].iter().zip(&source_ops[..5]) {
+            let mut plain_env_clean = false;
+            let mut verified_place = None;
+            if !probe
+                .execute_hot_compiled_op(op, source_op, &mut plain_env_clean, &mut verified_place)
+                .unwrap()
+            {
+                assert!(matches!(
+                    probe
+                        .try_execute_cold_compiled_op(op, &main_compiled.pools, &program)
+                        .unwrap(),
+                    Some(OperationFlow::Advance)
+                ));
+            }
         }
         probe.settle_storage_transfers();
         let initial = probe.structural_values.get(&p_init).unwrap().clone();
@@ -1583,7 +1591,7 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
             .unwrap();
         assert!(
             probe
-                .try_execute_compiled_op(&main_ops[5], &main_compiled.pools, &program)
+                .try_execute_cold_compiled_op(&main_ops[5], &main_compiled.pools, &program)
                 .unwrap()
                 .is_none()
         );
@@ -1598,7 +1606,7 @@ fn run_record_store(disposition: terminal_psi::StructuralStoreDisposition) {
         probe.structural_values.remove(&alias);
         assert!(matches!(
             probe
-                .try_execute_compiled_op(&main_ops[5], &main_compiled.pools, &program)
+                .try_execute_cold_compiled_op(&main_ops[5], &main_compiled.pools, &program)
                 .unwrap(),
             Some(OperationFlow::Advance)
         ));
@@ -2794,4 +2802,241 @@ fn retire_dense_mask_and_integer_fast_fixed_tag_invariants() {
     assert_eq!(addr_ty.fast_fixed_tag(), 0);
     assert_eq!(unbounded_ty.fast_fixed_tag(), 0);
     assert_eq!(param_ty.fast_fixed_tag(), 0);
+}
+
+#[test]
+fn single_engine_hot_ops_complete_cold_scalar_paths_and_fail_closed_with_exact_metering() {
+    let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+    let u64_addr = IntegerType::address(64).unwrap();
+    let bool_ty = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
+    let obl = ObligationId::new(77).unwrap();
+
+    // Positive + negative twin 1: hot ExactAdd in a straight-line block succeeds
+    // on in-range values and fails with ScalarObligationViolated + exact prefix
+    // work units on overflow (zero OpFallback shuttle).
+    let build_add_program = |lhs: i128, rhs: i128| {
+        let mut fixture = crate::engine::calls::frames::tests::empty_program();
+        {
+            let module = Arc::get_mut(&mut fixture).unwrap().fixture_module_mut();
+            let v1 = ValueDeclaration {
+                id: ValueId::new(1).unwrap(),
+                scalar_type: ScalarType::Integer(i32_ty),
+                qualifications: Default::default(),
+            };
+            let v2 = ValueDeclaration {
+                id: ValueId::new(2).unwrap(),
+                scalar_type: ScalarType::Integer(i32_ty),
+                qualifications: Default::default(),
+            };
+            let v3 = ValueDeclaration {
+                id: ValueId::new(3).unwrap(),
+                scalar_type: ScalarType::Integer(i32_ty),
+                qualifications: Default::default(),
+            };
+            module.machines[0].result = TerminalMachineResult::Scalar(v3);
+            module.machines[0].blocks[0].operations = vec![
+                Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Scalar(v1),
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Signed(lhs),
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(2).unwrap(),
+                    OperationResult::Scalar(v2),
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Signed(rhs),
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(3).unwrap(),
+                    OperationResult::Scalar(v3),
+                    OperationKind::ExactIntegerAdd {
+                        left: v1.id,
+                        right: v2.id,
+                        obligation: obl,
+                    },
+                ),
+            ]
+            .into();
+            module.machines[0].blocks[0].terminator = Terminator::Return {
+                edge: EdgeId::new(1).unwrap(),
+                value: v3.id,
+                cleanup_actions: Vec::new().into(),
+            };
+        }
+        crate::engine::calls::frames::tests::publish_fixture(&fixture).program
+    };
+
+    // Positive twin: deferred straight-line execution agrees bit-for-bit with 1-unit stepping.
+    let ok_program = build_add_program(10, 32);
+    assert!(
+        ok_program.compiled_machine(0).unwrap().blocks[0]
+            .straight_line_op_units
+            .is_some()
+    );
+    let mut ok_exec = TerminalExecution::start_with_program(
+        Arc::clone(&ok_program),
+        &[],
+        Default::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    let mut ok_meter = terminal_work::WorkMeter::unbounded();
+    let ok_status = ok_exec
+        .resume(&mut ok_meter, &mut RejectingHandler)
+        .unwrap();
+    assert_eq!(
+        ok_status,
+        TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+            TerminalScalarValue::Integer {
+                scalar_type: i32_ty,
+                value: IntegerValue::Signed(42),
+            }
+        ))
+    );
+    assert_eq!(ok_meter.usage().total_units(), 4);
+
+    // Negative twin: exact overflow inside a deferred straight-line block reports
+    // ScalarObligationViolated at op 3 and charges all 3 prefix ops (not the return edge).
+    let overflow_program = build_add_program(i128::from(i32::MAX), 1);
+    let mut ovf_exec = TerminalExecution::start_with_program(
+        Arc::clone(&overflow_program),
+        &[],
+        Default::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    let mut ovf_meter = terminal_work::WorkMeter::unbounded();
+    let err = ovf_exec
+        .resume(&mut ovf_meter, &mut RejectingHandler)
+        .unwrap_err();
+    assert!(matches!(
+        &err,
+        TerminalInterpretError::ExecutionSite {
+            operation: Some(op_id),
+            cause,
+            ..
+        } if *op_id == OperationId::new(3).unwrap()
+            && matches!(**cause, TerminalInterpretError::ScalarObligationViolated { obligation } if obligation == obl)
+    ));
+    assert_eq!(ovf_meter.usage().total_units(), 3);
+
+    // Positive + negative twin 2: hot IntCmp / IntBinOp on HostAddress operands
+    // inside a compiled machine completes comparison directly via cold helper and
+    // refuses arithmetic with host-address provenance isolation.
+    let build_addr_op_program = |is_cmp: bool| {
+        let mut fixture = crate::engine::calls::frames::tests::empty_program();
+        {
+            let module = Arc::get_mut(&mut fixture).unwrap().fixture_module_mut();
+            let p1 = ValueDeclaration {
+                id: ValueId::new(1).unwrap(),
+                scalar_type: ScalarType::Integer(u64_addr),
+                qualifications: Default::default(),
+            };
+            let p2 = ValueDeclaration {
+                id: ValueId::new(2).unwrap(),
+                scalar_type: ScalarType::Integer(u64_addr),
+                qualifications: Default::default(),
+            };
+            module.machines[0].parameters = vec![p1, p2];
+            if is_cmp {
+                let r = ValueDeclaration {
+                    id: ValueId::new(3).unwrap(),
+                    scalar_type: bool_ty,
+                    qualifications: Default::default(),
+                };
+                module.machines[0].result = TerminalMachineResult::Scalar(r);
+                module.machines[0].blocks[0].operations = vec![Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Scalar(r),
+                    OperationKind::IntegerLessThan {
+                        left: p1.id,
+                        right: p2.id,
+                    },
+                )]
+                .into();
+                module.machines[0].blocks[0].terminator = Terminator::Return {
+                    edge: EdgeId::new(1).unwrap(),
+                    value: r.id,
+                    cleanup_actions: Vec::new().into(),
+                };
+            } else {
+                let r = ValueDeclaration {
+                    id: ValueId::new(3).unwrap(),
+                    scalar_type: ScalarType::Integer(u64_addr),
+                    qualifications: Default::default(),
+                };
+                module.machines[0].result = TerminalMachineResult::Scalar(r);
+                module.machines[0].blocks[0].operations = vec![Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Scalar(r),
+                    OperationKind::WrappingIntegerAdd {
+                        left: p1.id,
+                        right: p2.id,
+                    },
+                )]
+                .into();
+                module.machines[0].blocks[0].terminator = Terminator::Return {
+                    edge: EdgeId::new(1).unwrap(),
+                    value: r.id,
+                    cleanup_actions: Vec::new().into(),
+                };
+            }
+        }
+        crate::engine::calls::frames::tests::publish_fixture(&fixture).program
+    };
+
+    let host_args = [
+        TerminalScalarValue::HostAddress {
+            scalar_type: u64_addr,
+            address: 0x1000,
+        },
+        TerminalScalarValue::HostAddress {
+            scalar_type: u64_addr,
+            address: 0x2000,
+        },
+    ];
+    let cmp_program = build_addr_op_program(true);
+    let mut cmp_exec = TerminalExecution::start_with_program(
+        Arc::clone(&cmp_program),
+        &host_args,
+        Default::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    let mut cmp_meter = terminal_work::WorkMeter::unbounded();
+    assert_eq!(
+        cmp_exec
+            .resume(&mut cmp_meter, &mut RejectingHandler)
+            .unwrap(),
+        TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+            TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE)
+        ))
+    );
+    assert_eq!(cmp_meter.usage().total_units(), 2);
+
+    let add_addr_program = build_addr_op_program(false);
+    let mut add_addr_exec = TerminalExecution::start_with_program(
+        Arc::clone(&add_addr_program),
+        &host_args,
+        Default::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    let mut add_addr_meter = terminal_work::WorkMeter::unbounded();
+    let host_err = add_addr_exec
+        .resume(&mut add_addr_meter, &mut RejectingHandler)
+        .unwrap_err();
+    assert!(matches!(
+        &host_err,
+        TerminalInterpretError::ExecutionSite { cause, .. }
+            if matches!(**cause, TerminalInterpretError::HostAddressMixed)
+    ));
+    assert_eq!(add_addr_meter.usage().total_units(), 1);
 }

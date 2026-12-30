@@ -19,6 +19,17 @@ pub(crate) fn reduce_products_with_ranges(
     gpr64_class: RegisterClassId,
     ranges: Option<&selected_instructions::SelectedValueRanges>,
 ) -> bool {
+    reduce_product_blocks(function, environment, keys, gpr64_class, ranges, None)
+}
+
+pub(crate) fn reduce_product_blocks(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    ranges: Option<&selected_instructions::SelectedValueRanges>,
+    positions: Option<&[usize]>,
+) -> bool {
     let architecture = environment.physical().model().architecture;
     let (max_add_shift, max_mask_width): (u8, u8) = match architecture {
         target::Architecture::Aarch64 => (63, 63),
@@ -35,12 +46,14 @@ pub(crate) fn reduce_products_with_ranges(
         return false;
     }
     // Zero-allocation early exit when no block contains any mul/div/rem candidate.
-    if !function.blocks.iter().any(|block| {
-        block
-            .instructions
-            .iter()
-            .any(|inst| is_strength_reduce_candidate_kind(&inst.kind))
-    }) {
+    if positions.is_none()
+        && !function.blocks.iter().any(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|inst| is_strength_reduce_candidate_kind(&inst.kind))
+        })
+    {
         return false;
     }
     let shift_row = environment
@@ -94,12 +107,13 @@ pub(crate) fn reduce_products_with_ranges(
     let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
     let mut local_consts: StampMap<u64> = StampMap::new();
     let block_count = function.blocks.len();
-    for block_index in 0..block_count {
+    for block_index in super::super::block_positions(positions, block_count) {
         if (has_settlements && settled_blocks.contains(function.blocks[block_index].id.0))
-            || !function.blocks[block_index]
-                .instructions
-                .iter()
-                .any(|inst| is_strength_reduce_candidate_kind(&inst.kind))
+            || positions.is_none()
+                && !function.blocks[block_index]
+                    .instructions
+                    .iter()
+                    .any(|inst| is_strength_reduce_candidate_kind(&inst.kind))
         {
             continue;
         }

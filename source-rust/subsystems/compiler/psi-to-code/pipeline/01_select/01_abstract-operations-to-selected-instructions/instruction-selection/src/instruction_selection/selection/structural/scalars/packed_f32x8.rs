@@ -3,6 +3,7 @@
 use super::super::*;
 use crate::instruction_selection::native_geometry::NativeFunction;
 use crate::instruction_selection::selection::reference_input;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use terminal_psi::StructuralAccess;
 
 pub(crate) fn is_f32x8_op(kind: &LegalizedScalarInstructionKind) -> bool {
@@ -85,7 +86,7 @@ pub(super) fn push_typed_scratch(
 // register. Carry its work onto the next instruction just as for a leaf copy.
 pub(super) fn finish_wide_result(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     destination: Option<VirtualRegisterId>,
     first_instruction: usize,
@@ -175,7 +176,7 @@ fn binary_register_256(
 
 pub(super) fn emit_f32x8(
     source: &NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     use semantic_vocabulary::{
@@ -185,7 +186,7 @@ pub(super) fn emit_f32x8(
     use terminal_semantics::PackedFloatRole;
 
     let wide_feature =
-        crate::instruction_selection::selection::scalar_graph::wide_x86_feature(&row.kind);
+        crate::instruction_selection::selection::scalar_graph::wide_x86_feature(row.payload());
     let wide = matches!(
         wide_feature,
         Some(target::X86TargetFeature::Avx512f | target::X86TargetFeature::Avx512Vnni)
@@ -200,7 +201,7 @@ pub(super) fn emit_f32x8(
         &terminal_psi::StructuralOperationResult,
         [Option<(&terminal_psi::StructuralArgument, u32, PackedFloatRole)>; 3],
         usize,
-    ) = match &row.kind {
+    ) = match row.payload() {
         LegalizedScalarInstructionKind::PackedFloatUnary {
             result,
             operation,
@@ -350,7 +351,7 @@ pub(super) fn emit_f32x8(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        let valid_type = match &row.kind {
+        let valid_type = match row.payload() {
             LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
                 terminal_semantics::packed_float_unary_operand_type(
                     geometry.indexed(),
@@ -434,7 +435,7 @@ pub(super) fn emit_f32x8(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        let (kind, semantic) = match row.kind {
+        let (kind, semantic) = match *row.payload() {
             LegalizedScalarInstructionKind::PackedFloatBinary {
                 operation: Bin::AddF32x16,
                 ..
@@ -486,13 +487,13 @@ pub(super) fn emit_f32x8(
         let ssa_128 = result_vector_ssa.is_some_and(|spec| {
             spec.total_bytes == result_shape.byte_size && spec.chunk_bytes == 16
         }) && !matches!(
-            row.kind,
+            *row.payload(),
             LegalizedScalarInstructionKind::PackedFloatUnary {
                 operation: Un::HsumF32x8,
                 ..
             }
         ) && (!matches!(
-            row.kind,
+            *row.payload(),
             LegalizedScalarInstructionKind::PackedFloatUnary {
                 operation: Un::SplatF32x8,
                 ..
@@ -551,7 +552,7 @@ pub(super) fn emit_f32x8(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        match &row.kind {
+        match row.payload() {
             LegalizedScalarInstructionKind::PackedFloatUnary {
                 operation: Un::SplatF32x8,
                 ..
@@ -995,7 +996,7 @@ fn ternary_half_operands(
 
 fn emit_f32_chunks_128(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     result: &terminal_psi::StructuralOperationResult,
     input_ptrs: &[(
         Option<VirtualRegisterId>,
@@ -1081,7 +1082,7 @@ fn emit_f32_chunks_128(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match &row.kind {
+    match row.payload() {
         LegalizedScalarInstructionKind::PackedFloatUnary {
             operation: Un::SplatF32x8,
             ..
@@ -1433,7 +1434,7 @@ fn emit_f32_chunks_128(
 
 pub(super) fn emit_zmm_operation(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     inputs: &[(
         Option<VirtualRegisterId>,
         semantic_vocabulary::PlaceId,
@@ -1555,8 +1556,7 @@ mod tests {
                 qualification_establishments: Vec::new().into(),
                 claims: Vec::new().into(),
             };
-            let mut row = row.clone();
-            row.kind = LegalizedScalarInstructionKind::PackedFloatUnary {
+            let kind = LegalizedScalarInstructionKind::PackedFloatUnary {
                 operation: PackedFloatUnaryOperation::HighHalfF32x8,
                 result: result.clone(),
                 source: StructuralArgument {
@@ -1565,11 +1565,14 @@ mod tests {
                     path: Vec::new().into(),
                 },
             };
+            let mut row = row.with_kind(&kind);
+
             let settlement = WorkSettlement {
                 site: row.operation.into(),
                 units: 3,
             };
-            row.work = vec![settlement].into();
+            let work = [settlement];
+            row.work = &work;
             let key = builder.constraints.packed_load_128.unwrap();
             let high = push_typed_scratch(builder, key, 1, vec_u128_scalar_type()).unwrap();
             builder.transport.push_packed_vector(source, 16, 16, high);

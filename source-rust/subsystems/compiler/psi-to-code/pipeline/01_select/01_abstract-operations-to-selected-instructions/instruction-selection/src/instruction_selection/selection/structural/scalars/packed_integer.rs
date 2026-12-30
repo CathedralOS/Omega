@@ -11,6 +11,7 @@ use super::packed_primitive_map::{
 };
 use crate::instruction_selection::native_geometry::NativeFunction;
 use crate::instruction_selection::selection::reference_input;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use semantic_vocabulary::PackedIntegerUnaryOperation;
 use terminal_psi::StructuralAccess;
 use terminal_semantics::PackedArrayRole;
@@ -18,7 +19,7 @@ use terminal_semantics::PackedArrayRole;
 /// Select a hardware replacement for a direct, read-only call with an owned result.
 pub(crate) fn emit_checked_crypto_round(
     source: &NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     call: &legalized_operations::LegalizedScalarCall,
     builder: &mut Builder<'_>,
 ) -> Result<bool, SelectedInstructionError> {
@@ -240,7 +241,7 @@ enum PackedResult {
 
 fn emit_register_operation(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     kind: SelectedInstructionKind,
     key: register_model::RegisterConstraintKey,
     inputs: &[PackedInput],
@@ -310,7 +311,7 @@ fn emit_register_operation(
 
 fn store_packed_result(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     destination: VirtualRegisterId,
     place: semantic_vocabulary::PlaceId,
     bytes: u32,
@@ -357,13 +358,13 @@ fn store_packed_result(
 
 pub(crate) fn emit(
     source: &NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
-    if is_f32x8_op(&row.kind) {
+    if is_f32x8_op(row.payload()) {
         return emit_f32x8(source, row, builder);
     }
-    if is_int256_op(&row.kind) {
+    if is_int256_op(row.payload()) {
         return emit_int256(source, row, builder);
     }
     let geometry = source.geometry();
@@ -372,7 +373,7 @@ pub(crate) fn emit(
         inputs: input_specs,
         kind,
         key,
-    } = packed_operation(&row.kind, builder.constraints).ok_or_else(invalid)?;
+    } = packed_operation(row.payload(), builder.constraints).ok_or_else(invalid)?;
     let target_env = builder.environment.target();
     let x86_features = builder
         .wide_features
@@ -381,7 +382,7 @@ pub(crate) fn emit(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match &row.kind {
+    match row.payload() {
         LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
             terminal_semantics::packed_integer_array_type(
                 geometry.indexed(),
@@ -469,7 +470,7 @@ pub(crate) fn emit(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        match &row.kind {
+        match row.payload() {
             LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
                 let role = if index == 1 {
                     PackedArrayRole::RightInput
@@ -606,7 +607,7 @@ pub(crate) fn emit(
             deinterleave_op @ (PackedIntegerUnaryOperation::Deinterleave3U8x16
             | PackedIntegerUnaryOperation::Deinterleave4U8x16),
         ..
-    } = &row.kind
+    } = row.payload()
         && let Some(vec_spec) = builder.transport.vector_ssa.spec(result.place)
         && vec_spec.chunk_bytes == 16
         && vec_spec.total_bytes == result_shape.byte_size
@@ -721,7 +722,8 @@ pub(crate) fn emit(
     // precedes dispatch analysis, so deployment features alone cannot rule out
     // a guarded instruction. Require the local proof for register transport
     // across operations, just as for the vector SSA plan.
-    let register_transport = packed_register_path_supported(target_env, x86_features, &row.kind);
+    let register_transport =
+        packed_register_path_supported(target_env, x86_features, row.payload());
     let packed_load_128 = builder.constraints.packed_load_128;
     let packed_load_64_zero_extend = builder.constraints.packed_load_64_zero_extend;
     let packed_load_32_zero_extend = builder.constraints.packed_load_32_zero_extend;

@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/values/value_bindings.omg;
@@ -89,6 +90,44 @@ machine replacement_place(
                         row.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |declaration|::MULTIPLICITY_AFFINE ->
                             |projection|::whole(|arenas_mod|::value_places_at(arenas, entry_id - 1)),
                         _ -> 0
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Resolves a whole owned structural replacement value for a vacated slot
+// (`OP_STORE_STRUCTURAL_FIELD_VACANT`), permitting affine and linear values
+// because the previous occupant has already been moved out.
+machine vacant_replacement_place(
+    program: @|lowered_ir|::LoweredProgram,
+    workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    slot: u64,
+    inst: |lowered_ir|::LoweredInst
+) -> u64 {
+    let entry_id: u64 = match inst.op == |lowered_ir|::OP_INDEX_WRITE {
+        true -> inst.imm_u64,
+        false -> inst.arg_b as u64
+    };
+    let type_index: u64 = inst.type_id as u64;
+    let outcome: u64 = match {
+        entry_id == 0 || entry_id > slot || entry_id > program.insts.length || entry_id > arenas.value_places.length -> 0u64,
+        |lowered_ir|::insts_at(program, entry_id - 1u64).type_id != inst.type_id || type_index == 0 || type_index > arenas.storage_types.ids.length -> 0u64,
+        _ -> {
+            let storage: u64 = |storage|::id_at(@arenas.storage_types, type_index - 1u64);
+            match storage == 0u64 || storage > workspace.input.structural_type_count || storage > workspace.input.structural_types.length {
+                true -> 0u64,
+                false -> {
+                    let row: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[storage - 1u64];
+                    let valid_mult: bool8 = row.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |declaration|::MULTIPLICITY_AFFINE
+                        || row.multiplicity == |declaration|::MULTIPLICITY_LINEAR;
+                    let candidate: |projection|::Place = |arenas_mod|::value_places_at(arenas, entry_id - 1u64);
+                    match row.id == storage && valid_mult && candidate.access == |declaration|::ACCESS_OWNED && candidate.storage == storage {
+                        true -> |projection|::whole(candidate),
+                        false -> 0u64
                     }
                 }
             }
@@ -500,6 +539,106 @@ machine move_local(
                     );
                     |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)
                 }
+            }
+        }
+    };
+    outcome
+}
+
+// Checks whether the immediately following instruction reborrows `slot` via
+// `OP_BORROW`, distinguishing `@ $slot` / `@write $slot` reborrows from moves.
+machine next_inst_borrows(
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64
+) -> bool8 {
+    let next: u64 = slot +| 1u64;
+    let outcome: bool8 = match next < program.insts.length && next < (program.inst_count as u64) {
+        false -> false,
+        true -> {
+            let follow: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, next);
+            follow.op == |lowered_ir|::OP_BORROW && (follow.arg_a as u64) == next
+        }
+    };
+    outcome
+}
+
+// Moves a structural field or whole dereferenced window out of a mutable
+// borrowed place via `OP_MOVE_STRUCTURAL_FIELD` (tag 77).
+machine move_field(
+    ty: u32,
+    slot: u64,
+    source: u64,
+    path: @|projection|::Projection,
+    field_id: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let key: u64 = (ty as u64) -| 1u64;
+    let entry_id: u64 = match ty != 0u32 && key < arenas.storage_types.ids.length {
+        true -> |storage|::id_at(@arenas.storage_types, key),
+        false -> 0u64
+    };
+    let first: u64 = workspace.input.path_seg_count;
+    let outcome: |block_state|::MachineBlockState = match {
+        entry_id == 0u64 || source == 0u64 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        path.count > 16u64 || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        _ -> {
+            let place: u64 = |canonical_publish|::push_field_move(@mutable workspace.input, state.next_op_id, entry_id, source, first, path.count, field_id);
+            match place == 0u64 {
+                true ->
+                    match workspace.input.exhausted {
+                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                        false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND)
+                    },
+                false -> {
+                    |arenas_mod|::set_value_places(arenas, slot, |projection|::Place { id: place, storage: entry_id, access: |declaration|::ACCESS_OWNED,.. });
+                    match source > 0u64 && source <= arenas.block.changed_homes.length {
+                        true -> {
+                            let changes: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+                            changes[source - 1u64] = true;
+                        },
+                        false -> {}
+                    };
+                    |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Moves a projected field out of an exclusively borrowed (`@mutable`) root
+// via `OP_MOVE_STRUCTURAL_FIELD` (tag 77). Shared and write-only borrows fail closed.
+machine move_mutable_ref_field(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    mutable path: |projection|::Projection;
+    let valid: bool8 = |projection|::trace(
+        typed,
+        program,
+        @arenas.storage_types,
+        @workspace.input,
+        |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
+        slot,
+        @mutable path
+    );
+    let root: u64 = path.root;
+    let outcome: |block_state|::MachineBlockState = match {
+        !valid || path.count == 0u64 || path.count > 16u64 || root >= arenas.value_places.length || slot >= program.insts.length -> invalid,
+        _ -> {
+            let parent: |projection|::Place = |arenas_mod|::value_places_at(arenas, root);
+            let origin_place: u64 = |projection|::projected_root(@workspace.input, parent, @mutable path);
+            match parent.access != |declaration|::ACCESS_MUTABLE_BORROW || origin_place == 0u64 || path.count == 0u64 || path.count > 16u64 {
+                true -> invalid,
+                false -> move_field(|lowered_ir|::insts_at(program, slot).type_id as u32, slot, origin_place, @path, 0u64, state, workspace, arenas)
             }
         }
     };

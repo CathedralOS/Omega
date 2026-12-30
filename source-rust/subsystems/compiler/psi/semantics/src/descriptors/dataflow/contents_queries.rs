@@ -311,13 +311,7 @@ impl DescriptorDataflow<'_> {
             return None;
         }
         match depth.history {
-            Some((context, history)) if std::ptr::eq(context, machine) => {
-                history.get(&position).or_else(|| {
-                    depth
-                        .history_fallback
-                        .and_then(|extra| extra.get(&position))
-                })
-            }
+            Some((context, history)) if std::ptr::eq(context, machine) => history.get(&position),
             Some(_) => None,
             None => self.snapshots.get(&owner)?.ready()?.state_at(&position),
         }
@@ -1685,15 +1679,8 @@ impl DescriptorDataflow<'_> {
         let position = (block, completed.checked_sub(1)?);
         let call = machine.direct_call(position)?;
         let before = self.target_state(machine, state, Some((owner, position)), depth)?;
-        let reads = match (
-            depth.history.map(|(_, states)| states),
-            depth.history_fallback,
-        ) {
-            (Some(history), Some(fallback)) => {
-                DescriptorReadDepth::at_history_with_fallback(machine, before, history, fallback)
-            }
-            (history, _) => DescriptorReadDepth::at_history(machine, before, history),
-        };
+        let reads =
+            DescriptorReadDepth::at(machine, before, depth.history.map(|(_, states)| states));
         let mut value = OriginSet::new();
         for origin in origins {
             value.extend(self.substitute_result_with_depth(machine, before, call, origin, &reads)?);

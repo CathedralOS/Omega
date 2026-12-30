@@ -243,7 +243,6 @@ impl<'a> Lowering<'a> {
                 | StorageShape::FixedArray { .. }
                 | StorageShape::Opaque
                 | StorageShape::BorrowingOpaque { .. }
-                | StorageShape::TypeParameter(_)
                 | StorageShape::Record(_)
                 | StorageShape::Sum(_)
                 | StorageShape::AtomicCell(..)

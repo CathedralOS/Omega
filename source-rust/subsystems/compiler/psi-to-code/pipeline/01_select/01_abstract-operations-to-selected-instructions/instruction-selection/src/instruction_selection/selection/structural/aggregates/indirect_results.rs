@@ -1,8 +1,7 @@
 // Lowers indirect (sret/x8) aggregate and wide-scalar return pointers at function entry, call sites, and function returns.
 
 use super::super::{
-    Builder, LegalizedScalarInstruction, PlaceId, SelectedInstructionKind,
-    SelectedInstructionProvenance, VirtualRegisterId,
+    Builder, PlaceId, SelectedInstructionKind, SelectedInstructionProvenance, VirtualRegisterId,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::aggregate_result_input::{
@@ -11,6 +10,7 @@ use crate::instruction_selection::selection::aggregate_result_input::{
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use selected_instructions::{LocalStorageSlotId, SelectedLocalStorageSlot};
 
 pub(crate) fn entry(
@@ -71,7 +71,7 @@ pub(crate) fn entry(
 
 pub(crate) fn prepare_call(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<Option<VirtualRegisterId>, SelectedInstructionError> {
     let Some((result, placement)) = call_completion(source, row) else {
@@ -107,7 +107,7 @@ pub(crate) fn prepare_call(
 
 pub(crate) fn finish_call(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let (result, placement) = call_completion(source, row).ok_or_else(|| invalid())?;

@@ -3,7 +3,6 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
-use nested_data_scopes.omg;
 use nested_data_and_bodies.omg as entrypoints;
 
 public trait Stage01NestedDataAndBodiesTests {
@@ -235,119 +234,6 @@ public machine test_entry_contract_tails()
     check_entry_tail("entry() required", 16u32, |bodies|::BODY_MEMBER_STATEMENT);
 }
 
-machine span(
-    start: u32,
-    end: u32
-) -> |tokens|::TokenSpan {
-    |tokens|::TokenSpan { start: start, end: end }
-}
-
-machine static_binder(
-    start: u32,
-    end: u32
-) -> |nested_data_scopes|::ScopedBinderRecord {
-    |nested_data_scopes|::ScopedBinderRecord {
-        namespace: |nested_data_scopes|::Namespace::Static,
-        name: span(start, end)
-    }
-}
-
-public machine test_nested_data_binder_shadowing()
-    satisfies Stage01NestedDataAndBodiesTests::run
-    crashes? Trap
-{
-    let source: @[u8] = "T T TT A B C D E F G H I J T T";
-    let binders: [|nested_data_scopes|::ScopedBinderRecord; 15] = [
-        static_binder(0u32, 1u32),
-        |nested_data_scopes|::ScopedBinderRecord {
-            namespace: |nested_data_scopes|::Namespace::Lifetime,
-            name: span(2u32, 3u32)
-        },
-        static_binder(4u32, 6u32),
-        static_binder(7u32, 8u32),
-        static_binder(9u32, 10u32),
-        static_binder(11u32, 12u32),
-        static_binder(13u32, 14u32),
-        static_binder(15u32, 16u32),
-        static_binder(17u32, 18u32),
-        static_binder(19u32, 20u32),
-        static_binder(21u32, 22u32),
-        static_binder(23u32, 24u32),
-        static_binder(25u32, 26u32),
-        static_binder(27u32, 28u32),
-        static_binder(29u32, 30u32)
-    ];
-    assert_true(|nested_data_scopes|::count_shadowed_binders(source, @binders[0u64..0u64]) == 0u64);
-    assert_true(|nested_data_scopes|::count_shadowed_binders(source, @binders[0u64..1u64]) == 0u64);
-    assert_true(|nested_data_scopes|::count_shadowed_binders(source, @binders[0u64..13u64]) == 0u64);
-    assert_true(|nested_data_scopes|::count_shadowed_binders(source, @binders[..]) == 2u64);
-
-    let invalid: [|nested_data_scopes|::ScopedBinderRecord; 2] = [static_binder(0u32, 0u32), static_binder(0u32, 0u32)];
-    assert_true(|nested_data_scopes|::count_shadowed_binders(source, @invalid[..]) == 0u64);
-}
-
-public machine test_nested_type_reference_qualification_filter()
-    satisfies Stage01NestedDataAndBodiesTests::run
-    crashes? Trap
-{
-    let source: @[u8] = "A B C D E F Row Rows Row";
-    let names: [|tokens|::TokenSpan; 7] = [
-        span(0u32, 1u32),
-        span(2u32, 3u32),
-        span(4u32, 5u32),
-        span(6u32, 7u32),
-        span(8u32, 9u32),
-        span(10u32, 11u32),
-        span(12u32, 15u32)
-    ];
-    let row: |tokens|::TokenSpan = span(21u32, 24u32);
-    let candidates: [|nested_data_scopes|::TypeReferenceCandidate; 5] = [
-        |nested_data_scopes|::TypeReferenceCandidate { in_scope: true, already_qualified: false, head_segment: row },
-        |nested_data_scopes|::TypeReferenceCandidate { in_scope: true, already_qualified: true, head_segment: row },
-        |nested_data_scopes|::TypeReferenceCandidate { in_scope: false, already_qualified: false, head_segment: row },
-        |nested_data_scopes|::TypeReferenceCandidate {
-            in_scope: true,
-            already_qualified: false,
-            head_segment: span(16u32, 20u32)
-        },
-        |nested_data_scopes|::TypeReferenceCandidate {
-            in_scope: true,
-            already_qualified: false,
-            head_segment: span(21u32, 25u32)
-        }
-    ];
-    assert_true(|nested_data_scopes|::count_matching_nested_type_references(source, @candidates[..], @names[..]) == 1u64);
-    assert_true(|nested_data_scopes|::count_matching_nested_type_references(source, @candidates[..], @names[0u64..6u64]) == 0u64);
-    assert_true(|nested_data_scopes|::count_matching_nested_type_references(source, @candidates[..], @names[0u64..0u64]) == 0u64);
-}
-
-public machine test_data_family_member_summary_and_item_prefix()
-    satisfies Stage01NestedDataAndBodiesTests::run
-    crashes? Trap
-{
-    // Top-level data without nested data avoids wrapping in a multi-item family.
-    assert_true(|nested_data_scopes|::classify_data_family_shape(0u64) == |nested_data_scopes|::DATA_FAMILY_SINGLE_ITEM);
-    assert_true(|nested_data_scopes|::classify_data_family_shape(2u64) == |nested_data_scopes|::DATA_FAMILY_MULTIPLE_ITEMS);
-
-    // Single-pass member summary skips identity validation for plain records/sums,
-    // rejects mixed field+case shapes, and requests validation when any identity/retired marker is present.
-    assert_true(|nested_data_scopes|::classify_data_member_summary(3u64, 0u64, 0u64, 0u64, 0u64) == |nested_data_scopes|::DATA_MEMBERS_OK_UNNUMBERED);
-    assert_true(|nested_data_scopes|::classify_data_member_summary(0u64, 0u64, 2u64, 0u64, 0u64) == |nested_data_scopes|::DATA_MEMBERS_OK_UNNUMBERED);
-    assert_true(|nested_data_scopes|::classify_data_member_summary(2u64, 2u64, 0u64, 0u64, 0u64) == |nested_data_scopes|::DATA_MEMBERS_NEEDS_IDENTITY_VALIDATION);
-    assert_true(|nested_data_scopes|::classify_data_member_summary(0u64, 0u64, 2u64, 0u64, 1u64) == |nested_data_scopes|::DATA_MEMBERS_NEEDS_IDENTITY_VALIDATION);
-    assert_true(|nested_data_scopes|::classify_data_member_summary(1u64, 0u64, 1u64, 0u64, 0u64) == |nested_data_scopes|::DATA_MEMBERS_ERR_MIXED_FIELDS_AND_CASES);
-
-    // Single `at_identifier()` item prefix dispatch covers target-machine refusal and conformance forms.
-    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(false, |nested_data_scopes|::ITEM_FOLLOWER_MACHINE, false) == |nested_data_scopes|::ITEM_PREFIX_NONE);
-    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_MACHINE, false) == |nested_data_scopes|::ITEM_PREFIX_RETIRED_TARGET_MACHINE);
-    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_BOUNDARY_MACHINE, false) == |nested_data_scopes|::ITEM_PREFIX_RETIRED_TARGET_MACHINE);
-    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_SATISFIES, false) == |nested_data_scopes|::ITEM_PREFIX_CONFORMANCE_SATISFIES);
-    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_LESS, true) == |nested_data_scopes|::ITEM_PREFIX_CONFORMANCE_SATISFIES);
-    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_LESS, false) == |nested_data_scopes|::ITEM_PREFIX_CONFORMANCE_COLON_OR_GENERIC);
-    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_COLON, false) == |nested_data_scopes|::ITEM_PREFIX_CONFORMANCE_COLON_OR_GENERIC);
-    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_OTHER, false) == |nested_data_scopes|::ITEM_PREFIX_NONE);
-}
-
 public machine test_wired_all_nested_data_and_bodies_entrypoints()
     satisfies Stage01NestedDataAndBodiesTests::run
     crashes? Trap
@@ -380,8 +266,6 @@ public machine test_wired_all_nested_data_and_bodies_entrypoints()
                     crash Trap;
                 }
             };
-            assert_true(|entrypoints|::nested_data_classify_family_shape(0u64) == |nested_data_scopes|::DATA_FAMILY_SINGLE_ITEM);
-            assert_true(|entrypoints|::nested_data_classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_SATISFIES, false) == |nested_data_scopes|::ITEM_PREFIX_CONFORMANCE_SATISFIES);
             |tokens|::compact_token_stream_release(move stream);
         }
     };

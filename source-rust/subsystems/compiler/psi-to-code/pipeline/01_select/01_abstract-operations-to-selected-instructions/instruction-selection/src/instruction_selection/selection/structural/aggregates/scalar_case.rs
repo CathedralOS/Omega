@@ -1,18 +1,16 @@
 // Sum-case (`EstablishCase`) lowering: allocates and selectively zero-fills storage,
 // emits tagged or zero-sentinel discriminants, and writes the active case's payload fields.
 
-use super::super::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedMemoryAccessRole,
-    memory,
-};
+use super::super::{Builder, LegalizedScalarInstructionKind, SelectedMemoryAccessRole, memory};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::IntegerValue;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let (ordinal, placements) =
@@ -23,7 +21,7 @@ pub(crate) fn establish(
         fields,
         layout,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };

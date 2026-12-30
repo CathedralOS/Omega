@@ -1,0 +1,1034 @@
+// Comprehensive positive + fail-closed negative twin tests for:
+// - 16-byte `PropositionNode` (27 forms), `ScalarTermNode` (44 forms), `MathTermNode` (9 forms)
+// - `SymbolicPropArena` hash-consing, cold columns, and fail-closed lookups
+// - Unified `KnowledgeTable` with > 8 premises (16 premises) & body sharing
+// - Flat `DynamicBuffer` `ObligationTable` (21 kinds), `EdgeTable`, `InvocationTable`, `PlaceTable`
+// - Two-lifetime `LoweredProgram` (`symbolic_catalog` survives `clear_wave`;
+//   `wave_tables` resets on `clear_wave`; both reset on `init_lowered_program`).
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use control_flow/edges.omg as lp_edges;
+use lowered_program_ir.omg as lp_ir;
+use proofs/knowledge.omg as lp_know;
+use proofs/obligations.omg as lp_obl;
+use proofs/symbolic_arena.omg as sa;
+use proofs/symbolic_tables.omg as sym_tables;
+use values/bindings.omg as lp_bind;
+use values/values.omg as lp_val;
+
+public trait SymbolicIrTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool8
+)
+    ensures ok
+    reaches none
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_node_sizes_and_all_27_propositions()
+    satisfies SymbolicIrTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Exact 16-byte hot node layouts (`size_of <= 16`).
+    require_true(size_of::<|sa|::PropositionNode>() == 16u64);
+    require_true(size_of::<|sa|::ScalarTermNode>() == 16u64);
+    require_true(size_of::<|sa|::MathTermNode>() == 16u64);
+
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+
+            // Types, scalars, and math terms needed to populate all 27 proposition variants.
+            let scalar_int_type: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: 1u8,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let int_u64_type: u32 = |sa|::symbolic_arena_intern_int_type(@mutable arena, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            require_true(scalar_int_type == 1u32 && int_u64_type == 1u32);
+            // Type interning deduplicates.
+            require_true(|sa|::symbolic_arena_intern_int_type(@mutable arena, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 }) == int_u64_type);
+
+            let term_left: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 10u32, scalar_int_type);
+            let term_right: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, int_u64_type, 42u64, false);
+            let math_left: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, int_u64_type, 10u32);
+            let math_right: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable arena, 42u64, false);
+            require_true(term_left != 0u32 && term_right != 0u32 && math_left != 0u32 && math_right != 0u32);
+
+            let field_path: [|sa|::PathSegmentRow; 2] = [
+                |sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 3u64 },
+                |sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIXED_INDEX, payload: 1u64 }
+            ];
+            let left_float_field: u32 = |sa|::symbolic_arena_intern_float_field(@mutable arena, |st|::PLACE_VERSION_ENTRY, 7u64, @field_path[..]);
+            let right_float_field: u32 = |sa|::symbolic_arena_intern_float_field(@mutable arena, |st|::PLACE_VERSION_CURRENT, 8u64, @field_path[..]);
+            let case_subject: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable arena, 11u64, @field_path[..]);
+            let empty_args: [u32; 0] = [];
+            let op_formal: u32 = |sa|::symbolic_arena_intern_identity_operand(@mutable arena, |sa|::IDENTITY_OP_FORMAL, 0u64, @empty_args[..]);
+            let apply_args: [u32; 1] = [op_formal];
+            let op_apply: u32 = |sa|::symbolic_arena_intern_identity_operand(@mutable arena, |sa|::IDENTITY_OP_APPLY, 55u64, @apply_args[..]);
+            require_true(left_float_field != 0u32 && right_float_field != 0u32 && case_subject != 0u32 && op_formal != 0u32 && op_apply != 0u32);
+
+            // Intern all 27 PropositionNode kinds (0..=26):
+            let prop_0_truth: u32 = |sa|::symbolic_arena_intern_truth(@mutable arena);
+            let prop_1_false: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable arena);
+            let prop_2_cpu: u32 = |sa|::symbolic_arena_intern_cpu_supports(@mutable arena, 7u32);
+            let prop_3_atom: u32 = |sa|::symbolic_arena_intern_atom(@mutable arena, 0x1122_3344_5566_7788u64);
+            let prop_4_eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, term_left, term_right);
+            let prop_5_lt: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, term_left, term_right);
+            let prop_6_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, term_left, term_right);
+            let prop_7_meq: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_EQUAL, math_left, math_right);
+            let prop_8_mlt: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, math_left, math_right);
+            let prop_9_mle: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, math_left, math_right);
+            let prop_10_ff: u32 = |sa|::symbolic_arena_intern_float_fields_cmp(
+                @mutable arena,
+                |st|::FLOAT_CMP_LESS_THAN,
+                1u16,
+                left_float_field,
+                right_float_field
+            );
+            let prop_11_fs: u32 = |sa|::symbolic_arena_intern_float_scalars_cmp(@mutable arena, |st|::FLOAT_CMP_EQUAL, 1u16, term_left, term_right);
+            let prop_12_case: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable arena, case_subject, 0xABCD_0000_1234u64);
+            let conj_members: [u32; 3] = [prop_4_eq, prop_5_lt, prop_7_meq];
+            let prop_13_conj: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @conj_members[..]);
+            let disj_members: [u32; 2] = [prop_6_le, prop_12_case];
+            let prop_14_disj: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @disj_members[..]);
+            let prop_15_imp: u32 = |sa|::symbolic_arena_intern_implication(@mutable arena, prop_13_conj, prop_14_disj);
+            let prop_16_content: u32 = |sa|::symbolic_arena_intern_content_conservation(
+                @mutable arena,
+                |st|::PLACE_VERSION_ENTRY,
+                1u64,
+                @field_path[..],
+                |st|::PLACE_VERSION_CURRENT,
+                2u64,
+                @field_path[..]
+            );
+            let prop_17_conv: u32 = |sa|::symbolic_arena_intern_float_conversion(
+                @mutable arena,
+                |sa|::FloatConversionRow {
+                    conversion_kind: 2u8,
+                    float_format: 1u8,
+                    int_type_id: int_u64_type,
+                    source_term_id: term_left,
+                    result_term_id: term_right
+                }
+            );
+            let prop_18_fie: u32 = |sa|::symbolic_arena_intern_float_int_exact(@mutable arena, term_left, int_u64_type);
+            let prop_19_ife: u32 = |sa|::symbolic_arena_intern_int_float_exact(@mutable arena, term_right, 1u16);
+            let prop_20_ident: u32 = |sa|::symbolic_arena_intern_identity(@mutable arena, 900u64, op_formal, op_apply);
+            let prop_21_mere: u32 = |sa|::symbolic_arena_intern_unary_prop(@mutable arena, |sa|::PROP_NODE_IS_MERE, prop_20_ident);
+            let prop_22_squash: u32 = |sa|::symbolic_arena_intern_unary_prop(@mutable arena, |sa|::PROP_NODE_SQUASH, prop_4_eq);
+            let prop_23_boxed: u32 = |sa|::symbolic_arena_intern_unary_prop(@mutable arena, |sa|::PROP_NODE_BOXED, prop_22_squash);
+            let prop_24_univ: u32 = |sa|::symbolic_arena_intern_universal(@mutable arena, 77u64, 88u64, prop_15_imp);
+            let prop_25_port: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_PORT_WRITTEN, term_left, term_right);
+            let prop_26_msr: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_MODEL_SPECIFIC_WRITTEN, term_left, term_right);
+
+            require_true(|sa|::symbolic_arena_prop_len(@arena) == 27u64);
+
+            // Verify every single variant round-trips with exact kind tag 0..=26.
+            let all_props: [u32; 27] = [
+                prop_0_truth,
+                prop_1_false,
+                prop_2_cpu,
+                prop_3_atom,
+                prop_4_eq,
+                prop_5_lt,
+                prop_6_le,
+                prop_7_meq,
+                prop_8_mlt,
+                prop_9_mle,
+                prop_10_ff,
+                prop_11_fs,
+                prop_12_case,
+                prop_13_conj,
+                prop_14_disj,
+                prop_15_imp,
+                prop_16_content,
+                prop_17_conv,
+                prop_18_fie,
+                prop_19_ife,
+                prop_20_ident,
+                prop_21_mere,
+                prop_22_squash,
+                prop_23_boxed,
+                prop_24_univ,
+                prop_25_port,
+                prop_26_msr
+            ];
+            verify_prop_kinds_loop(@arena, @all_props[..], 0u64);
+
+            // Hash-cons deduplication: re-interning returns exact same handles with zero growth.
+            require_true(|sa|::symbolic_arena_intern_truth(@mutable arena) == prop_0_truth);
+            require_true(|sa|::symbolic_arena_intern_atom(@mutable arena, 0x1122_3344_5566_7788u64) == prop_3_atom);
+            require_true(|sa|::symbolic_arena_intern_conjunction(@mutable arena, @conj_members[..]) == prop_13_conj);
+            require_true(|sa|::symbolic_arena_intern_disjunction(@mutable arena, @disj_members[..]) == prop_14_disj);
+            require_true(|sa|::symbolic_arena_intern_identity(@mutable arena, 900u64, op_formal, op_apply) == prop_20_ident);
+            require_true(|sa|::symbolic_arena_intern_universal(@mutable arena, 77u64, 88u64, prop_15_imp) == prop_24_univ);
+            require_true(|sa|::symbolic_arena_prop_len(@arena) == 27u64);
+
+            // Verify cold row + member round-trips.
+            let conj_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, prop_13_conj);
+            require_true(conj_lookup.found && conj_lookup.node.b == 3u32);
+            let m2: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(@arena, conj_lookup.node, 2u32);
+            require_true(m2.found && m2.handle == prop_7_meq);
+            let univ_node: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, prop_24_univ);
+            let univ_row: |sa|::UniversalLookup = |sa|::symbolic_arena_get_universal(@arena, univ_node.node.a);
+            require_true(univ_row.found && univ_row.row.carrier_type_id == 77u64 && univ_row.row.binder_place_id == 88u64 && univ_row.row.body_prop_id == prop_15_imp);
+
+            // PropInputMeta round-trip.
+            let input_vals: [u32; 2] = [10u32, 20u32];
+            let input_cases: [u32; 1] = [case_subject];
+            require_true(|sa|::symbolic_arena_set_prop_inputs(@mutable arena, prop_15_imp, @input_vals[..], @input_cases[..], 3u32, true));
+            let meta_lookup: |sa|::PropInputMetaLookup = |sa|::symbolic_arena_get_prop_inputs(@arena, prop_15_imp);
+            require_true(meta_lookup.found && meta_lookup.meta.value_len == 2u32 && meta_lookup.meta.case_subject_len == 1u32 && meta_lookup.meta.complete);
+
+            // Fail-closed negative twins.
+            require_true(!|sa|::symbolic_arena_get_prop(@arena, 0u32).found);
+            require_true(!|sa|::symbolic_arena_get_prop(@arena, 28u32).found);
+            require_true(!|sa|::symbolic_arena_member_at(@arena, conj_lookup.node, 3u32).found);
+            let truth_node: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, prop_0_truth);
+            require_true(!|sa|::symbolic_arena_member_at(@arena, truth_node.node, 0u32).found);
+            let single_member: [u32; 1] = [prop_0_truth];
+            require_true(|sa|::symbolic_arena_intern_conjunction(@mutable arena, @single_member[..]) == 0u32);
+            require_true(|sa|::symbolic_arena_intern_disjunction(@mutable arena, @single_member[..]) == 0u32);
+            let bad_members: [u32; 2] = [prop_0_truth, 999u32];
+            require_true(|sa|::symbolic_arena_intern_conjunction(@mutable arena, @bad_members[..]) == 0u32);
+            require_true(|sa|::symbolic_arena_intern_implication(@mutable arena, 0u32, prop_0_truth) == 0u32);
+            require_true(|sa|::symbolic_arena_intern_float_scalars_cmp(@mutable arena, 6u8, 1u16, term_left, term_right) == 0u32);
+            require_true(|sa|::symbolic_arena_intern_unary_prop(@mutable arena, |sa|::PROP_NODE_TRUTH, prop_0_truth) == 0u32);
+            require_true(|sa|::symbolic_arena_intern_universal(@mutable arena, 1u64, 2u64, 999u32) == 0u32);
+            require_true(!|sa|::symbolic_arena_set_prop_inputs(@mutable arena, 0u32, @input_vals[..], @input_cases[..], 0u32, true));
+            require_true(|sa|::symbolic_arena_prop_len(@arena) == 27u64);
+
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+
+    machine verify_prop_kinds_loop(
+        arena: @|sa|::SymbolicPropArena,
+        prop_ids: @[u32],
+        entry_index: u64
+    )
+        requires entry_index <= prop_ids.length
+        reaches none
+        crashes? Trap
+        terminates by prop_ids.length - entry_index
+    {
+        match entry_index < prop_ids.length {
+            false -> {},
+            true -> {
+                let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[entry_index]);
+                require_true(lookup.found && (lookup.node.kind as u64) == entry_index);
+                verify_prop_kinds_loop(arena, prop_ids, entry_index + 1u64)
+            }
+        };
+    }
+}
+
+public machine test_all_44_scalar_terms_and_all_9_math_terms()
+    satisfies SymbolicIrTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+
+            let scalar_type_id: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: 1u8,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let int_u32_id: u32 = |sa|::symbolic_arena_intern_int_type(@mutable arena, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 32u16 });
+            let int_u64_id: u32 = |sa|::symbolic_arena_intern_int_type(@mutable arena, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            let shift_pair_id: u32 = |sa|::symbolic_arena_intern_int_type_pair(@mutable arena, int_u64_id, int_u32_id);
+            require_true(scalar_type_id == 1u32 && int_u32_id == 1u32 && int_u64_id == 2u32 && shift_pair_id == 1u32);
+
+            // Base leaves needed as operands.
+            let t_value: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_type_id);
+            let t_int: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, int_u64_id, 1234567890123u64, true);
+            let t_bool: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable arena, true);
+
+            let path_segs: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 2u64 }];
+            let read_steps: [|sa|::ReadStepRow; 2] = [
+                |sa|::ReadStepRow {
+                    proj_kind: |st|::PROJ_STATIC,
+                    path_seg_kind: |st|::PATH_SEG_FIELD,
+                    payload: 4u64,
+                    index_term_id: 0u32
+                },
+                |sa|::ReadStepRow {
+                    proj_kind: |st|::PROJ_INDEX,
+                    path_seg_kind: 0u8,
+                    payload: 0u64,
+                    index_term_id: t_value
+                }
+            ];
+            let decl_args: [u32; 2] = [t_value, t_int];
+            let wide_limbs: [u64; 3] = [
+                0x1111_2222_3333_4444u64, 0x5555_6666_7777_8888u64, 0x0000_0000_0000_0009u64
+            ];
+
+            // Intern ALL 44 SCALAR_KIND_* (0..=43):
+            let s0: u32 = |sa|::symbolic_arena_intern_scalar_decl_app(@mutable arena, 70u64, scalar_type_id, @decl_args[..]);
+            let s1: u32 = |sa|::symbolic_arena_intern_scalar_application(@mutable arena, 71u64, scalar_type_id);
+            let s2: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, 5u64, scalar_type_id, @read_steps[..]);
+            let s3: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(@mutable arena, 1u8, 0x3FF0_0000_0000_0000u64);
+            let s4: u32 = t_value;
+            let s5: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable arena,
+                |st|::SCALAR_KIND_BOOLEAN_FIELD,
+                |st|::PLACE_VERSION_ENTRY,
+                0u8,
+                1u64,
+                0u32,
+                @path_segs[..]
+            );
+            let s6: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable arena,
+                |st|::SCALAR_KIND_INTEGER_FIELD,
+                |st|::PLACE_VERSION_CURRENT,
+                0u8,
+                2u64,
+                int_u64_id,
+                @path_segs[..]
+            );
+            let s7: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable arena,
+                |st|::SCALAR_KIND_IEEE_FLOAT_FIELD,
+                |st|::PLACE_VERSION_ENTRY,
+                1u8,
+                3u64,
+                0u32,
+                @path_segs[..]
+            );
+            let s8: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable arena,
+                |st|::SCALAR_KIND_VIEW_EXTENT,
+                0u8,
+                0u8,
+                4u64,
+                int_u64_id,
+                @path_segs[..]
+            );
+            let s9: u32 = t_bool;
+            let s10: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_BOOLEAN_NOT, t_bool, 0u32, 0u32);
+            let s11: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_BOOLEAN_EQUAL, t_bool, s10, 0u32);
+            let s12: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EQUAL, t_value, t_int, int_u64_id);
+            let s13: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_LESS_THAN, t_value, t_int, int_u64_id);
+            let s14: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL, t_value, t_int, int_u64_id);
+            let s15: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_BITWISE_AND, t_value, t_int, int_u64_id);
+            let s16: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_INTEGER_BITWISE_NOT, t_value, int_u64_id, 0u32);
+            let s17: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_INTEGER_WIDEN, t_value, int_u32_id, int_u64_id);
+            let s18: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EXACT_CAST, t_value, int_u64_id, int_u32_id);
+            let s19: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_BITWISE_OR, t_value, t_int, int_u64_id);
+            let s20: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_BITWISE_XOR, t_value, t_int, int_u64_id);
+            let s21: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT, t_value, t_int, shift_pair_id);
+            let s22: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT, t_value, t_int, shift_pair_id);
+            let s23: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SHIFT_LEFT, t_value, t_int, shift_pair_id);
+            let s24: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT, t_value, t_int, shift_pair_id);
+            let s25: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, t_value, t_int, int_u64_id);
+            let s26: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, t_value, t_int, int_u64_id);
+            let s27: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_MULTIPLY, t_value, t_int, int_u64_id);
+            let s28: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_DIVIDE, t_value, t_int, int_u64_id);
+            let s29: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_REMAINDER, t_value, t_int, int_u64_id);
+            let s30: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_WRAPPING_DIVIDE, t_value, t_int, int_u64_id);
+            let s31: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_WRAPPING_REMAINDER, t_value, t_int, int_u64_id);
+            let s32: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_SATURATING_DIVIDE, t_value, t_int, int_u64_id);
+            let s33: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_SATURATING_REMAINDER, t_value, t_int, int_u64_id);
+            let s34: u32 = t_int;
+            let s35: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_WRAPPING_ADD, t_value, t_int, int_u64_id);
+            let s36: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_SATURATING_ADD, t_value, t_int, int_u64_id);
+            let s37: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_WRAPPING_SUBTRACT, t_value, t_int, int_u64_id);
+            let s38: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_SATURATING_SUBTRACT, t_value, t_int, int_u64_id);
+            let s39: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_WRAPPING_MULTIPLY, t_value, t_int, int_u64_id);
+            let s40: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_SATURATING_MULTIPLY, t_value, t_int, int_u64_id);
+            let s41: u32 = |sa|::symbolic_arena_intern_scalar_byte_seq_predicate(@mutable arena, 1u8, 9u64, t_value, @decl_args[..]);
+            let s42: u32 = |sa|::symbolic_arena_intern_scalar_wide_int(@mutable arena, int_u64_id, true, @wide_limbs[..]);
+            let s43: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_IEEE_FLOAT_BITS, s3, 1u32, 0u32);
+
+            require_true(|sa|::symbolic_arena_scalar_len(@arena) == 44u64);
+
+            let all_scalars: [u32; 44] = [
+                s0,
+                s1,
+                s2,
+                s3,
+                s4,
+                s5,
+                s6,
+                s7,
+                s8,
+                s9,
+                s10,
+                s11,
+                s12,
+                s13,
+                s14,
+                s15,
+                s16,
+                s17,
+                s18,
+                s19,
+                s20,
+                s21,
+                s22,
+                s23,
+                s24,
+                s25,
+                s26,
+                s27,
+                s28,
+                s29,
+                s30,
+                s31,
+                s32,
+                s33,
+                s34,
+                s35,
+                s36,
+                s37,
+                s38,
+                s39,
+                s40,
+                s41,
+                s42,
+                s43
+            ];
+            verify_scalar_kinds_loop(@arena, @all_scalars[..], 0u64);
+
+            // Hash-cons deduplication across hot & cold scalar forms.
+            require_true(|sa|::symbolic_arena_intern_scalar_decl_app(@mutable arena, 70u64, scalar_type_id, @decl_args[..]) == s0);
+            require_true(|sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, 5u64, scalar_type_id, @read_steps[..]) == s2);
+            require_true(|sa|::symbolic_arena_intern_scalar_float_literal(@mutable arena, 1u8, 0x3FF0_0000_0000_0000u64) == s3);
+            require_true(|sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, t_value, t_int, int_u64_id) == s25);
+            require_true(|sa|::symbolic_arena_intern_scalar_wide_int(@mutable arena, int_u64_id, true, @wide_limbs[..]) == s42);
+            require_true(|sa|::symbolic_arena_scalar_len(@arena) == 44u64);
+
+            // Verify wide int limbs and structural read step lookups.
+            let wide_node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@arena, s42);
+            let wide_cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@arena, wide_node.node.a);
+            require_true(wide_cold.found && wide_cold.row.span_len == 3u32 && wide_cold.row.primary_id < 1000000u64);
+            let wide_row: |sa|::WideIntLookup = |sa|::symbolic_arena_get_wide_int(@arena, (wide_cold.row.primary_id + 1u64) as u32);
+            require_true(wide_row.found && wide_row.row.is_negative && wide_row.row.limb_len == 3u32);
+            let limb2: |sa|::U64ValueLookup = |sa|::symbolic_arena_wide_limb_at(@arena, wide_row.row, 2u32);
+            require_true(limb2.found && limb2.value == 9u64);
+            require_true(!|sa|::symbolic_arena_wide_limb_at(@arena, wide_row.row, 3u32).found);
+
+            let read_node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@arena, s2);
+            let read_cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@arena, read_node.node.a);
+            let step1: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(@arena, read_cold.row, 1u32);
+            require_true(step1.found && step1.row.proj_kind == |st|::PROJ_INDEX && step1.row.index_term_id == t_value);
+            require_true(!|sa|::symbolic_arena_read_step_at(@arena, read_cold.row, 2u32).found);
+
+            // Intern ALL 9 MATH_KIND_* (0..=8) + wide literal:
+            let m0: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable arena, 99u64, false);
+            let m0_wide: u32 = |sa|::symbolic_arena_intern_math_literal_wide(@mutable arena, true, @wide_limbs[..]);
+            let m1: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, int_u64_id, 7u32);
+            let m2: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, s25);
+            let m3: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, m1, m0);
+            let m4: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SUBTRACT, m3, m2);
+            let m5: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_MULTIPLY, m4, m0_wide);
+            let m6: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SHIFT_LEFT, m5, m0);
+            let m7: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_QUOTIENT, m6, m1);
+            let m8: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_REMAINDER, m7, m1);
+            require_true(|sa|::symbolic_arena_math_len(@arena) == 10u64);
+
+            let all_maths: [u32; 9] = [m0, m1, m2, m3, m4, m5, m6, m7, m8];
+            verify_math_kinds_loop(@arena, @all_maths[..], 0u64);
+
+            // Math deduplication.
+            require_true(|sa|::symbolic_arena_intern_math_literal_wide(@mutable arena, true, @wide_limbs[..]) == m0_wide);
+            require_true(|sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_REMAINDER, m7, m1) == m8);
+            require_true(|sa|::symbolic_arena_math_len(@arena) == 10u64);
+
+            // Fail-closed negative twins on scalar & math interning.
+            let empty_steps: [|sa|::ReadStepRow; 0] = [];
+            let empty_limbs: [u64; 0] = [];
+            require_true(|sa|::symbolic_arena_intern_scalar_value(@mutable arena, 0u32, scalar_type_id) == 0u32);
+            require_true(|sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, 99u32) == 0u32);
+            require_true(|sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, 1u64, scalar_type_id, @empty_steps[..]) == 0u32);
+            require_true(|sa|::symbolic_arena_intern_scalar_wide_int(@mutable arena, int_u64_id, false, @empty_limbs[..]) == 0u32);
+            require_true(|sa|::symbolic_arena_intern_math_literal_wide(@mutable arena, false, @empty_limbs[..]) == 0u32);
+            require_true(|sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_LITERAL, m1, m0) == 0u32);
+            require_true(|sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, 0u32, m0) == 0u32);
+            require_true(!|sa|::symbolic_arena_get_scalar(@arena, 0u32).found);
+            require_true(!|sa|::symbolic_arena_get_scalar(@arena, 45u32).found);
+            require_true(!|sa|::symbolic_arena_get_math(@arena, 0u32).found);
+            require_true(!|sa|::symbolic_arena_get_math(@arena, 11u32).found);
+
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+
+    machine verify_scalar_kinds_loop(
+        arena: @|sa|::SymbolicPropArena,
+        term_ids: @[u32],
+        entry_index: u64
+    )
+        requires entry_index <= term_ids.length
+        reaches none
+        crashes? Trap
+        terminates by term_ids.length - entry_index
+    {
+        match entry_index < term_ids.length {
+            false -> {},
+            true -> {
+                let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_ids[entry_index]);
+                require_true(lookup.found && (lookup.node.kind as u64) == entry_index);
+                verify_scalar_kinds_loop(arena, term_ids, entry_index + 1u64)
+            }
+        };
+    }
+
+    machine verify_math_kinds_loop(
+        arena: @|sa|::SymbolicPropArena,
+        math_ids: @[u32],
+        entry_index: u64
+    )
+        requires entry_index <= math_ids.length
+        reaches none
+        crashes? Trap
+        terminates by math_ids.length - entry_index
+    {
+        match entry_index < math_ids.length {
+            false -> {},
+            true -> {
+                let lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_ids[entry_index]);
+                require_true(lookup.found && (lookup.node.kind as u64) == entry_index);
+                verify_math_kinds_loop(arena, math_ids, entry_index + 1u64)
+            }
+        };
+    }
+}
+
+public machine test_knowledge_16_premises_and_wave_core_tables()
+    satisfies SymbolicIrTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Unified KnowledgeTable with 16 premises (> 8 legacy fixed-array cap!).
+    match |lp_know|::knowledge_table_create() {
+        |lp_know|::KnowledgeTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_know|::KnowledgeTableCreateOutcome::Ok { table as table_init } -> {
+            mutable knowledge: |lp_know|::KnowledgeTable = move table_init;
+            let point: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_AFTER_OPERATION,
+                primary_id: 7u64,
+                action_ordinal: 1u32
+            };
+            let entry_just: |lp_val|::Justification = |lp_val|::Justification {
+                kind: |lp_val|::JUST_ENTRY_REQUIREMENT,
+                primary_id: 1u64,
+                clause_or_selected: 0u64,
+                holds: true
+            };
+            let empty_premises: [u32; 0] = [];
+            let base_id: u32 = |lp_know|::knowledge_table_push(@mutable knowledge, 1u32, point, entry_just, @empty_premises[..]);
+            require_true(base_id == 1u32);
+            require_true(|lp_know|::knowledge_table_share_body(@mutable knowledge));
+            // Negative twin: double body share fails closed.
+            require_true(!|lp_know|::knowledge_table_share_body(@mutable knowledge));
+
+            let sixteen_premises: [u32; 16] = [
+                1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32, 14u32, 15u32, 16u32
+            ];
+            let derived_just: |lp_val|::Justification = |lp_val|::Justification {
+                kind: |lp_val|::JUST_DERIVED,
+                primary_id: 99u64,
+                clause_or_selected: 0u64,
+                holds: true
+            };
+            let derived_id: u32 = |lp_know|::knowledge_table_push(@mutable knowledge, 42u32, point, derived_just, @sixteen_premises[..]);
+            require_true(derived_id == 2u32);
+
+            let got: |lp_know|::KnowledgeLookupResult = |lp_know|::knowledge_table_get(@knowledge, derived_id);
+            require_true(got.found && got.row.proposition == 42u32 && got.row.premise_len == 16u32);
+            require_true(!|lp_val|::knowledge_row_is_assumption(@got.row));
+            let last_premise: |lp_know|::KnowledgePremiseLookup = |lp_know|::knowledge_table_premise_at(@knowledge, got.row, 15u32);
+            require_true(last_premise.found && last_premise.premise_id == 16u32);
+
+            // Fail-closed negative twins on KnowledgeTable.
+            require_true(!|lp_know|::knowledge_table_premise_at(@knowledge, got.row, 16u32).found);
+            require_true(!|lp_know|::knowledge_table_get(@knowledge, 0u32).found);
+            require_true(!|lp_know|::knowledge_table_get(@knowledge, 3u32).found);
+            require_true(|lp_know|::knowledge_table_push(@mutable knowledge, 0u32, point, entry_just, @empty_premises[..]) == 0u32);
+            let bad_just: |lp_val|::Justification = |lp_val|::Justification {
+                kind: |lp_val|::JUST_KIND_COUNT,
+                primary_id: 0u64,
+                clause_or_selected: 0u64,
+                holds: true
+            };
+            require_true(|lp_know|::knowledge_table_push(@mutable knowledge, 1u32, point, bad_just, @empty_premises[..]) == 0u32);
+
+            |lp_know|::knowledge_table_release(move knowledge);
+        }
+    };
+
+    // 2. ObligationTable: all 21 OBL_* kinds + fail-closed invalid kind.
+    match |lp_obl|::obligation_table_create() {
+        |lp_obl|::ObligationTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_obl|::ObligationTableCreateOutcome::Ok { table as obl_init } -> {
+            mutable obligations: |lp_obl|::ObligationTable = move obl_init;
+            push_all_21_obligations(@mutable obligations, 0u64);
+            require_true(|lp_obl|::obligation_table_len(@obligations) == 21u64);
+            let got21: |lp_obl|::ObligationLookup = |lp_obl|::obligation_table_get(@obligations, 21u32);
+            require_true(got21.found && got21.row.kind == |lp_obl|::OBL_RANK_COMPARISON);
+            // Negative twins.
+            let bad_obl: |lp_obl|::ObligationRow = |lp_obl|::ObligationRow {
+                kind: |lp_obl|::OBL_KIND_COUNT,
+                primary_id: 1u64,
+                secondary_id: 0u64,
+                aux_tag: 0u8,
+                aux_id: 0u64,
+                created_at: |lp_obl|::ProgramPoint {
+                    kind: |lp_obl|::PT_BLOCK_ENTRY,
+                    primary_id: 1u64,
+                    action_ordinal: 0u32
+                }
+            };
+            require_true(|lp_obl|::obligation_table_push(@mutable obligations, bad_obl) == 0u32);
+            require_true(!|lp_obl|::obligation_table_get(@obligations, 0u32).found);
+            require_true(!|lp_obl|::obligation_table_get(@obligations, 22u32).found);
+            |lp_obl|::obligation_table_release(move obligations);
+        }
+    };
+
+    // 3. EdgeTable, InvocationTable, PlaceTable positive + fail-closed negative twins.
+    match |lp_edges|::edge_table_create() {
+        |lp_edges|::EdgeTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_edges|::EdgeTableCreateOutcome::Ok { table as edges_init } -> {
+            mutable edges: |lp_edges|::EdgeTable = move edges_init;
+            let good_disps: [|lp_edges|::Disposition; 2] = [
+                |lp_edges|::Disposition {
+                    obligation: 1u64,
+                    fate: |lp_edges|::Fate { kind: |lp_edges|::FATE_CONTINUES, home: 2u64 }
+                },
+                |lp_edges|::Disposition {
+                    obligation: 2u64,
+                    fate: |lp_edges|::Fate { kind: |lp_edges|::FATE_CLEANED_UP, home: 0u64 }
+                }
+            ];
+            let edge_id: u32 = |lp_edges|::edge_table_push(
+                @mutable edges,
+                1u32,
+                |lp_edges|::Destination { kind: |lp_edges|::DEST_BLOCK, block_id: 2u64 },
+                @good_disps[..],
+                10u32
+            );
+            require_true(edge_id == 1u32);
+            let got_edge: |lp_edges|::EdgeLookup = |lp_edges|::edge_table_get(@edges, edge_id);
+            require_true(got_edge.found && got_edge.row.disposition_len == 2u32);
+            let d1: |lp_edges|::DispositionLookup = |lp_edges|::edge_table_disposition_at(@edges, got_edge.row, 1u32);
+            require_true(d1.found && d1.disposition.obligation == 2u64);
+            // Negative twins: FATE_CONTINUES cannot cross DEST_NO_NORMAL, FATE_ABANDONED is forbidden on DEST_BLOCK, and invalid fate fails closed.
+            require_true(|lp_edges|::edge_table_push(
+                @mutable edges,
+                1u32,
+                |lp_edges|::Destination { kind: |lp_edges|::DEST_NO_NORMAL, block_id: 0u64 },
+                @good_disps[..],
+                11u32
+            ) == 0u32);
+            let abandoned_disp: [|lp_edges|::Disposition; 1] = [|lp_edges|::Disposition { obligation: 3u64, fate: |lp_edges|::Fate { kind: |lp_edges|::FATE_ABANDONED, home: 0u64 } }];
+            require_true(|lp_edges|::edge_table_push(
+                @mutable edges,
+                1u32,
+                |lp_edges|::Destination { kind: |lp_edges|::DEST_BLOCK, block_id: 2u64 },
+                @abandoned_disp[..],
+                12u32
+            ) == 0u32);
+            let invalid_fate_disp: [|lp_edges|::Disposition; 1] = [|lp_edges|::Disposition { obligation: 4u64, fate: |lp_edges|::Fate { kind: 9u8, home: 0u64 } }];
+            require_true(|lp_edges|::edge_table_push(
+                @mutable edges,
+                1u32,
+                |lp_edges|::Destination { kind: |lp_edges|::DEST_BLOCK, block_id: 2u64 },
+                @invalid_fate_disp[..],
+                13u32
+            ) == 0u32);
+            require_true(!|lp_edges|::edge_table_disposition_at(@edges, got_edge.row, 2u32).found);
+            |lp_edges|::edge_table_release(move edges);
+        }
+    };
+
+    match |lp_bind|::place_table_create() {
+        |lp_bind|::PlaceTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_bind|::PlaceTableCreateOutcome::Ok { table as places_init } -> {
+            mutable places: |lp_bind|::PlaceTable = move places_init;
+            let root_exact: u32 = |lp_bind|::place_table_intern_root(@mutable places, 5u32);
+            require_true(root_exact == 1u32);
+            require_true(|lp_bind|::place_table_intern_root(@mutable places, 5u32) == root_exact);
+            require_true(|lp_bind|::place_table_lookup_root(@places, 5u32) == root_exact);
+
+            let seg_field_2: |lp_bind|::PlaceSegment = |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 2u64 };
+            let seg_field_0: |lp_bind|::PlaceSegment = |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 0u64 };
+            let child_b: u32 = |lp_bind|::place_table_intern_projection(@mutable places, root_exact, seg_field_2);
+            let child_a: u32 = |lp_bind|::place_table_intern_projection(@mutable places, root_exact, seg_field_0);
+            require_true(child_b == 2u32 && child_a == 3u32);
+            require_true(|lp_bind|::place_table_intern_projection(@mutable places, root_exact, seg_field_2) == child_b);
+            require_true(|lp_bind|::place_table_lookup_child(@places, root_exact, seg_field_0) == child_a);
+            // Sorted child order: field 0 precedes field 2.
+            let root_node: |lp_bind|::PlaceLookup = |lp_bind|::place_table_get(@places, root_exact);
+            require_true(root_node.found && root_node.node.first_child == (child_a as u64) && root_node.node.last_child == (child_b as u64));
+
+            // Fail-closed negative twins.
+            require_true(|lp_bind|::place_table_intern_root(@mutable places, 0u32) == 0u32);
+            require_true(|lp_bind|::place_table_intern_projection(@mutable places, 0u32, seg_field_0) == 0u32);
+            require_true(|lp_bind|::place_table_intern_projection(@mutable places, root_exact, |lp_bind|::PlaceSegment { kind: 99u8, value: 0u64 }) == 0u32);
+            require_true(!|lp_bind|::place_table_get(@places, 0u32).found);
+            require_true(!|lp_bind|::place_table_get(@places, 4u32).found);
+            |lp_bind|::place_table_release(move places);
+        }
+    };
+
+    machine push_all_21_obligations(
+        table: @mutable |lp_obl|::ObligationTable,
+        kind_index: u64
+    )
+        requires kind_index <= 21u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by 21u64 - kind_index
+    {
+        match kind_index < 21u64 {
+            false -> {},
+            true -> {
+                let row: |lp_obl|::ObligationRow = |lp_obl|::ObligationRow {
+                    kind: kind_index as u8,
+                    primary_id: kind_index + 1u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    }
+                };
+                let pushed_id: u32 = |lp_obl|::obligation_table_push(table, row);
+                require_true(pushed_id == (kind_index as u32) + 1u32);
+                push_all_21_obligations(table, kind_index + 1u64)
+            }
+        };
+    }
+}
+
+public machine test_lowered_program_two_lifetime_clear_wave_and_reset()
+    satisfies SymbolicIrTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+            mutable program: |lp_ir|::LoweredProgram = move program_init;
+            |lp_ir|::init_lowered_program(@mutable program);
+
+            // 1. Populate cross-wave persistent `symbolic_catalog`.
+            let cat_int_type: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 }
+            );
+            let cat_rank_term: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, cat_int_type, 100u64, false);
+            let cat_prop: u32 = |sa|::symbolic_arena_intern_atom(@mutable program.symbolic_catalog.contract_props, 500u64);
+            require_true(cat_prop == 1u32 && cat_rank_term == 1u32);
+
+            let req_id: u32 = |sym_tables|::symbolic_catalog_push_machine_requires(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 1u32,
+                    clause_index: 0u32,
+                    prop_id: cat_prop,
+                    flags: 0u32
+                }
+            );
+            let ens_id: u32 = |sym_tables|::symbolic_catalog_push_machine_ensures(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 1u32,
+                    clause_index: 0u32,
+                    prop_id: cat_prop,
+                    flags: 0u32
+                }
+            );
+            let dom_id: u32 = |sym_tables|::symbolic_catalog_push_domain_predicate(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::DomainPredicateRow {
+                    domain_id: 7u32,
+                    carrier_type_id: 3u32,
+                    binder_place_id: 1u32,
+                    prop_id: cat_prop,
+                    flags: 0u32
+                }
+            );
+            let inv_id: u32 = |sym_tables|::symbolic_catalog_push_data_invariant(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::DataInvariantRow {
+                    type_id: 3u32,
+                    clause_index: 0u32,
+                    prop_id: cat_prop,
+                    flags: 0u32
+                }
+            );
+            let rank_id: u32 = |sym_tables|::symbolic_catalog_push_machine_rank(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::MachineRankRow {
+                    machine_id: 1u32,
+                    component_index: 0u32,
+                    term_id: cat_rank_term,
+                    prop_id: cat_prop,
+                    flags: 0u32
+                }
+            );
+            let b_reqs: [u32; 1] = [cat_prop];
+            let b_ens: [u32; 1] = [cat_prop];
+            let b_doms: [|sym_tables|::BoundaryDomainReqRow; 1] = [|sym_tables|::BoundaryDomainReqRow { boundary_id: 2u32, param_position: 0u32, domain_id: 7u32, prop_id: cat_prop }];
+            let boundary_id: u32 = |sym_tables|::symbolic_catalog_push_boundary_contract(
+                @mutable program.symbolic_catalog,
+                2u32,
+                @b_reqs[..],
+                @b_ens[..],
+                @b_doms[..],
+                0u8,
+                0u8
+            );
+            require_true(req_id == 1u32 && ens_id == 1u32 && dom_id == 1u32 && inv_id == 1u32 && rank_id == 1u32 && boundary_id == 1u32);
+            require_true(|dynamic_buffer|::push_in_place::<|sym_tables|::MathDeclarationRow>(
+                @mutable program.symbolic_catalog.math_signature.declarations,
+                |sym_tables|::MathDeclarationRow {
+                    entry_kind: 1u8,
+                    flags: 0u8,
+                    term_handle: 1u32,
+                    source_symbol: 9u32
+                }
+            ));
+            program.symbolic_catalog.math_signature.has_integers = true;
+
+            // Fail-closed negative twins on catalog: invalid prop_id fails closed.
+            require_true(|sym_tables|::symbolic_catalog_push_machine_requires(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 1u32,
+                    clause_index: 1u32,
+                    prop_id: 999u32,
+                    flags: 0u32
+                }
+            ) == 0u32);
+
+            // 2. Populate Wave 1 `wave_tables`.
+            let wave_prop: u32 = |sa|::symbolic_arena_intern_truth(@mutable program.wave_tables.body_props);
+            let wave_val: u32 = |sym_tables|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: 0u8,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+                        primary_id: 0u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+            let wave_place: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 1u32);
+            let point: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                primary_id: 1u64,
+                action_ordinal: 0u32
+            };
+            let wave_obl: u32 = |lp_obl|::obligation_table_push(
+                @mutable program.wave_tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_OPERATION_SAFETY,
+                    primary_id: 1u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: point
+                }
+            );
+            let wave_prems: [u32; 10] = [1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32];
+            let wave_kn: u32 = |lp_know|::knowledge_table_push(
+                @mutable program.wave_tables.knowledge,
+                wave_prop,
+                point,
+                |lp_val|::Justification {
+                    kind: |lp_val|::JUST_DERIVED,
+                    primary_id: 1u64,
+                    clause_or_selected: 0u64,
+                    holds: true
+                },
+                @wave_prems[..]
+            );
+            let empty_disps: [|lp_edges|::Disposition; 0] = [];
+            let wave_edge: u32 = |lp_edges|::edge_table_push(
+                @mutable program.wave_tables.edges,
+                1u32,
+                |lp_edges|::Destination { kind: |lp_edges|::DEST_RETURN, block_id: 0u64 },
+                @empty_disps[..],
+                0u32
+            );
+            let empty_actuals: [|lp_edges|::Actual; 0] = [];
+            let call_reqs: [u32; 1] = [wave_obl];
+            let wave_inv: u32 = |lp_edges|::invocation_table_push(
+                @mutable program.wave_tables.invocations,
+                1u32,
+                2u32,
+                |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: 5u64 },
+                @empty_actuals[..],
+                @call_reqs[..],
+                wave_val,
+                0u32,
+                true,
+                false
+            );
+            let coll_actuals: [u32; 1] = [wave_val];
+            let coll_props: [u32; 1] = [wave_prop];
+            let wave_coll: u32 = |sym_tables|::wave_tables_push_collection_contract(
+                @mutable program.wave_tables,
+                1u32,
+                3u32,
+                1u8,
+                true,
+                wave_obl,
+                point,
+                wave_place,
+                true,
+                wave_val,
+                false,
+                0u32,
+                false,
+                0u32,
+                @coll_actuals[..],
+                @coll_props[..],
+                @coll_props[..],
+                @call_reqs[..]
+            );
+            require_true(|dynamic_buffer|::push_in_place::<|sym_tables|::CpuObligationRow>(
+                @mutable program.wave_tables.auxiliary.cpu_obligations,
+                |sym_tables|::CpuObligationRow { operation_id: 3u32, feature_id: 1u32, policy_kind: 0u8 }
+            ));
+            require_true(wave_prop == 1u32 && wave_val == 1u32 && wave_place == 1u32 && wave_obl == 1u32 && wave_kn == 1u32 && wave_edge == 1u32
+                && wave_inv == 1u32 && wave_coll == 1u32);
+
+            // Fail-closed negative twins on wave_tables: invalid origin kind and invalid place id.
+            require_true(|sym_tables|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: 0u8,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_KIND_COUNT,
+                        primary_id: 0u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            ) == 0u32);
+            require_true(|sym_tables|::wave_tables_push_collection_contract(
+                @mutable program.wave_tables,
+                1u32,
+                4u32,
+                1u8,
+                false,
+                0u32,
+                point,
+                999u32,
+                false,
+                0u32,
+                false,
+                0u32,
+                false,
+                0u32,
+                @coll_actuals[..],
+                @coll_props[..],
+                @coll_props[..],
+                @call_reqs[..]
+            ) == 0u32);
+
+            // 3. `clear_wave` MUST reset ONLY `wave_tables` and PRESERVE `symbolic_catalog` 100%!
+            |lp_ir|::clear_wave(@mutable program);
+
+            require_true(|sa|::symbolic_arena_prop_len(@program.wave_tables.body_props) == 0u64);
+            require_true(program.wave_tables.values.length == 0u64);
+            require_true(|lp_know|::knowledge_table_len(@program.wave_tables.knowledge) == 0u64);
+            require_true(|lp_bind|::place_table_len(@program.wave_tables.places) == 0u64);
+            require_true(|lp_obl|::obligation_table_len(@program.wave_tables.obligations) == 0u64);
+            require_true(|lp_edges|::edge_table_len(@program.wave_tables.edges) == 0u64);
+            require_true(|lp_edges|::invocation_table_len(@program.wave_tables.invocations) == 0u64);
+            require_true(program.wave_tables.collection_contracts.length == 0u64);
+            require_true(program.wave_tables.auxiliary.cpu_obligations.length == 0u64);
+
+            // Cross-wave catalog is 100% preserved!
+            require_true(|sa|::symbolic_arena_prop_len(@program.symbolic_catalog.contract_props) == 1u64);
+            require_true(|sa|::symbolic_arena_scalar_len(@program.symbolic_catalog.contract_props) == 1u64);
+            require_true(program.symbolic_catalog.machine_requires.length == 1u64);
+            require_true(program.symbolic_catalog.machine_ensures.length == 1u64);
+            require_true(program.symbolic_catalog.domain_predicates.length == 1u64);
+            require_true(program.symbolic_catalog.data_invariants.length == 1u64);
+            require_true(program.symbolic_catalog.machine_ranks.length == 1u64);
+            require_true(program.symbolic_catalog.boundary_contracts.length == 1u64);
+            require_true(program.symbolic_catalog.math_signature.declarations.length == 1u64);
+            require_true(program.symbolic_catalog.math_signature.has_integers);
+
+            // Wave 2 reuse starts cleanly at handle 1 again.
+            let wave2_prop: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable program.wave_tables.body_props);
+            require_true(wave2_prop == 1u32);
+
+            // 4. Full `init_lowered_program` resets BOTH `symbolic_catalog` AND `wave_tables`.
+            |lp_ir|::init_lowered_program(@mutable program);
+            require_true(|sa|::symbolic_arena_prop_len(@program.wave_tables.body_props) == 0u64);
+            require_true(|sa|::symbolic_arena_prop_len(@program.symbolic_catalog.contract_props) == 0u64);
+            require_true(|sa|::symbolic_arena_scalar_len(@program.symbolic_catalog.contract_props) == 0u64);
+            require_true(program.symbolic_catalog.machine_requires.length == 0u64);
+            require_true(program.symbolic_catalog.boundary_contracts.length == 0u64);
+            require_true(program.symbolic_catalog.math_signature.declarations.length == 0u64);
+            require_true(!program.symbolic_catalog.math_signature.has_integers);
+
+            |lp_ir|::lowered_program_release(move program);
+        }
+    };
+}

@@ -68,7 +68,6 @@ impl Body {
     }
 }
 
-#[allow(dead_code)] // Some IR variants are lowered by `lower/` and awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
     /// Reserve this region's private register slot. Its first write supplies its value.
@@ -114,14 +113,6 @@ pub enum Statement {
         machine_control: semantic_vocabulary::ServiceId,
         source_interrupt_control: semantic_vocabulary::ServiceReachId,
         interrupt_control: semantic_vocabulary::ServiceId,
-        source: SourceOrigin,
-    },
-    /// Transfer to the next assembly block. Its predicates refer to the
-    /// incoming slots in order; lowering binds them to the actual edge.
-    AssemblyAdjacent {
-        slots: Arc<[(usize, language_core::inline_assembly::AsmRegisterView)]>,
-        requires: Arc<[Proposition]>,
-        label: std::sync::Arc<str>,
         source: SourceOrigin,
     },
     /// Checked assembly CFG (`asm machine`). Block
@@ -300,7 +291,6 @@ impl ArmGuard {
 pub enum Target {
     /// Return the value established in an assembly register. Target admission
     /// checks that the selected calling plan returns its scalar in this view.
-    #[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
     AssemblyReturn(language_core::inline_assembly::AsmRegisterView, Expression),
     /// A value, or a terminal call whose result completes the machine.
     Value(Expression),

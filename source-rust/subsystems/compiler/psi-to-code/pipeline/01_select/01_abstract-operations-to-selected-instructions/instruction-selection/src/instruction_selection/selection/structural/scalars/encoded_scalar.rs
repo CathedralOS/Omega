@@ -2,15 +2,15 @@
 // `LoadEncodedScalar` and `StoreEncodedScalar` using a materialized `ScalarStorageCodec`.
 
 use super::super::{
-    Builder, LegalizedScalarInstruction, SelectedInstructionKind, VirtualRegisterId, invalid,
-    provenance, transport_register,
+    Builder, SelectedInstructionKind, VirtualRegisterId, invalid, provenance, transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use semantic_vocabulary::PlaceId;
 
 pub(crate) fn backing_address(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     pointer: VirtualRegisterId,
     byte_offset: u32,
@@ -24,7 +24,7 @@ pub(crate) fn backing_address(
 
 pub(crate) fn constant_codec(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     codec: runtime_abi::ScalarStorageCodec,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
@@ -39,7 +39,7 @@ pub(crate) fn constant_codec(
 
 pub(crate) fn read(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     address: VirtualRegisterId,
     codec: VirtualRegisterId,
@@ -73,7 +73,7 @@ pub(crate) fn read(
 
 pub(crate) fn write(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     address: VirtualRegisterId,
     codec: VirtualRegisterId,

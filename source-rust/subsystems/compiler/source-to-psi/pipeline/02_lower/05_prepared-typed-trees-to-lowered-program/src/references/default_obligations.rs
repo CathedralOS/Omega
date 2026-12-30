@@ -381,17 +381,17 @@ pub(crate) fn install(
     let record_error = |first_error: &mut Option<(usize, terminal_check_tables::Refusal)>,
                         slot: usize,
                         error: terminal_check_tables::Refusal| {
-        let replace = first_error
+        let keep = first_error
             .as_ref()
-            .is_none_or(|(existing_slot, _)| slot < *existing_slot);
-        if replace {
+            .is_some_and(|(existing_slot, _)| slot >= *existing_slot);
+        if !keep {
             *first_error = Some((slot, error));
         }
     };
     let run_wave =
         |analyses: &ModuleAnalyses<'_>,
          wave_slots: &mut [usize],
-         with_graph: bool,
+         graph: &terminal_semantics::DescriptorRows<'_>,
          tables: &mut CheckTables,
          sources: &mut terminal_check_tables::CheckingRows<MachineId, MachineSources>,
          per_slot_origins: &mut [Vec<(semantic_vocabulary::OperationId, u32, u32)>],
@@ -400,16 +400,6 @@ pub(crate) fn install(
             if wave_slots.is_empty() {
                 return Ok(());
             }
-            let graph = if with_graph {
-                analyses
-                    .descriptor_closure(
-                        DescriptorSlotKind::BorrowedStorage,
-                        wave_slots.iter().map(|&slot| module.machines[slot].id),
-                    )
-                    .map_err(no_graph)?
-            } else {
-                terminal_semantics::DescriptorRows::from(Vec::new())
-            };
             let tables_ref = &tables.machines;
             let sources_ref = &*sources;
             let solve_slot =
@@ -461,12 +451,12 @@ pub(crate) fn install(
                     .par_iter()
                     .copied()
                     .map_init(
-                        || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
+                        || analyses.analysis(DescriptorSlotKind::BorrowedStorage, graph),
                         solve_slot,
                     )
                     .collect()
             } else {
-                let mut references = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+                let mut references = analyses.analysis(DescriptorSlotKind::BorrowedStorage, graph);
                 wave_slots
                     .iter()
                     .copied()
@@ -492,30 +482,38 @@ pub(crate) fn install(
                     Err(error) => record_error(first_error, slot, error),
                 }
             }
-            drop(graph);
             Ok(())
         };
     run_wave(
         &analyses,
         &mut plain_slots,
-        false,
+        &terminal_semantics::DescriptorRows::from(Vec::new()),
         tables,
         sources,
         &mut per_slot_origins,
         &mut first_error,
     )?;
     let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
-    let borrowed_waves = analysis_waves(module, &analyses, borrowed_slots, parallel);
-    for mut wave_slots in borrowed_waves {
-        run_wave(
-            &analyses,
-            &mut wave_slots,
-            true,
-            tables,
-            sources,
-            &mut per_slot_origins,
-            &mut first_error,
-        )?;
+    let mut borrowed_waves = analysis_waves(module, &analyses, borrowed_slots, parallel);
+    for batch in super::results::analysis_batches(&analyses, &mut borrowed_waves, true) {
+        let graph = analyses
+            .descriptor_closure(
+                DescriptorSlotKind::BorrowedStorage,
+                batch.iter().flatten().map(|&slot| module.machines[slot].id),
+            )
+            .map_err(no_graph)?;
+        for wave_slots in batch {
+            run_wave(
+                &analyses,
+                wave_slots,
+                &graph,
+                tables,
+                sources,
+                &mut per_slot_origins,
+                &mut first_error,
+            )?;
+        }
+        drop(graph);
         if evict_between_waves {
             analyses.evict_storage_wave();
         }
@@ -652,6 +650,10 @@ mod tests {
     }
 
     fn layered_program(access: StructuralAccess) -> crate::Elaboration {
+        layered_program_with_count(access, 5)
+    }
+
+    fn layered_program_with_count(access: StructuralAccess, count: u64) -> crate::Elaboration {
         let mut program = crate::elaboration::lower_side_table_program(
             &mut Default::default(),
             &mut Default::default(),
@@ -681,7 +683,7 @@ mod tests {
                 scalar_restriction: None,
                 requires: Vec::new(),
             });
-        for owner in 1..=5 {
+        for owner in 1..=count {
             let mut machine = super::super::empty_machine(id(owner));
             let mut block = terminal_psi::Block::plain(
                 id(1),
@@ -736,12 +738,12 @@ mod tests {
                 )),
                 OperationKind::EstablishZeroedStructural {},
             )];
-            if owner < 5 {
+            if owner < count {
                 operations.push(Operation::unsuspended(
                     id(2),
                     OperationResult::Unit,
                     OperationKind::CallUnit {
-                        callee: id(if owner < 4 { 4 } else { 5 }),
+                        callee: id(if owner < count - 1 { count - 1 } else { count }),
                         arguments: Default::default(),
                         erased_arguments: Default::default(),
                         erased_proof_arguments: Default::default(),
@@ -830,8 +832,21 @@ mod tests {
                 [vec![4], vec![3], vec![0, 1, 2]]
             );
             let serial = check_defaults(program.clone(), 1, false).unwrap();
+            assert_eq!(serial, check_defaults(program.clone(), 4, false).unwrap());
             assert_eq!(serial, check_defaults(program.clone(), 16, false).unwrap());
             assert_eq!(serial, check_defaults(program.clone(), 1, true).unwrap());
+        }
+    }
+
+    #[test]
+    fn large_layered_defaults_match_across_workers() {
+        let program = layered_program_with_count(StructuralAccess::MutableBorrow, 330);
+        let serial = check_defaults(program.clone(), 1, false).unwrap();
+        for workers in [4, 16] {
+            assert_eq!(
+                serial,
+                check_defaults(program.clone(), workers, false).unwrap()
+            );
         }
     }
 

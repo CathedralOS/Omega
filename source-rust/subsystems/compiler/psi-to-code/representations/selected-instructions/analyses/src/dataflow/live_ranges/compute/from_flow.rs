@@ -136,7 +136,14 @@ impl FromFlowScratch {
         flow: &FunctionFlow,
         abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
     ) -> Result<FunctionLiveRanges, LiveRangeError> {
-        self.compute_function_with_unit_filter(function_index, selected, flow, abi, None)
+        self.compute_function_with_unit_filter(function_index, selected, flow, abi, None, false)
+    }
+
+    pub(crate) fn interference<'a>(
+        &'a self,
+        ranges: &'a FunctionLiveRanges,
+    ) -> super::InterferenceView<'a> {
+        self.interference.view(&ranges.virtual_registers)
     }
 
     pub(crate) fn compute_function_with_unit_filter(
@@ -146,6 +153,7 @@ impl FromFlowScratch {
         flow: &FunctionFlow,
         abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
         unit_filter: Option<RegisterMask>,
+        defer_interference: bool,
     ) -> Result<FunctionLiveRanges, LiveRangeError> {
         let scratch = self;
         if selected.blocks.len() != flow.blocks.len() {
@@ -680,13 +688,9 @@ impl FromFlowScratch {
         let (architectural_units, arch_actions, arch_fragments, arch_edge_connectors) =
             scratch.architectural_units(selected, flow, &block_domains, unit_filter)?;
 
-        let raw_interference =
-            scratch
-                .interference
-                .compute(&virtual_rows, &virtual_fragments, &block_domains);
-        let interference = scratch.interference.filter_copy_equivalent(
-            raw_interference,
-            super::interference::CopyEquivalenceInputs {
+        scratch
+            .interference
+            .build(super::interference::CopyEquivalenceInputs {
                 selected,
                 virtual_rows: &virtual_rows,
                 virtual_occurrences: &virtual_occurrences,
@@ -694,8 +698,12 @@ impl FromFlowScratch {
                 virtual_fragments: &virtual_fragments,
                 block_domains: &block_domains,
                 edge_transfers: &edge_transfers,
-            },
-        );
+            });
+        let interference = if defer_interference {
+            selected_instructions::VirtualInterferences::new()
+        } else {
+            scratch.interference.view(&virtual_rows).materialize()
+        };
         Ok(FunctionLiveRanges {
             machine: selected.machine,
             block_domains: block_domains.into(),
@@ -770,20 +778,20 @@ fn finalize_early_clobbers(
             .filter(|operand| operand.access == RegisterOperandAccess::Def)
             .count()
             > 1;
-        let source_is_valid = tied_source.is_none_or(|source| {
-            source.access == RegisterOperandAccess::Use
-                && source.operand < definition.operand
-                && source.virtual_register != definition.virtual_register
-                && source.class == definition.class
-                && source.tied_to.is_none()
-        });
         let is_unrelated = |operand: &selected_instructions::SelectedOperand| {
-            operand.operand != definition.operand
-                && tied_source.is_none_or(|source| source.operand != operand.operand)
+            operand.operand != definition.operand && definition.tied_to != Some(operand.operand)
         };
         let valid_definition = match tied_source {
             Some(source) => {
-                ties.is_only_early_definition(source.virtual_register, definition.virtual_register)
+                source.access == RegisterOperandAccess::Use
+                    && source.operand < definition.operand
+                    && source.virtual_register != definition.virtual_register
+                    && source.class == definition.class
+                    && source.tied_to.is_none()
+                    && ties.is_only_early_definition(
+                        source.virtual_register,
+                        definition.virtual_register,
+                    )
             }
             None => !ties.contains(definition.virtual_register),
         };
@@ -799,7 +807,6 @@ fn finalize_early_clobbers(
                 .iter()
                 .any(|operand| operand.access == RegisterOperandAccess::Use)
             || multiple_definitions && operands.iter().any(|operand| operand.tied_to.is_some())
-            || !source_is_valid
             || tied_source.is_some() && !operands.iter().any(&is_unrelated)
             || !crate::dataflow::early_clobber_operands_compatible(
                 operands,

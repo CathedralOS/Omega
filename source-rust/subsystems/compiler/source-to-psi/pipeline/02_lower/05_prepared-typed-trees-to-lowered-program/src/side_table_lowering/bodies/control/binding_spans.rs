@@ -26,7 +26,6 @@ pub(super) fn record_statement_bindings(
             }
         }
         Statement::AssemblyRegister { .. }
-        | Statement::AssemblyAdjacent { .. }
         | Statement::AssemblyGraph { .. }
         | Statement::RegisterAccess { .. }
         | Statement::GlobalDescriptorTable { .. }
@@ -93,8 +92,7 @@ pub(super) fn record_expression_binding_spans(
         output_machine_names.push_binding(span, binder);
     }
     match &expression.kind {
-        ExpressionKind::TheoremApplication { arguments, .. }
-        | ExpressionKind::Applied { arguments, .. } => {
+        ExpressionKind::TheoremApplication { arguments, .. } => {
             for argument in arguments.iter() {
                 record_expression_binding_spans(argument, binder, output_machine_names);
             }
@@ -109,16 +107,10 @@ pub(super) fn record_expression_binding_spans(
                 record_expression_binding_spans(input, binder, output_machine_names);
             }
         }
-        ExpressionKind::DescriptorControl(operation) => {
-            for (input, _) in operation.inputs() {
-                record_expression_binding_spans(input, binder, output_machine_names);
-            }
-        }
         ExpressionKind::SavedSubject(_)
         | ExpressionKind::Integer(_)
         | ExpressionKind::WideInteger(_)
         | ExpressionKind::Float(_)
-        | ExpressionKind::ErasedApplication(_)
         | ExpressionKind::ScalarApplication { .. }
         | ExpressionKind::ByteLiteral(_)
         | ExpressionKind::MachineValue { .. }

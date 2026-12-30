@@ -4,17 +4,17 @@
 
 use super::super::byte_copy::{self, CopyEnd};
 use super::super::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedMemoryAccessRole,
-    VirtualRegisterId, invalid, invocation_memory_origin, memory, place_pointer, provenance,
-    reference, transport_register,
+    Builder, LegalizedScalarInstructionKind, SelectedMemoryAccessRole, VirtualRegisterId, invalid,
+    invocation_memory_origin, memory, place_pointer, provenance, reference, transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use semantic_vocabulary::{IntegerValue, PlaceId};
 use target_vocabulary::{CoreResidentAddressSource, CoreResidentValueSource};
 
 fn load_u64(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     base_pointer: VirtualRegisterId,
     offset: u32,
@@ -34,7 +34,7 @@ fn load_u64(
 
 fn follow_pointer_offsets(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     pointer_offsets: &[u32],
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
@@ -47,7 +47,7 @@ fn follow_pointer_offsets(
 
 pub(crate) fn emit(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     if row.result.is_some() {
         return Err(invalid());
@@ -56,7 +56,7 @@ pub(crate) fn emit(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match &row.kind {
+    match row.payload() {
         LegalizedScalarInstructionKind::CoreResidentStore {
             result,
             address,

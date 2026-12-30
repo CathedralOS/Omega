@@ -889,7 +889,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 }
                                 Some(self.context.scalar_home_identity(scalar, qualification))
                             }
-                            ValueType::Record(..) | ValueType::Rigid(_) => None,
+                            ValueType::Record(..) => None,
                         };
                         out.push(Statement::Declare {
                             slot,

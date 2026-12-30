@@ -3,6 +3,7 @@ use types/domains/domain_membership.omg as membership;
 use declarations/proof_applications.omg as proofs;
 use expressions/walk/statement_and_expression_worklist.omg as driver;
 use expressions/walk/work_stack.omg as work;
+use expressions/projection_embeddings.omg as projections;
 use type_syntax.omg as entry;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -28,6 +29,9 @@ machine type_predicates(
             stack.len = 0;
             |work|::init_local_type_context(local_ctx);
             local_ctx.in_const_declaration = false;
+            // All arms and proof arguments belong to this predicate. Membership
+            // subjects and ordinary bodies still use their executable types.
+            local_ctx.predicate_embed = |projections|::embed_symbol(resolved);
             type_predicate_facts(source, tables, resolved, parameters, clauses, facts, machine_contract, 0, 0, stack, local_ctx, typed);
         },
         false -> {}
@@ -86,19 +90,7 @@ machine type_predicate_facts(
                             };
                             match value.arena_index != previous {
                                 true -> {
-                                    // Data and domain predicates are proof contexts too. Only a
-                                    // call bound to the builtin can use mathematical arithmetic.
-                                    let embed_symbol: u32 = match fact in |machines|::ProofFact::Expression {
-                                        true ->
-                                            |resolved_syntax_side_table|::find_direct_child_in_namespace(
-                                                resolved,
-                                                |resolved_syntax_side_table|::ROOT_SYMBOL,
-                                                |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "embed"),
-                                                |resolved_syntax_side_table|::NS_BUILTIN_FUNCTION
-                                            ),
-                                        false -> 0
-                                    };
-                                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, value, 0, embed_symbol, typed);
+                                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, value, 0, 0, typed);
                                 },
                                 false -> {}
                             };

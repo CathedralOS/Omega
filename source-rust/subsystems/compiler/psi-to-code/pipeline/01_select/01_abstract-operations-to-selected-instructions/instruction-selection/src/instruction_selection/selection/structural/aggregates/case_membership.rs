@@ -2,19 +2,19 @@
 
 use super::super::runtime_address::{cross_references, projection_origin, scale};
 use super::super::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
-    VirtualRegisterId,
+    Builder, LegalizedScalarInstructionKind, SelectedInstructionKind, VirtualRegisterId,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::IntegerValue;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) fn observe(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::StructuralCaseMembership {
         source: place,
@@ -26,7 +26,7 @@ pub(crate) fn observe(
         indices,
         pointer_slots,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };

@@ -1,10 +1,11 @@
 // Lowers byte-sequence concatenation into a bounded owned `[len: u64][payload]` local slot using two `CopyBytes` operations.
 
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::byte_concatenation_input::field_offset;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::byte_field_read::payload_pointer;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+    Builder, LegalizedScalarInstructionKind,
     SelectedInstructionKind, SelectedMemoryAccessRole,
     VirtualRegisterId, memory,
 };
@@ -18,7 +19,7 @@ use terminal_psi::control_flow::ByteSequenceOperand;
 pub(crate) fn establish(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation {
         result,
@@ -26,7 +27,7 @@ pub(crate) fn establish(
         right,
         capacity_obligation,
         accepted_fact,
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };
@@ -119,7 +120,7 @@ pub(crate) fn establish(
 pub(crate) fn operand_pointer(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     operand: &ByteSequenceOperand,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     match operand {
@@ -180,7 +181,7 @@ pub(crate) fn operand_span(
 fn copy(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     operand: &ByteSequenceOperand,
     source_pointer: VirtualRegisterId,
     destination_pointer: VirtualRegisterId,
@@ -192,7 +193,7 @@ fn copy(
         capacity_obligation,
         accepted_fact,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };

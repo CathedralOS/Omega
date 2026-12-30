@@ -419,10 +419,6 @@ impl BodyLowerer<'_, '_> {
             ValueType::Scalar(scalar_type, _) => self
                 .context
                 .intern_scalar_element_record(scalar_type, crate::body::Qualification::NONE),
-            ValueType::Rigid(_) => {
-                return Err(Unserved::Call("layout query requires a concrete type")
-                    .at_machine(self.machine_id));
-            }
         };
         if let Some(bytes) = self.context.closed_layout_query_bytes(subject, measurement) {
             return Ok(Some(Expression::new(

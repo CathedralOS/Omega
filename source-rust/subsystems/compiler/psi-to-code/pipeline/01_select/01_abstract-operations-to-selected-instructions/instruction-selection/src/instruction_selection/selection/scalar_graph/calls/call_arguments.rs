@@ -6,12 +6,11 @@ use super::super::{
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::row;
 use crate::instruction_selection::selection::construction::scalar_graph::structural;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     projected_scalar_codec_at, scalar_storage_type, stack_pointer_offset,
 };
-use legalized_operations::{
-    LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarInstruction,
-};
+use legalized_operations::{LegalizedScalarArgument, LegalizedScalarCall};
 use selected_instructions::{SelectedCallContract, SelectedInstructionId, SelectedInstructionKind};
 use terminal_psi::StructuralAccess;
 
@@ -23,53 +22,36 @@ pub(crate) trait InvocationArgumentSource {
     fn invocation_argument_place(&self, position: usize) -> Option<semantic_vocabulary::PlaceId>;
 }
 
-impl InvocationArgumentSource for LegalizedScalarInstruction {
+impl InvocationArgumentSource for EmissionRow<'_> {
     fn invocation_site(&self) -> semantic_vocabulary::InvocationSite {
         self.operation.into()
     }
     fn invocation_call_plan(&self) -> Option<&calling_conventions::CallPlan> {
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-        )]
-        match &self.kind {
-            legalized_operations::LegalizedScalarInstructionKind::Call(call) => {
-                Some(&call.call_plan)
-            }
-            legalized_operations::LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
-                Some(&call.binding.boundary_entry_plan.call)
-            }
-            _ => None,
-        }
+        self.call_ref().map(|call| &call.call_plan).or_else(|| {
+            self.foreign_call()
+                .map(|call| &call.binding.boundary_entry_plan.call)
+        })
     }
     fn invocation_ownership(&self) -> &[operation_evidence::provenance::OwnershipEvent] {
-        &self.ownership
+        self.ownership
     }
     fn invocation_work(&self) -> &[operation_evidence::provenance::WorkSettlement] {
-        &self.work
+        self.work
     }
     fn invocation_argument_place(&self, position: usize) -> Option<semantic_vocabulary::PlaceId> {
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-        )]
-        match &self.kind {
-            legalized_operations::LegalizedScalarInstructionKind::Call(call) => {
-                match call.arguments.get(position)? {
-                    legalized_operations::LegalizedScalarArgument::Structural {
-                        semantic, ..
-                    } => Some(semantic.place),
-                    _ => None,
-                }
-            }
-            legalized_operations::LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
-                let mut arguments = crate::instruction_selection::selection::scalar_call_abi::normalized_foreign::structural_parameter_positions(call)
-                    .zip(call.structural_arguments.iter()).filter(|(ordinal,_)| *ordinal == position);
-                let (_, argument) = arguments.next()?;
-                arguments.next().is_none().then_some(argument.place)
-            }
-            _ => None,
+        if let Some(call) = self.call_ref() {
+            let legalized_operations::LegalizedScalarArgument::Structural { semantic, .. } =
+                call.arguments.get(position)?
+            else {
+                return None;
+            };
+            return Some(semantic.place);
         }
+        let call = self.foreign_call()?;
+        let mut arguments = crate::instruction_selection::selection::scalar_call_abi::normalized_foreign::structural_parameter_positions(call)
+            .zip(call.structural_arguments.iter()).filter(|(ordinal,_)| *ordinal == position);
+        let (_, argument) = arguments.next()?;
+        arguments.next().is_none().then_some(argument.place)
     }
 }
 
@@ -268,7 +250,8 @@ pub(crate) fn register_ordered_operands(
         && operands.windows(2).all(|pair| pair[0].0 <= pair[1].0)
         && operands
             .last()
-            .is_none_or(|&(argument_index, _)| argument_index < order.len())
+            .map(|&(argument_index, _)| argument_index < order.len())
+            .unwrap_or(true)
     {
         return Ok(operands.iter().map(|&(_, register)| register).collect());
     }

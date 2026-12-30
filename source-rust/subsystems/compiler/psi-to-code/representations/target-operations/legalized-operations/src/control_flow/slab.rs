@@ -502,37 +502,13 @@ pub struct LegalizedOpView<'a> {
 }
 impl LegalizedOpView<'_> {
     pub fn materialize(&self) -> LegalizedScalarInstruction {
-        self.decode(|index| self.slab.cold_structural[index].clone())
-    }
-
-    fn decode(&self, structural: impl FnOnce(usize) -> Kind) -> LegalizedScalarInstruction {
-        let empty_work: Arc<[WorkSettlement]> = Arc::from([]);
-        let empty_ownership: Arc<[OwnershipEvent]> = Arc::from([]);
-        self.decode_with_empty(&empty_work, &empty_ownership, structural)
-    }
-
-    fn decode_with_empty(
-        &self,
-        empty_work: &Arc<[WorkSettlement]>,
-        empty_ownership: &Arc<[OwnershipEvent]>,
-        structural: impl FnOnce(usize) -> Kind,
-    ) -> LegalizedScalarInstruction {
-        let kind = self.decode_kind(structural);
         LegalizedScalarInstruction {
             operation: self.meta.operation,
             result: self.meta.definition_site,
-            kind,
+            kind: self.decode_kind(|index| self.slab.cold_structural[index].clone()),
             effect: self.meta.effect,
-            work: if self.work.is_empty() {
-                Arc::clone(empty_work)
-            } else {
-                self.work.into()
-            },
-            ownership: if self.ownership.is_empty() {
-                Arc::clone(empty_ownership)
-            } else {
-                self.ownership.into()
-            },
+            work: self.work.into(),
+            ownership: self.ownership.into(),
         }
     }
 
@@ -663,23 +639,52 @@ impl<'a> From<&NativeRow<'a>> for NativeRow<'a> {
         *row
     }
 }
-/// Shared empty evidence for the leaf emitters that require an owned row.
-#[derive(Default)]
-pub struct EmissionScratch {
-    work: Arc<[WorkSettlement]>,
-    ownership: Arc<[OwnershipEvent]>,
-}
 impl<'a> NativeRow<'a> {
-    pub fn call(self) -> Option<&'a LegalizedScalarCall> {
+    #[inline]
+    pub fn op_tag(self) -> u16 {
+        self.row.op_tag
+    }
+    #[inline]
+    pub fn is_call(self) -> bool {
+        self.op_tag() == Tag::Call as u16
+    }
+    #[inline]
+    pub fn is_constant(self) -> bool {
+        self.op_tag() == Tag::Constant as u16
+    }
+    #[inline]
+    pub fn is_compare(self) -> bool {
+        self.op_tag() == Tag::Compare as u16
+    }
+    #[inline]
+    pub fn is_elidable_pure_scalar(self) -> bool {
+        use semantic_vocabulary::ClosedScalarType;
+        if !self.ownership.is_empty() || !self.result.is_some_and(|result|
+            !matches!(result.scalar_type, ClosedScalarType::Integer(integer) if integer.bits() > 64)) {
+            return false;
+        }
+        let tag = self.op_tag();
+        self.is_constant()
+            || (Tag::BooleanNot as u16..=Tag::Compare as u16).contains(&tag)
+            || tag == Tag::BitOp as u16
+            || tag == Tag::SaturatingBinary as u16
+            || tag == Tag::IntegerWiden as u16
+            || tag == Tag::ScalarRepresentationView as u16
+    }
+    /// The selected contract outlives its source slab and owns one strong reference.
+    pub fn call_contract(self) -> Option<&'a Arc<LegalizedScalarCall>> {
+        self.is_call()
+            .then(|| &self.slab.cold_calls[self.row.payload_or_imm as usize])
+    }
+    pub fn call_ref(self) -> Option<&'a LegalizedScalarCall> {
         self.slab.call(self.row)
     }
-    pub fn instruction(self, scratch: &EmissionScratch) -> LegalizedScalarInstruction {
-        let Self { slab, row, .. } = self;
-        slab.view(row.cold_meta_idx as usize).decode_with_empty(
-            &scratch.work,
-            &scratch.ownership,
-            |index| slab.cold_structural[index].clone(),
-        )
+    pub fn call(self) -> Option<&'a LegalizedScalarCall> {
+        self.call_ref()
+    }
+    pub fn foreign_call(self) -> Option<&'a LegalizedNormalizedForeignCall> {
+        (self.op_tag() == Tag::NormalizedForeignCall as u16)
+            .then(|| self.slab.cold_foreign_calls[self.row.payload_or_imm as usize].as_ref())
     }
     pub fn structural_result(self) -> Option<&'a terminal_psi::StructuralOperationResult> {
         let Self { slab, row, .. } = self;
@@ -747,6 +752,21 @@ mod tests {
                         view.structural_result(),
                         original.kind.get_structural_result()
                     );
+                    assert_eq!(
+                        view.is_constant(),
+                        matches!(original.kind, Kind::Constant(_))
+                    );
+                    assert_eq!(
+                        view.is_compare(),
+                        matches!(original.kind, Kind::Compare { .. })
+                    );
+                    assert_eq!(view.is_call(), matches!(original.kind, Kind::Call(_)));
+                    if let Kind::Call(call) = &original.kind {
+                        let count = Arc::strong_count(call);
+                        assert!(std::ptr::eq(view.call_ref().unwrap(), call.as_ref()));
+                        assert!(Arc::ptr_eq(view.call_contract().unwrap(), call));
+                        assert_eq!(Arc::strong_count(call), count);
+                    }
                     assert_eq!(view.kind().as_ref(), &original.kind);
                     assert_eq!(view.work, original.work.as_ref());
                     assert_eq!(view.ownership, original.ownership.as_ref());

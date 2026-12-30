@@ -414,3 +414,66 @@ fn decoded_call_routes_rebuild_positions_and_refuse_duplicate_slots() {
     let bytes = encode(&vec![entry, entry], Default::default()).unwrap();
     assert!(decode::<CallRoutes>(&bytes, Default::default()).is_err());
 }
+
+#[test]
+fn symbol_root_items_reverse_index_distinguishes_unique_ambiguous_and_use_items() {
+    use super::RootItemLookup;
+    let mut ast = SyntaxTrees::new(SourceId(1));
+    let _ = ast.push_root_item(Item::Use(UseItem::default()));
+    let _ = ast.push_root_item(Item::Machine(syntax_trees::item::Machine::default()));
+    let _ = ast.push_root_item(Item::Machine(syntax_trees::item::Machine::default()));
+    let mut program = ResolvedSyntaxProgram::from_syntax_trees(ast);
+    let items: Vec<_> = program.ast.root_item_handles().to_vec();
+    assert_eq!(items.len(), 3);
+    let use_sym = SymbolId::new(10).unwrap();
+    let alpha_sym = SymbolId::new(11).unwrap();
+    let shared_sym = SymbolId::new(12).unwrap();
+
+    // `Item::Use` shares a module scope symbol and must not pollute declaration lookup.
+    assert!(program.bind_item_symbol(items[0], use_sym));
+    assert!(program.bind_item_symbol(items[1], alpha_sym));
+    assert!(program.bind_item_symbol(items[2], shared_sym));
+    program
+        .side_table
+        .rebuild_symbol_root_items(&program.ast, &program.dense_index);
+
+    assert_eq!(
+        program
+            .side_table
+            .lookup_root_item_for_symbol(&program.ast, use_sym),
+        RootItemLookup::Absent
+    );
+    assert!(!program.has_root_item_for_symbol(use_sym));
+    assert_eq!(program.unique_item_for_symbol(alpha_sym), Some(items[1]));
+    assert!(program.has_root_item_for_symbol(alpha_sym));
+    assert_eq!(program.unique_item_for_symbol(shared_sym), Some(items[2]));
+
+    // Rebinding both machines to one symbol must fail closed as Ambiguous.
+    assert!(program.bind_item_symbol(items[1], shared_sym));
+    program
+        .side_table
+        .rebuild_symbol_root_items(&program.ast, &program.dense_index);
+    assert_eq!(
+        program
+            .side_table
+            .lookup_root_item_for_symbol(&program.ast, shared_sym),
+        RootItemLookup::Ambiguous
+    );
+    assert_eq!(program.unique_item_for_symbol(shared_sym), None);
+    assert!(program.has_root_item_for_symbol(shared_sym));
+
+    // Conformance member location returns both owner symbol and member ordinal.
+    let conf_owner = SymbolId::new(20).unwrap();
+    let conf_member = SymbolId::new(21).unwrap();
+    program
+        .side_table
+        .bind_conformance_member(conf_owner, 3, conf_member);
+    assert_eq!(
+        program.side_table.conformance_member_location(conf_member),
+        Some((conf_owner, 3))
+    );
+    assert_eq!(
+        program.side_table.conformance_member_location(alpha_sym),
+        None
+    );
+}

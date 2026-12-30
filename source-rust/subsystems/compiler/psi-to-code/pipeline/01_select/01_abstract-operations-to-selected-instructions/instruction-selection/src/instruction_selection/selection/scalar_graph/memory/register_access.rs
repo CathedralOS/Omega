@@ -3,7 +3,8 @@
 use super::super::{Builder, SelectedInstructionKind};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
-use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
+use legalized_operations::LegalizedScalarInstructionKind;
 use semantic_vocabulary::IntegerSign;
 use terminal_psi::RegisterOperation;
 
@@ -13,10 +14,10 @@ use terminal_psi::RegisterOperation;
 pub(crate) fn emit_prefetch(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<bool, SelectedInstructionError> {
-    let LegalizedScalarInstructionKind::RegisterAccess { event, .. } = row.kind else {
+    let LegalizedScalarInstructionKind::RegisterAccess { event, .. } = *row.payload() else {
         return Ok(false);
     };
     let operation = event.operation();
@@ -43,11 +44,11 @@ pub(crate) fn emit_prefetch(
 
 pub(crate) fn emit(
     function: usize,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     preserve_cpu_nop: bool,
     builder: &mut Builder<'_>,
 ) -> Result<bool, SelectedInstructionError> {
-    let LegalizedScalarInstructionKind::RegisterAccess { event, .. } = row.kind else {
+    let LegalizedScalarInstructionKind::RegisterAccess { event, .. } = *row.payload() else {
         return Ok(false);
     };
     let operation = event.operation();
@@ -295,15 +296,16 @@ mod tests {
                         byte_length,
                         root_length: ValueId::new(1).unwrap(),
                     });
-                    let mut row = base_row.clone();
-                    row.operation = OperationId::new(index + 1).unwrap();
-                    row.kind = LegalizedScalarInstructionKind::RegisterAccess {
+                    let kind = LegalizedScalarInstructionKind::RegisterAccess {
                         service: None,
                         event: terminal_psi::RegisterAccessEvent::PrefetchRead {
                             source: place,
                             streaming,
                         },
                     };
+                    let mut row = base_row.with_kind(&kind);
+                    row.operation = OperationId::new(index + 1).unwrap();
+
                     let start = builder.instructions.len();
                     assert!(emit_prefetch(0, &source, &row, builder).unwrap());
                     let [address, hint] = &builder.instructions[start..] else {
@@ -344,10 +346,10 @@ mod tests {
         };
 
         with_builder(NativeTarget::linux_x64(), |builder, base_row| {
-            let mut msr_row = base_row.clone();
+            let mut msr_row = base_row.with_kind(&msr_kind);
             msr_row.operation = OperationId::new(2).unwrap();
             msr_row.result = None;
-            msr_row.kind = msr_kind.clone();
+
             let index_register = builder.register(index, site, u32_ty).unwrap();
             builder
                 .definitions
@@ -384,10 +386,10 @@ mod tests {
         });
 
         with_builder(NativeTarget::linux_arm64(), |builder, base_row| {
-            let mut msr_row = base_row.clone();
+            let mut msr_row = base_row.with_kind(&msr_kind);
             msr_row.operation = OperationId::new(2).unwrap();
             msr_row.result = None;
-            msr_row.kind = msr_kind.clone();
+
             let index_register = builder.register(index, site, u32_ty).unwrap();
             builder
                 .definitions

@@ -84,7 +84,7 @@ use semantic_vocabulary::{
     ScalarQualificationSetId, ScalarType, StructuralPlaceKind, StructuralTypeId, ValueId,
 };
 use terminal_check_tables::obligations::{ObligationKind, ObligationRow};
-use terminal_check_tables::values::{RigidType, ValueOrigin, ValueRow};
+use terminal_check_tables::values::{ValueOrigin, ValueRow};
 use terminal_check_tables::{
     Checked, Construct, MachineTables, ProgramPoint, Refusal, RefusalReason,
 };
@@ -218,18 +218,6 @@ pub(crate) fn machine_with_read_only_qualifications(
 ) -> Checked<Lowered> {
     let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
     let signature = signatures.get(id.into(), id)?;
-    if signature.borrowed.iter().any(|borrowed| {
-        matches!(
-            signature.parameters.get(borrowed.position),
-            Some(ValueType::Rigid(_))
-        )
-    }) {
-        return Err(refuse(
-            id,
-            Construct::Machine,
-            Unserved::Parameter("abstract borrowed type has no physical header"),
-        ));
-    }
     let (mut lowering, entry, formals, result) = begin(
         id,
         signature,
@@ -690,9 +678,6 @@ impl Lowering<'_> {
                             .primitive(*value_type, borrowed.home.as_deref(), self.id)?,
                         true,
                     ),
-                    ValueType::Rigid(_) => {
-                        return Err(self.internal("a borrowed formal of a rigid type"));
-                    }
                 };
                 let lane = self.position(formals.records.len())?;
                 let kind =
@@ -770,11 +755,7 @@ impl Lowering<'_> {
                 continue;
             }
             match *value_type {
-                // Rigid-type parameters act like opaque scalar values with no facts.
-                ValueType::Scalar(..) | ValueType::Rigid(_) => {
-                    let (scalar_type, rigid) = value_type
-                        .declared()
-                        .ok_or_else(|| self.internal("a value formal has no declaration"))?;
+                ValueType::Scalar(scalar_type, _) => {
                     let origin = match block {
                         Some(block) => ValueOrigin::BlockParameter {
                             block,
@@ -787,7 +768,7 @@ impl Lowering<'_> {
                     let value = self.tables.values.push(ValueRow {
                         scalar_type,
                         origin,
-                        rigid,
+                        rigid: None,
                     });
                     if let Some(block) = block {
                         self.parameter(block, value, scalar_type)?;
@@ -856,14 +837,8 @@ impl Lowering<'_> {
         // `ensures` clauses); record results allocate a dedicated root place.
         let result = match signature.result {
             None => TerminalMachineResult::Unit,
-            Some(value_type @ (ValueType::Scalar(..) | ValueType::Rigid(_))) => {
-                let (scalar_type, rigid) = value_type
-                    .declared()
-                    .ok_or_else(|| self.internal("a value result has no declaration"))?;
-                let value = match rigid {
-                    None => self.value(scalar_type, ValueOrigin::MachineResult),
-                    Some(rigid) => self.rigid_value(rigid, ValueOrigin::MachineResult),
-                };
+            Some(value_type @ ValueType::Scalar(scalar_type, _)) => {
+                let value = self.value(scalar_type, ValueOrigin::MachineResult);
                 if value.get() != formals.scalars.len() as u64 + 1 {
                     return Err(self.internal("the result does not follow the scalar formals"));
                 }
@@ -1211,7 +1186,6 @@ impl<'a> Lowering<'a> {
                 | Statement::GlobalDescriptorTable { source, .. }
                 | Statement::FxState { source, .. }
                 | Statement::PrivilegeExit { source, .. }
-                | Statement::AssemblyAdjacent { source, .. }
                 | Statement::AssemblyGraph { source, .. }
                 | Statement::Declare { source, .. }
                 | Statement::Store { source, .. }
@@ -1285,10 +1259,7 @@ impl<'a> Lowering<'a> {
                 scalars.clone()
             } else {
                 let mut mapped = scalars.clone();
-                if matches!(
-                    signature.result,
-                    Some(ValueType::Scalar(..) | ValueType::Rigid(_))
-                ) {
+                if matches!(signature.result, Some(ValueType::Scalar(..))) {
                     mapped.push(ValueId::new(1).expect("nonzero placeholder value id"));
                 }
                 mapped.extend(parameters.erased.iter().map(|formal| formal.id));
@@ -1511,15 +1482,6 @@ impl<'a> Lowering<'a> {
             scalar_type,
             origin,
             rigid: None,
-        })
-    }
-
-    /// Allocates a rigid-type value using `RigidType::DECLARED_AS`.
-    fn rigid_value(&mut self, rigid: RigidType, origin: ValueOrigin) -> ValueId {
-        self.tables.values.push(ValueRow {
-            scalar_type: RigidType::DECLARED_AS,
-            origin,
-            rigid: Some(rigid),
         })
     }
 

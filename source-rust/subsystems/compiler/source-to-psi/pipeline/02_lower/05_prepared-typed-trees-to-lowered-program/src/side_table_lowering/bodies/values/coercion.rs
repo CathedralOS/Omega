@@ -504,7 +504,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     Some(super::super::access::Issuance::Only(_))
                 )
             }),
-            ValueType::Scalar(ScalarType::Callable(_), _) | ValueType::Rigid(_) => false,
+            ValueType::Scalar(ScalarType::Callable(_), _) => false,
             ValueType::Record(record_id, _, _) => {
                 self.record_has_zero_representation(record_id, depth)
             }
@@ -1053,7 +1053,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             (ValueType::Record(record, _, regions), _) => {
                                 ValueType::Record(record, crate::body::Qualification::NONE, regions)
                             }
-                            (other, _) => other,
                         };
                         if inner.result != Some(inner_target) {
                             self.coerce_literal_expression(
@@ -1138,8 +1137,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     ExpressionKind::CpuSupports(_)
                     | ExpressionKind::Atomic(_)
                     | ExpressionKind::RegisterAccess { .. }
-                    | ExpressionKind::DescriptorControl(_)
-                    | ExpressionKind::Applied { .. }
                     | ExpressionKind::TheoremApplication { .. }
                     | ExpressionKind::SavedSubject(_)
                     | ExpressionKind::TestMembership { .. }
@@ -1154,7 +1151,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     | ExpressionKind::CollectionMeasure { .. }
                     | ExpressionKind::PackedInteger { .. }
                     | ExpressionKind::ByteSequencePredicate { .. }
-                    | ExpressionKind::ErasedApplication(_)
                     | ExpressionKind::ScalarApplication { .. }
                     | ExpressionKind::ByteElement { .. }
                     | ExpressionKind::ByteWordLoad { .. }
@@ -1826,8 +1822,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ExpressionKind::CpuSupports(_)
             | ExpressionKind::Atomic(_)
             | ExpressionKind::RegisterAccess { .. }
-            | ExpressionKind::DescriptorControl(_)
-            | ExpressionKind::Applied { .. }
             | ExpressionKind::TheoremApplication { .. }
             | ExpressionKind::SavedSubject(_)
             | ExpressionKind::TestMembership { .. }
@@ -1842,7 +1836,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             | ExpressionKind::CollectionMeasure { .. }
             | ExpressionKind::PackedInteger { .. }
             | ExpressionKind::ByteSequencePredicate { .. }
-            | ExpressionKind::ErasedApplication(_)
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::ByteElement { .. }
             | ExpressionKind::ByteWordLoad { .. }

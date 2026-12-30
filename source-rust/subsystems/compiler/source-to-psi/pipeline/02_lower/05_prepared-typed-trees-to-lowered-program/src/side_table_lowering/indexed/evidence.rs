@@ -319,9 +319,7 @@ impl EvidenceScope {
                     at: Vec::new(),
                 };
                 for term in &child.at {
-                    let FamilyTerm::Payload(index) = term else {
-                        return Err(invalid());
-                    };
+                    let FamilyTerm::Payload(index) = term;
                     required
                         .at
                         .push(payload.get(*index as usize).cloned().ok_or_else(invalid)?);

@@ -5,7 +5,8 @@ use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::{
     Builder, IntegerSign, SelectedInstructionKind, VirtualRegisterId, operation_control,
 };
-use legalized_operations::{LegalizedScalarInstruction, LegalizedValueDefinition};
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
+use legalized_operations::LegalizedValueDefinition;
 use semantic_vocabulary::{ClosedIntegerType, IntegerValue, ValueId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,7 +18,7 @@ pub(crate) enum WidePolicy {
 }
 
 pub(crate) fn emit_constant(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     value: IntegerValue,
     result: LegalizedValueDefinition,
     integer: ClosedIntegerType,
@@ -63,7 +64,7 @@ pub(crate) fn emit_constant(
 }
 
 pub(crate) fn emit_bitwise_binary(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     kind: SelectedInstructionKind,
     left: ValueId,
     right: ValueId,
@@ -137,7 +138,7 @@ pub(crate) fn emit_bitwise_binary(
 }
 
 pub(crate) fn emit_bitwise_not(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     operand: ValueId,
     result: LegalizedValueDefinition,
     integer: ClosedIntegerType,
@@ -237,7 +238,7 @@ pub(crate) fn emit_negate_in_place(
 }
 
 pub(crate) fn emit_add_sub(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     left: ValueId,
     right: ValueId,
     is_sub: bool,
@@ -473,7 +474,7 @@ fn mul64_wide(
 }
 
 pub(crate) fn emit_multiply(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     left: ValueId,
     right: ValueId,
     policy: WidePolicy,
@@ -944,7 +945,7 @@ pub(crate) fn emit_multiply(
 
 /// Unsigned restoring binary long division over `W` bits with `rem_carry` bit.
 pub(crate) fn emit_div_rem(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     left: ValueId,
     right: ValueId,
     is_rem: bool,

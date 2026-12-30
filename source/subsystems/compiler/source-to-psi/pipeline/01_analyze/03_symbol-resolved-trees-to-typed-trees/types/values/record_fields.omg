@@ -672,6 +672,11 @@ machine record_destination(
         let carrier: u32 = |type_declarations|::get_sym_type(typed, parameter);
         let outcome: bool8 = match {
             |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM -> true,
+            |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_MACHINE ->
+                parameter > 0 && (parameter as u64) <= resolved.parameter_role.length && |resolved_syntax_side_table|::parameter_role_get(
+                    resolved,
+                    (parameter - 1) as u64
+                ) == |resolved_syntax_side_table|::PARAMETER_VALUE && callable_argument(resolved, typed, carrier, argument),
             |type_declarations|::unit_variant_argument_ok(resolved, typed, carrier, argument) -> true,
             !|typed_syntax_side_table|::is_int_type(@typed.pool, carrier) -> false,
             |typed_syntax_side_table|::argument_extent(@typed.pool, argument) in |typed_syntax_side_table|::FixedArrayLength::Literal -> true,
@@ -687,4 +692,32 @@ machine record_destination(
         };
         outcome
     }
+}
+
+// The type application has already checked the substituted signature.
+// A record literal must preserve the selected machine, including a
+// forwarded constant, even when no field mentions that parameter.
+machine callable_argument(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    carrier: u32,
+    argument: u32
+) -> bool8 {
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, argument);
+    let symbol: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
+    let signature: u32 = |type_declarations|::get_sym_type(typed, symbol);
+    let outcome: bool8 = match {
+        symbol == 0 || symbol > resolved.symbol_count || |typed_syntax_side_table|::type_kind(@typed.pool, signature) != |typed_syntax_side_table|::TY_KIND_MACHINE ->
+            false,
+        kind == |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION ->
+            |type_declarations|::lookup_symbol_kind(resolved, symbol) == |resolved_syntax_side_table|::KIND_MACHINE && |typed_syntax_side_table|::type_data_b(
+                @typed.pool,
+                argument
+            ) == 0 && |typed_syntax_side_table|::type_data_c(@typed.pool, argument) == signature,
+        kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
+            |type_declarations|::lookup_symbol_kind(resolved, symbol) == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && (symbol as u64) <= resolved.parameter_role.length
+                && |resolved_syntax_side_table|::parameter_role_get(resolved, (symbol - 1) as u64) == |resolved_syntax_side_table|::PARAMETER_VALUE,
+        _ -> false
+    };
+    outcome && |compatibility|::types_compatible_with_generic_core(@typed.pool, carrier, signature)
 }

@@ -447,7 +447,6 @@ pub(in super::super) fn domain_predicate_with_arguments(
             );
             scope
         }
-        _ => return Err(super::super::access::unsupported(machine)),
     };
     if let Some(type_params) = enclosing_type_parameters {
         base_scope
@@ -519,7 +518,6 @@ pub(in super::super) fn domain_predicate_with_arguments(
             }
             clauses
         }
-        _ => return Err(super::super::access::unsupported(machine)),
     };
     crate::canonical::conjunction(clauses, machine)
 }
@@ -1137,7 +1135,6 @@ pub(super) fn lower_data_field_domain_constraints(
         }
         StorageShape::Opaque
         | StorageShape::BorrowingOpaque { .. }
-        | StorageShape::TypeParameter(_)
         | StorageShape::ByteSequence(_)
         | StorageShape::Reference { .. }
         | StorageShape::ElementView { .. }
@@ -1455,7 +1452,6 @@ pub(super) fn expand_type_ref_domain_constraints(
             ValueType::Record(child_record_id, _, _) => {
                 scope.with_self_structural(root_place, path.to_vec(), child_record_id)
             }
-            ValueType::Rigid(_) => continue,
         };
         let constraint = &context.syntax.type_references.constraints(*constraints)[ordinal];
         if expand_alias_predicates(
@@ -2337,7 +2333,6 @@ pub(super) fn expand_formal_domain_predicates(
                 (None, None)
             }
         }
-        ValueType::Rigid(_) => (None, None),
     };
     let first_predicate = requires.len();
     expand_domain_constraints_on_scope(

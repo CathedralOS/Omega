@@ -1,24 +1,23 @@
 // Materializes a 16-byte `(image_address, byte_length)` borrowed byte-view descriptor for a static byte-sequence literal.
 
 use super::super::local_storage::{address, store};
-use super::super::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, VirtualRegisterId,
-};
+use super::super::{Builder, LegalizedScalarInstructionKind, VirtualRegisterId};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use semantic_vocabulary::{IntegerValue, StructuralPlaceKind};
 
 pub(crate) fn establish(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::EstablishByteSequenceLiteral {
         destination,
         structural_type,
         bytes,
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };
@@ -65,7 +64,7 @@ pub(crate) fn establish(
 
 fn constant(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: semantic_vocabulary::PlaceId,
     offset: u32,
     value: u64,

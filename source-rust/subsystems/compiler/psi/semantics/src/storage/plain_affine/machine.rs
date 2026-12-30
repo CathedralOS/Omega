@@ -36,6 +36,19 @@ impl<'s> MachineTypeIndex<'s> {
     }
 }
 
+pub(super) enum AffineRows<'a> {
+    Wave(crate::DescriptorRowView<'a>),
+    Local(crate::DescriptorRows<'a>),
+}
+impl AffineRows<'_> {
+    pub(super) fn view(&self) -> crate::DescriptorRowView<'_> {
+        match self {
+            Self::Wave(view) => *view,
+            Self::Local(rows) => rows.view(),
+        }
+    }
+}
+
 /// The affine walks of one machine in one module. Every walk that needs
 /// conditional storage reads the same borrowed-storage graph, built from
 /// this machine; the first walk builds it and later walks reuse it. A walk
@@ -51,11 +64,9 @@ pub struct MachineAffine<'s> {
     /// builds its own (`terminal_borrowed_storage_graph_from`).
     pub(super) analyses: Option<&'s crate::module_analyses::ModuleAnalyses<'s>>,
     reference_history: Option<&'s crate::reference_ends::ReferenceHistory<'s>>,
+    wave: Option<&'s crate::module_analyses::AffineWave<'s>>,
     pub(super) graph: std::cell::OnceCell<
-        Result<
-            crate::module_analyses::DescriptorRows<'s>,
-            crate::descriptor_results::DescriptorGraphError,
-        >,
+        Result<AffineRows<'s>, crate::descriptor_results::DescriptorGraphError>,
     >,
     /// Pre-indexed structural type declarations shared from `ModuleAnalyses`,
     /// or built lazily on first walk when constructed standalone.
@@ -72,6 +83,11 @@ pub struct MachineAffine<'s> {
 }
 
 impl<'s> MachineAffine<'s> {
+    pub(crate) fn in_wave(mut self, wave: &'s crate::module_analyses::AffineWave<'s>) -> Self {
+        self.wave = Some(wave);
+        self
+    }
+
     pub fn with_reference_history(
         mut self,
         history: Option<&'s crate::reference_ends::ReferenceHistory<'s>>,
@@ -109,6 +125,7 @@ impl<'s> MachineAffine<'s> {
             analyses: None,
             nominal_calls: &[],
             reference_history: None,
+            wave: None,
             graph: std::cell::OnceCell::new(),
             type_index: MachineTypeIndex::Owned(std::cell::OnceCell::new()),
             shared: None,
@@ -128,6 +145,7 @@ impl<'s> MachineAffine<'s> {
             analyses: Some(analyses),
             nominal_calls: analyses.nominal_calls,
             reference_history: None,
+            wave: None,
             graph: std::cell::OnceCell::new(),
             type_index: MachineTypeIndex::Borrowed(analyses.types()),
             shared: Some((
@@ -195,17 +213,23 @@ impl<'s> MachineAffine<'s> {
         crate::module_analyses::DescriptorRowView<'_>,
         crate::descriptor_results::DescriptorGraphError,
     > {
-        match self.graph.get_or_init(|| match self.analyses {
-            Some(analyses) => analyses.descriptor_closure(
-                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                [self.machine.id],
-            ),
-            None => crate::descriptor_results::terminal_borrowed_storage_graph_from(
-                self.module,
-                [self.machine.id],
-                &[],
-            )
-            .map(crate::module_analyses::DescriptorRows::Owned),
+        match self.graph.get_or_init(|| {
+            if let Some(view) = self.wave.and_then(|wave| wave.view(self.machine.id)) {
+                return Ok(AffineRows::Wave(view));
+            }
+            match self.analyses {
+                Some(analyses) => analyses.descriptor_closure(
+                    crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                    [self.machine.id],
+                ),
+                None => crate::descriptor_results::terminal_borrowed_storage_graph_from(
+                    self.module,
+                    [self.machine.id],
+                    &[],
+                )
+                .map(crate::module_analyses::DescriptorRows::Owned),
+            }
+            .map(AffineRows::Local)
         }) {
             Ok(graph) => Ok(graph.view()),
             Err(failure) => Err(*failure),
@@ -219,14 +243,14 @@ impl<'s> MachineAffine<'s> {
         &'r self,
         graph: crate::module_analyses::DescriptorRowView<'r>,
     ) -> crate::descriptor_results::DescriptorAnalysis<'r> {
-        match (self.analyses, self.graph.get()) {
-            (Some(analyses), Some(Ok(rows))) => analyses
-                .analysis(
+        match self.analyses {
+            Some(analyses) => analyses
+                .analysis_for_view(
                     crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                    rows,
+                    graph,
                 )
                 .with_reference_history(self.reference_history),
-            _ => crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+            None => crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
                 &self.module.types.structural_types,
                 graph,
             ),

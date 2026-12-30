@@ -1,5 +1,6 @@
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use expressions/walk/expression_queries.omg as queries;
+use expressions/projection_embeddings.omg as projections;
 use types/values/record_fields.omg as records;
 use declarations/record_casts.omg;
 use declarations/saved_subjects.omg;
@@ -57,6 +58,7 @@ public data LocalTypeContext {
     machine_parameters: |relocation|::PageHandleSpan;
     in_const_declaration: bool8;
     predicate: |relocation|::PageHandle;
+    predicate_embed: u32;
     return_type: |relocation|::PageHandle;
     local_count: u64;
     local_carried_table: |typed_syntax_side_table|::LocalCarriedLifetimeTable;
@@ -70,9 +72,43 @@ machine init_local_type_context(
     context.machine_lifetime_parameters = |relocation|::PageHandleSpan { .. };
     context.machine_parameters = |relocation|::PageHandleSpan { .. };
     context.predicate = |relocation|::PageHandle { .. };
+    context.predicate_embed = |resolved_syntax_side_table|::SYMBOL_NONE;
     context.return_type = |relocation|::PageHandle { .. };
     context.local_count = 0u64;
     |typed_syntax_side_table|::local_carried_lifetimes_reset(@mutable context.local_carried_table);
+}
+
+// Expression work carries a nonzero index only within an exact natural
+// term. Calls evaluate their scalar arguments in their original context.
+machine expression_embed(
+    context: @LocalTypeContext,
+    item: ExprWorkItem
+) -> u32 {
+    let symbol: u32 = match {
+        item.index != 0 -> item.index,
+        context.predicate.arena_index != 0 -> context.predicate_embed,
+        _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+    };
+    symbol
+}
+
+// Expansion and completion must agree on which casts can introduce
+// mathematical operands. Ordinary machine expressions keep their types.
+machine natural_operand_embed(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    expression: |exprs|::TableCastExpression,
+    expected: u32,
+    context: @LocalTypeContext,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
+    let symbol: u32 = match {
+        !|projections|::natural_cast(tables, resolved, expression, typed) -> 0,
+        context.predicate.arena_index != 0 -> context.predicate_embed,
+        |projections|::is_natural(typed, expected) -> |projections|::embed_symbol(resolved),
+        _ -> 0
+    };
+    symbol
 }
 
 // A position from an earlier body is valid only if its current dense row

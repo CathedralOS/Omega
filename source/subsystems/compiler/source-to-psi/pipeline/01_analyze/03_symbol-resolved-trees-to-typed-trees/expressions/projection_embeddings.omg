@@ -5,6 +5,9 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use types/type_declarations.omg as declared;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/integer_carrier.omg as carriers;
+use {syntax_trees_text}/storage/string_pool.omg as spellings;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as spans;
@@ -118,6 +121,115 @@ public machine is_natural(
     target: u32
 ) -> bool8 {
     typed.projection.natural != 0 && |side|::type_kind(@typed.pool, target) == |side|::TY_KIND_DATA && |side|::type_data_a(@typed.pool, target) == typed.projection.natural
+}
+
+public machine embed_symbol(
+    resolved: @|symbols|::ResolvedSyntaxSideTable
+) -> u32 {
+    |symbols|::find_direct_child_in_namespace(
+        resolved,
+        |symbols|::ROOT_SYMBOL,
+        |symbols|::lookup_name_id(@resolved.names, "embed"),
+        |symbols|::NS_BUILTIN_FUNCTION
+    )
+}
+
+// Only the installed Nat declaration introduces a natural term. Keep
+// Measure projections on their stricter subject-field path.
+public machine natural_cast(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    expression: |exprs|::TableCastExpression,
+    typed: @|side|::TypedSyntaxSideTable
+) -> bool8 {
+    let target_index: u64 = expression.target_type.arena_index as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    typed.projection.natural != 0 && typed.projection.machine_symbol == 0 && expression.form.tag == |semantics|::CAST_FORM_VALUE && expression.domain == |numeric|::ARITH_EXACT
+        && generation != 0 && expression.target_type.generation == generation && expression.value.generation == generation && target_index > 0
+        && target_index <= tables.type_references.count && target_index <= tables.type_references.nodes.length && target_index <= resolved.type_syms.length
+        && |symbols|::type_syms_get(resolved, target_index - 1u64) == typed.projection.natural && |references|::tref_nodes_get(
+        @tables.type_references,
+        target_index - 1u64
+    ) in |references|::TypeReferenceNode::Named
+}
+
+// Validate each operand when its type is known. Both children of a sum
+// or product arrive here before the parent. An embed argument is an
+// ordinary carrier expression and need not itself be a natural term.
+public machine natural_term(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    node: |exprs|::ExpressionNode,
+    slot: u64,
+    embed: u32,
+    typed: @|side|::TypedSyntaxSideTable
+) -> bool8 {
+    let outcome: bool8 = match node {
+        |exprs|::ExpressionNode::Integer { slot as literal_slot } if literal_slot < tables.expressions.integer_count && (literal_slot as u64) < tables.expressions.integer_expressions.length ->
+            natural_literal(tables, |exprs|::integer_at(@tables.expressions, literal_slot)),
+        |exprs|::ExpressionNode::Binary { expression } ->
+            expression.policy == |numeric|::ARITH_EXACT && !expression.negation && (expression.operator in |exprs|::BinaryOperator::Add || expression.operator in |exprs|::BinaryOperator::Multiply)
+                && slot < resolved.expr_syms.length && |symbols|::expr_syms_get(resolved, slot) == |symbols|::SYMBOL_NONE,
+        |exprs|::ExpressionNode::Call { slot as call_slot } if call_slot < tables.expressions.call_count && (call_slot as u64) < tables.expressions.call_expressions.length ->
+            embed != 0 && slot < typed.call_targets.length && |side|::call_targets_get(typed, slot) == embed && unsigned_argument(
+                tables,
+                |exprs|::call_at(@tables.expressions, call_slot).arguments,
+                typed
+            ),
+        _ -> false
+    };
+    outcome
+}
+
+machine natural_literal(
+    tables: @|trees|::SyntaxTreeTables,
+    literal: |exprs|::TableIntegerExpression
+) -> bool8 {
+    let digits: |spans|::SyntaxSpan = literal.digits;
+    let outcome: bool8 = match {
+        literal.value.negative || literal.value.has_landing -> false,
+        !literal.value.is_large -> true,
+        digits.start >= digits.end || digits.end > tables.spellings.length -> false,
+        _ -> {
+            // Large literal magnitudes live in the source spelling. Decode
+            // them with the same u128 bound as the proof term reader.
+            let unsigned: |numbers|::IntegerLanding = |numbers|::IntegerLanding {
+                landed_type: |numbers|::landed_fixed(|carriers|::FixedInteger { sign: |carriers|::SIGN_UNSIGNED, width: 128u64 }),
+                domain: |numeric|::ARITH_EXACT
+            };
+            let value: |numbers|::IntegerLiteral = |numbers|::int_lit_with_landing(literal.value, unsigned);
+            |numbers|::integer128(value, |spellings|::spelling(@tables.spellings, digits.start as u64, digits.end as u64)) in |numbers|::Integer128::Bits
+        }
+    };
+    outcome
+}
+
+machine unsigned_argument(
+    tables: @|trees|::SyntaxTreeTables,
+    arguments: |spans|::PageHandleSpan,
+    typed: @|side|::TypedSyntaxSideTable
+) -> bool8 {
+    let first: u64 = arguments.start.arena_index as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    let outcome: bool8 = match arguments.count == 1 && arguments.start.generation == generation && first > 0 && first <= tables.expressions.expression_handles.length
+            && first <= tables.expressions.handle_count as u64 {
+        false -> false,
+        true -> {
+            let value: |spans|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
+            let argument: u64 = value.arena_index as u64;
+            match value.generation == generation && argument > 0 && argument <= tables.expressions.count && argument <= typed.expr_types.length {
+                false -> false,
+                true -> {
+                    let carrier: u32 = |side|::runtime_type(@typed.pool, |side|::expr_types_get(typed, argument - 1u64)).carrier;
+                    carrier == |side|::TYPE_ADDRESS || (|side|::type_kind(@typed.pool, carrier) == |side|::TY_KIND_INT && |side|::type_data_a(
+                        @typed.pool,
+                        carrier
+                    ) == 0)
+                }
+            }
+        }
+    };
+    outcome
 }
 
 public machine embedding(

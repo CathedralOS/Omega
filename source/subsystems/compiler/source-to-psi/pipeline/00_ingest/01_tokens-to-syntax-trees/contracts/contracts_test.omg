@@ -1,5 +1,4 @@
 use effects_and_clauses.omg;
-use outcome_ensures_validation.omg;
 use contracts.omg;
 
 public trait Stage01ContractsTests {
@@ -113,53 +112,6 @@ public machine test_reaches_and_stack_demand_validation()
     assert_equal_u32(|effects_and_clauses|::validate_same_stack_demand(4096u64, 4096i64), |effects_and_clauses|::STACK_DEMAND_DUPLICATE);
 }
 
-// 4. Single-pass outcome-specific ensures scanner stops at semicolons and classifies malformed guards.
-public machine test_outcome_ensures_single_pass_guard_scanner()
-    satisfies Stage01ContractsTests::run
-    crashes? Trap
-{
-    // `x == 0 -> { ... }` -> rejects Boolean guard.
-    mutable boolean_guard: [u32; 5];
-    boolean_guard[0u64] = |outcome_ensures_validation|::TOKEN_CLASS_OTHER;
-    boolean_guard[1u64] = |outcome_ensures_validation|::TOKEN_CLASS_EQUAL_EQUAL;
-    boolean_guard[2u64] = |outcome_ensures_validation|::TOKEN_CLASS_OTHER;
-    boolean_guard[3u64] = |outcome_ensures_validation|::TOKEN_CLASS_ARROW;
-    boolean_guard[4u64] = |outcome_ensures_validation|::TOKEN_CLASS_LEFT_BRACE;
-    assert_equal_u32(
-        |outcome_ensures_validation|::scan_ambiguous_outcome_ensures_guard(@boolean_guard[..]),
-        |outcome_ensures_validation|::ENSURES_GUARD_REJECT_BOOLEAN
-    );
-
-    // `Case(x) -> { ... }` -> rejects case literal.
-    mutable case_literal_guard: [u32; 6];
-    case_literal_guard[0u64] = |outcome_ensures_validation|::TOKEN_CLASS_OTHER;
-    case_literal_guard[1u64] = |outcome_ensures_validation|::TOKEN_CLASS_LEFT_PAREN;
-    case_literal_guard[2u64] = |outcome_ensures_validation|::TOKEN_CLASS_OTHER;
-    case_literal_guard[3u64] = |outcome_ensures_validation|::TOKEN_CLASS_RIGHT_PAREN;
-    case_literal_guard[4u64] = |outcome_ensures_validation|::TOKEN_CLASS_ARROW;
-    case_literal_guard[5u64] = |outcome_ensures_validation|::TOKEN_CLASS_LEFT_BRACE;
-    assert_equal_u32(
-        |outcome_ensures_validation|::scan_ambiguous_outcome_ensures_guard(@case_literal_guard[..]),
-        |outcome_ensures_validation|::ENSURES_GUARD_REJECT_CASE_LITERAL
-    );
-
-    // `x > 0; ... -> {` -> stops at `;`, not ambiguous!
-    mutable separated_tokens: [u32; 4];
-    separated_tokens[0u64] = |outcome_ensures_validation|::TOKEN_CLASS_OTHER;
-    separated_tokens[1u64] = |outcome_ensures_validation|::TOKEN_CLASS_SEMICOLON;
-    separated_tokens[2u64] = |outcome_ensures_validation|::TOKEN_CLASS_ARROW;
-    separated_tokens[3u64] = |outcome_ensures_validation|::TOKEN_CLASS_LEFT_BRACE;
-    assert_equal_u32(
-        |outcome_ensures_validation|::scan_ambiguous_outcome_ensures_guard(@separated_tokens[..]),
-        |outcome_ensures_validation|::ENSURES_GUARD_NOT_AMBIGUOUS
-    );
-
-    assert_equal_u32(
-        |outcome_ensures_validation|::validate_terminates_clause_state(true, false, true),
-        |outcome_ensures_validation|::TERMINATES_CONFLICT_QUESTION_AND_BY
-    );
-}
-
 public machine test_wired_signature_clauses_and_facts()
     satisfies Stage01ContractsTests::run
     crashes? Trap
@@ -195,13 +147,4 @@ public machine test_wired_all_contracts_entrypoints()
     );
     assert_equal_u32(|contracts|::contracts_validate_same_stack_demand(0u64, 64i64), |effects_and_clauses|::STACK_DEMAND_OK);
     assert_equal_u32(|contracts|::contracts_validate_same_stack_demand(0u64, 0i64), |effects_and_clauses|::STACK_DEMAND_NON_POSITIVE);
-
-    // outcome_ensures_validation through contracts_entrypoints
-    let ok_guard: [u32; 2] = [
-        |outcome_ensures_validation|::TOKEN_CLASS_OTHER,
-        |outcome_ensures_validation|::TOKEN_CLASS_ARROW
-    ];
-    assert_equal_u32(|contracts|::contracts_scan_ambiguous_outcome_ensures_guard(@ok_guard[..]), |outcome_ensures_validation|::ENSURES_GUARD_NOT_AMBIGUOUS);
-    assert_equal_u32(|contracts|::contracts_validate_terminates_clause_state(true, false, false), |outcome_ensures_validation|::TERMINATES_OK);
-    assert_equal_u32(|contracts|::contracts_validate_terminates_clause_state(true, true, false), |outcome_ensures_validation|::TERMINATES_DUPLICATE_QUESTION);
 }

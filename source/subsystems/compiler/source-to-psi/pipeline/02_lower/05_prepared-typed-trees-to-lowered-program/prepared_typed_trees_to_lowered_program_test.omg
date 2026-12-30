@@ -2,16 +2,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {prepared_source}/prepared_syntax_side_table.omg;
-use {stage05_array_storage}/extents.omg;
-use {stage05_callables_and_abis}/callables.omg;
-use {stage05_clauses_stratum_and_content}/content_contracts.omg;
-use {stage05_machine_contracts}/contracts.omg;
-use {stage05_machine_shape_and_components}/components.omg;
-use {stage05_place_overlap_and_waves}/demand_places.omg;
-use {stage05_place_overlap_and_waves}/specialization_waves.omg;
 use {stage05_rankings_and_theorems}/rankings.omg;
-use {stage05_storage_shapes_and_witness_stubs}/shapes.omg;
-use {stage05_typing_quotients}/quotients.omg;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {syntax_trees_text}/expressions/values.omg as expression_values;
 use {syntax_trees_text}/names/machine_declarations.omg;
@@ -50,91 +41,14 @@ public trait PreparedTypedTreesToLoweredProgramTests {
         crashes? Trap;
 }
 
-public machine test_extent_and_rank_widths()
+public machine test_rank_widths()
     satisfies PreparedTypedTreesToLoweredProgramTests::run
     crashes? Trap
 {
-    |support|::require_ok(|extents|::extent_carrier_valid(false, true, true, 64u64));
-    |support|::require_ok(!|extents|::extent_carrier_valid(false, true, true, 128u64));
     |support|::require_ok(|rankings|::is_supported_rank_integer(0u64, 64u64));
     |support|::require_ok(!|rankings|::is_supported_rank_integer(0u64, 0u64));
     |support|::require_ok(|rankings|::classify_ranking_demand_target(|rankings|::EXPR_COLLECTION_MEASURE, true).is_extent);
     |support|::require_ok(!|rankings|::classify_ranking_demand_target(|rankings|::EXPR_COLLECTION_MEASURE, false).valid);
-    |support|::require_ok(|demand_places|::DEMAND_OK == 0u32 && |specialization_waves|::SLOT_EVICTOR_PURGE_THRESHOLD == 2048u64);
-}
-
-public machine test_opaque_storage_and_publication()
-    satisfies PreparedTypedTreesToLoweredProgramTests::run
-    crashes? Trap
-{
-    mutable shape: |shapes|::DataShapeSpec = |shapes|::DataShapeSpec {
-        is_boundary_opaque: true,
-        has_requires_facts: false,
-        has_type_params: false,
-        has_generic_instance_or_bounds: false,
-        has_application: false,
-        has_quotient: false,
-        field_count: 0u64,
-        variant_count: 0u64,
-        any_variant_has_requires: false
-    };
-    |support|::require_ok(|shapes|::record_shape_check(shape) == 0u64);
-    shape.field_count = 1u64;
-    |support|::require_ok(|shapes|::record_shape_check(shape) != 0u64);
-    |support|::require_ok(|specialization_waves|::classify_boundary_publish_gate(0u32, 1u32) == |specialization_waves|::BOUNDARY_GATE_PUBLISH);
-    |support|::require_ok(|specialization_waves|::classify_boundary_publish_gate(1u32, 1u32) != |specialization_waves|::BOUNDARY_GATE_PUBLISH);
-}
-
-public machine test_callable_and_contract_restrictions()
-    satisfies PreparedTypedTreesToLoweredProgramTests::run
-    crashes? Trap
-{
-    |support|::require_ok(|callables|::require_closed_callable(true, true, |callables|::CRASH_AXIS_NONE, false) == |callables|::CB_OK);
-    |support|::require_ok(|callables|::require_closed_callable(false, true, |callables|::CRASH_AXIS_NONE, false) != |callables|::CB_OK);
-    |support|::require_ok(|contracts|::resolve_crash_ceiling(|contracts|::DECLARER_MACHINE, true, true, false).status == |contracts|::MC_OK);
-    |support|::require_ok(|contracts|::resolve_crash_ceiling(|contracts|::DECLARER_MACHINE, true, true, true).status != |contracts|::MC_OK);
-    mutable conformance_row: |components|::ConformanceMapRow = |components|::ConformanceMapRow {
-        owner_symbol: 1u64,
-        type_param_count: 0u64,
-        lifetime_param_count: 0u64
-    };
-    |support|::require_ok(!|components|::is_unapplied_map_body(true, conformance_row));
-    conformance_row.type_param_count = 1u64;
-    |support|::require_ok(|components|::is_unapplied_map_body(true, conformance_row));
-    mutable call_metadata: |content_contracts|::ContentCallMeta = |content_contracts|::ContentCallMeta {
-        is_ordinary_positional: true,
-        has_build_selection: false,
-        has_exact_coercion: false,
-        has_req_application: false,
-        acknowledges_suspend: false,
-        acknowledges_block: false,
-        direct_selection_ok: true,
-        applies_nothing_ok: true
-    };
-    |support|::require_ok(|content_contracts|::validate_content_call(call_metadata) == |content_contracts|::CC_OK);
-    call_metadata.is_ordinary_positional = false;
-    |support|::require_ok(|content_contracts|::validate_content_call(call_metadata) != |content_contracts|::CC_OK);
-}
-
-public machine test_quotient_admission()
-    satisfies PreparedTypedTreesToLoweredProgramTests::run
-    crashes? Trap
-{
-    mutable equivalence_input: |quotients|::EquivalenceInput = |quotients|::EquivalenceInput {
-        has_selection: true,
-        selection_relation: 7u64,
-        quotient_relation: 7u64,
-        conformance_exists: true,
-        conformance_trait_matches: true,
-        is_mere_equivalence: true,
-        type_params_empty: true,
-        conformance_arg_count: 2u64,
-        arg_carrier_matches: true,
-        arg_relation_symbol: 7u64
-    };
-    |support|::require_ok(|quotients|::check_quotient_equivalence(equivalence_input) == |quotients|::STATUS_OK);
-    equivalence_input.conformance_exists = false;
-    |support|::require_ok(|quotients|::check_quotient_equivalence(equivalence_input) != |quotients|::STATUS_OK);
 }
 
 public machine test_empty_progress_and_missing_argument_regions()

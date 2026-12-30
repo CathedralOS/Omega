@@ -241,6 +241,7 @@ impl TreeScan {
     pub(super) fn allocate(
         &mut self,
         inputs: PlacementInputs<'_>,
+        interference: InterferenceView<'_>,
         domains: &[AllocationDomain],
         domain_of: &[u32],
         preference: &PreservationPreference,
@@ -346,7 +347,7 @@ impl TreeScan {
             self.rank_of[domain_index as usize] = precolored_count + position as u32;
         }
 
-        // Step 2: Scan `ranges.interference` directly (no `PreparedConflicts` CSR):
+        // Step 2: Scan interference words directly (no `PreparedConflicts` CSR):
         //   - Precolored vs precolored: check disjoint physical footprints.
         //   - Precolored vs uncolored: immediately mask out overlapping views.
         //   - Uncolored vs uncolored: record ONE forward edge `earlier_rank -> later_rank`
@@ -410,9 +411,9 @@ impl TreeScan {
                 .copied()
                 .filter(|&index| index != u32::MAX)
         };
-        for (lower, higher_ids) in ranges.interference.runs() {
+        for (lower, higher_ids) in interference.runs() {
             let Some(left) = domain(lower) else { continue };
-            for &higher in higher_ids {
+            for higher in higher_ids {
                 if let Some(right) = domain(higher)
                     && right != left
                 {
