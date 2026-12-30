@@ -1,0 +1,798 @@
+// DynamicBuffer-backed driver for two-pass candidate package review and the
+// in-memory bundled review cache (`review/candidate/`).
+//
+// Composes:
+//   - `{package_manager_review_candidate}/candidate.omg` (`review_resolved_packages_two_pass_slices`)
+//   - `{package_manager_review_candidate}/bundled_review_store.omg` (`RetainedReviewSlot`, key hashing,
+//     authority checks, sorted lookup/insert/merge)
+//   - `{pm_candidate_review_and_roster}/candidate_review_and_roster.omg` (`DependencyEdge`)
+//
+// Every scratch array and retained review table is backed by growable OS-page
+// `DynamicBuffer<T>` storage with zero fixed stack caps and zero `terminates?`.
+
+use {package_manager_review_candidate}/bundled_review_store.omg;
+use {package_manager_review_candidate}/candidate.omg;
+use {package_manager_review_candidate}/records/occurrences.omg;
+use {package_manager_review_candidate}/records/review_set.omg;
+use {package_manager_review_candidate}/records/semantic_bindings.omg;
+use {pm_candidate_review_and_roster}/candidate_review_and_roster.omg as cand_ros;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {wire}/hashes/sha256.omg;
+
+const U64_LIMIT: u64 = 18446744073709551615u64;
+const HALF_U64_LIMIT: u64 = 4611686018427387900u64;
+
+data CandidatePlanBuffers [linear] {
+    masks: |dynamic_buffer|::DynamicBuffer<u8>;
+    worklist: |dynamic_buffer|::DynamicBuffer<u64>;
+    plan_occurrences: |dynamic_buffer|::DynamicBuffer<|candidate|::AdmittedOccurrencePlan>;
+    plan_roster_entries: |dynamic_buffer|::DynamicBuffer<|semantic_bindings|::OccurrenceRosterEntry>;
+    binding_groups: |dynamic_buffer|::DynamicBuffer<|semantic_bindings|::ConsumerBindingGroup>;
+    discovered_inputs: |dynamic_buffer|::DynamicBuffer<|semantic_bindings|::ConsumerScopedSemanticBindingReviewInput>;
+    audit_summaries: |dynamic_buffer|::DynamicBuffer<|occurrences|::RetainedReviewSummary>;
+}
+
+data CandidatePassBuffers [linear] {
+    pass1_reviews: |dynamic_buffer|::DynamicBuffer<|review_set|::CompilerIssuedPackageReview>;
+    pass1_states: |dynamic_buffer|::DynamicBuffer<|candidate|::RetainedOccurrenceState>;
+    pass2_reviews: |dynamic_buffer|::DynamicBuffer<|review_set|::CompilerIssuedPackageReview>;
+    pass2_states: |dynamic_buffer|::DynamicBuffer<|candidate|::RetainedOccurrenceState>;
+    final_reviews: |dynamic_buffer|::DynamicBuffer<|review_set|::CompilerIssuedPackageReview>;
+    review_position_product: |dynamic_buffer|::DynamicBuffer<u64>;
+    review_position_build: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data PlanBuffersCreateOutcome {
+    case Ok(buffers: CandidatePlanBuffers);
+    case AllocationFailed;
+}
+
+data PassBuffersCreateOutcome {
+    case Ok(buffers: CandidatePassBuffers);
+    case AllocationFailed;
+}
+
+public data CandidateDriverScratch [linear] {
+    plan: CandidatePlanBuffers;
+    passes: CandidatePassBuffers;
+    plan_occurrence_count: u64;
+    binding_group_count: u64;
+    pass1_review_count: u64;
+    pass2_review_count: u64;
+    final_review_count: u64;
+}
+
+public data CandidateScratchCreateOutcome {
+    case Ok(scratch: CandidateDriverScratch);
+    case AllocationFailed;
+}
+
+public data BundledReviewStoreDriver [linear] {
+    slots: |dynamic_buffer|::DynamicBuffer<|bundled_review_store|::RetainedReviewSlot>;
+    entry_count: u64;
+}
+
+public data BundledStoreCreateOutcome {
+    case Ok(store: BundledReviewStoreDriver);
+    case AllocationFailed;
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+{
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine min_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+    ensures result <= left, result <= right
+{
+    transition left <= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine create_plan_buffers(
+) -> PlanBuffersCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PlanBuffersCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PlanBuffersCreateOutcome::AllocationFailed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as masks } -> {
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move masks);
+                    PlanBuffersCreateOutcome::AllocationFailed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as worklist } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<|candidate|::AdmittedOccurrencePlan>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move masks);
+                            |dynamic_buffer|::release::<u64>(move worklist);
+                            PlanBuffersCreateOutcome::AllocationFailed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as plan_occurrences } -> {
+                            match |dynamic_buffer|::allocate_zeroed::<|semantic_bindings|::OccurrenceRosterEntry>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move masks);
+                                    |dynamic_buffer|::release::<u64>(move worklist);
+                                    |dynamic_buffer|::release::<|candidate|::AdmittedOccurrencePlan>(move plan_occurrences);
+                                    PlanBuffersCreateOutcome::AllocationFailed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as plan_roster_entries } -> {
+                                    finish_plan_buffers(move masks, move worklist, move plan_occurrences, move plan_roster_entries)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine finish_plan_buffers(
+    masks: |dynamic_buffer|::DynamicBuffer<u8>,
+    worklist: |dynamic_buffer|::DynamicBuffer<u64>,
+    plan_occurrences: |dynamic_buffer|::DynamicBuffer<|candidate|::AdmittedOccurrencePlan>,
+    plan_roster_entries: |dynamic_buffer|::DynamicBuffer<|semantic_bindings|::OccurrenceRosterEntry>
+) -> PlanBuffersCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PlanBuffersCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|semantic_bindings|::ConsumerBindingGroup>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u8>(move masks);
+            |dynamic_buffer|::release::<u64>(move worklist);
+            |dynamic_buffer|::release::<|candidate|::AdmittedOccurrencePlan>(move plan_occurrences);
+            |dynamic_buffer|::release::<|semantic_bindings|::OccurrenceRosterEntry>(move plan_roster_entries);
+            PlanBuffersCreateOutcome::AllocationFailed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as binding_groups } -> {
+            match |dynamic_buffer|::allocate_zeroed::<|semantic_bindings|::ConsumerScopedSemanticBindingReviewInput>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move masks);
+                    |dynamic_buffer|::release::<u64>(move worklist);
+                    |dynamic_buffer|::release::<|candidate|::AdmittedOccurrencePlan>(move plan_occurrences);
+                    |dynamic_buffer|::release::<|semantic_bindings|::OccurrenceRosterEntry>(move plan_roster_entries);
+                    |dynamic_buffer|::release::<|semantic_bindings|::ConsumerBindingGroup>(move binding_groups);
+                    PlanBuffersCreateOutcome::AllocationFailed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as discovered_inputs } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<|occurrences|::RetainedReviewSummary>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move masks);
+                            |dynamic_buffer|::release::<u64>(move worklist);
+                            |dynamic_buffer|::release::<|candidate|::AdmittedOccurrencePlan>(move plan_occurrences);
+                            |dynamic_buffer|::release::<|semantic_bindings|::OccurrenceRosterEntry>(move plan_roster_entries);
+                            |dynamic_buffer|::release::<|semantic_bindings|::ConsumerBindingGroup>(move binding_groups);
+                            |dynamic_buffer|::release::<|semantic_bindings|::ConsumerScopedSemanticBindingReviewInput>(move discovered_inputs);
+                            PlanBuffersCreateOutcome::AllocationFailed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as audit_summaries } ->
+                            PlanBuffersCreateOutcome::Ok {
+                                buffers: CandidatePlanBuffers {
+                                    masks: move masks,
+                                    worklist: move worklist,
+                                    plan_occurrences: move plan_occurrences,
+                                    plan_roster_entries: move plan_roster_entries,
+                                    binding_groups: move binding_groups,
+                                    discovered_inputs: move discovered_inputs,
+                                    audit_summaries: move audit_summaries
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine release_plan_buffers(
+    plan: CandidatePlanBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let CandidatePlanBuffers {
+        masks,
+        worklist,
+        plan_occurrences,
+        plan_roster_entries,
+        binding_groups,
+        discovered_inputs,
+        audit_summaries
+    } = move plan;
+    |dynamic_buffer|::release::<u8>(move masks);
+    |dynamic_buffer|::release::<u64>(move worklist);
+    |dynamic_buffer|::release::<|candidate|::AdmittedOccurrencePlan>(move plan_occurrences);
+    |dynamic_buffer|::release::<|semantic_bindings|::OccurrenceRosterEntry>(move plan_roster_entries);
+    |dynamic_buffer|::release::<|semantic_bindings|::ConsumerBindingGroup>(move binding_groups);
+    |dynamic_buffer|::release::<|semantic_bindings|::ConsumerScopedSemanticBindingReviewInput>(move discovered_inputs);
+    |dynamic_buffer|::release::<|occurrences|::RetainedReviewSummary>(move audit_summaries);
+}
+
+machine create_pass_buffers(
+) -> PassBuffersCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PassBuffersCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|review_set|::CompilerIssuedPackageReview>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PassBuffersCreateOutcome::AllocationFailed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as pass1_reviews } -> {
+            match |dynamic_buffer|::allocate_zeroed::<|candidate|::RetainedOccurrenceState>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move pass1_reviews);
+                    PassBuffersCreateOutcome::AllocationFailed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as pass1_states } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<|review_set|::CompilerIssuedPackageReview>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move pass1_reviews);
+                            |dynamic_buffer|::release::<|candidate|::RetainedOccurrenceState>(move pass1_states);
+                            PassBuffersCreateOutcome::AllocationFailed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pass2_reviews } -> {
+                            match |dynamic_buffer|::allocate_zeroed::<|candidate|::RetainedOccurrenceState>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move pass1_reviews);
+                                    |dynamic_buffer|::release::<|candidate|::RetainedOccurrenceState>(move pass1_states);
+                                    |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move pass2_reviews);
+                                    PassBuffersCreateOutcome::AllocationFailed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as pass2_states } -> {
+                                    finish_pass_buffers(move pass1_reviews, move pass1_states, move pass2_reviews, move pass2_states)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine finish_pass_buffers(
+    pass1_reviews: |dynamic_buffer|::DynamicBuffer<|review_set|::CompilerIssuedPackageReview>,
+    pass1_states: |dynamic_buffer|::DynamicBuffer<|candidate|::RetainedOccurrenceState>,
+    pass2_reviews: |dynamic_buffer|::DynamicBuffer<|review_set|::CompilerIssuedPackageReview>,
+    pass2_states: |dynamic_buffer|::DynamicBuffer<|candidate|::RetainedOccurrenceState>
+) -> PassBuffersCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PassBuffersCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|review_set|::CompilerIssuedPackageReview>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move pass1_reviews);
+            |dynamic_buffer|::release::<|candidate|::RetainedOccurrenceState>(move pass1_states);
+            |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move pass2_reviews);
+            |dynamic_buffer|::release::<|candidate|::RetainedOccurrenceState>(move pass2_states);
+            PassBuffersCreateOutcome::AllocationFailed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as final_reviews } -> {
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move pass1_reviews);
+                    |dynamic_buffer|::release::<|candidate|::RetainedOccurrenceState>(move pass1_states);
+                    |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move pass2_reviews);
+                    |dynamic_buffer|::release::<|candidate|::RetainedOccurrenceState>(move pass2_states);
+                    |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move final_reviews);
+                    PassBuffersCreateOutcome::AllocationFailed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as review_position_product } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move pass1_reviews);
+                            |dynamic_buffer|::release::<|candidate|::RetainedOccurrenceState>(move pass1_states);
+                            |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move pass2_reviews);
+                            |dynamic_buffer|::release::<|candidate|::RetainedOccurrenceState>(move pass2_states);
+                            |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move final_reviews);
+                            |dynamic_buffer|::release::<u64>(move review_position_product);
+                            PassBuffersCreateOutcome::AllocationFailed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as review_position_build } ->
+                            PassBuffersCreateOutcome::Ok {
+                                buffers: CandidatePassBuffers {
+                                    pass1_reviews: move pass1_reviews,
+                                    pass1_states: move pass1_states,
+                                    pass2_reviews: move pass2_reviews,
+                                    pass2_states: move pass2_states,
+                                    final_reviews: move final_reviews,
+                                    review_position_product: move review_position_product,
+                                    review_position_build: move review_position_build
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine release_pass_buffers(
+    passes: CandidatePassBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let CandidatePassBuffers {
+        pass1_reviews,
+        pass1_states,
+        pass2_reviews,
+        pass2_states,
+        final_reviews,
+        review_position_product,
+        review_position_build
+    } = move passes;
+    |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move pass1_reviews);
+    |dynamic_buffer|::release::<|candidate|::RetainedOccurrenceState>(move pass1_states);
+    |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move pass2_reviews);
+    |dynamic_buffer|::release::<|candidate|::RetainedOccurrenceState>(move pass2_states);
+    |dynamic_buffer|::release::<|review_set|::CompilerIssuedPackageReview>(move final_reviews);
+    |dynamic_buffer|::release::<u64>(move review_position_product);
+    |dynamic_buffer|::release::<u64>(move review_position_build);
+}
+
+public machine candidate_scratch_create(
+) -> CandidateScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CandidateScratchCreateOutcome = match create_plan_buffers() {
+        PlanBuffersCreateOutcome::AllocationFailed -> CandidateScratchCreateOutcome::AllocationFailed,
+        PlanBuffersCreateOutcome::Ok { buffers as plan } -> {
+            match create_pass_buffers() {
+                PassBuffersCreateOutcome::AllocationFailed -> {
+                    release_plan_buffers(move plan);
+                    CandidateScratchCreateOutcome::AllocationFailed
+                },
+                PassBuffersCreateOutcome::Ok { buffers as passes } ->
+                    CandidateScratchCreateOutcome::Ok {
+                        scratch: CandidateDriverScratch {
+                            plan: move plan,
+                            passes: move passes,
+                            plan_occurrence_count: 0u64,
+                            binding_group_count: 0u64,
+                            pass1_review_count: 0u64,
+                            pass2_review_count: 0u64,
+                            final_review_count: 0u64
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine candidate_scratch_clear(
+    scratch: @mutable CandidateDriverScratch
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<u8>(@mutable scratch.plan.masks);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.plan.worklist);
+    |dynamic_buffer|::clear::<|candidate|::AdmittedOccurrencePlan>(@mutable scratch.plan.plan_occurrences);
+    |dynamic_buffer|::clear::<|semantic_bindings|::OccurrenceRosterEntry>(@mutable scratch.plan.plan_roster_entries);
+    |dynamic_buffer|::clear::<|semantic_bindings|::ConsumerBindingGroup>(@mutable scratch.plan.binding_groups);
+    |dynamic_buffer|::clear::<|semantic_bindings|::ConsumerScopedSemanticBindingReviewInput>(@mutable scratch.plan.discovered_inputs);
+    |dynamic_buffer|::clear::<|occurrences|::RetainedReviewSummary>(@mutable scratch.plan.audit_summaries);
+    |dynamic_buffer|::clear::<|review_set|::CompilerIssuedPackageReview>(@mutable scratch.passes.pass1_reviews);
+    |dynamic_buffer|::clear::<|candidate|::RetainedOccurrenceState>(@mutable scratch.passes.pass1_states);
+    |dynamic_buffer|::clear::<|review_set|::CompilerIssuedPackageReview>(@mutable scratch.passes.pass2_reviews);
+    |dynamic_buffer|::clear::<|candidate|::RetainedOccurrenceState>(@mutable scratch.passes.pass2_states);
+    |dynamic_buffer|::clear::<|review_set|::CompilerIssuedPackageReview>(@mutable scratch.passes.final_reviews);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.passes.review_position_product);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.passes.review_position_build);
+    scratch.plan_occurrence_count = 0u64;
+    scratch.binding_group_count = 0u64;
+    scratch.pass1_review_count = 0u64;
+    scratch.pass2_review_count = 0u64;
+    scratch.final_review_count = 0u64;
+}
+
+public machine candidate_scratch_release(
+    scratch: CandidateDriverScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let CandidateDriverScratch {
+        plan,
+        passes,
+        plan_occurrence_count as _,
+        binding_group_count as _,
+        pass1_review_count as _,
+        pass2_review_count as _,
+        final_review_count as _
+    } = move scratch;
+    release_plan_buffers(move plan);
+    release_pass_buffers(move passes);
+}
+
+public machine candidate_scratch_final_reviews<'view>(
+    scratch: @'view CandidateDriverScratch
+) -> @'view [|review_set|::CompilerIssuedPackageReview]
+    reaches none
+{
+    let slice: @'view [|review_set|::CompilerIssuedPackageReview] = |dynamic_buffer|::as_slice::<|review_set|::CompilerIssuedPackageReview>(@scratch.passes.final_reviews);
+    let count: u64 = min_u64(scratch.final_review_count, slice.length);
+    @slice[0u64..count]
+}
+
+public machine candidate_scratch_plan_occurrences<'view>(
+    scratch: @'view CandidateDriverScratch
+) -> @'view [|candidate|::AdmittedOccurrencePlan]
+    reaches none
+{
+    let slice: @'view [|candidate|::AdmittedOccurrencePlan] = |dynamic_buffer|::as_slice::<|candidate|::AdmittedOccurrencePlan>(@scratch.plan.plan_occurrences);
+    let count: u64 = min_u64(scratch.plan_occurrence_count, slice.length);
+    @slice[0u64..count]
+}
+
+public machine candidate_scratch_binding_groups<'view>(
+    scratch: @'view CandidateDriverScratch
+) -> @'view [|semantic_bindings|::ConsumerBindingGroup]
+    reaches none
+{
+    let slice: @'view [|semantic_bindings|::ConsumerBindingGroup] = |dynamic_buffer|::as_slice::<|semantic_bindings|::ConsumerBindingGroup>(@scratch.plan.binding_groups);
+    let count: u64 = min_u64(scratch.binding_group_count, slice.length);
+    @slice[0u64..count]
+}
+
+// =========================================================================
+// Unbounded DynamicBuffer-backed bundled review cache (`bundled_review_store`)
+// =========================================================================
+
+public machine bundled_store_create(
+) -> BundledStoreCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: BundledStoreCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|bundled_review_store|::RetainedReviewSlot>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> BundledStoreCreateOutcome::AllocationFailed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as slots } ->
+            BundledStoreCreateOutcome::Ok {
+                store: BundledReviewStoreDriver { slots: move slots, entry_count: 0u64 }
+            }
+    };
+    outcome
+}
+
+public machine bundled_store_clear(
+    store: @mutable BundledReviewStoreDriver
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<|bundled_review_store|::RetainedReviewSlot>(@mutable store.slots);
+    store.entry_count = 0u64;
+}
+
+public machine bundled_store_release(
+    store: BundledReviewStoreDriver
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let BundledReviewStoreDriver { slots, entry_count as _ } = move store;
+    |dynamic_buffer|::release::<|bundled_review_store|::RetainedReviewSlot>(move slots);
+}
+
+public machine bundled_store_count(
+    store: @BundledReviewStoreDriver
+) -> u64
+    reaches none
+{
+    store.entry_count
+}
+
+public machine bundled_store_slots<'view>(
+    store: @'view BundledReviewStoreDriver
+) -> @'view [|bundled_review_store|::RetainedReviewSlot]
+    reaches none
+{
+    let all_slots: @'view [|bundled_review_store|::RetainedReviewSlot] = |dynamic_buffer|::as_slice::<|bundled_review_store|::RetainedReviewSlot>(@store.slots);
+    let count: u64 = min_u64(store.entry_count, all_slots.length);
+    @all_slots[0u64..count]
+}
+
+public machine bundled_store_compute_inputs_digest(
+    encoded_inputs: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    mutable hasher: |sha256|::Sha256;
+    |bundled_review_store|::review_inputs_digest(@mutable hasher, encoded_inputs)
+}
+
+public machine bundled_store_compute_evaluated_digest(
+    encoded_evaluated: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    mutable hasher: |sha256|::Sha256;
+    |bundled_review_store|::review_evaluated_digest(@mutable hasher, encoded_evaluated)
+}
+
+public machine bundled_store_compute_key(
+    inputs: @|bundled_review_store|::ReviewKeyInputs,
+    toolchain_root: @[u8],
+    package_name: @[u8],
+    directory: @[u8],
+    checked_target_name: @[u8],
+    execution_profile_name: @[u8]
+) -> |bundled_review_store|::ReviewKeyResult
+    reaches none
+{
+    mutable hasher: |sha256|::Sha256;
+    |candidate|::cand_compute_bundled_review_key(@mutable hasher, inputs, toolchain_root, package_name, directory, checked_target_name, execution_profile_name)
+}
+
+public machine bundled_store_verify_native_operation(
+    operation_name: @[u8],
+    atom_mask: u8
+) -> u8
+    reaches none
+{
+    |candidate|::cand_verify_native_operation_authority(operation_name, atom_mask)
+}
+
+public machine bundled_store_is_eligible_context(
+    restricted_build_requests_empty: bool8,
+    preparations_empty: bool8,
+    snapshot_is_activation: bool8,
+    is_bundled_lineage: bool8,
+    is_bundled_resolution: bool8
+) -> bool8
+    reaches none
+{
+    |candidate|::cand_is_eligible_bundled_review_context(
+        restricted_build_requests_empty,
+        preparations_empty,
+        snapshot_is_activation,
+        is_bundled_lineage,
+        is_bundled_resolution
+    )
+}
+
+public machine bundled_store_matches_occurrence(
+    input: @|bundled_review_store|::BundledReviewOccurrenceMatchInput,
+    record_package_name: @[u8],
+    occurrence_package_name: @[u8]
+) -> bool8
+    reaches none
+{
+    |candidate|::cand_matches_bundled_review_occurrence(input, record_package_name, occurrence_package_name)
+}
+
+public machine bundled_store_lookup(
+    store: @BundledReviewStoreDriver,
+    key: @[u8; 32]
+) -> |bundled_review_store|::RetainedLookupResult
+    reaches none
+{
+    let slots: @[|bundled_review_store|::RetainedReviewSlot] = bundled_store_slots(store);
+    |candidate|::cand_retained_review_lookup_slice(slots, slots.length, key)
+}
+
+public machine bundled_store_insert(
+    store: @mutable BundledReviewStoreDriver,
+    slot: |bundled_review_store|::RetainedReviewSlot
+) -> |bundled_review_store|::RetainedInsertResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current_count: u64 = store.entry_count;
+    let outcome: |bundled_review_store|::RetainedInsertResult = match current_count >= U64_LIMIT {
+        true -> |bundled_review_store|::RetainedInsertResult {
+                status: |bundled_review_store|::REVIEW_STORE_ERR_CAPACITY,
+                count: current_count
+            },
+        false -> {
+            let needed_length: u64 = current_count + 1u64;
+            match |dynamic_buffer|::resize_zeroed_in_place::<|bundled_review_store|::RetainedReviewSlot>(@mutable store.slots, needed_length) {
+                false -> |bundled_review_store|::RetainedInsertResult {
+                        status: |bundled_review_store|::REVIEW_STORE_ERR_CAPACITY,
+                        count: current_count
+                    },
+                true -> {
+                    let result: |bundled_review_store|::RetainedInsertResult = |candidate|::cand_retained_review_insert_slice(
+                        |dynamic_buffer|::as_mut_slice::<|bundled_review_store|::RetainedReviewSlot>(@mutable store.slots),
+                        current_count,
+                        slot
+                    );
+                    let next_count: u64 = min_u64(result.count, needed_length);
+                    |dynamic_buffer|::truncate::<|bundled_review_store|::RetainedReviewSlot>(@mutable store.slots, next_count);
+                    store.entry_count = next_count;
+                    result
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine bundled_store_merge_sorted(
+    store: @mutable BundledReviewStoreDriver,
+    additions: @[|bundled_review_store|::RetainedReviewSlot]
+) -> |bundled_review_store|::RetainedInsertResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current_count: u64 = store.entry_count;
+    let outcome: |bundled_review_store|::RetainedInsertResult = match additions.length > U64_LIMIT - current_count {
+        true -> |bundled_review_store|::RetainedInsertResult {
+                status: |bundled_review_store|::REVIEW_STORE_ERR_CAPACITY,
+                count: current_count
+            },
+        false -> {
+            let needed_length: u64 = current_count + additions.length;
+            match |dynamic_buffer|::resize_zeroed_in_place::<|bundled_review_store|::RetainedReviewSlot>(@mutable store.slots, needed_length) {
+                false -> |bundled_review_store|::RetainedInsertResult {
+                        status: |bundled_review_store|::REVIEW_STORE_ERR_CAPACITY,
+                        count: current_count
+                    },
+                true -> {
+                    let result: |bundled_review_store|::RetainedInsertResult = |candidate|::cand_retained_review_merge_sorted_slice(
+                        |dynamic_buffer|::as_mut_slice::<|bundled_review_store|::RetainedReviewSlot>(@mutable store.slots),
+                        current_count,
+                        additions
+                    );
+                    let next_count: u64 = min_u64(result.count, needed_length);
+                    |dynamic_buffer|::truncate::<|bundled_review_store|::RetainedReviewSlot>(@mutable store.slots, next_count);
+                    store.entry_count = next_count;
+                    result
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// Unbounded two-pass candidate review driver
+// =========================================================================
+
+machine make_driver_capacity_error(
+) -> |candidate|::TwoPassReviewOutcome
+    reaches none
+{
+    let zero_acc: |candidate|::SourceCompletionAccounting = |candidate|::zero_accounting();
+    |candidate|::TwoPassReviewOutcome {
+        status: |candidate|::CAND_ERR_CAPACITY,
+        offending_package_id: 0u32,
+        detail_code: 3u8,
+        ran_bound_pass: false,
+        discovered_binding_count: 0u64,
+        occurrence_count: 0u64,
+        retained_policy_canonical_total: 0u64,
+        service_audit_updated_count: 0u64,
+        discovery_accounting: zero_acc,
+        bound_accounting: zero_acc,
+        total_accounting: zero_acc
+    }
+}
+
+machine prepare_candidate_scratch(
+    scratch: @mutable CandidateDriverScratch,
+    package_count: u64,
+    edge_count: u64,
+    candidate_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    candidate_scratch_clear(scratch);
+    let outcome: bool8 = match package_count > HALF_U64_LIMIT || edge_count > HALF_U64_LIMIT || candidate_count > HALF_U64_LIMIT {
+        true -> false,
+        false -> {
+            let occ_cap: u64 = package_count * 2u64;
+            let worklist_cap: u64 = max_u64(occ_cap + 1u64, edge_count + 1u64);
+            let discovered_cap: u64 = occ_cap + candidate_count;
+            let plan_ready: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable scratch.plan.masks, package_count) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                @mutable scratch.plan.worklist,
+                worklist_cap
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<|candidate|::AdmittedOccurrencePlan>(@mutable scratch.plan.plan_occurrences, occ_cap)
+                && |dynamic_buffer|::resize_zeroed_in_place::<|semantic_bindings|::OccurrenceRosterEntry>(@mutable scratch.plan.plan_roster_entries, occ_cap)
+                && |dynamic_buffer|::resize_zeroed_in_place::<|semantic_bindings|::ConsumerBindingGroup>(@mutable scratch.plan.binding_groups, occ_cap)
+                && |dynamic_buffer|::resize_zeroed_in_place::<|semantic_bindings|::ConsumerScopedSemanticBindingReviewInput>(
+                @mutable scratch.plan.discovered_inputs,
+                discovered_cap
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<|occurrences|::RetainedReviewSummary>(@mutable scratch.plan.audit_summaries, occ_cap);
+            match plan_ready {
+                false -> false,
+                true ->
+                    |dynamic_buffer|::resize_zeroed_in_place::<|review_set|::CompilerIssuedPackageReview>(@mutable scratch.passes.pass1_reviews, occ_cap)
+                        && |dynamic_buffer|::resize_zeroed_in_place::<|candidate|::RetainedOccurrenceState>(@mutable scratch.passes.pass1_states, occ_cap)
+                        && |dynamic_buffer|::resize_zeroed_in_place::<|review_set|::CompilerIssuedPackageReview>(@mutable scratch.passes.pass2_reviews, occ_cap)
+                        && |dynamic_buffer|::resize_zeroed_in_place::<|candidate|::RetainedOccurrenceState>(@mutable scratch.passes.pass2_states, occ_cap)
+                        && |dynamic_buffer|::resize_zeroed_in_place::<|review_set|::CompilerIssuedPackageReview>(@mutable scratch.passes.final_reviews, occ_cap)
+                        && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.passes.review_position_product, package_count) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                        @mutable scratch.passes.review_position_build,
+                        package_count
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+public machine run_candidate_two_pass_review(
+    scratch: @mutable CandidateDriverScratch,
+    session_open: bool8,
+    packages: @[|candidate|::CandidatePackageDescriptor],
+    root_index: u64,
+    edges: @[|cand_ros|::DependencyEdge],
+    dep_first_order: @[u64],
+    custody_entries: @[|review_set|::SourceCustodyEntry],
+    target_profile_id: u32,
+    has_execution_profile: bool8,
+    execution_profile_id: u32,
+    discovery_observations: @[|candidate|::OccurrenceCompileObservation],
+    bound_observations: @[|candidate|::OccurrenceCompileObservation],
+    dependencies: @[|candidate|::RequiredDependencyRef],
+    scope_packages: @[u32],
+    candidates: @[|review_set|::SemanticBindingReviewCandidate],
+    bundled_store: @BundledReviewStoreDriver
+) -> |candidate|::TwoPassReviewOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |candidate|::TwoPassReviewOutcome = match prepare_candidate_scratch(scratch, packages.length, edges.length, candidates.length) {
+        false -> make_driver_capacity_error(),
+        true -> {
+            let bundled_slots: @[|bundled_review_store|::RetainedReviewSlot] = bundled_store_slots(bundled_store);
+            mutable plan_occurrence_count: u64 = 0u64;
+            mutable binding_group_count: u64 = 0u64;
+            mutable pass1_review_count: u64 = 0u64;
+            mutable pass2_review_count: u64 = 0u64;
+            mutable final_review_count: u64 = 0u64;
+            let review_outcome: |candidate|::TwoPassReviewOutcome = |candidate|::review_resolved_packages_two_pass_slices(
+                session_open,
+                packages,
+                root_index,
+                edges,
+                dep_first_order,
+                custody_entries,
+                custody_entries.length,
+                target_profile_id,
+                has_execution_profile,
+                execution_profile_id,
+                discovery_observations,
+                bound_observations,
+                dependencies,
+                scope_packages,
+                candidates,
+                bundled_slots,
+                bundled_slots.length,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.plan.masks),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.plan.worklist),
+                |dynamic_buffer|::as_mut_slice::<|candidate|::AdmittedOccurrencePlan>(@mutable scratch.plan.plan_occurrences),
+                |dynamic_buffer|::as_mut_slice::<|semantic_bindings|::OccurrenceRosterEntry>(@mutable scratch.plan.plan_roster_entries),
+                @mutable plan_occurrence_count,
+                |dynamic_buffer|::as_mut_slice::<|semantic_bindings|::ConsumerBindingGroup>(@mutable scratch.plan.binding_groups),
+                @mutable binding_group_count,
+                |dynamic_buffer|::as_mut_slice::<|semantic_bindings|::ConsumerScopedSemanticBindingReviewInput>(@mutable scratch.plan.discovered_inputs),
+                |dynamic_buffer|::as_mut_slice::<|review_set|::CompilerIssuedPackageReview>(@mutable scratch.passes.pass1_reviews),
+                @mutable pass1_review_count,
+                |dynamic_buffer|::as_mut_slice::<|candidate|::RetainedOccurrenceState>(@mutable scratch.passes.pass1_states),
+                |dynamic_buffer|::as_mut_slice::<|review_set|::CompilerIssuedPackageReview>(@mutable scratch.passes.pass2_reviews),
+                @mutable pass2_review_count,
+                |dynamic_buffer|::as_mut_slice::<|candidate|::RetainedOccurrenceState>(@mutable scratch.passes.pass2_states),
+                |dynamic_buffer|::as_mut_slice::<|review_set|::CompilerIssuedPackageReview>(@mutable scratch.passes.final_reviews),
+                @mutable final_review_count,
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.passes.review_position_product),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.passes.review_position_build),
+                |dynamic_buffer|::as_mut_slice::<|occurrences|::RetainedReviewSummary>(@mutable scratch.plan.audit_summaries)
+            );
+            scratch.plan_occurrence_count = plan_occurrence_count;
+            scratch.binding_group_count = binding_group_count;
+            scratch.pass1_review_count = pass1_review_count;
+            scratch.pass2_review_count = pass2_review_count;
+            scratch.final_review_count = final_review_count;
+            review_outcome
+        }
+    };
+    outcome
+}

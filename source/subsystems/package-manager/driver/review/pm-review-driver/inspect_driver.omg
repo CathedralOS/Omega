@@ -1,0 +1,1668 @@
+// DynamicBuffer-backed driver for package inspection reports, policy authority
+// and baseline rendering, transaction change/source review rendering, and
+// tamper-proof review document recovery.
+//
+// Composes:
+//   - `{package_manager_review_inspect}/inspect.omg`
+//   - `{package_manager_review_inspect}/inspect_packages.omg`
+//   - `{package_manager_review_inspect}/policy/{policy_authority_render,policy_baseline_render,policy_rendering,policy_sections_render}.omg`
+//   - `{package_manager_review_inspect}/reports/{package_report,package_report_render,rendering}.omg`
+//   - `{pm_review_document_and_report}/review_document_and_report.omg`
+//   - `{package_manager_transaction_review_and_state}/{change_decisions_render,source_review_render}.omg`
+//   - `{package_review_decision}/document/document.omg` (sole editable review-document recovery path)
+//   - `{package_review_decision}/model/decision_model.omg`
+//
+// Every output and decision buffer is backed by growable OS-page `DynamicBuffer<T>`
+// storage with zero fixed stack caps, zero `Unsafe`, and zero `terminates?`.
+
+use {package_manager_review_inspect}/inspect.omg;
+use {package_manager_review_inspect}/inspect_packages.omg;
+use {package_manager_review_inspect}/policy/policy_authority_render.omg;
+use {package_manager_review_inspect}/policy/policy_baseline_render.omg;
+use {package_manager_review_inspect}/policy/policy_sections_render.omg;
+use {package_manager_review_inspect}/reports/package_report.omg;
+use {package_manager_review_inspect}/reports/package_report_render.omg;
+use {package_manager_review_inspect}/reports/rendering.omg;
+use {package_manager_transaction_review_and_state}/change_decisions_render.omg;
+use {package_manager_transaction_review_and_state}/source_review_render.omg;
+use {package_review_decision}/document/document.omg as review_document;
+use {package_review_decision}/model/decision_model.omg;
+use {pm_review_document_and_report}/review_document_and_report.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+const INITIAL_RENDER_CAPACITY: u64 = 4096u64;
+const GROW_RETRY_STEPS: u64 = 32u64;
+const HALF_U64_LIMIT: u64 = 4611686018427387900u64;
+
+public data PolicyRenderOutcome [copy] {
+    status: u8;
+    written_bytes: u64;
+}
+
+data InspectOutputBuffers [linear] {
+    report_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    document_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    error_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    targets: |dynamic_buffer|::DynamicBuffer<|inspect_packages|::TargetIdentityEntry>;
+    display_entries: |dynamic_buffer|::DynamicBuffer<|package_report|::PackageDisplayEntry>;
+}
+
+data InspectDecisionBuffers [linear] {
+    scanned_decisions: |dynamic_buffer|::DynamicBuffer<|decision_model|::PackagePolicyDecision>;
+    sorted_subjects: |dynamic_buffer|::DynamicBuffer<|decision_model|::PackagePolicyChangeSubjectSpec>;
+    resolved_decisions: |dynamic_buffer|::DynamicBuffer<|decision_model|::PackagePolicyDecision>;
+}
+
+data OutputBuffersCreateOutcome {
+    case Ok(buffers: InspectOutputBuffers);
+    case AllocationFailed;
+}
+
+data DecisionBuffersCreateOutcome {
+    case Ok(buffers: InspectDecisionBuffers);
+    case AllocationFailed;
+}
+
+public data InspectDriverScratch [linear] {
+    outputs: InspectOutputBuffers;
+    decisions: InspectDecisionBuffers;
+    report_len: u64;
+    document_len: u64;
+    error_len: u64;
+    target_count: u64;
+    display_entry_count: u64;
+    resolved_decision_count: u64;
+    inspection_header: |inspect_packages|::PreparedInspectionHeader;
+}
+
+public data InspectScratchCreateOutcome {
+    case Ok(scratch: InspectDriverScratch);
+    case AllocationFailed;
+}
+
+machine min_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+    ensures result <= left, result <= right
+{
+    transition left <= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+    ensures result >= left, result >= right
+{
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine initial_buffer_capacity(
+    maximum_bytes: u64
+) -> u64
+    reaches none
+    ensures result <= maximum_bytes
+{
+    min_u64(INITIAL_RENDER_CAPACITY, maximum_bytes)
+}
+
+machine next_grow_capacity(
+    current_capacity: u64,
+    maximum_bytes: u64
+) -> u64
+    reaches none
+    ensures result <= maximum_bytes
+{
+    let doubled: u64 = match {
+        current_capacity == 0u64 -> min_u64(INITIAL_RENDER_CAPACITY, maximum_bytes),
+        current_capacity > HALF_U64_LIMIT -> maximum_bytes,
+        _ -> min_u64(current_capacity * 2u64, maximum_bytes)
+    };
+    doubled
+}
+
+machine zero_digest32(
+) -> [u8; 32]
+    reaches none
+{
+    zero_value::<[u8; 32]>()
+}
+
+machine zero_inspection_header(
+) -> |inspect_packages|::PreparedInspectionHeader
+    reaches none
+{
+    |inspect_packages|::PreparedInspectionHeader {
+        inspection_identity_token: 0u64,
+        details: false,
+        offline: false,
+        has_accepted_lock: false,
+        before_build_digest: zero_digest32(),
+        has_before_lock: false,
+        before_lock_digest: zero_digest32(),
+        target_count: 0u64,
+        completed_targets: 0u64,
+        complete: false,
+        requires_decision: false,
+        max_report_bytes: 0u64,
+        report_len: 0u64
+    }
+}
+
+machine create_output_buffers(
+) -> OutputBuffersCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: OutputBuffersCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> OutputBuffersCreateOutcome::AllocationFailed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as report_bytes } -> {
+            match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move report_bytes);
+                    OutputBuffersCreateOutcome::AllocationFailed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as document_bytes } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move report_bytes);
+                            |dynamic_buffer|::release::<u8>(move document_bytes);
+                            OutputBuffersCreateOutcome::AllocationFailed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as error_bytes } -> {
+                            match |dynamic_buffer|::allocate_zeroed::<|inspect_packages|::TargetIdentityEntry>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move report_bytes);
+                                    |dynamic_buffer|::release::<u8>(move document_bytes);
+                                    |dynamic_buffer|::release::<u8>(move error_bytes);
+                                    OutputBuffersCreateOutcome::AllocationFailed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as targets } -> {
+                                    match |dynamic_buffer|::allocate_zeroed::<|package_report|::PackageDisplayEntry>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u8>(move report_bytes);
+                                            |dynamic_buffer|::release::<u8>(move document_bytes);
+                                            |dynamic_buffer|::release::<u8>(move error_bytes);
+                                            |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move targets);
+                                            OutputBuffersCreateOutcome::AllocationFailed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as display_entries } ->
+                                            OutputBuffersCreateOutcome::Ok {
+                                                buffers: InspectOutputBuffers {
+                                                    report_bytes: move report_bytes,
+                                                    document_bytes: move document_bytes,
+                                                    error_bytes: move error_bytes,
+                                                    targets: move targets,
+                                                    display_entries: move display_entries
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine release_output_buffers(
+    outputs: InspectOutputBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let InspectOutputBuffers {
+        report_bytes,
+        document_bytes,
+        error_bytes,
+        targets,
+        display_entries
+    } = move outputs;
+    |dynamic_buffer|::release::<u8>(move report_bytes);
+    |dynamic_buffer|::release::<u8>(move document_bytes);
+    |dynamic_buffer|::release::<u8>(move error_bytes);
+    |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move targets);
+    |dynamic_buffer|::release::<|package_report|::PackageDisplayEntry>(move display_entries);
+}
+
+machine create_decision_buffers(
+) -> DecisionBuffersCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: DecisionBuffersCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|decision_model|::PackagePolicyDecision>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DecisionBuffersCreateOutcome::AllocationFailed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as scanned_decisions } -> {
+            match |dynamic_buffer|::allocate_zeroed::<|decision_model|::PackagePolicyChangeSubjectSpec>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|decision_model|::PackagePolicyDecision>(move scanned_decisions);
+                    DecisionBuffersCreateOutcome::AllocationFailed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as sorted_subjects } -> {
+                    match |dynamic_buffer|::allocate_zeroed::<|decision_model|::PackagePolicyDecision>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|decision_model|::PackagePolicyDecision>(move scanned_decisions);
+                            |dynamic_buffer|::release::<|decision_model|::PackagePolicyChangeSubjectSpec>(move sorted_subjects);
+                            DecisionBuffersCreateOutcome::AllocationFailed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as resolved_decisions } ->
+                            DecisionBuffersCreateOutcome::Ok {
+                                buffers: InspectDecisionBuffers {
+                                    scanned_decisions: move scanned_decisions,
+                                    sorted_subjects: move sorted_subjects,
+                                    resolved_decisions: move resolved_decisions
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine release_decision_buffers(
+    decisions: InspectDecisionBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let InspectDecisionBuffers { scanned_decisions, sorted_subjects, resolved_decisions } = move decisions;
+    |dynamic_buffer|::release::<|decision_model|::PackagePolicyDecision>(move scanned_decisions);
+    |dynamic_buffer|::release::<|decision_model|::PackagePolicyChangeSubjectSpec>(move sorted_subjects);
+    |dynamic_buffer|::release::<|decision_model|::PackagePolicyDecision>(move resolved_decisions);
+}
+
+public machine inspect_scratch_create(
+) -> InspectScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: InspectScratchCreateOutcome = match create_output_buffers() {
+        OutputBuffersCreateOutcome::AllocationFailed -> InspectScratchCreateOutcome::AllocationFailed,
+        OutputBuffersCreateOutcome::Ok { buffers as outputs } -> {
+            match create_decision_buffers() {
+                DecisionBuffersCreateOutcome::AllocationFailed -> {
+                    release_output_buffers(move outputs);
+                    InspectScratchCreateOutcome::AllocationFailed
+                },
+                DecisionBuffersCreateOutcome::Ok { buffers as decisions } ->
+                    InspectScratchCreateOutcome::Ok {
+                        scratch: InspectDriverScratch {
+                            outputs: move outputs,
+                            decisions: move decisions,
+                            report_len: 0u64,
+                            document_len: 0u64,
+                            error_len: 0u64,
+                            target_count: 0u64,
+                            display_entry_count: 0u64,
+                            resolved_decision_count: 0u64,
+                            inspection_header: zero_inspection_header()
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine inspect_scratch_clear(
+    scratch: @mutable InspectDriverScratch
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<u8>(@mutable scratch.outputs.report_bytes);
+    |dynamic_buffer|::clear::<u8>(@mutable scratch.outputs.document_bytes);
+    |dynamic_buffer|::clear::<u8>(@mutable scratch.outputs.error_bytes);
+    |dynamic_buffer|::clear::<|inspect_packages|::TargetIdentityEntry>(@mutable scratch.outputs.targets);
+    |dynamic_buffer|::clear::<|package_report|::PackageDisplayEntry>(@mutable scratch.outputs.display_entries);
+    |dynamic_buffer|::clear::<|decision_model|::PackagePolicyDecision>(@mutable scratch.decisions.scanned_decisions);
+    |dynamic_buffer|::clear::<|decision_model|::PackagePolicyChangeSubjectSpec>(@mutable scratch.decisions.sorted_subjects);
+    |dynamic_buffer|::clear::<|decision_model|::PackagePolicyDecision>(@mutable scratch.decisions.resolved_decisions);
+    scratch.report_len = 0u64;
+    scratch.document_len = 0u64;
+    scratch.error_len = 0u64;
+    scratch.target_count = 0u64;
+    scratch.display_entry_count = 0u64;
+    scratch.resolved_decision_count = 0u64;
+    scratch.inspection_header = zero_inspection_header();
+}
+
+public machine inspect_scratch_release(
+    scratch: InspectDriverScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let InspectDriverScratch {
+        outputs,
+        decisions,
+        report_len as _,
+        document_len as _,
+        error_len as _,
+        target_count as _,
+        display_entry_count as _,
+        resolved_decision_count as _,
+        inspection_header as _
+    } = move scratch;
+    release_output_buffers(move outputs);
+    release_decision_buffers(move decisions);
+}
+
+public machine inspect_scratch_report_bytes<'view>(
+    scratch: @'view InspectDriverScratch
+) -> @'view [u8]
+    reaches none
+{
+    let all_bytes: @'view [u8] = |dynamic_buffer|::as_slice::<u8>(@scratch.outputs.report_bytes);
+    let count: u64 = min_u64(scratch.report_len, all_bytes.length);
+    @all_bytes[0u64..count]
+}
+
+public machine inspect_scratch_document_bytes<'view>(
+    scratch: @'view InspectDriverScratch
+) -> @'view [u8]
+    reaches none
+{
+    let all_bytes: @'view [u8] = |dynamic_buffer|::as_slice::<u8>(@scratch.outputs.document_bytes);
+    let count: u64 = min_u64(scratch.document_len, all_bytes.length);
+    @all_bytes[0u64..count]
+}
+
+public machine inspect_scratch_error_bytes<'view>(
+    scratch: @'view InspectDriverScratch
+) -> @'view [u8]
+    reaches none
+{
+    let all_bytes: @'view [u8] = |dynamic_buffer|::as_slice::<u8>(@scratch.outputs.error_bytes);
+    let count: u64 = min_u64(scratch.error_len, all_bytes.length);
+    @all_bytes[0u64..count]
+}
+
+public machine inspect_scratch_targets<'view>(
+    scratch: @'view InspectDriverScratch
+) -> @'view [|inspect_packages|::TargetIdentityEntry]
+    reaches none
+{
+    let all_targets: @'view [|inspect_packages|::TargetIdentityEntry] = |dynamic_buffer|::as_slice::<|inspect_packages|::TargetIdentityEntry>(@scratch.outputs.targets);
+    let count: u64 = min_u64(scratch.target_count, all_targets.length);
+    @all_targets[0u64..count]
+}
+
+public machine inspect_scratch_display_entries<'view>(
+    scratch: @'view InspectDriverScratch
+) -> @'view [|package_report|::PackageDisplayEntry]
+    reaches none
+{
+    let all_entries: @'view [|package_report|::PackageDisplayEntry] = |dynamic_buffer|::as_slice::<|package_report|::PackageDisplayEntry>(@scratch.outputs.display_entries);
+    let count: u64 = min_u64(scratch.display_entry_count, all_entries.length);
+    @all_entries[0u64..count]
+}
+
+public machine inspect_scratch_resolved_decisions<'view>(
+    scratch: @'view InspectDriverScratch
+) -> @'view [|decision_model|::PackagePolicyDecision]
+    reaches none
+{
+    let all_decisions: @'view [|decision_model|::PackagePolicyDecision] = |dynamic_buffer|::as_slice::<|decision_model|::PackagePolicyDecision>(@scratch.decisions.resolved_decisions);
+    let count: u64 = min_u64(scratch.resolved_decision_count, all_decisions.length);
+    @all_decisions[0u64..count]
+}
+
+// =========================================================================
+// 1. Report validation, disambiguation, DirectSorted lookup & display index
+// =========================================================================
+
+public machine driver_validate_report_inputs(
+    input: |review_document_and_report|::ReportCheckInput
+) -> u8
+    reaches none
+{
+    |inspect|::validate_inspection_report_inputs(input)
+}
+
+public machine driver_package_name_needs_disambiguation(
+    packages: @[|review_document_and_report|::PackageSummary],
+    name_id: u64,
+    owner_identity: u64
+) -> bool8
+    reaches none
+{
+    |inspect|::inspection_package_needs_disambiguation(packages, packages.length, name_id, owner_identity)
+}
+
+public machine driver_reviews_sorted_by_key(
+    review_keys: @[u64]
+) -> bool8
+    reaches none
+{
+    |inspect|::inspection_reviews_sorted_by_key(review_keys, review_keys.length)
+}
+
+public machine driver_find_review_range_direct_sorted(
+    review_keys: @[u64],
+    target_key: u64
+) -> |review_document_and_report|::ReviewKeyRange
+    reaches none
+{
+    |inspect|::inspection_find_review_range_direct_sorted(review_keys, review_keys.length, target_key)
+}
+
+public machine driver_build_display_index(
+    scratch: @mutable InspectDriverScratch,
+    packages: @[|package_report|::InspectionPackageRecord],
+    pool: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|package_report|::PackageDisplayEntry>(@mutable scratch.outputs.display_entries);
+    scratch.display_entry_count = 0u64;
+    let outcome: bool8 = match |dynamic_buffer|::resize_zeroed_in_place::<|package_report|::PackageDisplayEntry>(
+            @mutable scratch.outputs.display_entries,
+            packages.length
+        ) {
+        false -> false,
+        true -> {
+            let written: u64 = |package_report|::build_package_display_index(
+                packages,
+                pool,
+                |dynamic_buffer|::as_mut_slice::<|package_report|::PackageDisplayEntry>(@mutable scratch.outputs.display_entries)
+            );
+            scratch.display_entry_count = written;
+            true
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// 2. Growable package inspection report & prepared multi-target session
+// =========================================================================
+
+machine render_package_report_growing(
+    scratch: @mutable InspectDriverScratch,
+    input: |package_report_render|::PackageInspectionReportInput,
+    packages: @[|package_report_render|::GraphPackageNode],
+    edges: @[|package_report_render|::GraphEdgeRow],
+    path_steps: @[|package_report_render|::InspectionPathStep],
+    accepted_occurrences: @[|package_report_render|::AcceptedOccurrenceRow],
+    historical_rows: @[|package_report_render|::AcceptedHistoricalRow],
+    fresh_reviews: @[|package_report_render|::FreshReviewOccurrenceRow],
+    stages: @[|package_report_render|::PreparationStageRow],
+    reach_entries: @[|package_report_render|::PreparationReachEntry],
+    settled_paths: @[|rendering|::TextSpan],
+    sealed_entries: @[|package_report|::SealedOutputEntry],
+    pool: @[u8],
+    maximum_bytes: u64,
+    current_capacity: u64,
+    remaining_steps: u64
+) -> |package_report_render|::PackageInspectionReportResult
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |package_report_render|::PackageInspectionReportResult = match |dynamic_buffer|::resize_zeroed_in_place::<u8>(
+            @mutable scratch.outputs.report_bytes,
+            current_capacity
+        ) {
+        false -> |package_report_render|::PackageInspectionReportResult {
+                status: |package_report|::REPORT_ERR_BYTE_LIMIT,
+                written_bytes: 0u64
+            },
+        true -> {
+            let attempt: |package_report_render|::PackageInspectionReportResult = |inspect|::inspect_render_package_report(
+                input,
+                packages,
+                edges,
+                path_steps,
+                accepted_occurrences,
+                historical_rows,
+                fresh_reviews,
+                stages,
+                reach_entries,
+                settled_paths,
+                sealed_entries,
+                pool,
+                current_capacity,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.outputs.report_bytes)
+            );
+            let should_grow: bool8 = attempt.status == |package_report|::REPORT_ERR_BYTE_LIMIT && current_capacity < maximum_bytes && remaining_steps > 0u64;
+            match should_grow {
+                true ->
+                    render_package_report_growing(
+                        scratch,
+                        input,
+                        packages,
+                        edges,
+                        path_steps,
+                        accepted_occurrences,
+                        historical_rows,
+                        fresh_reviews,
+                        stages,
+                        reach_entries,
+                        settled_paths,
+                        sealed_entries,
+                        pool,
+                        maximum_bytes,
+                        next_grow_capacity(current_capacity, maximum_bytes),
+                        remaining_steps - 1u64
+                    ),
+                false -> {
+                    scratch.report_len = match attempt.status == |package_report|::REPORT_OK {
+                        true -> attempt.written_bytes,
+                        false -> 0u64
+                    };
+                    attempt
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine driver_render_package_report(
+    scratch: @mutable InspectDriverScratch,
+    input: |package_report_render|::PackageInspectionReportInput,
+    packages: @[|package_report_render|::GraphPackageNode],
+    edges: @[|package_report_render|::GraphEdgeRow],
+    path_steps: @[|package_report_render|::InspectionPathStep],
+    accepted_occurrences: @[|package_report_render|::AcceptedOccurrenceRow],
+    historical_rows: @[|package_report_render|::AcceptedHistoricalRow],
+    fresh_reviews: @[|package_report_render|::FreshReviewOccurrenceRow],
+    stages: @[|package_report_render|::PreparationStageRow],
+    reach_entries: @[|package_report_render|::PreparationReachEntry],
+    settled_paths: @[|rendering|::TextSpan],
+    sealed_entries: @[|package_report|::SealedOutputEntry],
+    pool: @[u8],
+    maximum_bytes: u64
+) -> |package_report_render|::PackageInspectionReportResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    scratch.report_len = 0u64;
+    render_package_report_growing(
+        scratch,
+        input,
+        packages,
+        edges,
+        path_steps,
+        accepted_occurrences,
+        historical_rows,
+        fresh_reviews,
+        stages,
+        reach_entries,
+        settled_paths,
+        sealed_entries,
+        pool,
+        maximum_bytes,
+        initial_buffer_capacity(maximum_bytes),
+        GROW_RETRY_STEPS
+    )
+}
+
+public machine driver_begin_package_inspection(
+    scratch: @mutable InspectDriverScratch,
+    inspection_identity_token: u64,
+    details: bool8,
+    offline: bool8,
+    before_build_digest: @[u8; 32],
+    has_before_lock: bool8,
+    before_lock_digest: @[u8; 32],
+    requested: @[|inspect_packages|::TargetIdentityEntry],
+    has_accepted_lock: bool8,
+    accepted_targets: @[|inspect_packages|::TargetIdentityEntry],
+    has_accepted_root_source: bool8,
+    accepted_root_request: @|inspect_packages|::RootSourceRequestSummary,
+    project_root: |rendering|::TextSpan,
+    expected_context: @[u8; 32],
+    has_host_target: bool8,
+    host_target: |inspect_packages|::TargetIdentityEntry,
+    max_report_bytes: u64,
+    pool: @[u8]
+) -> |inspect_packages|::BeginInspectionResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u8>(@mutable scratch.outputs.report_bytes);
+    |dynamic_buffer|::clear::<|inspect_packages|::TargetIdentityEntry>(@mutable scratch.outputs.targets);
+    scratch.report_len = 0u64;
+    scratch.target_count = 0u64;
+    scratch.inspection_header = zero_inspection_header();
+
+    let needed_targets: u64 = max_u64(max_u64(requested.length, accepted_targets.length), 1u64);
+    let outcome: |inspect_packages|::BeginInspectionResult = match |dynamic_buffer|::resize_zeroed_in_place::<|inspect_packages|::TargetIdentityEntry>(
+            @mutable scratch.outputs.targets,
+            needed_targets
+        ) {
+        false -> |inspect_packages|::BeginInspectionResult {
+                status: |inspect_packages|::INSPECT_ERR_CAPACITY,
+                offending_target_id: 0u32,
+                target_count: 0u64
+            },
+        true -> {
+            let begin_result: |inspect_packages|::BeginInspectionResult = |inspect|::inspect_begin_prepared_with_targets(
+                inspection_identity_token,
+                details,
+                offline,
+                before_build_digest,
+                has_before_lock,
+                before_lock_digest,
+                requested,
+                has_accepted_lock,
+                accepted_targets,
+                has_accepted_root_source,
+                accepted_root_request,
+                project_root,
+                expected_context,
+                has_host_target,
+                host_target,
+                max_report_bytes,
+                pool,
+                |dynamic_buffer|::as_mut_slice::<|inspect_packages|::TargetIdentityEntry>(@mutable scratch.outputs.targets),
+                @mutable scratch.inspection_header
+            );
+            match begin_result.status == |inspect_packages|::INSPECT_OK {
+                true -> {
+                    scratch.target_count = begin_result.target_count;
+                },
+                false -> {
+                    scratch.target_count = 0u64;
+                }
+            };
+            begin_result
+        }
+    };
+    outcome
+}
+
+machine review_inspection_target_growing(
+    scratch: @mutable InspectDriverScratch,
+    saved_header: |inspect_packages|::PreparedInspectionHeader,
+    review_in: @|inspect_packages|::TargetSourcesReviewInput,
+    report_input: |package_report_render|::PackageInspectionReportInput,
+    packages: @[|package_report_render|::GraphPackageNode],
+    edges: @[|package_report_render|::GraphEdgeRow],
+    path_steps: @[|package_report_render|::InspectionPathStep],
+    accepted_occurrences: @[|package_report_render|::AcceptedOccurrenceRow],
+    historical_rows: @[|package_report_render|::AcceptedHistoricalRow],
+    fresh_reviews: @[|package_report_render|::FreshReviewOccurrenceRow],
+    stages: @[|package_report_render|::PreparationStageRow],
+    reach_entries: @[|package_report_render|::PreparationReachEntry],
+    settled_paths: @[|rendering|::TextSpan],
+    sealed_entries: @[|package_report|::SealedOutputEntry],
+    pool: @[u8],
+    current_capacity: u64,
+    remaining_steps: u64
+) -> |inspect_packages|::ReviewTargetResult
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    scratch.inspection_header = saved_header;
+    let outcome: |inspect_packages|::ReviewTargetResult = match |dynamic_buffer|::resize_zeroed_in_place::<u8>(
+            @mutable scratch.outputs.report_bytes,
+            current_capacity
+        ) {
+        false ->
+            |inspect_packages|::ReviewTargetResult {
+                status: |inspect_packages|::INSPECT_ERR_REPORT_RENDER,
+                render_status: |package_report|::REPORT_ERR_BYTE_LIMIT,
+                section_bytes: 0u64,
+                total_report_bytes: saved_header.report_len,
+                degraded_by_graph_drift: false
+            },
+        true -> {
+            let all_targets: @[|inspect_packages|::TargetIdentityEntry] = |dynamic_buffer|::as_slice::<|inspect_packages|::TargetIdentityEntry>(@scratch.outputs.targets);
+            let target_count: u64 = min_u64(scratch.target_count, all_targets.length);
+            let attempt: |inspect_packages|::ReviewTargetResult = |inspect|::inspect_review_target_with_targets(
+                @mutable scratch.inspection_header,
+                @all_targets[0u64..target_count],
+                review_in,
+                report_input,
+                packages,
+                edges,
+                path_steps,
+                accepted_occurrences,
+                historical_rows,
+                fresh_reviews,
+                stages,
+                reach_entries,
+                settled_paths,
+                sealed_entries,
+                pool,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.outputs.report_bytes)
+            );
+            let should_grow: bool8 = attempt.status == |inspect_packages|::INSPECT_ERR_REPORT_RENDER && attempt.render_status == |package_report|::REPORT_ERR_BYTE_LIMIT
+                && current_capacity < saved_header.max_report_bytes && remaining_steps > 0u64;
+            match should_grow {
+                true ->
+                    review_inspection_target_growing(
+                        scratch,
+                        saved_header,
+                        review_in,
+                        report_input,
+                        packages,
+                        edges,
+                        path_steps,
+                        accepted_occurrences,
+                        historical_rows,
+                        fresh_reviews,
+                        stages,
+                        reach_entries,
+                        settled_paths,
+                        sealed_entries,
+                        pool,
+                        next_grow_capacity(current_capacity, saved_header.max_report_bytes),
+                        remaining_steps - 1u64
+                    ),
+                false -> {
+                    match attempt.status == |inspect_packages|::INSPECT_OK {
+                        true -> {
+                            scratch.report_len = scratch.inspection_header.report_len;
+                        },
+                        false -> {}
+                    };
+                    attempt
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine driver_review_package_inspection_target(
+    scratch: @mutable InspectDriverScratch,
+    review_in: @|inspect_packages|::TargetSourcesReviewInput,
+    report_input: |package_report_render|::PackageInspectionReportInput,
+    packages: @[|package_report_render|::GraphPackageNode],
+    edges: @[|package_report_render|::GraphEdgeRow],
+    path_steps: @[|package_report_render|::InspectionPathStep],
+    accepted_occurrences: @[|package_report_render|::AcceptedOccurrenceRow],
+    historical_rows: @[|package_report_render|::AcceptedHistoricalRow],
+    fresh_reviews: @[|package_report_render|::FreshReviewOccurrenceRow],
+    stages: @[|package_report_render|::PreparationStageRow],
+    reach_entries: @[|package_report_render|::PreparationReachEntry],
+    settled_paths: @[|rendering|::TextSpan],
+    sealed_entries: @[|package_report|::SealedOutputEntry],
+    pool: @[u8]
+) -> |inspect_packages|::ReviewTargetResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let saved_header: |inspect_packages|::PreparedInspectionHeader = scratch.inspection_header;
+    let existing_len: u64 = |dynamic_buffer|::len::<u8>(@scratch.outputs.report_bytes);
+    let start_cap: u64 = min_u64(max_u64(existing_len, INITIAL_RENDER_CAPACITY), saved_header.max_report_bytes);
+    review_inspection_target_growing(
+        scratch,
+        saved_header,
+        review_in,
+        report_input,
+        packages,
+        edges,
+        path_steps,
+        accepted_occurrences,
+        historical_rows,
+        fresh_reviews,
+        stages,
+        reach_entries,
+        settled_paths,
+        sealed_entries,
+        pool,
+        start_cap,
+        GROW_RETRY_STEPS
+    )
+}
+
+public machine driver_finish_package_inspection(
+    scratch: @InspectDriverScratch,
+    after_build_digest: @[u8; 32],
+    has_after_lock: bool8,
+    after_lock_digest: @[u8; 32]
+) -> |inspect_packages|::PackageInspectionOutcome
+    reaches none
+{
+    |inspect|::inspect_finish_header(@scratch.inspection_header, after_build_digest, has_after_lock, after_lock_digest)
+}
+
+// =========================================================================
+// 3. Growable policy authority & baseline section renderers (`policy/*_render`)
+// =========================================================================
+
+machine render_critical_authority_growing(
+    scratch: @mutable InspectDriverScratch,
+    dangers: @[|policy_authority_render|::DangerousCapabilityEntry],
+    exposed_by_owners: @[|policy_authority_render|::NominalIdentityRef],
+    slacks: @[|policy_authority_render|::SlackUseEntry],
+    pool: @[u8],
+    maximum_bytes: u64,
+    current_capacity: u64,
+    remaining_steps: u64
+) -> PolicyRenderOutcome
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PolicyRenderOutcome = match |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable scratch.outputs.report_bytes, current_capacity) {
+        false -> PolicyRenderOutcome {
+                status: |package_report|::REPORT_ERR_BYTE_LIMIT,
+                written_bytes: 0u64
+            },
+        true -> {
+            mutable bounded: |package_report|::BoundedOutput = |package_report|::bounded_output_new(current_capacity);
+            let all_display: @[|package_report|::PackageDisplayEntry] = |dynamic_buffer|::as_slice::<|package_report|::PackageDisplayEntry>(@scratch.outputs.display_entries);
+            let display_count: u64 = min_u64(scratch.display_entry_count, all_display.length);
+            |inspect|::inspect_render_critical_authority(
+                @mutable bounded,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.outputs.report_bytes),
+                dangers,
+                exposed_by_owners,
+                slacks,
+                @all_display[0u64..display_count],
+                pool
+            );
+            let should_grow: bool8 = bounded.failed && bounded.error_code == |package_report|::REPORT_ERR_BYTE_LIMIT && current_capacity < maximum_bytes
+                && remaining_steps > 0u64;
+            match should_grow {
+                true ->
+                    render_critical_authority_growing(
+                        scratch,
+                        dangers,
+                        exposed_by_owners,
+                        slacks,
+                        pool,
+                        maximum_bytes,
+                        next_grow_capacity(current_capacity, maximum_bytes),
+                        remaining_steps - 1u64
+                    ),
+                false ->
+                    match bounded.failed {
+                        true -> {
+                            scratch.report_len = 0u64;
+                            PolicyRenderOutcome { status: bounded.error_code, written_bytes: 0u64 }
+                        },
+                        false -> {
+                            scratch.report_len = bounded.writer.len;
+                            PolicyRenderOutcome {
+                                status: |package_report|::REPORT_OK,
+                                written_bytes: bounded.writer.len
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine driver_render_critical_authority(
+    scratch: @mutable InspectDriverScratch,
+    dangers: @[|policy_authority_render|::DangerousCapabilityEntry],
+    exposed_by_owners: @[|policy_authority_render|::NominalIdentityRef],
+    slacks: @[|policy_authority_render|::SlackUseEntry],
+    pool: @[u8],
+    maximum_bytes: u64
+) -> PolicyRenderOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    scratch.report_len = 0u64;
+    render_critical_authority_growing(
+        scratch,
+        dangers,
+        exposed_by_owners,
+        slacks,
+        pool,
+        maximum_bytes,
+        initial_buffer_capacity(maximum_bytes),
+        GROW_RETRY_STEPS
+    )
+}
+
+machine render_native_execution_growing(
+    scratch: @mutable InspectDriverScratch,
+    operations: @[|policy_authority_render|::NativeExecutionOperationRow],
+    providers: @[|policy_authority_render|::SelectedProviderBindingRow],
+    native_bindings: @[|policy_authority_render|::NativeBindingRow],
+    call_paths: @[|policy_authority_render|::CallPathSlice],
+    call_steps: @[|policy_authority_render|::NominalIdentityRef],
+    pool: @[u8],
+    maximum_bytes: u64,
+    current_capacity: u64,
+    remaining_steps: u64
+) -> PolicyRenderOutcome
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PolicyRenderOutcome = match |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable scratch.outputs.report_bytes, current_capacity) {
+        false -> PolicyRenderOutcome {
+                status: |package_report|::REPORT_ERR_BYTE_LIMIT,
+                written_bytes: 0u64
+            },
+        true -> {
+            mutable bounded: |package_report|::BoundedOutput = |package_report|::bounded_output_new(current_capacity);
+            let all_display: @[|package_report|::PackageDisplayEntry] = |dynamic_buffer|::as_slice::<|package_report|::PackageDisplayEntry>(@scratch.outputs.display_entries);
+            let display_count: u64 = min_u64(scratch.display_entry_count, all_display.length);
+            |inspect|::inspect_render_native_execution(
+                @mutable bounded,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.outputs.report_bytes),
+                operations,
+                providers,
+                native_bindings,
+                call_paths,
+                call_steps,
+                @all_display[0u64..display_count],
+                pool
+            );
+            let should_grow: bool8 = bounded.failed && bounded.error_code == |package_report|::REPORT_ERR_BYTE_LIMIT && current_capacity < maximum_bytes
+                && remaining_steps > 0u64;
+            match should_grow {
+                true ->
+                    render_native_execution_growing(
+                        scratch,
+                        operations,
+                        providers,
+                        native_bindings,
+                        call_paths,
+                        call_steps,
+                        pool,
+                        maximum_bytes,
+                        next_grow_capacity(current_capacity, maximum_bytes),
+                        remaining_steps - 1u64
+                    ),
+                false ->
+                    match bounded.failed {
+                        true -> {
+                            scratch.report_len = 0u64;
+                            PolicyRenderOutcome { status: bounded.error_code, written_bytes: 0u64 }
+                        },
+                        false -> {
+                            scratch.report_len = bounded.writer.len;
+                            PolicyRenderOutcome {
+                                status: |package_report|::REPORT_OK,
+                                written_bytes: bounded.writer.len
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine driver_render_native_execution(
+    scratch: @mutable InspectDriverScratch,
+    operations: @[|policy_authority_render|::NativeExecutionOperationRow],
+    providers: @[|policy_authority_render|::SelectedProviderBindingRow],
+    native_bindings: @[|policy_authority_render|::NativeBindingRow],
+    call_paths: @[|policy_authority_render|::CallPathSlice],
+    call_steps: @[|policy_authority_render|::NominalIdentityRef],
+    pool: @[u8],
+    maximum_bytes: u64
+) -> PolicyRenderOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    scratch.report_len = 0u64;
+    render_native_execution_growing(
+        scratch,
+        operations,
+        providers,
+        native_bindings,
+        call_paths,
+        call_steps,
+        pool,
+        maximum_bytes,
+        initial_buffer_capacity(maximum_bytes),
+        GROW_RETRY_STEPS
+    )
+}
+
+machine render_unsafe_authority_growing(
+    scratch: @mutable InspectDriverScratch,
+    enabled_atoms: @[|rendering|::TextSpan],
+    dependency_edges: @[|policy_authority_render|::UnsafeDependencyEdgeRow],
+    atom_spans: @[|rendering|::TextSpan],
+    findings: @[|policy_authority_render|::UnsafeFindingRow],
+    origins: @[|policy_authority_render|::UnsafeOriginRow],
+    admission_paths: @[|policy_authority_render|::UnsafeAdmissionPathRow],
+    call_steps: @[|policy_authority_render|::NominalIdentityRef],
+    pool: @[u8],
+    maximum_bytes: u64,
+    current_capacity: u64,
+    remaining_steps: u64
+) -> PolicyRenderOutcome
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PolicyRenderOutcome = match |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable scratch.outputs.report_bytes, current_capacity) {
+        false -> PolicyRenderOutcome {
+                status: |package_report|::REPORT_ERR_BYTE_LIMIT,
+                written_bytes: 0u64
+            },
+        true -> {
+            mutable bounded: |package_report|::BoundedOutput = |package_report|::bounded_output_new(current_capacity);
+            let all_display: @[|package_report|::PackageDisplayEntry] = |dynamic_buffer|::as_slice::<|package_report|::PackageDisplayEntry>(@scratch.outputs.display_entries);
+            let display_count: u64 = min_u64(scratch.display_entry_count, all_display.length);
+            |inspect|::inspect_render_unsafe_authority(
+                @mutable bounded,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.outputs.report_bytes),
+                enabled_atoms,
+                dependency_edges,
+                atom_spans,
+                findings,
+                origins,
+                admission_paths,
+                call_steps,
+                @all_display[0u64..display_count],
+                pool
+            );
+            let should_grow: bool8 = bounded.failed && bounded.error_code == |package_report|::REPORT_ERR_BYTE_LIMIT && current_capacity < maximum_bytes
+                && remaining_steps > 0u64;
+            match should_grow {
+                true ->
+                    render_unsafe_authority_growing(
+                        scratch,
+                        enabled_atoms,
+                        dependency_edges,
+                        atom_spans,
+                        findings,
+                        origins,
+                        admission_paths,
+                        call_steps,
+                        pool,
+                        maximum_bytes,
+                        next_grow_capacity(current_capacity, maximum_bytes),
+                        remaining_steps - 1u64
+                    ),
+                false ->
+                    match bounded.failed {
+                        true -> {
+                            scratch.report_len = 0u64;
+                            PolicyRenderOutcome { status: bounded.error_code, written_bytes: 0u64 }
+                        },
+                        false -> {
+                            scratch.report_len = bounded.writer.len;
+                            PolicyRenderOutcome {
+                                status: |package_report|::REPORT_OK,
+                                written_bytes: bounded.writer.len
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine driver_render_unsafe_authority(
+    scratch: @mutable InspectDriverScratch,
+    enabled_atoms: @[|rendering|::TextSpan],
+    dependency_edges: @[|policy_authority_render|::UnsafeDependencyEdgeRow],
+    atom_spans: @[|rendering|::TextSpan],
+    findings: @[|policy_authority_render|::UnsafeFindingRow],
+    origins: @[|policy_authority_render|::UnsafeOriginRow],
+    admission_paths: @[|policy_authority_render|::UnsafeAdmissionPathRow],
+    call_steps: @[|policy_authority_render|::NominalIdentityRef],
+    pool: @[u8],
+    maximum_bytes: u64
+) -> PolicyRenderOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    scratch.report_len = 0u64;
+    render_unsafe_authority_growing(
+        scratch,
+        enabled_atoms,
+        dependency_edges,
+        atom_spans,
+        findings,
+        origins,
+        admission_paths,
+        call_steps,
+        pool,
+        maximum_bytes,
+        initial_buffer_capacity(maximum_bytes),
+        GROW_RETRY_STEPS
+    )
+}
+
+machine render_policy_baseline_growing(
+    scratch: @mutable InspectDriverScratch,
+    header: @|policy_baseline_render|::PolicyBaselineHeader,
+    type_aliases: @[|policy_baseline_render|::PublicTypeAliasRow],
+    math_defs: @[|policy_baseline_render|::MathematicalDefinitionRow],
+    domains: @[|policy_sections_render|::DomainShapeRow],
+    domain_digests: @[|policy_baseline_render|::DomainRestrictedDigestRef],
+    accepted_restricted_domains: @[[u8; 32]],
+    domain_routes: @[|policy_sections_render|::DomainEstablishmentRouteRow],
+    domain_plans: @[|policy_sections_render|::DomainAccessPlanRow],
+    domain_rules: @[|policy_sections_render|::DomainAccessCallerRuleRow],
+    domain_callers: @[|policy_sections_render|::DomainAccessCallerEntry],
+    domain_observations: @[|policy_sections_render|::DomainObservationRow],
+    domain_atoms: @[|policy_sections_render|::DomainRequirementAtomRow],
+    domain_atom_arguments: @[|rendering|::TextSpan],
+    domain_uses: @[|policy_sections_render|::DomainUseSiteIdentityRow],
+    constants: @[|policy_authority_render|::NominalIdentityRef],
+    callables: @[|policy_sections_render|::PolicyCallableRow],
+    traits: @[|policy_baseline_render|::PublicTraitRow],
+    trait_requirements: @[|policy_baseline_render|::TraitRequirementRow],
+    operators: @[|policy_baseline_render|::PublicOperatorRow],
+    dangers: @[|policy_authority_render|::DangerousCapabilityEntry],
+    exposed_by_owners: @[|policy_authority_render|::NominalIdentityRef],
+    slacks: @[|policy_authority_render|::SlackUseEntry],
+    external_supplies: @[|policy_baseline_render|::ExternalSupplyRow],
+    native_bindings: @[|policy_baseline_render|::PolicyNativeBindingRow],
+    native_angle_items: @[|rendering|::TextSpan],
+    provider_plans: @[|policy_sections_render|::ProviderPlanRow],
+    provider_bindings: @[|policy_sections_render|::ProviderPlanBindingRow],
+    provider_families: @[|policy_sections_render|::ProviderFamilyRow],
+    provider_coordinates: @[|policy_sections_render|::ProviderFamilyCoordinateRow],
+    terminal_services: @[|policy_baseline_render|::TerminalPermissionServiceRow],
+    terminal_permissions: @[|policy_baseline_render|::TerminalPermissionEntryRow],
+    all_methods: @[|policy_sections_render|::ServiceMethodRow],
+    all_services: @[|policy_authority_render|::ServiceIdentityRef],
+    all_invocations: @[|policy_sections_render|::SynchronousInvocationRef],
+    all_flows: @[|policy_sections_render|::CapabilityFlowRow],
+    all_installations: @[|policy_sections_render|::UnresolvedInstallationRow],
+    all_contracts: @[|rendering|::TextSpan],
+    opaque_declarations: @[|policy_authority_render|::NominalIdentityRef],
+    opaque_candidates: @[|policy_sections_render|::OpaqueCandidateRow],
+    opaque_selections: @[|policy_sections_render|::OpaqueSelectionRow],
+    opaque_demands: @[|policy_sections_render|::OpaqueDemandRow],
+    carried_types: @[|policy_baseline_render|::CarriedTypeDependencyRow],
+    boundary_demands: @[|policy_baseline_render|::BoundaryDemandRow],
+    boundary_realizations: @[|policy_baseline_render|::BoundaryRealizationRow],
+    pool: @[u8],
+    maximum_bytes: u64,
+    current_capacity: u64,
+    remaining_steps: u64
+) -> PolicyRenderOutcome
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PolicyRenderOutcome = match |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable scratch.outputs.report_bytes, current_capacity) {
+        false -> PolicyRenderOutcome {
+                status: |package_report|::REPORT_ERR_BYTE_LIMIT,
+                written_bytes: 0u64
+            },
+        true -> {
+            mutable bounded: |package_report|::BoundedOutput = |package_report|::bounded_output_new(current_capacity);
+            let all_display: @[|package_report|::PackageDisplayEntry] = |dynamic_buffer|::as_slice::<|package_report|::PackageDisplayEntry>(@scratch.outputs.display_entries);
+            let display_count: u64 = min_u64(scratch.display_entry_count, all_display.length);
+            |inspect|::inspect_render_policy_baseline(
+                @mutable bounded,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.outputs.report_bytes),
+                header,
+                type_aliases,
+                math_defs,
+                domains,
+                domain_digests,
+                accepted_restricted_domains,
+                domain_routes,
+                domain_plans,
+                domain_rules,
+                domain_callers,
+                domain_observations,
+                domain_atoms,
+                domain_atom_arguments,
+                domain_uses,
+                constants,
+                callables,
+                traits,
+                trait_requirements,
+                operators,
+                dangers,
+                exposed_by_owners,
+                slacks,
+                external_supplies,
+                native_bindings,
+                native_angle_items,
+                provider_plans,
+                provider_bindings,
+                provider_families,
+                provider_coordinates,
+                terminal_services,
+                terminal_permissions,
+                all_methods,
+                all_services,
+                all_invocations,
+                all_flows,
+                all_installations,
+                all_contracts,
+                opaque_declarations,
+                opaque_candidates,
+                opaque_selections,
+                opaque_demands,
+                carried_types,
+                boundary_demands,
+                boundary_realizations,
+                @all_display[0u64..display_count],
+                pool
+            );
+            let should_grow: bool8 = bounded.failed && bounded.error_code == |package_report|::REPORT_ERR_BYTE_LIMIT && current_capacity < maximum_bytes
+                && remaining_steps > 0u64;
+            match should_grow {
+                true ->
+                    render_policy_baseline_growing(
+                        scratch,
+                        header,
+                        type_aliases,
+                        math_defs,
+                        domains,
+                        domain_digests,
+                        accepted_restricted_domains,
+                        domain_routes,
+                        domain_plans,
+                        domain_rules,
+                        domain_callers,
+                        domain_observations,
+                        domain_atoms,
+                        domain_atom_arguments,
+                        domain_uses,
+                        constants,
+                        callables,
+                        traits,
+                        trait_requirements,
+                        operators,
+                        dangers,
+                        exposed_by_owners,
+                        slacks,
+                        external_supplies,
+                        native_bindings,
+                        native_angle_items,
+                        provider_plans,
+                        provider_bindings,
+                        provider_families,
+                        provider_coordinates,
+                        terminal_services,
+                        terminal_permissions,
+                        all_methods,
+                        all_services,
+                        all_invocations,
+                        all_flows,
+                        all_installations,
+                        all_contracts,
+                        opaque_declarations,
+                        opaque_candidates,
+                        opaque_selections,
+                        opaque_demands,
+                        carried_types,
+                        boundary_demands,
+                        boundary_realizations,
+                        pool,
+                        maximum_bytes,
+                        next_grow_capacity(current_capacity, maximum_bytes),
+                        remaining_steps - 1u64
+                    ),
+                false ->
+                    match bounded.failed {
+                        true -> {
+                            scratch.report_len = 0u64;
+                            PolicyRenderOutcome { status: bounded.error_code, written_bytes: 0u64 }
+                        },
+                        false -> {
+                            scratch.report_len = bounded.writer.len;
+                            PolicyRenderOutcome {
+                                status: |package_report|::REPORT_OK,
+                                written_bytes: bounded.writer.len
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine driver_render_policy_baseline(
+    scratch: @mutable InspectDriverScratch,
+    header: @|policy_baseline_render|::PolicyBaselineHeader,
+    type_aliases: @[|policy_baseline_render|::PublicTypeAliasRow],
+    math_defs: @[|policy_baseline_render|::MathematicalDefinitionRow],
+    domains: @[|policy_sections_render|::DomainShapeRow],
+    domain_digests: @[|policy_baseline_render|::DomainRestrictedDigestRef],
+    accepted_restricted_domains: @[[u8; 32]],
+    domain_routes: @[|policy_sections_render|::DomainEstablishmentRouteRow],
+    domain_plans: @[|policy_sections_render|::DomainAccessPlanRow],
+    domain_rules: @[|policy_sections_render|::DomainAccessCallerRuleRow],
+    domain_callers: @[|policy_sections_render|::DomainAccessCallerEntry],
+    domain_observations: @[|policy_sections_render|::DomainObservationRow],
+    domain_atoms: @[|policy_sections_render|::DomainRequirementAtomRow],
+    domain_atom_arguments: @[|rendering|::TextSpan],
+    domain_uses: @[|policy_sections_render|::DomainUseSiteIdentityRow],
+    constants: @[|policy_authority_render|::NominalIdentityRef],
+    callables: @[|policy_sections_render|::PolicyCallableRow],
+    traits: @[|policy_baseline_render|::PublicTraitRow],
+    trait_requirements: @[|policy_baseline_render|::TraitRequirementRow],
+    operators: @[|policy_baseline_render|::PublicOperatorRow],
+    dangers: @[|policy_authority_render|::DangerousCapabilityEntry],
+    exposed_by_owners: @[|policy_authority_render|::NominalIdentityRef],
+    slacks: @[|policy_authority_render|::SlackUseEntry],
+    external_supplies: @[|policy_baseline_render|::ExternalSupplyRow],
+    native_bindings: @[|policy_baseline_render|::PolicyNativeBindingRow],
+    native_angle_items: @[|rendering|::TextSpan],
+    provider_plans: @[|policy_sections_render|::ProviderPlanRow],
+    provider_bindings: @[|policy_sections_render|::ProviderPlanBindingRow],
+    provider_families: @[|policy_sections_render|::ProviderFamilyRow],
+    provider_coordinates: @[|policy_sections_render|::ProviderFamilyCoordinateRow],
+    terminal_services: @[|policy_baseline_render|::TerminalPermissionServiceRow],
+    terminal_permissions: @[|policy_baseline_render|::TerminalPermissionEntryRow],
+    all_methods: @[|policy_sections_render|::ServiceMethodRow],
+    all_services: @[|policy_authority_render|::ServiceIdentityRef],
+    all_invocations: @[|policy_sections_render|::SynchronousInvocationRef],
+    all_flows: @[|policy_sections_render|::CapabilityFlowRow],
+    all_installations: @[|policy_sections_render|::UnresolvedInstallationRow],
+    all_contracts: @[|rendering|::TextSpan],
+    opaque_declarations: @[|policy_authority_render|::NominalIdentityRef],
+    opaque_candidates: @[|policy_sections_render|::OpaqueCandidateRow],
+    opaque_selections: @[|policy_sections_render|::OpaqueSelectionRow],
+    opaque_demands: @[|policy_sections_render|::OpaqueDemandRow],
+    carried_types: @[|policy_baseline_render|::CarriedTypeDependencyRow],
+    boundary_demands: @[|policy_baseline_render|::BoundaryDemandRow],
+    boundary_realizations: @[|policy_baseline_render|::BoundaryRealizationRow],
+    pool: @[u8],
+    maximum_bytes: u64
+) -> PolicyRenderOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    scratch.report_len = 0u64;
+    render_policy_baseline_growing(
+        scratch,
+        header,
+        type_aliases,
+        math_defs,
+        domains,
+        domain_digests,
+        accepted_restricted_domains,
+        domain_routes,
+        domain_plans,
+        domain_rules,
+        domain_callers,
+        domain_observations,
+        domain_atoms,
+        domain_atom_arguments,
+        domain_uses,
+        constants,
+        callables,
+        traits,
+        trait_requirements,
+        operators,
+        dangers,
+        exposed_by_owners,
+        slacks,
+        external_supplies,
+        native_bindings,
+        native_angle_items,
+        provider_plans,
+        provider_bindings,
+        provider_families,
+        provider_coordinates,
+        terminal_services,
+        terminal_permissions,
+        all_methods,
+        all_services,
+        all_invocations,
+        all_flows,
+        all_installations,
+        all_contracts,
+        opaque_declarations,
+        opaque_candidates,
+        opaque_selections,
+        opaque_demands,
+        carried_types,
+        boundary_demands,
+        boundary_realizations,
+        pool,
+        maximum_bytes,
+        initial_buffer_capacity(maximum_bytes),
+        GROW_RETRY_STEPS
+    )
+}
+
+// =========================================================================
+// 4. Growable change-decisions & source-review rendering
+// =========================================================================
+
+machine assemble_change_decisions_growing(
+    scratch: @mutable InspectDriverScratch,
+    targets: @[|change_decisions_render|::ChangeDecisionTargetRow],
+    audits: @[|change_decisions_render|::AuditPackageEntry],
+    text_pool: @[u8],
+    resume: bool8,
+    missing_baseline: bool8,
+    byte_limit: u64,
+    current_capacity: u64,
+    remaining_steps: u64
+) -> |change_decisions_render|::ChangeDecisionsReportOutcome
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let resized: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable scratch.outputs.report_bytes, current_capacity) && |dynamic_buffer|::resize_zeroed_in_place::<u8>(
+        @mutable scratch.outputs.error_bytes,
+        current_capacity
+    );
+    let outcome: |change_decisions_render|::ChangeDecisionsReportOutcome = match resized {
+        false ->
+            |change_decisions_render|::ChangeDecisionsReportOutcome {
+                status: |change_decisions_render|::CD_ERR_CAPACITY,
+                blocked: true,
+                total_bytes: 0u64,
+                resolutions_count: 0u64,
+                reads_count: 0u64,
+                report_written: 0u64,
+                error_written: 0u64
+            },
+        true -> {
+            let attempt: |change_decisions_render|::ChangeDecisionsReportOutcome = |change_decisions_render|::assemble_change_decisions_report(
+                targets,
+                audits,
+                text_pool,
+                resume,
+                missing_baseline,
+                byte_limit,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.outputs.report_bytes),
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.outputs.error_bytes)
+            );
+            let should_grow: bool8 = attempt.status == |change_decisions_render|::CD_ERR_CAPACITY && current_capacity < byte_limit && remaining_steps > 0u64;
+            match should_grow {
+                true ->
+                    assemble_change_decisions_growing(
+                        scratch,
+                        targets,
+                        audits,
+                        text_pool,
+                        resume,
+                        missing_baseline,
+                        byte_limit,
+                        next_grow_capacity(current_capacity, byte_limit),
+                        remaining_steps - 1u64
+                    ),
+                false -> {
+                    scratch.report_len = attempt.report_written;
+                    scratch.error_len = attempt.error_written;
+                    attempt
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine driver_assemble_change_decisions_report(
+    scratch: @mutable InspectDriverScratch,
+    targets: @[|change_decisions_render|::ChangeDecisionTargetRow],
+    audits: @[|change_decisions_render|::AuditPackageEntry],
+    text_pool: @[u8],
+    resume: bool8,
+    missing_baseline: bool8,
+    byte_limit: u64
+) -> |change_decisions_render|::ChangeDecisionsReportOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    scratch.report_len = 0u64;
+    scratch.error_len = 0u64;
+    assemble_change_decisions_growing(
+        scratch,
+        targets,
+        audits,
+        text_pool,
+        resume,
+        missing_baseline,
+        byte_limit,
+        initial_buffer_capacity(byte_limit),
+        GROW_RETRY_STEPS
+    )
+}
+
+machine assemble_source_review_growing(
+    scratch: @mutable InspectDriverScratch,
+    rows: @[|source_review_render|::SourceReviewPackageRow],
+    text_pool: @[u8],
+    has_accepted_lock: bool8,
+    output_path: @[u8],
+    document_byte_limit: u64,
+    current_capacity: u64,
+    remaining_steps: u64
+) -> |source_review_render|::SourceReviewAssemblyOutcome
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let resized: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable scratch.outputs.document_bytes, current_capacity) && |dynamic_buffer|::resize_zeroed_in_place::<u8>(
+        @mutable scratch.outputs.report_bytes,
+        current_capacity
+    );
+    let outcome: |source_review_render|::SourceReviewAssemblyOutcome = match resized {
+        false ->
+            |source_review_render|::SourceReviewAssemblyOutcome {
+                status: |source_review_render|::SOURCE_REVIEW_ERR_CAPACITY,
+                document_written: 0u64,
+                report_written: 0u64,
+                appended_patches: 0u64,
+                fallback_count: 0u64
+            },
+        true -> {
+            let attempt: |source_review_render|::SourceReviewAssemblyOutcome = |source_review_render|::assemble_source_review(
+                rows,
+                text_pool,
+                has_accepted_lock,
+                output_path,
+                document_byte_limit,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.outputs.document_bytes),
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.outputs.report_bytes)
+            );
+            let should_grow: bool8 = attempt.status == |source_review_render|::SOURCE_REVIEW_ERR_CAPACITY && current_capacity < document_byte_limit
+                && remaining_steps > 0u64;
+            match should_grow {
+                true ->
+                    assemble_source_review_growing(
+                        scratch,
+                        rows,
+                        text_pool,
+                        has_accepted_lock,
+                        output_path,
+                        document_byte_limit,
+                        next_grow_capacity(current_capacity, document_byte_limit),
+                        remaining_steps - 1u64
+                    ),
+                false -> {
+                    scratch.document_len = attempt.document_written;
+                    scratch.report_len = attempt.report_written;
+                    attempt
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine driver_assemble_source_review(
+    scratch: @mutable InspectDriverScratch,
+    rows: @[|source_review_render|::SourceReviewPackageRow],
+    text_pool: @[u8],
+    has_accepted_lock: bool8,
+    output_path: @[u8],
+    document_byte_limit: u64
+) -> |source_review_render|::SourceReviewAssemblyOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    scratch.document_len = 0u64;
+    scratch.report_len = 0u64;
+    assemble_source_review_growing(
+        scratch,
+        rows,
+        text_pool,
+        has_accepted_lock,
+        output_path,
+        document_byte_limit,
+        initial_buffer_capacity(document_byte_limit),
+        GROW_RETRY_STEPS
+    )
+}
+
+// =========================================================================
+// 5. Sole tamper-proof editable review document recovery (`review/decision/document`)
+// =========================================================================
+
+public machine driver_recover_policy_review_document(
+    scratch: @mutable InspectDriverScratch,
+    changes_fingerprint: [u8; 32],
+    subjects_in: @[|decision_model|::PackagePolicyChangeSubjectSpec],
+    template_text: @[u8],
+    template_subjects: @[|decision_model|::PackagePolicyDecisionSubject],
+    actual_text: @[u8],
+    maximum_bytes: u64
+) -> |review_document|::DocumentRecoverySliceResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|decision_model|::PackagePolicyDecision>(@mutable scratch.decisions.scanned_decisions);
+    |dynamic_buffer|::clear::<|decision_model|::PackagePolicyChangeSubjectSpec>(@mutable scratch.decisions.sorted_subjects);
+    |dynamic_buffer|::clear::<|decision_model|::PackagePolicyDecision>(@mutable scratch.decisions.resolved_decisions);
+    scratch.resolved_decision_count = 0u64;
+
+    let decision_capacity: u64 = max_u64(subjects_in.length, template_subjects.length);
+    let ready: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<|decision_model|::PackagePolicyDecision>(
+        @mutable scratch.decisions.scanned_decisions,
+        decision_capacity
+    ) && |dynamic_buffer|::resize_zeroed_in_place::<|decision_model|::PackagePolicyChangeSubjectSpec>(
+        @mutable scratch.decisions.sorted_subjects,
+        subjects_in.length
+    ) && |dynamic_buffer|::resize_zeroed_in_place::<|decision_model|::PackagePolicyDecision>(@mutable scratch.decisions.resolved_decisions, decision_capacity);
+
+    let zero_subj: |decision_model|::PackagePolicyDecisionSubject = |decision_model|::zero_subject();
+    let empty_res: |decision_model|::PackagePolicySliceResolution = |decision_model|::PackagePolicySliceResolution {
+        comparison: changes_fingerprint,
+        decisions_len: 0u64,
+        error: |decision_model|::DECISION_OK,
+        error_subject: zero_subj
+    };
+    let outcome: |review_document|::DocumentRecoverySliceResult = match ready {
+        false ->
+            |review_document|::DocumentRecoverySliceResult {
+                status: |review_document|::DOC_ERR_ALLOCATION_FAILED,
+                decision_error: |decision_model|::DECISION_OK,
+                unresolved_subject: zero_subj,
+                resolution: empty_res
+            },
+        true -> {
+            let result: |review_document|::DocumentRecoverySliceResult = |review_document|::recover_package_policy_review_into(
+                changes_fingerprint,
+                subjects_in,
+                template_text,
+                template_subjects,
+                actual_text,
+                maximum_bytes,
+                |dynamic_buffer|::as_mut_slice::<|decision_model|::PackagePolicyDecision>(@mutable scratch.decisions.scanned_decisions),
+                |dynamic_buffer|::as_mut_slice::<|decision_model|::PackagePolicyChangeSubjectSpec>(@mutable scratch.decisions.sorted_subjects),
+                |dynamic_buffer|::as_mut_slice::<|decision_model|::PackagePolicyDecision>(@mutable scratch.decisions.resolved_decisions)
+            );
+            match result.status == |review_document|::DOC_OK {
+                true -> {
+                    scratch.resolved_decision_count = result.resolution.decisions_len;
+                },
+                false -> {
+                    scratch.resolved_decision_count = 0u64;
+                }
+            };
+            result
+        }
+    };
+    outcome
+}
