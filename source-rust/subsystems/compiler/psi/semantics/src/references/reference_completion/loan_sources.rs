@@ -1,6 +1,8 @@
 // Resolves incoming view occurrences, provider loan access and write footprints, and immediate `BorrowedLoanSources` for reference-bearing descriptors and contents queries.
 
-use crate::descriptor_lifetimes::StructuralTypeIndex;
+use crate::descriptor_lifetimes::{
+    DescriptorLifetime, DescriptorLocation, DescriptorSteps, StructuralTypeIndex,
+};
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{StructuralAccess, StructuralPathSegment, StructuralTypeShape};
 
@@ -767,18 +769,19 @@ fn transported_input_reference(
     Some((referent, access, family))
 }
 
-fn local_literal_source(
+fn local_literal_sources(
     module: &terminal_psi::TerminalModule,
     machine: &terminal_psi::TerminalMachine,
     type_index: &StructuralTypeIndex<'_>,
     origins: &[crate::descriptor_results::DescriptorSourceOrigin],
-) -> Option<(
-    crate::descriptor_lifetimes::DescriptorLocation,
-    crate::descriptor_lifetimes::DescriptorPosition,
-)> {
+    flow: &impl DescriptorSteps,
+) -> Option<Vec<(DescriptorLocation, DescriptorLifetime)>> {
     use crate::descriptor_results::{DescriptorCallOrigin, DescriptorSourceOrigin};
-    let place = crate::exactly_one::exactly_one(
-        origins.iter().filter_map(|origin| match origin {
+    // Require an immutable local byte literal and one definition per
+    // place. Keep each birth separate, even for equal literal contents.
+    let mut places: Vec<_> = origins
+        .iter()
+        .filter_map(|origin| match origin {
             DescriptorSourceOrigin::Backing(
                 source @ DescriptorCallOrigin::Literal {
                     machine: owner,
@@ -788,27 +791,37 @@ fn local_literal_source(
                 Some(*place)
             }
             _ => None,
-        }),
-        |_| true,
-    )?;
-    let birth = crate::exactly_one::exactly_one(
-        machine.blocks.iter().flat_map(|block| {
-            block.operations.iter().enumerate().filter_map(
-                move |(index, operation)| match operation.kind {
-                    terminal_psi::OperationKind::EstablishByteSequenceLiteral {
-                        destination,
-                        ..
-                    } if destination == place => Some((block.id, u32::try_from(index).ok()?)),
-                    _ => None,
-                },
-            )
-        }),
-        |_| true,
-    )?;
-    Some((
-        crate::descriptor_lifetimes::DescriptorLocation::whole(place),
-        birth,
-    ))
+        })
+        .collect();
+    if places.is_empty() {
+        return Some(Vec::new());
+    }
+    places.sort_unstable();
+    places.dedup();
+    let mut births = vec![None; places.len()];
+    for block in &machine.blocks {
+        for (index, operation) in block.operations.iter().enumerate() {
+            if let terminal_psi::OperationKind::EstablishByteSequenceLiteral { destination, .. } =
+                operation.kind
+                && let Ok(slot) = places.binary_search(&destination)
+            {
+                let ordinal = u32::try_from(index).ok()?;
+                if births[slot].replace((block.id, ordinal)).is_some() {
+                    return None;
+                }
+            }
+        }
+    }
+    places
+        .into_iter()
+        .zip(births)
+        .map(|(place, birth)| {
+            let literal = DescriptorLocation::whole(place);
+            let lifetime =
+                crate::descriptor_lifetimes::descriptor_location_lifetime(flow, birth?, &literal);
+            Some((literal, lifetime))
+        })
+        .collect()
 }
 
 fn immutable_view_origin(
@@ -974,40 +987,45 @@ fn borrowed_loan_sources_with_resolve<'a>(
             Err(reason) => reason,
         };
         let flow = analysis.flow_arc(machine.id).map_err(|_| unresolved)?;
-        let selected = |incoming| {
+        let selected = |incoming, literals: &[_]| {
             crate::descriptor_lifetimes::joined_loan_authority(
                 &flow,
                 (at, descriptor.clone()),
                 &joined,
                 incoming,
+                literals,
             )
+            .filter(|choice| {
+                literals.is_empty()
+                    || (choice.loans().next().is_some()
+                        && choice.nodes.iter().any(|(_, node)| {
+                            matches!(node, crate::descriptor_lifetimes::LoanChoice::Literal(_))
+                        }))
+            })
         };
-        if let Some(choice) = selected(None) {
+        if let Some(choice) = selected(None, &[]) {
             return Ok(BorrowedLoanSources::Selected(choice));
         }
         // The first arrival at a loop header may carry an input directly;
         // later arrivals can carry a view formed inside the loop (either a
         // recurring reborrow of that input or a fresh borrow of loop-local
-        // storage). Trace every arrival edge back to either a live joined loan
-        // or the unique incoming entry view.
+        // storage). Trace every arrival edge back to a live joined loan,
+        // a local byte literal, or the unique incoming entry view.
         let origins = analysis
             .symbolic_source_origins(machine.id, at, descriptor)
             .ok_or(unresolved)?;
         let type_index = analysis.type_index();
-        if machine
+        let literals: Vec<_> = if machine
             .structural_place_type(descriptor.root)
             .and_then(|ty| borrowed_descriptor_shape(type_index, ty, &descriptor.path))
             .is_some_and(|shape| shape.is_shared_readable_byte_view())
-            && let Some((literal, birth)) =
-                local_literal_source(module, machine, type_index, &origins)
-            && let Some(choice) =
-                crate::descriptor_lifetimes::DescriptorLoanChoice::joined_with_literal(
-                    &flow,
-                    (at, descriptor.clone()),
-                    &joined,
-                    literal,
-                    birth,
-                )
+        {
+            local_literal_sources(module, machine, type_index, &origins, &flow).ok_or(unresolved)?
+        } else {
+            Vec::new()
+        };
+        if !literals.is_empty()
+            && let Some(choice) = selected(None, &literals)
         {
             return Ok(BorrowedLoanSources::Selected(choice));
         }
@@ -1029,7 +1047,7 @@ fn borrowed_loan_sources_with_resolve<'a>(
             (machine.entry, 0),
             &original,
         );
-        return selected(Some((&original, &incoming)))
+        return selected(Some((&original, &incoming)), &literals)
             .filter(|choice| choice.includes_incoming() && choice.loans().next().is_some())
             .map(BorrowedLoanSources::Selected)
             .ok_or(unresolved);
