@@ -1,6 +1,7 @@
 use streaming_columns.omg as streaming;
 use {psi_packed_tables}/columns.omg;
 use publication/sections/tables/semantic_extension_tables_access.omg as access_tables;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg as fields;
 use publication/providers/provider_candidates.omg as candidates;
 use {wire}/codec_bytes.omg;
@@ -84,7 +85,7 @@ public machine encode_semantic_module_with_all_extensions(
                 false -> {
                     let lists: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], entry.offset, scalar_catalogs);
                     let apps: |codec_bytes|::WriteResult = match lists.ok {
-                        true -> |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], lists.next_pos, folded_and_apps),
+                        true -> write_folded_and_scalar_applications(input, @mutable scratch.encode_arena[..], lists.next_pos, folded_and_apps),
                         false -> failed
                     };
                     let declared: |codec_bytes|::WriteResult = match apps.ok {
@@ -120,6 +121,110 @@ public machine encode_semantic_module_with_all_extensions(
         }
     };
     outcome
+}
+
+// Streams Section 9 (`folded_constants`) and Section 10 (`scalar_applications`)
+// directly into the declaration arena without fixed-capacity staging buffers.
+// Callers supplying pre-encoded extension bytes require `scalar_application_count == 0`.
+machine write_folded_and_scalar_applications(
+    input: @|canon|::CanonicalPublishInput,
+    output: @mutable [u8],
+    offset: u64,
+    folded_and_apps: @[u8]
+) -> |codec_bytes|::WriteResult {
+    let failed: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
+    let count: u64 = input.scalar_application_count;
+    let outcome: |codec_bytes|::WriteResult = match {
+        count == 0u64 -> |codec_bytes|::write_bytes(output, offset, folded_and_apps),
+        folded_and_apps.length != 21u64 || !all_zero_bytes(folded_and_apps, 0u64) -> failed,
+        count > input.scalar_applications.length || count > 4294967295u64 || input.structural_type_count > input.structural_types.length -> failed,
+        _ -> {
+            let folded: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output, offset, @folded_and_apps[..5]);
+            let decl_count: |codec_bytes|::WriteResult = match folded.ok {
+                true -> |codec_bytes|::write_u32(output, folded.next_pos, count as u32),
+                false -> failed
+            };
+            let decls: |codec_bytes|::WriteResult = match decl_count.ok {
+                true -> write_layout_observations(input, output, decl_count.next_pos, 0u64, count),
+                false -> failed
+            };
+            match decls.ok {
+                true -> |codec_bytes|::write_bytes(output, decls.next_pos, @folded_and_apps[9..21]),
+                false -> failed
+            }
+        }
+    };
+    outcome
+
+    machine all_zero_bytes(
+        slice: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= slice.length
+        terminates by slice.length - index
+    {
+        transition {
+            index == slice.length -> true,
+            slice[index] != 0u8 -> false,
+            _ -> all_zero_bytes(slice, index + 1u64)
+        }
+    }
+
+    machine write_layout_observations(
+        input: @|canon|::CanonicalPublishInput,
+        output: @mutable [u8],
+        cursor: u64,
+        index: u64,
+        limit: u64
+    ) -> |codec_bytes|::WriteResult
+        requires index <= limit && limit <= input.scalar_applications.length
+        requires input.structural_type_count <= input.structural_types.length
+        terminates by limit - index
+    {
+        let failed_entry: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: cursor };
+        let result_status: |codec_bytes|::WriteResult = match index == limit {
+            true -> |codec_bytes|::WriteResult { ok: true, next_pos: cursor },
+            false -> {
+                let entry: |canon|::PublishedScalarApplication = input.scalar_applications[index];
+                let subject_index: u64 = entry.subject_id -| 1u64;
+                let measurement_valid: bool8 = entry.measurement == |canon|::LAYOUT_MEASUREMENT_SIZE || entry.measurement == |canon|::LAYOUT_MEASUREMENT_ALIGNMENT;
+                match {
+                    entry.subject_id == 0u64 || subject_index >= input.structural_type_count -> failed_entry,
+                    input.structural_types[subject_index].id != entry.subject_id || !measurement_valid -> failed_entry,
+                    _ -> {
+                        let scalar_type_bytes: [u8; 4] = [
+                            |places|::SCALAR_INTEGER,
+                            |places|::INT_WIRE_UNSIGNED,
+                            64u8,
+                            0u8
+                        ];
+                        let after_tag: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output, cursor, 1u8);
+                        let after_subject: |codec_bytes|::WriteResult = match after_tag.ok {
+                            true -> |codec_bytes|::write_u64(output, after_tag.next_pos, entry.subject_id),
+                            false -> failed_entry
+                        };
+                        let after_measurement: |codec_bytes|::WriteResult = match after_subject.ok {
+                            true -> |codec_bytes|::write_byte(output, after_subject.next_pos, entry.measurement),
+                            false -> failed_entry
+                        };
+                        let after_version: |codec_bytes|::WriteResult = match after_measurement.ok {
+                            true -> |codec_bytes|::write_u32(output, after_measurement.next_pos, |canon|::LAYOUT_SEMANTICS_VERSION),
+                            false -> failed_entry
+                        };
+                        let after_scalar_type: |codec_bytes|::WriteResult = match after_version.ok {
+                            true -> |codec_bytes|::write_bytes(output, after_version.next_pos, @scalar_type_bytes[..]),
+                            false -> failed_entry
+                        };
+                        match after_scalar_type.ok {
+                            true -> write_layout_observations(input, output, after_scalar_type.next_pos, index + 1u64, limit),
+                            false -> failed_entry
+                        }
+                    }
+                }
+            }
+        };
+        result_status
+    }
 }
 
 machine write_prefix(
