@@ -157,7 +157,11 @@ struct BoolDef {
 enum BoolRule {
     Comparison(TermId),
     Operand(ValueId, TermId),
-    Join(PropId),
+    Join {
+        survivor: PropId,
+        result: ValueId,
+        truth: bool,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -172,8 +176,14 @@ struct GuardEdge {
     observation_source: u32,
     definition_source: u32,
     is_negated: bool,
-    // A comparison key and its previous binding, when this edge records disequality.
-    binding: Option<(TermId, u32)>,
+    binding: GuardBinding,
+}
+
+#[derive(Clone, Copy)]
+enum GuardBinding {
+    Comparison,
+    Unequal(TermId, u32),
+    Join(ValueId),
 }
 
 #[derive(Clone, Copy)]
@@ -404,7 +414,7 @@ impl DominatorTrailState {
         self.cast_defs.truncate(mark.casts as usize);
         self.cases.truncate(mark.cases as usize);
         for edge in self.guard_edges.drain(mark.guards as usize..).rev() {
-            if let Some((term, old)) = edge.binding {
+            if let GuardBinding::Unequal(term, old) = edge.binding {
                 self.unequal[term.offset()] = old;
             }
         }
@@ -593,7 +603,7 @@ impl DominatorTrailState {
                     observation_source,
                     definition_source,
                     is_negated: !positive,
-                    binding: None,
+                    binding: GuardBinding::Comparison,
                 });
                 let tagged = GUARD_SOURCE_BIT | guard_index;
                 if positive {
@@ -611,7 +621,7 @@ impl DominatorTrailState {
                     observation_source,
                     definition_source,
                     is_negated: !positive,
-                    binding: None,
+                    binding: GuardBinding::Comparison,
                 });
                 let tagged = GUARD_SOURCE_BIT | guard_index;
                 if positive {
@@ -630,7 +640,7 @@ impl DominatorTrailState {
                     definition_source,
                     is_negated: !positive,
                     binding: if positive {
-                        None
+                        GuardBinding::Comparison
                     } else {
                         let index = comparison_term.offset();
                         if self.unequal.len() <= index {
@@ -639,10 +649,10 @@ impl DominatorTrailState {
                             heads[..self.unequal.len()].copy_from_slice(&self.unequal);
                             self.unequal = heads;
                         }
-                        Some((
+                        GuardBinding::Unequal(
                             comparison_term,
                             std::mem::replace(&mut self.unequal[index], guard_index),
-                        ))
+                        )
                     },
                 });
                 let tagged = GUARD_SOURCE_BIT | guard_index;
@@ -677,7 +687,7 @@ impl DominatorTrailState {
                             observation_source,
                             definition_source,
                             is_negated: !positive,
-                            binding: None,
+                            binding: GuardBinding::Comparison,
                         });
                         self.set_bool_value(target, value == positive, tagged);
                     }
@@ -694,7 +704,7 @@ impl DominatorTrailState {
                         observation_source,
                         definition_source,
                         is_negated: true,
-                        binding: None,
+                        binding: GuardBinding::Comparison,
                     });
                     let tagged = GUARD_SOURCE_BIT | guard_index;
                     self.set_bool_value(inner_id, !positive, tagged);
@@ -708,47 +718,66 @@ impl DominatorTrailState {
             | ScalarTermView::Other => {}
         }
     }
+    fn join_alias(arena: &MachinePropositions, part: PropId, result: ValueId) -> Option<ValueId> {
+        let FactView::Equal(subject, rhs) = arena.view(part)? else {
+            return None;
+        };
+        let ScalarTermView::Value(
+            id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ) = arena.scalar_view(subject)?
+        else {
+            return None;
+        };
+        let ScalarTermView::Value(
+            other,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ) = arena.scalar_view(rhs)?
+        else {
+            return None;
+        };
+        (id == result).then_some(other)
+    }
+    fn join_observation(arena: &MachinePropositions, part: PropId) -> Option<(ValueId, bool)> {
+        let FactView::Equal(subject, rhs) = arena.view(part)? else {
+            return None;
+        };
+        let ScalarTermView::Value(
+            id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ) = arena.scalar_view(subject)?
+        else {
+            return None;
+        };
+        let ScalarTermView::Boolean(value) = arena.scalar_view(rhs)? else {
+            return None;
+        };
+        Some((id, value))
+    }
     fn propagate_join(
         &mut self,
         arena: &MachinePropositions,
-        join: PropId,
+        survivor: PropId,
+        result: ValueId,
         source: u32,
         truth: bool,
         observation: u32,
     ) {
-        let Some(FactView::Disjunction([first, second])) = arena.view(join) else {
+        let Some(FactView::Conjunction(parts)) = arena.view(survivor) else {
             return;
         };
-        for (rejected, survivor) in [(first, second), (second, first)] {
-            if let Some(FactView::Conjunction([assignment, _])) = arena.view(*rejected)
-                && let Some(FactView::Equal(subject, constant)) = arena.view(*assignment)
-                && let Some(ScalarTermView::Boolean(opposite)) = arena.scalar_view(constant)
-                && opposite != truth
-                && let Some(FactView::Conjunction([alias, guard])) = arena.view(*survivor)
-                && let Some(FactView::Equal(result, other)) = arena.view(*alias)
-                && result == subject
-                && let Some(ScalarTermView::Value(
-                    other,
-                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                )) = arena.scalar_view(other)
-                && let Some(FactView::Equal(condition, expected)) = arena.view(*guard)
-                && let Some(ScalarTermView::Value(
-                    condition,
-                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                )) = arena.scalar_view(condition)
-                && let Some(ScalarTermView::Boolean(expected)) = arena.scalar_view(expected)
-            {
-                let tagged = GUARD_SOURCE_BIT | length(self.guard_edges.len());
-                self.guard_edges.push(GuardEdge {
-                    observation_source: observation,
-                    definition_source: source,
-                    is_negated: !truth,
-                    binding: None,
-                });
-                for (id, value) in [(condition, expected), (other, truth)] {
-                    self.set_bool_value(id, value, tagged);
-                }
-                return;
+        let tagged = GUARD_SOURCE_BIT | length(self.guard_edges.len());
+        self.guard_edges.push(GuardEdge {
+            observation_source: observation,
+            definition_source: source,
+            is_negated: !truth,
+            binding: GuardBinding::Join(result),
+        });
+        for &part in parts {
+            if let Some(other) = Self::join_alias(arena, part, result) {
+                self.set_bool_value(other, truth, tagged);
+            } else if let Some((condition, expected)) = Self::join_observation(arena, part) {
+                self.set_bool_value(condition, expected, tagged);
             }
         }
     }
@@ -780,8 +809,21 @@ impl DominatorTrailState {
                         self.record_guard_comparison(arena, term, positive, obs, def.source);
                     }
                 }
-                BoolRule::Join(join) => {
-                    self.propagate_join(arena, join, def.source, truth, observation_source)
+                BoolRule::Join {
+                    survivor,
+                    result,
+                    truth: required,
+                } => {
+                    if truth == required {
+                        self.propagate_join(
+                            arena,
+                            survivor,
+                            result,
+                            def.source,
+                            truth,
+                            observation_source,
+                        );
+                    }
                 }
             }
         }
@@ -937,23 +979,45 @@ impl DominatorTrailState {
         }
 
         if let FactView::Disjunction([first, second]) = view {
-            for arm in [first, second] {
-                if let Some(FactView::Conjunction([assignment, _])) = arena.view(*arm)
-                    && let Some(FactView::Equal(subject, constant)) = arena.view(*assignment)
-                    && let Some(ScalarTermView::Value(
-                        result,
-                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                    )) = arena.scalar_view(subject)
-                    && matches!(
-                        arena.scalar_view(constant),
-                        Some(ScalarTermView::Boolean(_))
-                    )
-                {
-                    self.watch_bool(result, BoolRule::Join(id), source);
-                    if let Some((truth, observation)) = self.get_bool_value(result) {
-                        self.propagate_join(arena, id, source, truth, observation);
+            for (&rejected, &survivor) in [(first, second), (second, first)] {
+                let (Some(FactView::Conjunction(parts)), Some(FactView::Conjunction(remaining))) =
+                    (arena.view(rejected), arena.view(survivor))
+                else {
+                    return;
+                };
+                if parts.len() < 2 || remaining.len() < 2 {
+                    return;
+                }
+                for &part in parts {
+                    if let Some((result, opposite)) = Self::join_observation(arena, part)
+                        && remaining
+                            .iter()
+                            .any(|&alias| Self::join_alias(arena, alias, result).is_some())
+                    {
+                        let truth = !opposite;
+                        self.watch_bool(
+                            result,
+                            BoolRule::Join {
+                                survivor,
+                                result,
+                                truth,
+                            },
+                            source,
+                        );
+                        if let Some((observed, observation)) = self.get_bool_value(result)
+                            && observed == truth
+                        {
+                            self.propagate_join(
+                                arena,
+                                survivor,
+                                result,
+                                source,
+                                truth,
+                                observation,
+                            );
+                        }
+                        return;
                     }
-                    break;
                 }
             }
             return;
@@ -1743,50 +1807,79 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         target: &Proposition,
     ) -> Option<()> {
         let [first, second] = arms else { return None };
+        let GuardBinding::Join(result) = edge.binding else {
+            return None;
+        };
         let truth = !edge.is_negated;
+        let subject = ScalarTerm::value(
+            result,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
+        let observed = Proposition::Equal(subject.clone(), ScalarTerm::Boolean(truth));
+        // The online stream takes the premise first. Bind it once so both
+        // branches refer to the observation one scope outside their arm.
+        self.emit(target.clone(), Rule::ImplicationElimination)?;
+        self.emit_bool_value(result, truth, edge.observation_source)?;
+        self.emit(
+            Proposition::Implication {
+                premise: Box::new(observed.clone()),
+                conclusion: Box::new(target.clone()),
+            },
+            Rule::ImplicationIntroduction,
+        )?;
         self.emit(
             target.clone(),
             Rule::DisjunctionElimination { branch_count: 2 },
         )?;
         self.cite(edge.definition_source)?;
+        let opposite = Proposition::Equal(subject.clone(), ScalarTerm::Boolean(!truth));
+        let Proposition::Equal(other, _) = target else {
+            return None;
+        };
         for arm in [first, second] {
             let Proposition::Conjunction(parts) = arm else {
                 return None;
             };
-            let [assignment, condition] = parts.as_slice() else {
-                return None;
-            };
-            let Proposition::Equal(subject @ ScalarTerm::Value { id, .. }, rhs) = assignment else {
-                return None;
-            };
-            if rhs == &ScalarTerm::Boolean(!truth) {
+            let conjunct = if let Some(index) = parts.iter().position(|part| part == &opposite) {
                 self.explosion(target)?;
                 self.emit(
                     Proposition::Falsehood,
                     Rule::ValueEqualityTransport { equality_count: 1 },
                 )?;
-                self.emit_bool_value(*id, truth, edge.observation_source)?;
-            } else if condition == target {
-                self.emit(target.clone(), Rule::ConjunctionElimination { conjunct: 1 })?;
-                self.local(arm)?;
-                continue;
+                self.emit(
+                    observed.clone(),
+                    Rule::Assumption {
+                        index: usize::MAX - 1,
+                    },
+                )?;
+                index
+            } else if let Some(index) = parts.iter().position(|part| part == target) {
+                index
             } else {
-                if target != &Proposition::Equal(rhs.clone(), ScalarTerm::Boolean(truth)) {
+                if target != &Proposition::Equal(other.clone(), ScalarTerm::Boolean(truth)) {
                     return None;
                 }
+                let alias = Proposition::Equal(subject.clone(), other.clone());
+                let index = parts.iter().position(|part| part == &alias)?;
                 self.emit(
                     target.clone(),
                     Rule::EqualityTransitivity { right_first: true },
                 )?;
-                self.emit_bool_value(*id, truth, edge.observation_source)?;
                 self.emit(
-                    Proposition::Equal(rhs.clone(), subject.clone()),
+                    observed.clone(),
+                    Rule::Assumption {
+                        index: usize::MAX - 1,
+                    },
+                )?;
+                self.emit(
+                    Proposition::Equal(other.clone(), subject.clone()),
                     Rule::EqualitySymmetry,
                 )?;
-            }
+                index
+            };
             self.emit(
-                assignment.clone(),
-                Rule::ConjunctionElimination { conjunct: 0 },
+                parts[conjunct].clone(),
+                Rule::ConjunctionElimination { conjunct },
             )?;
             self.local(arm)?;
         }
@@ -2150,7 +2243,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         }
         if matches!(goal, Proposition::Falsehood) {
             for edge in &self.state.guard_edges {
-                if edge.binding.is_some()
+                if matches!(edge.binding, GuardBinding::Unequal(..))
                     && let Proposition::Equal(_, ScalarTerm::IntegerEqual { left, right, .. }) =
                         self.state.premise(edge.definition_source, self.resolve)?
                     && let Some(equality) = self
@@ -2188,12 +2281,13 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             return Some(());
         }
         if let Proposition::Disjunction(arms) = goal {
-            if let Some(index) = hint {
-                return self.query_disjunct_hint(goal, index, arms.get(index)?, depth);
-            }
-            // Scan arms for any arm directly provable on the trail so cascading
-            // short-circuit `&&`/`||` join arrivals discharge without full search.
-            for (index, arm) in arms.iter().enumerate() {
+            // A failed hint spends search steps but rolls back its proof like any other arm.
+            let preferred = hint.and_then(|index| arms.get(index).map(|arm| (index, arm)));
+            let remaining = arms
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| Some(*index) != hint);
+            for (index, arm) in preferred.into_iter().chain(remaining) {
                 if self.steps_remaining == 0 {
                     return None;
                 }
@@ -5043,6 +5137,124 @@ mod tests {
         );
     }
     #[test]
+    fn chained_boolean_joins_emit_linear_kernel_proofs() {
+        for truth in [false, true] {
+            let context = PropositionContext::from_value_types((1..=33).map(|index| {
+                (
+                    ValueId::new(index).unwrap(),
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )
+            }))
+            .unwrap();
+            let mut arena = MachinePropositions::default();
+            let mut trail = DominatorTrailState::default();
+            trail.begin(33);
+            let mut rows = Vec::new();
+            for result in 1..=16 {
+                let guard = result + 17;
+                rows.push(Proposition::Disjunction(vec![
+                    Proposition::Conjunction(vec![
+                        observed(result, !truth),
+                        observed(guard, !truth),
+                    ]),
+                    Proposition::Conjunction(vec![
+                        observed(guard, truth),
+                        Proposition::Truth,
+                        Proposition::Equal(flag(result), flag(result + 1)),
+                    ]),
+                ]));
+            }
+            rows.push(observed(1, truth));
+            for (index, row) in rows.iter().enumerate() {
+                let id = arena.intern_ref(row);
+                trail.ingest(&arena, id, length(index), false);
+            }
+            let resolve = |row: u32| &rows[row as usize];
+            for count in [1, 8, 16] {
+                let goal = observed(count + 1, truth);
+                trail.query(0, &goal, &arena, &context, resolve);
+                let tokens = trail.batch.tokens.len();
+                assert!(
+                    tokens <= 1 + 20 * count as usize,
+                    "{tokens} tokens for {count} joins"
+                );
+                let checked = trail.batch.verify_with_proof_requests(
+                    &context,
+                    rows.len(),
+                    |_| &goal,
+                    |_, row| Some((false, resolve(row))),
+                    |_| true,
+                );
+                let hit = checked[0].as_ref().expect("online join proof");
+                proof_admission::accept_proof_evidence(
+                    &context,
+                    &goal,
+                    &hit.assumptions,
+                    &hit.axioms,
+                    hit.proof.as_ref().unwrap(),
+                )
+                .expect("standalone join proof");
+            }
+
+            // Substitute the guard for the alias in the three-conjunct arm.
+            let goal = observed(2, truth);
+            trail.query(0, &goal, &arena, &context, resolve);
+            let projection = trail
+                .batch
+                .tokens
+                .iter_mut()
+                .find(|token| matches!(token.rule, Rule::ConjunctionElimination { conjunct: 2 }))
+                .expect("alias projection");
+            projection.rule = Rule::ConjunctionElimination { conjunct: 0 };
+            let checked = trail.batch.verify(
+                &context,
+                rows.len(),
+                |_| &goal,
+                |_, row| Some((false, resolve(row))),
+            );
+            assert!(checked[0].is_err());
+        }
+    }
+
+    #[test]
+    fn join_projects_only_the_surviving_conjuncts() {
+        for truth in [false, true] {
+            let join = Proposition::Disjunction(vec![
+                Proposition::Conjunction(vec![
+                    observed(5, truth),
+                    observed(7, truth),
+                    Proposition::Equal(flag(4), flag(6)),
+                ]),
+                Proposition::Conjunction(vec![
+                    observed(5, !truth),
+                    observed(4, !truth),
+                    observed(7, !truth),
+                ]),
+            ]);
+            let goals = [observed(5, truth), observed(6, truth), observed(7, truth)];
+            check_branch(
+                &[(false, join.clone()), (false, observed(4, !truth))],
+                &[],
+                &goals,
+            );
+            check_branch(
+                &[(false, observed(5, truth)), (false, join.clone())],
+                &[],
+                &[observed(6, truth)],
+            );
+            check_branch(
+                &[(false, join), (false, observed(4, truth))],
+                &goals,
+                &[
+                    observed(5, !truth),
+                    observed(6, !truth),
+                    observed(7, !truth),
+                ],
+            );
+        }
+    }
+
+    #[test]
     fn join_requires_a_refuted_arm_and_propagates_boolean_equality() {
         for truth in [true, false] {
             let join = Proposition::Disjunction(vec![
@@ -5129,22 +5341,28 @@ mod tests {
     }
 
     #[test]
-    fn hinted_conjunction_requires_the_admitted_arm_index() {
+    fn hinted_conjunction_tries_remaining_arms_and_checks_the_selected_index() {
         let context = context();
         let mut arena = MachinePropositions::default();
         let mut trail = DominatorTrailState::default();
         let fact = order(value(1), constant(5), false);
         let id = arena.intern_ref(&fact);
         let goal = Proposition::Conjunction(vec![
-            Proposition::Disjunction(vec![Proposition::Falsehood, fact.clone()]),
+            Proposition::Disjunction(vec![
+                Proposition::Falsehood,
+                order(value(1), constant(3), true),
+                fact.clone(),
+            ]),
             order(value(1), constant(6), true),
         ]);
-        for corrupt in [false, true] {
+        for (hint, corrupt) in [(0, false), (3, false), (2, true)] {
             trail.begin(3);
             trail.ingest(&arena, id, 0, false);
-            trail.query_with_hint(0, &goal, &arena, &context, |_| &fact, Some(2));
-            assert!(trail.batch.items.is_empty());
-            trail.query_with_hint(0, &goal, &arena, &context, |_| &fact, Some(1));
+            trail.query_with_hint(0, &goal, &arena, &context, |_| &fact, Some(hint));
+            assert!(matches!(
+                trail.batch.tokens[1].rule,
+                Rule::DisjunctionIntroduction { index: 2 }
+            ));
             assert_eq!(trail.batch.items.len(), 1);
             if corrupt {
                 trail.batch.tokens[1].rule = Rule::DisjunctionIntroduction { index: 0 };
