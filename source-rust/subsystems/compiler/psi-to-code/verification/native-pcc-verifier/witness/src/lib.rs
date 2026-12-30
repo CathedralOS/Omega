@@ -456,16 +456,7 @@ pub fn recompute_witness_outer_hashes(
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-struct EncodedFunctionRow([u8; FUNCTION_HEADER_BYTES]);
-
-impl Default for EncodedFunctionRow {
-    fn default() -> Self {
-        Self([0u8; FUNCTION_HEADER_BYTES])
-    }
-}
-
-fn encode_function_row(function: &FunctionWitnessHeader) -> EncodedFunctionRow {
+fn encode_function_row(function: &FunctionWitnessHeader) -> [u8; FUNCTION_HEADER_BYTES] {
     let mut row = [0u8; FUNCTION_HEADER_BYTES];
     row[0..8].copy_from_slice(&function.machine_id.to_le_bytes());
     row[8..12].copy_from_slice(&function.section_offset.to_le_bytes());
@@ -485,7 +476,7 @@ fn encode_function_row(function: &FunctionWitnessHeader) -> EncodedFunctionRow {
     row[56..60].copy_from_slice(&function.home_count.to_le_bytes());
     row[60..64].copy_from_slice(&function.obligation_start.to_le_bytes());
     row[64..68].copy_from_slice(&function.obligation_count.to_le_bytes());
-    EncodedFunctionRow(row)
+    row
 }
 
 fn encode_op_span_row(span: &OpSpan) -> [u8; OP_SPAN_BYTES] {
@@ -526,8 +517,12 @@ pub struct WitnessBuilder {
     abi: WitnessAbi,
     psi_vocabulary_marker: u16,
     psi_fingerprint: [u8; 32],
-    functions: Arena<EncodedFunctionRow>,
-    op_spans: Arena<[u8; OP_SPAN_BYTES]>,
+    // The emitter reserves the exact function roster. Write headers and spans
+    // into their final positions as they arrive. Only append at the back so
+    // conversion to Vec reuses this contiguous allocation.
+    output: std::collections::VecDeque<u8>,
+    function_end: usize,
+    span_start: usize,
     homes: Arena<[u8; HOME_ENTRY_BYTES]>,
     obligations: Arena<[u8; OBLIGATION_ENTRY_BYTES]>,
 }
@@ -547,15 +542,25 @@ impl WitnessBuilder {
             abi,
             psi_vocabulary_marker,
             psi_fingerprint,
-            functions: Arena::new(),
-            op_spans: Arena::new(),
+            output: std::collections::VecDeque::from([0; HEADER_BYTES]),
+            function_end: HEADER_BYTES,
+            span_start: HEADER_BYTES,
             homes: Arena::new(),
             obligations: Arena::new(),
         })
     }
 
     pub fn reserve_functions(&mut self, function_count: usize) {
-        self.functions.reserve(function_count);
+        let required = self.function_end + function_count * FUNCTION_HEADER_BYTES;
+        if required > self.span_start {
+            let previous_len = self.output.len();
+            self.output
+                .resize(previous_len + (required - self.span_start), 0);
+            self.output
+                .make_contiguous()
+                .copy_within(self.span_start..previous_len, required);
+            self.span_start = required;
+        }
     }
 
     pub fn push_function(
@@ -568,8 +573,8 @@ impl WitnessBuilder {
         if descriptor.function_flags & !FUNCTION_FLAG_KNOWN_MASK != 0 {
             return Err(WitnessCodecError::UnknownFlagBits);
         }
-        let op_span_start =
-            u32::try_from(self.op_spans.len()).map_err(|_| WitnessCodecError::CountOverflow)?;
+        let op_span_start = u32::try_from((self.output.len() - self.span_start) / OP_SPAN_BYTES)
+            .map_err(|_| WitnessCodecError::CountOverflow)?;
         let op_span_count =
             u32::try_from(op_spans.len()).map_err(|_| WitnessCodecError::CountOverflow)?;
         let home_start =
@@ -595,31 +600,46 @@ impl WitnessBuilder {
                 return Err(WitnessCodecError::UnknownFlagBits);
             }
         }
-        self.op_spans
-            .insert_many(op_spans.iter().map(encode_op_span_row));
+        if self.function_end == self.span_start {
+            // Unreserved callers grow the header region geometrically.
+            self.reserve_functions(
+                ((self.function_end - HEADER_BYTES) / FUNCTION_HEADER_BYTES).max(1),
+            );
+        }
+        // Include the growing tail in the capacity budget so finish_with
+        // never has to relocate the completed function and span tables.
+        let tail_bytes = (self.homes.len() + homes.len()) * HOME_ENTRY_BYTES
+            + (self.obligations.len() + obligations.len()) * OBLIGATION_ENTRY_BYTES;
+        self.output
+            .reserve(op_spans.len() * OP_SPAN_BYTES + tail_bytes + COMMITMENT_BYTES);
+        for span in op_spans {
+            self.output.extend(encode_op_span_row(span));
+        }
         self.homes.insert_many(homes.iter().map(encode_home_row));
         self.obligations
             .insert_many(obligations.iter().map(encode_obligation_row));
-        self.functions
-            .insert(encode_function_row(&FunctionWitnessHeader {
-                machine_id: descriptor.machine_id,
-                section_offset: descriptor.section_offset,
-                code_byte_count: descriptor.code_byte_count,
-                prologue_len: descriptor.prologue_len,
-                epilogue_count: descriptor.epilogue_count,
-                committed_frame_bytes: descriptor.committed_frame_bytes,
-                red_zone_bytes: descriptor.red_zone_bytes,
-                stack_probe_touches: descriptor.stack_probe_touches,
-                callee_saved_gpr_mask: descriptor.callee_saved_gpr_mask,
-                callee_saved_vec_mask: descriptor.callee_saved_vec_mask,
-                function_flags: descriptor.function_flags,
-                op_span_start,
-                op_span_count,
-                home_start,
-                home_count,
-                obligation_start,
-                obligation_count,
-            }));
+        let header = encode_function_row(&FunctionWitnessHeader {
+            machine_id: descriptor.machine_id,
+            section_offset: descriptor.section_offset,
+            code_byte_count: descriptor.code_byte_count,
+            prologue_len: descriptor.prologue_len,
+            epilogue_count: descriptor.epilogue_count,
+            committed_frame_bytes: descriptor.committed_frame_bytes,
+            red_zone_bytes: descriptor.red_zone_bytes,
+            stack_probe_touches: descriptor.stack_probe_touches,
+            callee_saved_gpr_mask: descriptor.callee_saved_gpr_mask,
+            callee_saved_vec_mask: descriptor.callee_saved_vec_mask,
+            function_flags: descriptor.function_flags,
+            op_span_start,
+            op_span_count,
+            home_start,
+            home_count,
+            obligation_start,
+            obligation_count,
+        });
+        let end = self.function_end + FUNCTION_HEADER_BYTES;
+        self.output.make_contiguous()[self.function_end..end].copy_from_slice(&header);
+        self.function_end = end;
         Ok(())
     }
 
@@ -632,15 +652,19 @@ impl WitnessBuilder {
         text_bytes: &[u8],
         executor: &Executor,
     ) -> Result<Vec<u8>, WitnessCodecError> {
-        let function_rows = self.functions.storage_view().items;
-        let op_span_rows = self.op_spans.storage_view().items;
+        let mut output = Vec::from(self.output);
+        if self.function_end < self.span_start {
+            output.copy_within(self.span_start.., self.function_end);
+            output.truncate(output.len() - (self.span_start - self.function_end));
+        }
         let home_rows = self.homes.storage_view().items;
         let obligation_rows = self.obligations.storage_view().items;
 
         let function_count =
-            u32::try_from(function_rows.len()).map_err(|_| WitnessCodecError::CountOverflow)?;
-        let total_op_spans =
-            u32::try_from(op_span_rows.len()).map_err(|_| WitnessCodecError::CountOverflow)?;
+            u32::try_from((self.function_end - HEADER_BYTES) / FUNCTION_HEADER_BYTES)
+                .map_err(|_| WitnessCodecError::CountOverflow)?;
+        let total_op_spans = u32::try_from((output.len() - self.function_end) / OP_SPAN_BYTES)
+            .map_err(|_| WitnessCodecError::CountOverflow)?;
         let total_home_entries =
             u32::try_from(home_rows.len()).map_err(|_| WitnessCodecError::CountOverflow)?;
         let total_obligation_entries =
@@ -657,34 +681,29 @@ impl WitnessBuilder {
             .ok_or(WitnessCodecError::CountOverflow)?;
         let text_digest = compute_text_digest_with(text_bytes, executor);
 
-        let mut output = Vec::with_capacity(total_len);
-        output.extend_from_slice(WITNESS_MAGIC);
-        output.extend_from_slice(&WITNESS_REVISION.to_le_bytes());
-        output.push(self.architecture.as_u8());
-        output.push(self.abi.as_u8());
-        output.extend_from_slice(&0u16.to_le_bytes());
-        output.extend_from_slice(&self.psi_vocabulary_marker.to_le_bytes());
-        output.extend_from_slice(&0u16.to_le_bytes());
-        output.extend_from_slice(&self.psi_fingerprint);
-        output.extend_from_slice(&text_digest);
-        output.extend_from_slice(&function_count.to_le_bytes());
-        output.extend_from_slice(&total_op_spans.to_le_bytes());
-        output.extend_from_slice(&total_home_entries.to_le_bytes());
-        output.extend_from_slice(&total_obligation_entries.to_le_bytes());
-        debug_assert_eq!(output.len(), HEADER_BYTES);
+        output.reserve(total_len - output.len());
+        let mut header = &mut output[..HEADER_BYTES];
+        for field in [
+            WITNESS_MAGIC.as_slice(),
+            &WITNESS_REVISION.to_le_bytes(),
+            &[self.architecture.as_u8(), self.abi.as_u8(), 0, 0],
+            &self.psi_vocabulary_marker.to_le_bytes(),
+            &[0, 0],
+            &self.psi_fingerprint,
+            &text_digest,
+            &function_count.to_le_bytes(),
+            &total_op_spans.to_le_bytes(),
+            &total_home_entries.to_le_bytes(),
+            &total_obligation_entries.to_le_bytes(),
+        ] {
+            let (destination, rest) = header.split_at_mut(field.len());
+            destination.copy_from_slice(field);
+            header = rest;
+        }
+        debug_assert!(header.is_empty());
 
-        for row in function_rows {
-            output.extend_from_slice(&row.0);
-        }
-        for row in op_span_rows {
-            output.extend_from_slice(row);
-        }
-        for row in home_rows {
-            output.extend_from_slice(row);
-        }
-        for row in obligation_rows {
-            output.extend_from_slice(row);
-        }
+        append_table(&mut output, home_rows.as_flattened(), executor);
+        append_table(&mut output, obligation_rows.as_flattened(), executor);
 
         debug_assert_eq!(output.len(), payload_len);
         let commitment = compute_witness_commitment_with(&output, executor);
@@ -692,6 +711,23 @@ impl WitnessBuilder {
         debug_assert_eq!(output.len(), total_len);
         Ok(output)
     }
+}
+
+fn append_table(output: &mut Vec<u8>, bytes: &[u8], executor: &impl ParallelExecutor) {
+    const MIN_CHUNK: usize = 64 * 1024;
+    let workers = executor.workers().min(bytes.len() / MIN_CHUNK);
+    if workers < 2 {
+        output.extend_from_slice(bytes);
+        return;
+    }
+    let start = output.len();
+    output.resize(start + bytes.len(), 0);
+    let chunk_size = bytes.len().div_ceil(workers);
+    let mut chunks: Vec<_> = output[start..].chunks_mut(chunk_size).collect();
+    executor.for_each_indexed(&mut chunks, |index, chunk| {
+        let offset = index * chunk_size;
+        chunk.copy_from_slice(&bytes[offset..offset + chunk.len()]);
+    });
 }
 
 fn expected_payload_bytes(
@@ -1243,6 +1279,103 @@ mod tests {
             WitnessView::parse(&tampered).unwrap_err(),
             WitnessCodecError::NonZeroReservedField
         );
+    }
+
+    #[test]
+    fn parallel_table_writes_match_serial_bytes_and_commitments() {
+        struct FourWorkers;
+        impl ParallelExecutor for FourWorkers {
+            fn workers(&self) -> usize {
+                4
+            }
+            fn for_each_indexed<Item: Send, Run: Fn(usize, &mut Item) + Sync>(
+                &self,
+                items: &mut [Item],
+                run: Run,
+            ) {
+                std::thread::scope(|scope| {
+                    for (index, item) in items.iter_mut().enumerate() {
+                        let run = &run;
+                        scope.spawn(move || run(index, item));
+                    }
+                });
+            }
+        }
+        let build = |reserve| {
+            let mut builder = WitnessBuilder::new(
+                WitnessArchitecture::X86_64,
+                WitnessAbi::SystemVAmd64,
+                330,
+                [7; 32],
+            )
+            .unwrap();
+            builder.reserve_functions(reserve);
+            for machine_id in 1..=137 {
+                let span = OpSpan {
+                    psi_op_id: machine_id as u32,
+                    code_offset: 0,
+                    code_len: 1,
+                    flags: OP_SPAN_FLAG_BODY_OP,
+                };
+                let home = HomeEntry {
+                    psi_value_id: machine_id as u32,
+                    home_kind: HomeKind::Gpr,
+                    home_flags: HOME_FLAG_OP_RESULT,
+                    reg_or_slot: 1,
+                    live_start: 0,
+                    live_end: 1,
+                };
+                let obligation = ObligationEntry {
+                    obligation_id: machine_id as u32,
+                    kind: ObligationKind::HardwareTrap,
+                    flags: 0,
+                    owner_machine_id: 0,
+                    cert_or_trap_offset: 0,
+                    psi_op_id: span.psi_op_id,
+                };
+                builder
+                    .push_function(
+                        FunctionWitnessDescriptor {
+                            machine_id,
+                            section_offset: machine_id as u32 - 1,
+                            code_byte_count: 1,
+                            prologue_len: 0,
+                            epilogue_count: 0,
+                            committed_frame_bytes: 0,
+                            red_zone_bytes: 0,
+                            stack_probe_touches: 0,
+                            callee_saved_gpr_mask: 0,
+                            callee_saved_vec_mask: 0,
+                            function_flags: 0,
+                        },
+                        &[span],
+                        &[home; 137],
+                        &[obligation; 137],
+                    )
+                    .unwrap();
+            }
+            builder
+        };
+        let text = vec![0x90; 131_073];
+        let serial = build(0).finish(&text).unwrap();
+        for reserved in [1, 137, 200] {
+            let parallel = build(reserved).finish_with(&text, &FourWorkers).unwrap();
+            assert_eq!(parallel, serial);
+            let view = WitnessView::parse(&parallel).unwrap();
+            assert_eq!(view.header().text_digest, compute_text_digest(&text));
+            let split = parallel.len() - COMMITMENT_BYTES;
+            assert_eq!(
+                parallel[split..],
+                compute_witness_commitment(&parallel[..split])
+            );
+            let last = view.function(136).unwrap();
+            assert_eq!(view.function_op_span(&last, 0).unwrap().psi_op_id, 137);
+            assert_eq!(view.function_home(&last, 136).unwrap().psi_value_id, 137);
+            assert_eq!(
+                view.function_obligation(&last, 136).unwrap().obligation_id,
+                137
+            );
+        }
     }
 
     #[test]

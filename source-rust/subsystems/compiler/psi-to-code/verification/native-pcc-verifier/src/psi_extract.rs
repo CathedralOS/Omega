@@ -14,16 +14,16 @@ use std::sync::Arc;
 use terminal_codec::CanonicalTerminalArtifact;
 use terminal_psi::machines::ByteSequenceOperand;
 use terminal_psi::{
-    AtomicAccessEvent, ElementViewRegion, FloatResultPolicy, Operation, OperationKind,
-    RecordFieldValue, RegisterAccessEvent, StructuralArgument, StructuralPathSegment,
-    TerminalAffineCleanupAction, TerminalMachine, Terminator, TrappingIntegerOperation,
+    ElementViewRegion, FloatResultPolicy, Operation, OperationKind, RecordFieldValue,
+    RegisterAccessEvent, StructuralArgument, StructuralPathSegment, TerminalAffineCleanupAction,
+    TerminalMachine, Terminator,
 };
 use terminal_wire::{EvidenceSeals, ObligationEvidenceSeal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CertificateSealError;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PsiOpSummary {
     pub direct_callee: Option<MachineId>,
     pub id: OperationId,
@@ -39,7 +39,7 @@ pub(crate) enum FullContextExit {
     System,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PsiMachineSummary {
     pub(crate) full_context_exit: Option<FullContextExit>,
     pub(crate) direct_only: bool,
@@ -54,30 +54,64 @@ pub struct PsiMachineSummary {
 
 impl PsiMachineSummary {
     pub fn extract(machine: &TerminalMachine) -> Self {
+        Self::extractor()(machine)
+    }
+
+    // One scratch set per worker range. The returned Arc slices own only the
+    // populated rows, so the next machine can reuse all four capacities.
+    fn extractor() -> impl FnMut(&TerminalMachine) -> Self {
         let mut valid_values = Vec::new();
+        let mut valid_obligations = Vec::new();
+        let mut operations = Vec::new();
+        let mut operation_obligations = Vec::new();
+        move |machine| {
+            Self::extract_with(
+                machine,
+                &mut valid_values,
+                &mut valid_obligations,
+                &mut operations,
+                &mut operation_obligations,
+            )
+        }
+    }
+
+    fn extract_with(
+        machine: &TerminalMachine,
+        valid_values: &mut Vec<u32>,
+        valid_obligations: &mut Vec<u32>,
+        operations: &mut Vec<PsiOpSummary>,
+        operation_obligations: &mut Vec<ObligationId>,
+    ) -> Self {
+        valid_values.clear();
+        valid_obligations.clear();
+        operations.clear();
+        operation_obligations.clear();
         for parameter in &machine.parameters {
-            push_u32_id(&mut valid_values, parameter.id.get());
+            push_u32_id(valid_values, parameter.id.get());
         }
         for block in &machine.blocks {
             for block_param in &block.parameters {
-                push_u32_id(&mut valid_values, block_param.id.get());
+                push_u32_id(valid_values, block_param.id.get());
             }
         }
 
-        let mut valid_obligations = Vec::new();
         for clause in &machine.contract.ensures {
-            push_u32_id(&mut valid_obligations, clause.obligation.get());
+            push_u32_id(valid_obligations, clause.obligation.get());
         }
         for ensure in &machine.contract.outcome_specific_ensures {
-            push_u32_id(&mut valid_obligations, ensure.obligation.get());
+            push_u32_id(valid_obligations, ensure.obligation.get());
         }
-        let mut operations = Vec::new();
-        let mut operation_obligations = Vec::new();
-        let mut scratch_obls = Vec::new();
+        operations.reserve(
+            machine
+                .blocks
+                .iter()
+                .map(|block| block.operations.len())
+                .sum(),
+        );
         let mut cpu_nop_count = 0u32;
         for block in &machine.blocks {
             for operation in &block.operations {
-                scratch_obls.clear();
+                let start = operation_obligations.len();
                 let is_cpu_nop = matches!(
                     operation.kind,
                     OperationKind::RegisterAccess {
@@ -89,14 +123,13 @@ impl PsiMachineSummary {
                     cpu_nop_count = cpu_nop_count.saturating_add(1);
                 }
                 let (result_value, requires_runtime_trap) =
-                    summarize_operation(operation, &mut scratch_obls);
+                    summarize_operation(operation, operation_obligations);
                 if let Some(result_val) = result_value {
-                    push_u32_id(&mut valid_values, result_val.get());
+                    push_u32_id(valid_values, result_val.get());
                 }
-                let obligations_start = operation_obligations.len() as u32;
-                for &obligation in &scratch_obls {
-                    push_u32_id(&mut valid_obligations, obligation.get());
-                    operation_obligations.push(obligation);
+                let obligations_start = start as u32;
+                for obligation in &operation_obligations[start..] {
+                    push_u32_id(valid_obligations, obligation.get());
                 }
                 let obligations_len = (operation_obligations.len() as u32) - obligations_start;
                 operations.push(PsiOpSummary {
@@ -108,7 +141,11 @@ impl PsiMachineSummary {
                     is_cpu_nop,
                 });
             }
-            collect_terminator_obligations(&block.terminator, &mut valid_obligations);
+            collect_terminator_obligations(
+                &block.terminator,
+                valid_obligations,
+                operation_obligations,
+            );
         }
 
         valid_values.sort_unstable();
@@ -142,10 +179,10 @@ impl PsiMachineSummary {
             direct_only: false,
             assembly_verbatim: machine.assembly_verbatim,
             cpu_nop_count,
-            valid_values: Arc::from(valid_values),
-            valid_obligations: Arc::from(valid_obligations),
-            operations: Arc::from(operations),
-            operation_obligations: Arc::from(operation_obligations),
+            valid_values: Arc::from(valid_values.as_slice()),
+            valid_obligations: Arc::from(valid_obligations.as_slice()),
+            operations: Arc::from(operations.as_slice()),
+            operation_obligations: Arc::from(operation_obligations.as_slice()),
         }
     }
 
@@ -179,15 +216,10 @@ fn push_u32_id(target: &mut Vec<u32>, raw_id: u64) {
     }
 }
 
-fn collect_path(
-    path: &[StructuralPathSegment],
-    inputs: &mut Vec<ValueId>,
-    obligations: &mut Vec<ObligationId>,
-) {
+fn collect_path(path: &[StructuralPathSegment], obligations: &mut Vec<ObligationId>) {
     for segment in path {
         match segment {
-            StructuralPathSegment::RuntimeIndex { index, obligation } => {
-                inputs.push(*index);
+            StructuralPathSegment::RuntimeIndex { obligation, .. } => {
                 obligations.push(*obligation);
             }
             StructuralPathSegment::AllElements
@@ -201,31 +233,25 @@ fn collect_path(
     }
 }
 
-fn collect_structural_arg(
-    argument: &StructuralArgument,
-    inputs: &mut Vec<ValueId>,
-    obligations: &mut Vec<ObligationId>,
-) {
-    collect_path(&argument.path, inputs, obligations);
+fn collect_structural_arg(argument: &StructuralArgument, obligations: &mut Vec<ObligationId>) {
+    collect_path(&argument.path, obligations);
 }
 
-fn collect_byte_seq_operand(
-    operand: &ByteSequenceOperand,
-    inputs: &mut Vec<ValueId>,
-    obligations: &mut Vec<ObligationId>,
-) {
+fn collect_byte_seq_operand(operand: &ByteSequenceOperand, obligations: &mut Vec<ObligationId>) {
     match operand {
-        ByteSequenceOperand::Whole { source, length }
-        | ByteSequenceOperand::Field { source, length, .. } => {
-            collect_structural_arg(source, inputs, obligations);
-            inputs.push(*length);
+        ByteSequenceOperand::Whole { source, .. } | ByteSequenceOperand::Field { source, .. } => {
+            collect_structural_arg(source, obligations);
         }
     }
 }
 
-fn collect_terminator_obligations(terminator: &Terminator, obligations: &mut Vec<u32>) {
-    let mut scratch_vals = Vec::new();
-    let mut scratch_obls = Vec::new();
+fn collect_terminator_obligations(
+    terminator: &Terminator,
+    obligations: &mut Vec<u32>,
+    scratch: &mut Vec<ObligationId>,
+) {
+    // Terminators contribute to the machine set but own no operation range.
+    let start = scratch.len();
     match terminator {
         Terminator::InvokeNoNormal {
             requirement_obligations,
@@ -241,17 +267,17 @@ fn collect_terminator_obligations(terminator: &Terminator, obligations: &mut Vec
                 push_u32_id(obligations, obligation.get());
             }
             for argument in structural_arguments {
-                collect_structural_arg(argument, &mut scratch_vals, &mut scratch_obls);
+                collect_structural_arg(argument, scratch);
             }
         }
         Terminator::EliminateEmpty { path, .. } => {
-            collect_path(path, &mut scratch_vals, &mut scratch_obls);
+            collect_path(path, scratch);
         }
         Terminator::StructuralCase { path, cases, .. } => {
-            collect_path(path, &mut scratch_vals, &mut scratch_obls);
+            collect_path(path, scratch);
             for case_edge in cases {
                 for argument in &case_edge.structural_arguments {
-                    collect_structural_arg(argument, &mut scratch_vals, &mut scratch_obls);
+                    collect_structural_arg(argument, scratch);
                 }
             }
         }
@@ -261,10 +287,10 @@ fn collect_terminator_obligations(terminator: &Terminator, obligations: &mut Vec
             ..
         } => {
             for argument in &when_true.structural_arguments {
-                collect_structural_arg(argument, &mut scratch_vals, &mut scratch_obls);
+                collect_structural_arg(argument, scratch);
             }
             for argument in &when_false.structural_arguments {
-                collect_structural_arg(argument, &mut scratch_vals, &mut scratch_obls);
+                collect_structural_arg(argument, scratch);
             }
         }
         Terminator::Jump {
@@ -272,14 +298,14 @@ fn collect_terminator_obligations(terminator: &Terminator, obligations: &mut Vec
             ..
         } => {
             for argument in structural_arguments {
-                collect_structural_arg(argument, &mut scratch_vals, &mut scratch_obls);
+                collect_structural_arg(argument, scratch);
             }
         }
         Terminator::PrivilegeExit {
             restored_registers, ..
         } => {
             if let Some(argument) = restored_registers {
-                collect_structural_arg(argument, &mut scratch_vals, &mut scratch_obls);
+                collect_structural_arg(argument, scratch);
             }
         }
         Terminator::Return { .. }
@@ -293,18 +319,19 @@ fn collect_terminator_obligations(terminator: &Terminator, obligations: &mut Vec
                 TerminalAffineCleanupAction::DiscardRoot(_)
                 | TerminalAffineCleanupAction::RetireHome(_) => {}
                 TerminalAffineCleanupAction::DiscardResidual(discard) => {
-                    collect_path(&discard.path, &mut scratch_vals, &mut scratch_obls);
+                    collect_path(&discard.path, scratch);
                 }
                 TerminalAffineCleanupAction::InvokeOwned(cleanup) => {
-                    collect_structural_arg(&cleanup.subject, &mut scratch_vals, &mut scratch_obls);
-                    scratch_obls.extend_from_slice(&cleanup.requirement_obligations);
+                    collect_structural_arg(&cleanup.subject, scratch);
+                    scratch.extend_from_slice(&cleanup.requirement_obligations);
                 }
             }
         }
     }
-    for obligation in scratch_obls {
+    for obligation in &scratch[start..] {
         push_u32_id(obligations, obligation.get());
     }
+    scratch.truncate(start);
 }
 
 fn summarize_operation(
@@ -312,10 +339,7 @@ fn summarize_operation(
     safety_obligations: &mut Vec<ObligationId>,
 ) -> (Option<ValueId>, bool) {
     let result_value = operation.result.scalar().map(|decl| decl.id);
-    let mut input_values = Vec::new();
     let mut requires_runtime_trap = false;
-    let mut _is_call = false;
-    let mut _is_constant = false;
 
     match &operation.kind {
         OperationKind::CpuSupports { .. }
@@ -324,8 +348,8 @@ fn summarize_operation(
         | OperationKind::ReadScalarApplication { .. }
         | OperationKind::EstablishNativeCodeLayout { .. }
         | OperationKind::MachineAddress { .. }
-        | OperationKind::EstablishZeroedStructural {}
-        | OperationKind::EstablishStructuralLocal {}
+        | OperationKind::EstablishZeroedStructural { .. }
+        | OperationKind::EstablishStructuralLocal { .. }
         | OperationKind::EstablishTrivialAffineLocal { .. }
         | OperationKind::SelectMachine { .. }
         | OperationKind::PortWrite { .. }
@@ -333,20 +357,16 @@ fn summarize_operation(
         | OperationKind::AtomicFence { .. } => {}
         OperationKind::IntegerConstant { .. }
         | OperationKind::BooleanConstant { .. }
-        | OperationKind::IeeeFloatConstant { .. } => {
-            _is_constant = true;
-        }
+        | OperationKind::IeeeFloatConstant { .. } => {}
         OperationKind::ActivateTaskRegister {
             gdt,
             task_state,
-            selector,
             scratch,
             ..
         } => {
-            collect_structural_arg(gdt, &mut input_values, safety_obligations);
-            collect_structural_arg(task_state, &mut input_values, safety_obligations);
-            input_values.push(*selector);
-            collect_structural_arg(scratch, &mut input_values, safety_obligations);
+            collect_structural_arg(gdt, safety_obligations);
+            collect_structural_arg(task_state, safety_obligations);
+            collect_structural_arg(scratch, safety_obligations);
         }
         OperationKind::PackedIntegerUnary { source, .. }
         | OperationKind::PackedFloatUnary { source, .. }
@@ -360,51 +380,36 @@ fn summarize_operation(
         | OperationKind::MoveStructuralValue { source }
         | OperationKind::ByteSequenceLength { source }
         | OperationKind::ElementViewLength { source } => {
-            collect_structural_arg(source, &mut input_values, safety_obligations);
+            collect_structural_arg(source, safety_obligations);
         }
         OperationKind::DecomposeStructuralValue { subject } => {
-            collect_structural_arg(subject, &mut input_values, safety_obligations);
+            collect_structural_arg(subject, safety_obligations);
         }
         OperationKind::PackedIntegerBinary { left, right, .. }
         | OperationKind::PackedFloatBinary { left, right, .. } => {
-            collect_structural_arg(left, &mut input_values, safety_obligations);
-            collect_structural_arg(right, &mut input_values, safety_obligations);
+            collect_structural_arg(left, safety_obligations);
+            collect_structural_arg(right, safety_obligations);
         }
         OperationKind::PackedIntegerTernary { a, b, c, .. }
         | OperationKind::PackedFloatTernary { a, b, c, .. } => {
-            collect_structural_arg(a, &mut input_values, safety_obligations);
-            collect_structural_arg(b, &mut input_values, safety_obligations);
-            collect_structural_arg(c, &mut input_values, safety_obligations);
+            collect_structural_arg(a, safety_obligations);
+            collect_structural_arg(b, safety_obligations);
+            collect_structural_arg(c, safety_obligations);
         }
-        OperationKind::ReloadSegmentDescriptors {
-            gdt,
-            selector,
-            scratch,
-            ..
-        } => {
-            collect_structural_arg(gdt, &mut input_values, safety_obligations);
-            input_values.push(*selector);
-            collect_structural_arg(scratch, &mut input_values, safety_obligations);
+        OperationKind::ReloadSegmentDescriptors { gdt, scratch, .. } => {
+            collect_structural_arg(gdt, safety_obligations);
+            collect_structural_arg(scratch, safety_obligations);
         }
-        OperationKind::BorrowAt {
-            address,
-            element_count,
-        } => {
-            input_values.push(*address);
-            if let Some(count) = element_count {
-                input_values.push(*count);
-            }
-        }
+        OperationKind::BorrowAt { .. } => {}
         OperationKind::EstablishAccessReference { source, .. } => {
-            collect_structural_arg(source, &mut input_values, safety_obligations);
+            collect_structural_arg(source, safety_obligations);
         }
         OperationKind::EstablishReference { source, storage } => {
-            collect_structural_arg(source, &mut input_values, safety_obligations);
-            if let Some(view) = storage {
-                input_values.push(view.byte_offset);
-                if let Some((_window_end, obligation)) = view.window_end {
-                    safety_obligations.push(obligation);
-                }
+            collect_structural_arg(source, safety_obligations);
+            if let Some(view) = storage
+                && let Some((_, obligation)) = view.window_end
+            {
+                safety_obligations.push(obligation);
             }
         }
         OperationKind::ReleaseReference { path, .. }
@@ -413,87 +418,60 @@ fn summarize_operation(
         | OperationKind::MoveStructuralField { path, .. }
         | OperationKind::StructuralCaseMembership { path, .. }
         | OperationKind::StructuralLeafCopy { path, .. } => {
-            collect_path(path, &mut input_values, safety_obligations);
+            collect_path(path, safety_obligations);
         }
         OperationKind::BooleanStructuralField { .. }
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::StructuralCaseLeafCopy { .. } => {}
-        OperationKind::EstablishScalarArray { elements } => {
-            input_values.extend_from_slice(elements);
-        }
-        OperationKind::EstablishActivationClaim { committed, .. } => {
-            input_values.push(*committed);
-        }
-        OperationKind::SplitActivationClaim {
-            source,
-            committed_at,
-            ..
-        } => {
-            collect_structural_arg(source, &mut input_values, safety_obligations);
-            input_values.push(*committed_at);
+        OperationKind::EstablishScalarArray { .. } => {}
+        OperationKind::EstablishActivationClaim { .. } => {}
+        OperationKind::SplitActivationClaim { source, .. } => {
+            collect_structural_arg(source, safety_obligations);
         }
         OperationKind::MergeActivationClaim { lower, upper, .. } => {
-            collect_structural_arg(lower, &mut input_values, safety_obligations);
-            collect_structural_arg(upper, &mut input_values, safety_obligations);
+            collect_structural_arg(lower, safety_obligations);
+            collect_structural_arg(upper, safety_obligations);
         }
         OperationKind::EstablishStructuralArray { elements } => {
             for element in elements {
-                collect_structural_arg(element, &mut input_values, safety_obligations);
+                collect_structural_arg(element, safety_obligations);
             }
         }
         OperationKind::EstablishPrimitiveLocal {
-            value,
-            range_obligation,
+            range_obligation, ..
         } => {
-            input_values.push(*value);
             if let Some(obligation) = range_obligation {
                 safety_obligations.push(*obligation);
             }
         }
         OperationKind::StructuralByteSequenceFieldByteStore {
-            path,
-            index,
-            value,
-            obligation,
-            ..
+            path, obligation, ..
         } => {
-            collect_path(path, &mut input_values, safety_obligations);
-            input_values.push(*index);
-            input_values.push(*value);
+            collect_path(path, safety_obligations);
             safety_obligations.push(*obligation);
         }
         OperationKind::WriteOnlyPrimitiveStore {
             path,
-            value,
             range_obligation,
             ..
         }
         | OperationKind::StructuralScalarFieldStore {
             path,
-            value,
             range_obligation,
             ..
         } => {
-            collect_path(path, &mut input_values, safety_obligations);
-            input_values.push(*value);
+            collect_path(path, safety_obligations);
             if let Some(obligation) = range_obligation {
                 safety_obligations.push(*obligation);
             }
         }
-        OperationKind::ByteSequenceStore {
-            length, obligation, ..
-        } => {
-            input_values.push(*length);
+        OperationKind::ByteSequenceStore { obligation, .. } => {
             safety_obligations.push(*obligation);
         }
         OperationKind::StructuralByteSequenceFieldStore {
-            path,
-            length,
-            obligation,
-            ..
+            path, obligation, ..
         } => {
-            collect_path(path, &mut input_values, safety_obligations);
-            input_values.push(*length);
+            collect_path(path, safety_obligations);
             safety_obligations.push(*obligation);
         }
         OperationKind::StructuralByteViewFieldStore {
@@ -501,28 +479,23 @@ fn summarize_operation(
             predicate_obligation,
             ..
         } => {
-            collect_path(path, &mut input_values, safety_obligations);
+            collect_path(path, safety_obligations);
             if let Some(obligation) = predicate_obligation {
                 safety_obligations.push(*obligation);
             }
         }
         OperationKind::StructuralByteSequenceFieldRead {
-            path,
-            index,
-            obligation,
-            ..
+            path, obligation, ..
         } => {
-            collect_path(path, &mut input_values, safety_obligations);
-            input_values.push(*index);
+            collect_path(path, safety_obligations);
             safety_obligations.push(*obligation);
         }
         OperationKind::StoreStructuralField { path, value, .. } => {
-            collect_path(path, &mut input_values, safety_obligations);
-            collect_structural_arg(value, &mut input_values, safety_obligations);
+            collect_path(path, safety_obligations);
+            collect_structural_arg(value, safety_obligations);
         }
         OperationKind::EstablishScalarCase { fields, .. } => {
             for field in fields {
-                input_values.push(field.value);
                 if let Some(obligation) = field.range_obligation {
                     safety_obligations.push(obligation);
                 }
@@ -533,18 +506,16 @@ fn summarize_operation(
             for initializer in fields {
                 match &initializer.value {
                     RecordFieldValue::Uninitialized => {}
-                    RecordFieldValue::PendingScalar { value } => input_values.push(*value),
+                    RecordFieldValue::PendingScalar { .. } => {}
                     RecordFieldValue::Scalar {
-                        value,
-                        range_obligation,
+                        range_obligation, ..
                     } => {
-                        input_values.push(*value);
                         if let Some(obligation) = range_obligation {
                             safety_obligations.push(*obligation);
                         }
                     }
                     RecordFieldValue::Structural(argument) => {
-                        collect_structural_arg(argument, &mut input_values, safety_obligations);
+                        collect_structural_arg(argument, safety_obligations);
                     }
                 }
             }
@@ -552,9 +523,9 @@ fn summarize_operation(
         OperationKind::TransformContent {
             source, parents, ..
         } => {
-            collect_structural_arg(source, &mut input_values, safety_obligations);
+            collect_structural_arg(source, safety_obligations);
             for parent in parents {
-                collect_structural_arg(parent, &mut input_values, safety_obligations);
+                collect_structural_arg(parent, safety_obligations);
             }
         }
         OperationKind::EstablishByteSequenceConcatenation {
@@ -562,175 +533,129 @@ fn summarize_operation(
             right,
             capacity_obligation,
         } => {
-            collect_byte_seq_operand(left, &mut input_values, safety_obligations);
-            collect_byte_seq_operand(right, &mut input_values, safety_obligations);
+            collect_byte_seq_operand(left, safety_obligations);
+            collect_byte_seq_operand(right, safety_obligations);
             safety_obligations.push(*capacity_obligation);
         }
         OperationKind::ByteSequenceRead {
-            source,
-            index,
-            obligation,
-            ..
+            source, obligation, ..
         } => {
-            collect_structural_arg(source, &mut input_values, safety_obligations);
-            input_values.push(*index);
+            collect_structural_arg(source, safety_obligations);
             safety_obligations.push(*obligation);
         }
         OperationKind::ByteSequenceWrite {
             destination,
-            index,
-            value,
             obligation,
             ..
         } => {
-            collect_structural_arg(destination, &mut input_values, safety_obligations);
-            input_values.push(*index);
-            input_values.push(*value);
+            collect_structural_arg(destination, safety_obligations);
             safety_obligations.push(*obligation);
         }
         OperationKind::ByteSequenceSubslice {
-            source,
-            start,
-            end,
-            obligation,
-            ..
+            source, obligation, ..
         }
         | OperationKind::ElementViewSubslice {
-            source,
-            start,
-            end,
-            obligation,
-            ..
+            source, obligation, ..
         } => {
-            collect_structural_arg(source, &mut input_values, safety_obligations);
-            input_values.push(*start);
-            input_values.push(*end);
+            collect_structural_arg(source, safety_obligations);
             safety_obligations.push(*obligation);
         }
         OperationKind::ByteSequencePredicate { operand, .. } => {
-            collect_byte_seq_operand(operand, &mut input_values, safety_obligations);
+            collect_byte_seq_operand(operand, safety_obligations);
         }
         OperationKind::ByteSequenceEqual { left, right } => {
-            collect_byte_seq_operand(left, &mut input_values, safety_obligations);
-            collect_byte_seq_operand(right, &mut input_values, safety_obligations);
+            collect_byte_seq_operand(left, safety_obligations);
+            collect_byte_seq_operand(right, safety_obligations);
         }
         OperationKind::EstablishElementView { source, region, .. }
         | OperationKind::EstablishMutableElementView { source, region, .. } => {
-            collect_structural_arg(source, &mut input_values, safety_obligations);
+            collect_structural_arg(source, safety_obligations);
             match region {
                 ElementViewRegion::WholeCollection => {}
                 ElementViewRegion::WholeRepresentation { obligation, .. } => {
                     safety_obligations.push(*obligation);
                 }
-                ElementViewRegion::RepresentationBytes {
-                    start,
-                    end,
-                    obligation,
-                } => {
-                    input_values.push(*start);
-                    input_values.push(*end);
+                ElementViewRegion::RepresentationBytes { obligation, .. } => {
                     safety_obligations.push(*obligation);
                 }
             }
         }
         OperationKind::ElementViewRead {
             source,
-            index,
             obligation,
             path,
             ..
         } => {
-            collect_structural_arg(source, &mut input_values, safety_obligations);
-            collect_path(path, &mut input_values, safety_obligations);
-            input_values.push(*index);
+            collect_structural_arg(source, safety_obligations);
+            collect_path(path, safety_obligations);
             safety_obligations.push(*obligation);
         }
         OperationKind::ElementViewFixedArray {
             source, obligation, ..
         } => {
-            collect_structural_arg(source, &mut input_values, safety_obligations);
+            collect_structural_arg(source, safety_obligations);
             safety_obligations.push(*obligation);
         }
         OperationKind::ElementViewWrite {
             destination,
             path,
-            index,
-            value,
             obligation,
             ..
         } => {
-            collect_structural_arg(destination, &mut input_values, safety_obligations);
-            collect_path(path, &mut input_values, safety_obligations);
-            input_values.push(*index);
-            input_values.push(*value);
+            collect_structural_arg(destination, safety_obligations);
+            collect_path(path, safety_obligations);
             safety_obligations.push(*obligation);
         }
         OperationKind::CallMachine {
-            callee,
-            arguments,
             structural_arguments,
             requirement_obligations,
             ..
         } => {
-            _is_call = true;
-            input_values.push(*callee);
-            input_values.extend_from_slice(arguments);
             for argument in structural_arguments {
-                collect_structural_arg(argument, &mut input_values, safety_obligations);
+                collect_structural_arg(argument, safety_obligations);
             }
             safety_obligations.extend_from_slice(requirement_obligations);
         }
         OperationKind::Call {
-            arguments,
             requirement_obligations,
             ..
         } => {
-            _is_call = true;
-            input_values.extend_from_slice(arguments);
             safety_obligations.extend_from_slice(requirement_obligations);
         }
         OperationKind::CallUnit {
-            arguments,
             structural_arguments,
             requirement_obligations,
             ..
         }
         | OperationKind::CallStructuralScalar {
-            arguments,
             structural_arguments,
             requirement_obligations,
             ..
         }
         | OperationKind::BoundaryCall {
-            arguments,
             structural_arguments,
             requirement_obligations,
             ..
         } => {
-            _is_call = true;
-            input_values.extend_from_slice(arguments);
             for argument in structural_arguments {
-                collect_structural_arg(argument, &mut input_values, safety_obligations);
+                collect_structural_arg(argument, safety_obligations);
             }
             safety_obligations.extend_from_slice(requirement_obligations);
         }
         OperationKind::CallStructuralWithScalarArguments {
-            arguments,
             structural_arguments,
             requirement_obligations,
             selected_evidence,
             ..
         } => {
-            _is_call = true;
-            input_values.extend_from_slice(arguments);
             for argument in structural_arguments {
-                collect_structural_arg(argument, &mut input_values, safety_obligations);
+                collect_structural_arg(argument, safety_obligations);
             }
             safety_obligations.extend_from_slice(requirement_obligations);
             for evidence in selected_evidence {
                 for substitution in &evidence.argument_substitutions {
                     if let Some(path) = &substitution.structural_path {
-                        collect_path(path, &mut input_values, safety_obligations);
+                        collect_path(path, safety_obligations);
                     }
                 }
             }
@@ -741,236 +666,86 @@ fn summarize_operation(
             selected_evidence,
             ..
         } => {
-            _is_call = true;
             for argument in structural_arguments {
-                collect_structural_arg(argument, &mut input_values, safety_obligations);
+                collect_structural_arg(argument, safety_obligations);
             }
             safety_obligations.extend_from_slice(requirement_obligations);
             for evidence in selected_evidence {
                 for substitution in &evidence.argument_substitutions {
                     if let Some(path) = &substitution.structural_path {
-                        collect_path(path, &mut input_values, safety_obligations);
+                        collect_path(path, safety_obligations);
                     }
                 }
             }
         }
-        OperationKind::RegisterAccess { event, .. } => match event {
-            RegisterAccessEvent::CpuPause
-            | RegisterAccessEvent::CpuNop
-            | RegisterAccessEvent::PrefetchRead { .. }
-            | RegisterAccessEvent::ProcessorHalt
-            | RegisterAccessEvent::SwapGsBase
-            | RegisterAccessEvent::SoftwareInterrupt { .. }
-            | RegisterAccessEvent::MemoryFence { .. }
-            | RegisterAccessEvent::InterruptControl { .. }
-            | RegisterAccessEvent::Read { .. }
-            | RegisterAccessEvent::CpuFeatureProbe(_)
-            | RegisterAccessEvent::TimeStampCounterRead => {}
-            RegisterAccessEvent::Write { value, .. } => input_values.push(*value),
-            RegisterAccessEvent::PortRead { port }
-            | RegisterAccessEvent::PortRead16 { port }
-            | RegisterAccessEvent::PortRead32 { port } => input_values.push(*port),
-            RegisterAccessEvent::PortWrite { port, value }
-            | RegisterAccessEvent::PortWrite16 { port, value }
-            | RegisterAccessEvent::PortWrite32 { port, value } => {
-                input_values.push(*port);
-                input_values.push(*value);
-            }
-            RegisterAccessEvent::ModelSpecificRead { index }
-            | RegisterAccessEvent::ModelSpecificEntryWrite { index, .. } => {
-                input_values.push(*index);
-            }
-            RegisterAccessEvent::ModelSpecificWrite { index, value } => {
-                input_values.push(*index);
-                input_values.push(*value);
-            }
-        },
+        OperationKind::RegisterAccess { .. } => {}
         OperationKind::FloatResultPolicy { policy } => match policy {
-            FloatResultPolicy::Trapping { raw_result } => {
-                input_values.push(*raw_result);
+            FloatResultPolicy::Trapping { .. } => {
                 requires_runtime_trap = true;
             }
-            FloatResultPolicy::Saturating {
-                raw_result,
-                eligible,
-            } => {
-                input_values.push(*raw_result);
-                input_values.push(*eligible);
-            }
+            FloatResultPolicy::Saturating { .. } => {}
         },
-        OperationKind::IeeeFloatCompare { left, right, .. }
-        | OperationKind::BooleanEqual { left, right }
-        | OperationKind::IntegerEqual { left, right }
-        | OperationKind::IntegerLessThan { left, right }
-        | OperationKind::IntegerLessOrEqual { left, right }
-        | OperationKind::IntegerBitwiseAnd { left, right }
-        | OperationKind::IntegerBitwiseOr { left, right }
-        | OperationKind::IntegerBitwiseXor { left, right }
-        | OperationKind::WrappingIntegerAdd { left, right }
-        | OperationKind::SaturatingIntegerAdd { left, right }
-        | OperationKind::WrappingIntegerSubtract { left, right }
-        | OperationKind::SaturatingIntegerSubtract { left, right }
-        | OperationKind::WrappingIntegerMultiply { left, right }
-        | OperationKind::SaturatingIntegerMultiply { left, right } => {
-            input_values.push(*left);
-            input_values.push(*right);
-        }
-        OperationKind::WrappingIntegerShiftLeft { value, count }
-        | OperationKind::WrappingIntegerShiftRight { value, count } => {
-            input_values.push(*value);
-            input_values.push(*count);
-        }
-        OperationKind::ExactIntegerShiftLeft {
-            value,
-            count,
-            obligation,
-        }
-        | OperationKind::ExactIntegerShiftRight {
-            value,
-            count,
-            obligation,
-        } => {
-            input_values.push(*value);
-            input_values.push(*count);
+        OperationKind::IeeeFloatCompare { .. }
+        | OperationKind::BooleanEqual { .. }
+        | OperationKind::IntegerEqual { .. }
+        | OperationKind::IntegerLessThan { .. }
+        | OperationKind::IntegerLessOrEqual { .. }
+        | OperationKind::IntegerBitwiseAnd { .. }
+        | OperationKind::IntegerBitwiseOr { .. }
+        | OperationKind::IntegerBitwiseXor { .. }
+        | OperationKind::WrappingIntegerAdd { .. }
+        | OperationKind::SaturatingIntegerAdd { .. }
+        | OperationKind::WrappingIntegerSubtract { .. }
+        | OperationKind::SaturatingIntegerSubtract { .. }
+        | OperationKind::WrappingIntegerMultiply { .. }
+        | OperationKind::SaturatingIntegerMultiply { .. } => {}
+        OperationKind::WrappingIntegerShiftLeft { .. }
+        | OperationKind::WrappingIntegerShiftRight { .. } => {}
+        OperationKind::ExactIntegerShiftLeft { obligation, .. }
+        | OperationKind::ExactIntegerShiftRight { obligation, .. } => {
             safety_obligations.push(*obligation);
         }
-        OperationKind::ExactIntegerAdd {
-            left,
-            right,
-            obligation,
-        }
-        | OperationKind::ExactIntegerSubtract {
-            left,
-            right,
-            obligation,
-        }
-        | OperationKind::ExactIntegerMultiply {
-            left,
-            right,
-            obligation,
-        }
-        | OperationKind::ExactIntegerDivide {
-            left,
-            right,
-            obligation,
-        }
-        | OperationKind::ExactIntegerRemainder {
-            left,
-            right,
-            obligation,
-        }
-        | OperationKind::WrappingIntegerDivide {
-            left,
-            right,
-            obligation,
-        }
-        | OperationKind::WrappingIntegerRemainder {
-            left,
-            right,
-            obligation,
-        }
-        | OperationKind::SaturatingIntegerDivide {
-            left,
-            right,
-            obligation,
-        }
-        | OperationKind::SaturatingIntegerRemainder {
-            left,
-            right,
-            obligation,
-        } => {
-            input_values.push(*left);
-            input_values.push(*right);
+        OperationKind::ExactIntegerAdd { obligation, .. }
+        | OperationKind::ExactIntegerSubtract { obligation, .. }
+        | OperationKind::ExactIntegerMultiply { obligation, .. }
+        | OperationKind::ExactIntegerDivide { obligation, .. }
+        | OperationKind::ExactIntegerRemainder { obligation, .. }
+        | OperationKind::WrappingIntegerDivide { obligation, .. }
+        | OperationKind::WrappingIntegerRemainder { obligation, .. }
+        | OperationKind::SaturatingIntegerDivide { obligation, .. }
+        | OperationKind::SaturatingIntegerRemainder { obligation, .. } => {
             safety_obligations.push(*obligation);
         }
         OperationKind::ScalarRepresentationView {
-            operand,
-            landing_obligation,
+            landing_obligation, ..
         } => {
-            input_values.push(*operand);
             if let Some(obligation) = landing_obligation {
                 safety_obligations.push(*obligation);
             }
         }
-        OperationKind::NearestIeeeFloatFusedMultiplyAdd {
-            left,
-            right,
-            addend,
-        } => {
-            input_values.push(*left);
-            input_values.push(*right);
-            input_values.push(*addend);
-        }
-        OperationKind::BooleanNot { operand }
-        | OperationKind::IntegerBitwiseNot { operand }
-        | OperationKind::IntegerBitOp { operand, .. }
-        | OperationKind::IntegerWiden { operand } => {
-            input_values.push(*operand);
-        }
-        OperationKind::IntegerExactCast {
-            operand,
-            obligation,
-        } => {
-            input_values.push(*operand);
+        OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. } => {}
+        OperationKind::BooleanNot { .. }
+        | OperationKind::IntegerBitwiseNot { .. }
+        | OperationKind::IntegerBitOp { .. }
+        | OperationKind::IntegerWiden { .. } => {}
+        OperationKind::IntegerExactCast { obligation, .. } => {
             safety_obligations.push(*obligation);
         }
-        OperationKind::TrappingInteger { operation } => {
+        OperationKind::TrappingInteger { .. } => {
             requires_runtime_trap = true;
-            match operation {
-                TrappingIntegerOperation::Add { left, right }
-                | TrappingIntegerOperation::Subtract { left, right }
-                | TrappingIntegerOperation::Multiply { left, right }
-                | TrappingIntegerOperation::Divide { left, right }
-                | TrappingIntegerOperation::Remainder { left, right } => {
-                    input_values.push(*left);
-                    input_values.push(*right);
-                }
-                TrappingIntegerOperation::ShiftLeft { value, count }
-                | TrappingIntegerOperation::ShiftRight { value, count } => {
-                    input_values.push(*value);
-                    input_values.push(*count);
-                }
-                TrappingIntegerOperation::Convert { operand } => {
-                    input_values.push(*operand);
-                }
-            }
         }
         OperationKind::AtomicAccess {
             path,
-            event,
             resident_obligation,
             ..
         } => {
-            collect_path(path, &mut input_values, safety_obligations);
-            match event {
-                AtomicAccessEvent::Load { .. } => {}
-                AtomicAccessEvent::Store { value, .. } | AtomicAccessEvent::Swap { value, .. } => {
-                    input_values.push(*value);
-                }
-                AtomicAccessEvent::ReadModifyWrite { operand, .. } => {
-                    input_values.push(*operand);
-                }
-                AtomicAccessEvent::CompareExchange {
-                    expected,
-                    replacement,
-                    ..
-                }
-                | AtomicAccessEvent::CompareExchangeOnce {
-                    expected,
-                    replacement,
-                    ..
-                } => {
-                    input_values.push(*expected);
-                    input_values.push(*replacement);
-                }
-            }
+            collect_path(path, safety_obligations);
             if let Some(obligation) = resident_obligation {
                 safety_obligations.push(*obligation);
             }
         }
     }
 
-    let _ = (&input_values, _is_call, _is_constant);
     (result_value, requires_runtime_trap)
 }
 
@@ -1043,7 +818,7 @@ impl PsiVerificationIndex {
             if effective_workers <= 1 || source_machines.len() < 64 {
                 source_machines
                     .iter()
-                    .map(PsiMachineSummary::extract)
+                    .map(PsiMachineSummary::extractor())
                     .collect()
             } else {
                 let total_weight: usize = source_machines
@@ -1069,7 +844,7 @@ impl PsiVerificationIndex {
                 executor.for_each_indexed(&mut jobs, |_, (range, out)| {
                     *out = source_machines[range.clone()]
                         .iter()
-                        .map(PsiMachineSummary::extract)
+                        .map(PsiMachineSummary::extractor())
                         .collect();
                 });
                 let mut merged = Vec::with_capacity(source_machines.len());

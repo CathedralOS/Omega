@@ -74,6 +74,29 @@ fn program_verification_index(
     .map_err(|error| realization_error("proof verification", error))
 }
 
+fn plan_verified_bodies<'proposal, 'contract>(
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+    admitted: provider_realization::abstract_lowering::AdmittedNativeRealization<'contract>,
+    planning: &plan_callables::NativeProgramPlanningRequest<'_, 'proposal, 'contract>,
+    observation: &NativePipelineObservation,
+) -> Result<
+    (
+        plan_callables::PlannedProgramBodies<'proposal>,
+        native_pcc_verifier::PsiVerificationIndex,
+    ),
+    Vec<Diagnostic>,
+> {
+    // Root reach precedes private callback planning. Inlined callees can own obligations
+    // even without an emitted body, so retain the full independent index.
+    let (program, index) = worker_budget::join(
+        || self::plan_callables::plan_program(admitted, planning, observation),
+        || program_verification_index(artifact, planning.execution),
+    );
+    let bodies = program?.bodies;
+    let pcc_psi_index = index?;
+    Ok((bodies, pcc_psi_index))
+}
+
 pub(super) fn plan_program_image<'proposal>(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     realization: AdmittedRealization<'_>,
@@ -101,8 +124,7 @@ pub(super) fn plan_program_image<'proposal>(
             .retain_program_entry(&entry)
             .map_err(|reason| realization_error("ProgramEntry access-view custody", reason))?;
     }
-    let pcc_psi_index = program_verification_index(artifact, planning.execution)?;
-    let bodies = self::plan_callables::plan_program(admitted, planning, observation)?.bodies;
+    let (bodies, pcc_psi_index) = plan_verified_bodies(artifact, admitted, planning, observation)?;
     Ok(PlannedProgramImage {
         retain_object_readback: planning.retain_object_readback,
         pcc_psi_index,
@@ -186,8 +208,7 @@ pub(super) fn plan_cohort_program_image<'proposal>(
             "cohort native compilation requires free-Unit hosted entries",
         ));
     }
-    let pcc_psi_index = program_verification_index(artifact, planning.execution)?;
-    let bodies = self::plan_callables::plan_program(admitted, planning, observation)?.bodies;
+    let (bodies, pcc_psi_index) = plan_verified_bodies(artifact, admitted, planning, observation)?;
     Ok(PlannedProgramImage {
         retain_object_readback: planning.retain_object_readback,
         pcc_psi_index,
@@ -297,3 +318,6 @@ mod tests {
         assert!(cohort_image_rejects_entry(false, false, false, false, true));
     }
 }
+
+#[cfg(test)]
+mod pcc_tests;

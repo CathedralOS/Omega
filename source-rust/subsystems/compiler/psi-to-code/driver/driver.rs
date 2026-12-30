@@ -544,9 +544,6 @@ fn produce_inner(
             Ok(product)
         }
         target::MachineModel::Register => {
-            // Admission finishes descriptor dataflow before target construction.
-            // Release its per-worker graphs before allocating the target rows.
-            worker_budget::purge_phase_memory();
             let planned = {
                 let planning = image::plan_callables::NativeProgramPlanningRequest {
                     clock,
@@ -592,9 +589,6 @@ fn produce_inner(
                     drop(exports);
                     drop(authorization);
                     archive.compact_psi_artifact()?;
-                    // Release the planner’s freed graph pages before streaming. Worker
-                    // scratch created below remains live across every function and wave.
-                    worker_budget::purge_phase_memory();
                     register::finish_hosted(
                         planned,
                         archive,

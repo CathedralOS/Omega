@@ -2666,3 +2666,85 @@ fn red_team_x86_intra_span_temp_callee_save_cpu_probe_verified_and_fail_closed()
         ));
     }
 }
+
+#[test]
+fn missing_trap_row_and_broken_commitments_have_distinct_refusals() {
+    use native_pcc_witness::{
+        FUNCTION_HEADER_BYTES, HEADER_BYTES, OBLIGATION_ENTRY_BYTES, WitnessCodecError,
+    };
+    let mut fixture = build_valid_x86_fixture(true);
+    let verify = |text: &[u8], witness: &[u8]| {
+        verify_native_body(&fixture.artifact, text, witness).unwrap_err()
+    };
+    fixture.text[0] ^= 1;
+    assert_eq!(
+        verify(&fixture.text, &fixture.witness),
+        NativePccError::TextDigestMismatch
+    );
+    fixture.text[0] ^= 1;
+    let witness = &mut fixture.witness;
+    let trap = native_pcc_verifier::WitnessView::parse(witness)
+        .unwrap()
+        .obligations_table_offset()
+        + OBLIGATION_ENTRY_BYTES;
+    witness[trap] ^= 1;
+    assert_eq!(
+        verify(&fixture.text, witness),
+        NativePccError::WitnessCodec(WitnessCodecError::CommitmentMismatch)
+    );
+
+    // Excise just the trap and repair every count, offset and digest.
+    witness.drain(trap..trap + OBLIGATION_ENTRY_BYTES);
+    witness[HEADER_BYTES - 4..HEADER_BYTES].copy_from_slice(&2u32.to_le_bytes());
+    let second = HEADER_BYTES + FUNCTION_HEADER_BYTES;
+    witness[second - 4..second].copy_from_slice(&1u32.to_le_bytes());
+    witness[second + 60..second + 64].copy_from_slice(&1u32.to_le_bytes());
+    recompute_witness_outer_hashes(witness, &fixture.text).unwrap();
+    assert_eq!(
+        verify(&fixture.text, witness),
+        NativePccError::UnbackedPsiObligation {
+            machine_id: 1,
+            psi_op_id: 2,
+            obligation_id: 0
+        }
+    );
+}
+
+#[test]
+fn parallel_batches_preserve_every_machine_summary() {
+    use native_pcc_verifier::{ParallelExecutor, PsiVerificationIndex};
+    struct FourWorkers;
+    impl ParallelExecutor for FourWorkers {
+        fn workers(&self) -> usize {
+            4
+        }
+        fn for_each_indexed<Item: Send, Run: Fn(usize, &mut Item) + Sync>(
+            &self,
+            items: &mut [Item],
+            run: Run,
+        ) {
+            std::thread::scope(|scope| {
+                for (index, item) in items.iter_mut().enumerate() {
+                    let run = &run;
+                    scope.spawn(move || run(index, item));
+                }
+            });
+        }
+    }
+    let mut module = two_machine_module();
+    for index in 2..67 {
+        let mut machine = module.machines[index % 2].clone();
+        machine.id = MachineId::new(index as u64 + 1).unwrap();
+        machine.contract.id = ContractId::new(index as u64 + 1).unwrap();
+        module.machines.push(machine);
+    }
+    let optimization = build_identity_optimization_execution_record(&module).unwrap();
+    let artifact = CanonicalTerminalArtifact::from_parts(module, optimization, None).unwrap();
+    let serial = PsiVerificationIndex::from_artifact(&artifact).unwrap();
+    let parallel = PsiVerificationIndex::from_artifact_with(&artifact, &FourWorkers).unwrap();
+    for machine in &artifact.semantic_module().machines {
+        let expected = native_pcc_verifier::psi_extract::PsiMachineSummary::extract(machine);
+        assert_eq!(serial.machine(machine.id), Some(&expected));
+        assert_eq!(parallel.machine(machine.id), Some(&expected));
+    }
+}
