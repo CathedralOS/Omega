@@ -96,9 +96,10 @@ machine resolve_file(
                 0
             ),
         _ -> {
-            index_roots(source, roots, @|parser|::root_members_slice(roots)[..used], 0, count, span, PageOrigin::User, false, resolved);
+            let members: @[|syntax_ids|::Identifier] = |parser|::root_members_slice(roots);
+            index_roots(source, roots, @members[..used], 0, count, span, PageOrigin::User, false, resolved);
             index_trait_parent_edges_in_roots(source, roots, span, 0u64, count, resolved);
-            resolve_roots(source, roots, @|parser|::root_members_slice(roots)[..used], span, 0, count, false, headers_only, false, 0, resolved);
+            resolve_roots(source, roots, @members[..used], span, 0, count, false, headers_only, false, 0, resolved);
         }
     };
 }
@@ -242,10 +243,14 @@ machine requested(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     sym: u32
 ) -> bool8 {
-    resolved.outstanding_bodies > 0 && sym > 0 && (sym as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::machine_bodies_get(
-        resolved,
-        (sym - 1) as u64
-    ) in |resolved_syntax_side_table|::MachineBody::Requested
+    let outcome: bool8 = match resolved.outstanding_bodies > 0 && sym > 0 && (sym as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
+        false -> false,
+        true -> {
+            let body: |resolved_syntax_side_table|::MachineBody = |resolved_syntax_side_table|::machine_bodies_get(resolved, (sym - 1) as u64);
+            body in |resolved_syntax_side_table|::MachineBody::Requested
+        }
+    };
+    outcome
 }
 
 machine resume_machine_with_stack(
@@ -1111,6 +1116,14 @@ public machine symbols<'owner>(
     }
 }
 
+public machine root_symbol_count(
+    table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    span: |resolved_syntax_side_table|::SymbolSpan
+) -> u64 {
+    let roots: @[u32] = symbols(table, span);
+    roots.length
+}
+
 public machine symbol_at(
     table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     span: |resolved_syntax_side_table|::SymbolSpan,
@@ -1169,6 +1182,24 @@ public data ResolvedPage [copy] {
     dirty_call_routes_end: u64;
     // A snapshot with unknown extent preserves each full live column.
     syntax_extent: |resolved_syntax_side_table|::SyntaxExtent;
+}
+
+public machine syntax_rows_known(
+    extent: |resolved_syntax_side_table|::SyntaxExtent
+) -> bool8 {
+    transition extent {
+        |resolved_syntax_side_table|::SyntaxExtent::Rows { .. } -> true,
+        |resolved_syntax_side_table|::SyntaxExtent::Unknown -> false
+    }
+}
+
+public machine expression_rows_known(
+    extent: |resolved_syntax_side_table|::ExpressionExtent
+) -> bool8 {
+    transition extent {
+        |resolved_syntax_side_table|::ExpressionExtent::Rows { .. } -> true,
+        |resolved_syntax_side_table|::ExpressionExtent::Unknown -> false
+    }
 }
 
 public machine syntax_extent(
@@ -1256,7 +1287,8 @@ machine resolve_module_pages_with_scratch(
             match counts0.valid {
                 false -> ModuleResult::InvalidPage { index: 0 },
                 true -> {
-                    match |packed|::page_imports(pages, 0).length > 0 || file.path.len > 0 {
+                    let imports: @[|imports|::UseItem] = |packed|::page_imports(pages, 0);
+                    match imports.length > 0 || file.path.len > 0 {
                         true ->
                             match |packed|::read(pages, 0, scratch) {
                                 false -> ModuleResult::InvalidPage { index: 0 },
@@ -1439,9 +1471,8 @@ machine resolve_captured_entry(
         reaches |virtual_memory|::OsPageMemory
     {
         let first: ImportBindResult = append_imports(entry, file, roots, bytes, additional, imports, resolved);
-        let outcome: ImportBindResult = match first in ImportBindResult::Complete {
-            false -> first,
-            true -> {
+        let outcome: ImportBindResult = match first {
+            ImportBindResult::Complete { .. } -> {
                 match |syntax|::parsed_text_create() {
                     |syntax|::ParsedTextCreateOutcome::Failed -> {
                         |resolved_syntax_side_table|::record_capacity(resolved, |resolved_syntax_side_table|::CapacityTable::ParsedText, 0, 1, 0, 0, 0, 0);
@@ -1454,7 +1485,8 @@ machine resolve_captured_entry(
                         result
                     }
                 }
-            }
+            },
+            _ -> first
         };
         outcome
     }
@@ -1594,9 +1626,9 @@ machine resolve_captured_entry(
                             imports,
                             resolved
                         );
-                        match page in ImportBindResult::Complete {
-                            true -> append_pages(bytes, additional, imports, resolved, scratch, index + 1),
-                            false -> page
+                        match page {
+                            ImportBindResult::Complete { .. } -> append_pages(bytes, additional, imports, resolved, scratch, index + 1),
+                            _ -> page
                         }
                     }
                 }
@@ -2079,7 +2111,7 @@ machine save_syntax_rows(
                 rows.facts
             ) && |resolved_syntax_side_table|::reserve_symbols(resolved, @mutable binding.fact_syms, rows.facts)
     };
-    let track_new: bool8 = resolved.syntax_extent in |resolved_syntax_side_table|::SyntaxExtent::Rows;
+    let track_new: bool8 = syntax_rows_known(resolved.syntax_extent);
     let new_static: u64 = match track_new {
         true -> min_u64_bound(rows.static_arguments, resolved.dirty_syntax.static_arguments),
         false -> rows.static_arguments
@@ -2240,8 +2272,8 @@ public machine save_binding(
             binding.occurrence_start = start;
             binding.occurrence_count = expressions;
             resolved.occurrence_count = start + expressions;
-            let track_expr: bool8 = resolved.expression_extent in |resolved_syntax_side_table|::ExpressionExtent::Rows;
-            binding.dirty_tracked = track_expr && (resolved.syntax_extent in |resolved_syntax_side_table|::SyntaxExtent::Rows);
+            let track_expr: bool8 = expression_rows_known(resolved.expression_extent);
+            binding.dirty_tracked = track_expr && syntax_rows_known(resolved.syntax_extent);
             binding.dirty_expr_syms_end = match binding.dirty_tracked {
                 true -> min_u64_bound(expressions, resolved.dirty_expr_syms_end),
                 false -> expressions
@@ -2330,7 +2362,7 @@ machine visit_page(
             true
         },
         indexing && !|resolved_syntax_side_table|::reserve_symbols(resolved, @mutable binding.root_syms, count) -> false,
-        count != binding.root_syms.length || count != symbols(resolved, binding.root_syms).length -> false,
+        count != binding.root_syms.length || count != root_symbol_count(resolved, binding.root_syms) -> false,
         indexing -> {
             binding.module_scope = match resolved.has_file_selection {
                 true -> binding.module_scope,
@@ -2347,7 +2379,8 @@ machine visit_page(
                 |selected|::DeferredBodies::Imported -> binding.module_scope != |resolved_syntax_side_table|::ROOT_SYMBOL || origin in PageOrigin::BuildPrelude
             };
             |resolved_syntax_side_table|::cover_syntax(resolved, syntax_extent(roots));
-            index_roots(source, roots, @|parser|::root_members_slice(roots)[0..used], 0, count, binding.root_syms, origin, deferred, resolved);
+            let members: @[|syntax_ids|::Identifier] = |parser|::root_members_slice(roots);
+            index_roots(source, roots, @members[0..used], 0, count, binding.root_syms, origin, deferred, resolved);
             match binding.module_scope == |resolved_syntax_side_table|::ROOT_SYMBOL && resolved.has_file_selection {
                 true -> {
                     resolved.shared_end = resolved.symbol_count;
@@ -2361,10 +2394,11 @@ machine visit_page(
             resolved.active_module = binding.module_scope;
             |resolved_syntax_side_table|::cover_expressions(resolved, roots.tables.expressions.count);
             |resolved_syntax_side_table|::cover_syntax(resolved, syntax_extent(roots));
+            let members: @[|syntax_ids|::Identifier] = |parser|::root_members_slice(roots);
             resolve_roots(
                 source,
                 roots,
-                @|parser|::root_members_slice(roots)[0..used],
+                @members[0..used],
                 binding.root_syms,
                 0,
                 count,
@@ -3023,11 +3057,12 @@ machine resolve_exact(
         requires imports.length <= resolved.file_aliases.length
         requires selection.namespace_count <= selection.namespaces.length
     {
-        let page_capacity: u64 = bindings.length *| 2;
+        let binding_count: u64 = bindings.length;
+        let page_capacity: u64 = binding_count *| 2;
         let outcome: ModuleResult = match {
-            bindings.length > 9223372036854775807u64 ->
-                module_capacity(resolved, entry_file.source_id.index, |resolved_syntax_side_table|::CapacityTable::PageSlots, bindings.length, page_capacity),
-            bindings.length <= SMALL_INDEXED_FILES && page_capacity <= SMALL_INDEXED_FILES * 2 -> {
+            binding_count > 9223372036854775807u64 ->
+                module_capacity(resolved, entry_file.source_id.index, |resolved_syntax_side_table|::CapacityTable::PageSlots, binding_count, page_capacity),
+            binding_count <= SMALL_INDEXED_FILES && page_capacity <= SMALL_INDEXED_FILES * 2 -> {
                 mutable page_slots: [PageSlot; SMALL_INDEXED_FILES * 2];
                 mutable targets: [bool8; SMALL_INDEXED_FILES];
                 configure_with_buffers(
@@ -3043,7 +3078,7 @@ machine resolve_exact(
                     scratch,
                     product_entry,
                     @mutable page_slots[..page_capacity],
-                    @mutable targets[..bindings.length]
+                    @mutable targets[..binding_count]
                 )
             },
             _ -> configure_dynamic(entry, entry_file, roots, bytes, additional, selection, imports, bindings, resolved, scratch, product_entry, page_capacity)
@@ -3312,15 +3347,9 @@ machine resolve_exact(
                     resolved,
                     0
                 );
-                let named: ModuleResult = bind_namespaces(
-                    bytes,
-                    additional,
-                    @page_slots[..],
-                    @selection.namespaces[..selection.namespace_count],
-                    bindings,
-                    resolved,
-                    0
-                );
+                let namespaces: @[|selected|::SourceNamespace] = selection.namespaces;
+                let namespace_count: u64 = selection.namespace_count;
+                let named: ModuleResult = bind_namespaces(bytes, additional, @page_slots[..], @namespaces[..namespace_count], bindings, resolved, 0);
                 match named in ModuleResult::Complete {
                     false -> named,
                     true ->
@@ -3630,12 +3659,14 @@ machine resolve_exact(
             true -> {
                 let row: |selected|::SourceNamespace = namespaces[index];
                 let entry_position: u64 = locate(slots, bindings.length, row.source_id);
+                let name_start: u64 = row.name_start;
+                let name_end: u64 = row.name_end;
                 match {
                     entry_position >= bindings.length || bindings[entry_position].module_scope != |resolved_syntax_side_table|::SYMBOL_NONE ->
                         ModuleResult::InvalidPage { index: entry_position },
-                    row.name_start >= row.name_end || row.name_end > bytes.length -> ModuleResult::InvalidPage { index: entry_position },
+                    name_start >= name_end || name_end > bytes.length -> ModuleResult::InvalidPage { index: entry_position },
                     _ -> {
-                        let name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, @bytes[row.name_start..row.name_end]);
+                        let name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, @bytes[name_start..name_end]);
                         match {
                             name == 0 -> name_capacity(resolved, row.source_id),
                             |resolved_syntax_side_table|::find_child_by_name_and_kind(resolved, |resolved_syntax_side_table|::ROOT_SYMBOL, name, |resolved_syntax_side_table|::KIND_MODULE) != 0 ->
@@ -3648,14 +3679,11 @@ machine resolve_exact(
                                     name,
                                     false,
                                     0,
-                                    row.name_start,
-                                    row.name_end
+                                    name_start,
+                                    name_end
                                 );
-                                match page_origin(bytes, |packed|::source_file(pages, entry_position), false) in PageOrigin::BuildNamespace && |resolved_syntax_side_table|::name_equals(
-                                        @resolved.names,
-                                        name,
-                                        "Build"
-                                    ) {
+                                let origin: PageOrigin = page_origin(bytes, |packed|::source_file(pages, entry_position), false);
+                                match origin in PageOrigin::BuildNamespace && |resolved_syntax_side_table|::name_equals(@resolved.names, name, "Build") {
                                     true -> {
                                         resolved.selection_module = bindings[entry_position].module_scope;
                                     },
@@ -3714,8 +3742,9 @@ machine resolve_exact(
         resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable
     ) -> u32 {
         let import_slice: @[|imports|::UseItem] = |parser|::root_imports_slice(roots);
-        transition roots.import_count <= import_slice.length {
-            true -> alias_name_from_imports(source, @import_slice[..roots.import_count], row, resolved),
+        let import_count: u64 = roots.import_count;
+        transition import_count <= import_slice.length {
+            true -> alias_name_from_imports(source, @import_slice[..import_count], row, resolved),
             false -> 0u32
         }
     }
@@ -3809,8 +3838,15 @@ machine resolve_exact(
                 // Installed library sources have no package key. In-memory preludes
                 // reuse the root as their path and have no declaring filename.
                 // Embedded catalog core files carry a relative path with an empty root.
-                let relative_core: bool8 = file.package_root.len == 0 && file.path.len > 0 && file.path.start <= bytes.length && file.path.len <= bytes.length - file.path.start
-                    && !|custody|::is_build_prelude_path(@bytes[file.path.start..file.path.start + file.path.len]);
+                let path_start: u64 = file.path.start;
+                let path_length: u64 = file.path.len;
+                let relative_core: bool8 = match file.package_root.len == 0 && path_length > 0 && path_start <= bytes.length && path_length <= bytes.length - path_start {
+                    false -> false,
+                    true -> {
+                        let path_end: u64 = path_start + path_length;
+                        !|custody|::is_build_prelude_path(@bytes[path_start..path_end])
+                    }
+                };
                 let installed: bool8 = !file.has_package_identity && (file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN || file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY)
                     && ((file.package_root.len > 0 && !|custody|::text_span_eq(file.path, bytes, file.package_root, bytes)) || relative_core);
                 let keep_file: bool8 = match product_entry {
@@ -3935,13 +3971,14 @@ machine resolve_exact(
         requires starts.length == lengths.length
     {
         let name: |custody|::LogicalFilenameResult = |custody|::logical_filename(file, bytes, path, starts, lengths);
+        let written: u64 = name.written;
         let outcome: ModuleResult = match {
-            name.status == |custody|::CUSTODY_ERR_CAPACITY || name.written > path.length ->
-                module_capacity(resolved, file.source_id.index, |resolved_syntax_side_table|::CapacityTable::FilenameBytes, path.length, name.written),
-            name.status != |custody|::CUSTODY_OK || name.written == 0 || owner == 0 || (owner as u64) > resolved.module_filename.length ->
+            name.status == |custody|::CUSTODY_ERR_CAPACITY || written > path.length ->
+                module_capacity(resolved, file.source_id.index, |resolved_syntax_side_table|::CapacityTable::FilenameBytes, path.length, written),
+            name.status != |custody|::CUSTODY_OK || written == 0 || owner == 0 || (owner as u64) > resolved.module_filename.length ->
                 ModuleResult::InvalidPage { index: index },
             _ -> {
-                let interned_id: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, @path[..name.written]);
+                let interned_id: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, @path[..written]);
                 let slot: u64 = (interned_id as u64) -| 1;
                 match {
                     interned_id == 0 -> name_capacity(resolved, file.source_id.index),
@@ -4005,6 +4042,15 @@ machine resolve_exact(
         outcome
     }
 
+    machine toolchain_namespace(
+        core: bool8
+    ) -> @[u8] {
+        transition core {
+            true -> "core",
+            false -> "omega"
+        }
+    }
+
     machine toolchain_revision(
         encoder: @mutable |digest|::DomainDigestEncoder,
         file: |custody|::SourceFile,
@@ -4024,7 +4070,9 @@ machine resolve_exact(
             _ -> {
                 // Embedded core pages retain the {omega} import spelling. File
                 // ownership uses the same namespace and path as installed core.
-                let path: @[u8] = @bytes[file.path.start..file.path.start + file.path.len];
+                let path_start: u64 = file.path.start;
+                let path_end: u64 = path_start + file.path.len;
+                let path: @[u8] = @bytes[path_start..path_end];
                 let prefix: |custody|::StripResult = |custody|::strip_path_prefix(path, "language/core");
                 let offset: u64 = match prefix.ok {
                     true -> prefix.offset,
@@ -4034,22 +4082,22 @@ machine resolve_exact(
                     false -> failed,
                     true -> {
                         let relative_path: @[u8] = @path[offset..];
-                        let namespace: @[u8] = match prefix.ok || |core_files|::bundled_file_from_core_relative_path(relative_path).found {
-                            true -> "core",
-                            false -> "omega"
-                        };
+                        let namespace: @[u8] = toolchain_namespace(prefix.ok || |core_files|::bundled_file_from_core_relative_path(relative_path).found);
                         let path_components: |custody|::ComponentListResult = |custody|::canonical_path_components(relative_path, 0u64, starts, lengths);
+                        let component_count: u64 = path_components.count;
                         match {
                             path_components.status != |custody|::CUSTODY_OK -> |custody|::DigestResult { status: path_components.status, .. },
-                            path_components.count > starts.length -> failed,
+                            component_count > starts.length -> failed,
                             _ -> {
+                                let source_start: u64 = file.source.start;
+                                let source_end: u64 = source_start + file.source.len;
                                 let revision: |provenance|::DigestResult = |provenance|::toolchain_owned_identity_digest(
                                     encoder,
                                     namespace,
                                     relative_path,
-                                    @starts[..path_components.count],
-                                    @lengths[..path_components.count],
-                                    @bytes[file.source.start..file.source.start + file.source.len]
+                                    @starts[..component_count],
+                                    @lengths[..component_count],
+                                    @bytes[source_start..source_end]
                                 );
                                 match revision.ok {
                                     true -> |custody|::DigestResult { status: |custody|::CUSTODY_OK, digest: revision.digest },
@@ -4122,10 +4170,11 @@ machine resolve_exact(
                             },
                             _ -> 0u32
                         };
+                        let file_aliases: @[|resolved_syntax_side_table|::FileAlias] = |resolved_syntax_side_table|::file_aliases_slice(resolved);
                         match {
                             !|resolved_syntax_side_table|::is_ok(resolved) ->
                                 ModuleResult::Refused { source_id: row.importer_source_id, refusal: resolved.refusal },
-                            name == 0 || !claim_alias(@|resolved_syntax_side_table|::file_aliases_slice(resolved)[..entry_index], aliases, row.importer_source_id, name) ->
+                            name == 0 || !claim_alias(@file_aliases[..entry_index], aliases, row.importer_source_id, name) ->
                                 ModuleResult::InvalidPage { index: entry_position },
                             _ -> {
                                 let importer: |custody|::SourceFile = match entry_position < bindings.length {
@@ -4618,6 +4667,7 @@ machine complete_deferred_bodies_loaded(
                     false -> false,
                     true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_CONFORMANCE
                 };
+                let members: @[|syntax_ids|::Identifier] = |parser|::root_members_slice(roots);
                 match (used > roots.members.length) {
                     true -> |resolved_syntax_side_table|::record_refusal(resolved, |resolved_syntax_side_table|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0),
                     false ->
@@ -4625,16 +4675,7 @@ machine complete_deferred_bodies_loaded(
                             true ->
                                 match root_entry {
                                     |parser|::Root::Machine { declaration } ->
-                                        resume_machine_with_stack(
-                                            source,
-                                            roots,
-                                            @|parser|::root_members_slice(roots)[..used],
-                                            work_stack,
-                                            resumed_any,
-                                            resolved,
-                                            raw_id,
-                                            declaration
-                                        ),
+                                        resume_machine_with_stack(source, roots, @members[..used], work_stack, resumed_any, resolved, raw_id, declaration),
                                     _ ->
                                         |resolved_syntax_side_table|::record_refusal(
                                             resolved,
@@ -4653,7 +4694,7 @@ machine complete_deferred_bodies_loaded(
                                                 resolve_members_with_stack(
                                                     source,
                                                     roots,
-                                                    @|parser|::root_members_slice(roots)[..used],
+                                                    @members[..used],
                                                     MemberPass::Resume,
                                                     work_stack,
                                                     resumed_any,
@@ -5204,7 +5245,7 @@ machine replace_occurrences(
             record_expression_references(resolved, ref_limit);
             match save_syntax_rows(resolved, binding, true) {
                 true -> {
-                    match binding.dirty_tracked && (resolved.expression_extent in |resolved_syntax_side_table|::ExpressionExtent::Rows) {
+                    match binding.dirty_tracked && expression_rows_known(resolved.expression_extent) {
                         true -> {
                             binding.dirty_expr_syms_end = max_u64_bound(binding.dirty_expr_syms_end, min_u64_bound(expressions, resolved.dirty_expr_syms_end));
                             binding.dirty_result_owner_end = max_u64_bound(

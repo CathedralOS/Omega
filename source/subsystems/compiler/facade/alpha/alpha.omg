@@ -7,6 +7,7 @@
 // Carries zero `PSIART` codecs, zero Stage 06/07 dependencies, zero
 // `omega_interpreter`, zero native PCC/Wasm, and zero `{hardware}` imports.
 
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use manifest_eval.omg;
 use {admit_native_pipeline}/external_imports.omg;
 use {alpha_native_pipeline}/alpha_admitted_pipeline.omg as alpha_admitted;
@@ -591,7 +592,7 @@ machine emit_admitted_program(
 machine lower_and_emit_plan(
     source: @[u8],
     files: @[SourceFile],
-    keys: @[[u8; 32]],
+    keys: @[|blake3|::Digest32],
     product_edges: @[ProductEdge],
     entry_file_index: u64,
     entry_machine_name: @[u8],
@@ -658,7 +659,7 @@ machine lower_and_emit_plan(
 public machine compile_default_target(
     source: @[u8],
     files: @[SourceFile],
-    keys: @[[u8; 32]],
+    keys: @[|blake3|::Digest32],
     product_edges: @[ProductEdge],
     entry_file_index: u64,
     product_kind: u32,
@@ -852,7 +853,7 @@ machine copy_plan_natives(
 public machine compile_authored_target(
     source: @[u8],
     files: @[SourceFile],
-    keys: @[[u8; 32]],
+    keys: @[|blake3|::Digest32],
     product_edges: @[ProductEdge],
     build_edges: @[ProductEdge],
     owners: @[ManifestOwner],

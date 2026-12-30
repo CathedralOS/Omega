@@ -931,6 +931,24 @@ public machine allows_logical_subject(
     }
 }
 
+public machine is_match_frame(
+    stack: @ExpressionStack,
+    index: u64
+) -> bool8 {
+    let frames: @[Frame] = |dynamic_buffer|::as_slice::<Frame>(@stack.frames);
+    let is_match: bool8 = match index < frames.length {
+        false -> false,
+        true -> {
+            let frame: Frame = frames[index];
+            match frame {
+                Frame::Match -> true,
+                _ -> false
+            }
+        }
+    };
+    is_match
+}
+
 // A suffix cast applies to the completed operand, including its borrow.
 // The enclosing cursor owns the type stack for a cast target.
 public machine prefixes_complete(
@@ -938,7 +956,18 @@ public machine prefixes_complete(
     depth: u64
 ) -> bool8 {
     let frames: @[Frame] = |dynamic_buffer|::as_slice::<Frame>(@stack.frames);
-    depth == stack.base || (depth > stack.base && depth <= frames.length && !(frames[depth - 1] in Frame::Prefix) && !(frames[depth - 1] in Frame::SimplePrefix))
+    let pending: bool8 = match depth > stack.base && depth <= frames.length {
+        false -> false,
+        true -> {
+            let frame: Frame = frames[depth - 1];
+            match frame {
+                Frame::Prefix -> true,
+                Frame::SimplePrefix { .. } -> true,
+                _ -> false
+            }
+        }
+    };
+    depth == stack.base || (depth > stack.base && depth <= frames.length && !pending)
 }
 
 public machine fast_next_pos_slice(
@@ -1149,9 +1178,10 @@ public machine fast_emit_plain_call(
         true -> {
             match |values|::expr_nodes_get(table, callee_index - 1u64) {
                 |values|::ExpressionNode::Name { members, extra } -> {
+                    let path_members: @[|identifiers|::Identifier] = |dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@table.path_members);
                     let is_single_name: bool8 = members.count == 1u32 && extra == 0u32 && members.start.arena_index > 0u32 && ((members.start.arena_index - 1u32) as u64) < table.path_members.length;
                     let name: |identifiers|::Identifier = match is_single_name {
-                        true -> |dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@table.path_members)[(members.start.arena_index - 1u32) as u64],
+                        true -> path_members[(members.start.arena_index - 1u32) as u64],
                         false -> |identifiers|::ident_missing()
                     };
                     match is_single_name && name.kind != |identifiers|::IDENT_KIND_MISSING {

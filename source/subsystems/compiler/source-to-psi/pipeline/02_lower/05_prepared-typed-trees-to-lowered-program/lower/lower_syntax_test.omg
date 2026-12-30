@@ -10017,7 +10017,8 @@ public machine test_refused_root_leaves_no_nested_machines()
     );
     // The first child has no body or installed header. Its sibling still waits.
     |support|::require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_MACHINE_SUPPLY && program.refusal.related_symbol == first);
-    let has_second: bool8 = |dynamic_buffer|::as_slice::<|syntax_lowerer|::MachineLowerItem>(@values.nested.items).length > 0 && |dynamic_buffer|::as_slice::<|syntax_lowerer|::MachineLowerItem>(@values.nested.items)[0].machine_sym == second;
+    let nested_items: @[|syntax_lowerer|::MachineLowerItem] = |dynamic_buffer|::as_slice::<|syntax_lowerer|::MachineLowerItem>(@values.nested.items);
+    let has_second: bool8 = nested_items.length > 0 && nested_items[0].machine_sym == second;
     |support|::require_ok(values.nested.len == 1 && has_second);
 
     |syntax_lowerer|::init_lowered_program(@mutable program);
@@ -14080,7 +14081,8 @@ public machine test_service_closure_and_propagation_above_inline_width()
     |syntax_lowerer|::finish_callable_projection(@resolved, @typed, @mutable program);
     |support|::require_ok(|lowered_program|::is_ok(@program) && program.service_closure_count == 40);
     let root: |lowered_program|::ServiceClosure = |lowered_program|::service_closures_at(@program, 0);
-    |support|::require_ok(root.owner == 2 && root.count == 40 && |lowered_program|::service_closure_symbols(@program, root).length == 40);
+    let closure_symbols: @[u64] = |lowered_program|::service_closure_symbols(@program, root);
+    |support|::require_ok(root.owner == 2 && root.count == 40 && closure_symbols.length == 40);
     |support|::require_ok(|lowered_program|::service_row_count(@program.reach, 0) == 40 && |lowered_program|::service_row_count(@program.reach, 1) == 40);
     check_symbols(@program, root, 0);
     |support|::require_ok(!|lowered_program|::set_service_row_symbol(@mutable program.reach, 1, 4294967294u64, 42));

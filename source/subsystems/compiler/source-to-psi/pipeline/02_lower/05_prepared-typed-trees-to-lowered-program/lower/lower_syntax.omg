@@ -173,6 +173,12 @@ public data WorkFinalGuardsStorage {
     case Backing(buf: |dynamic_buffer|::DynamicBuffer<|order|::Obligation>);
 }
 
+// The map lends both cached buffers to one active stack at a time.
+public data WorkStorage [linear] {
+    overflow: LowerWorkOverflow;
+    guards: WorkFinalGuardsStorage;
+}
+
 data LowerWorkStack [linear] {
     final_guards: |dynamic_buffer|::DynamicBuffer<|order|::Obligation>;
     initializer: u32;
@@ -180,7 +186,7 @@ data LowerWorkStack [linear] {
     declared_result: u32;
     machine_result: u32;
     inline_items: [LowerWorkItem; WORKLIST_INLINE_CAP];
-    overflow: LowerWorkOverflow;
+    overflow: |dynamic_buffer|::DynamicBuffer<LowerWorkItem>;
     len: u64;
 }
 
@@ -215,26 +221,28 @@ machine release_work_final_guards(
     };
 }
 
-machine swap_work_overflow(
-    slot: @mutable LowerWorkOverflow,
-    replacement: LowerWorkOverflow
-) -> LowerWorkOverflow
+machine exchange_work_storage(
+    slot: @mutable WorkStorage,
+    replacement: WorkStorage
+) -> WorkStorage
     reaches none
 {
-    let old_value: LowerWorkOverflow = move $slot;
+    let previous: WorkStorage = move $slot;
     $slot = move replacement;
-    move old_value
+    move previous
 }
 
-machine swap_work_final_guards(
-    slot: @mutable WorkFinalGuardsStorage,
-    replacement: WorkFinalGuardsStorage
-) -> WorkFinalGuardsStorage
-    reaches none
+machine store_work_buffers(
+    values: @mutable ExprValueMap,
+    overflow: LowerWorkOverflow,
+    guards: WorkFinalGuardsStorage
+)
+    reaches |virtual_memory|::OsPageMemory
 {
-    let old_value: WorkFinalGuardsStorage = move $slot;
-    $slot = move replacement;
-    move old_value
+    let previous: WorkStorage = exchange_work_storage(@mutable values.work_storage, WorkStorage { overflow: move overflow, guards: move guards });
+    let { overflow as old_overflow, guards as old_guards } = move previous;
+    release_work_overflow(move old_overflow);
+    release_work_final_guards(move old_guards);
 }
 
 machine take_work_stack(
@@ -242,27 +250,32 @@ machine take_work_stack(
 ) -> LowerWorkStackTakeOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let overflow: LowerWorkOverflow = swap_work_overflow(@mutable values.work_overflow, LowerWorkOverflow::Inline);
-    let stored_guards: WorkFinalGuardsStorage = swap_work_final_guards(@mutable values.work_final_guards, WorkFinalGuardsStorage::Empty);
-    let outcome: LowerWorkStackTakeOutcome = match move stored_guards {
-        WorkFinalGuardsStorage::Backing { buf } ->
-            LowerWorkStackTakeOutcome::Ok {
-                stack: LowerWorkStack {
-                    final_guards: move buf,
-                    initializer: 0u32,
-                    erased_context: false,
-                    declared_result: 0u32,
-                    machine_result: 0u32,
-                    inline_items: zero_value::<[LowerWorkItem; WORKLIST_INLINE_CAP]>(),
-                    overflow: move overflow,
-                    len: 0u64
-                }
-            },
-        WorkFinalGuardsStorage::Empty ->
-            match |dynamic_buffer|::allocate::<|order|::Obligation>(0u64) {
+    let previous: WorkStorage = exchange_work_storage(
+        @mutable values.work_storage,
+        WorkStorage {
+            overflow: LowerWorkOverflow::Inline,
+            guards: WorkFinalGuardsStorage::Empty
+        }
+    );
+    let { overflow, guards } = move previous;
+    // Zero capacity keeps inline-only bodies free of overflow mappings.
+    let items: |dynamic_buffer|::CreateOutcome<LowerWorkItem> = match move overflow {
+        LowerWorkOverflow::Inline -> |dynamic_buffer|::allocate::<LowerWorkItem>(0u64),
+        LowerWorkOverflow::Spilled { buf } -> |dynamic_buffer|::CreateOutcome::<LowerWorkItem>::Ok { buffer: move buf }
+    };
+    let outcome: LowerWorkStackTakeOutcome = match move items {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            store_work_buffers(values, LowerWorkOverflow::Inline, move guards);
+            LowerWorkStackTakeOutcome::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as backing } -> {
+            let available: |dynamic_buffer|::CreateOutcome<|order|::Obligation> = match move guards {
+                WorkFinalGuardsStorage::Empty -> |dynamic_buffer|::allocate::<|order|::Obligation>(0u64),
+                WorkFinalGuardsStorage::Backing { buf } -> |dynamic_buffer|::CreateOutcome::<|order|::Obligation>::Ok { buffer: move buf }
+            };
+            match move available {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    let discarded: LowerWorkOverflow = swap_work_overflow(@mutable values.work_overflow, move overflow);
-                    release_work_overflow(move discarded);
+                    store_work_buffers(values, LowerWorkOverflow::Spilled { buf: move backing }, WorkFinalGuardsStorage::Empty);
                     LowerWorkStackTakeOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
@@ -274,11 +287,12 @@ machine take_work_stack(
                             declared_result: 0u32,
                             machine_result: 0u32,
                             inline_items: zero_value::<[LowerWorkItem; WORKLIST_INLINE_CAP]>(),
-                            overflow: move overflow,
+                            overflow: move backing,
                             len: 0u64
                         }
                     }
             }
+        }
     };
     outcome
 }
@@ -299,13 +313,7 @@ machine return_work_stack(
         overflow,
         len as _
     } = move stack;
-    let discarded_overflow: LowerWorkOverflow = swap_work_overflow(@mutable values.work_overflow, move overflow);
-    release_work_overflow(move discarded_overflow);
-    let discarded_guards: WorkFinalGuardsStorage = swap_work_final_guards(
-        @mutable values.work_final_guards,
-        WorkFinalGuardsStorage::Backing { buf: move final_guards }
-    );
-    release_work_final_guards(move discarded_guards);
+    store_work_buffers(values, LowerWorkOverflow::Spilled { buf: move overflow }, WorkFinalGuardsStorage::Backing { buf: move final_guards });
 }
 
 machine work_stack_get(
@@ -317,36 +325,15 @@ machine work_stack_get(
     let outcome: LowerWorkItem = match index < WORKLIST_INLINE_CAP {
         true -> stack.inline_items[index],
         false -> {
-            let previous: LowerWorkOverflow = swap_work_overflow(@mutable stack.overflow, LowerWorkOverflow::Inline);
-            match move previous {
-                LowerWorkOverflow::Inline -> LowerWorkItem { .. },
-                LowerWorkOverflow::Spilled { buf } -> {
-                    let offset: u64 = index - WORKLIST_INLINE_CAP;
-                    let result: LowerWorkItem = read_overflow_item(@buf, offset);
-                    let discarded: LowerWorkOverflow = swap_work_overflow(@mutable stack.overflow, LowerWorkOverflow::Spilled { buf: move buf });
-                    match move discarded {
-                        LowerWorkOverflow::Inline -> {},
-                        LowerWorkOverflow::Spilled { buf as old_buf } -> {
-                            |dynamic_buffer|::release::<LowerWorkItem>(move old_buf);
-                        }
-                    };
-                    result
-                }
+            let offset: u64 = index - WORKLIST_INLINE_CAP;
+            let items: @[LowerWorkItem] = |dynamic_buffer|::as_slice::<LowerWorkItem>(@stack.overflow);
+            match offset < items.length {
+                true -> items[offset],
+                false -> LowerWorkItem { .. }
             }
         }
     };
     outcome
-
-    machine read_overflow_item(
-        buf: @|dynamic_buffer|::DynamicBuffer<LowerWorkItem>,
-        off: u64
-    ) -> LowerWorkItem {
-        let slice: @[LowerWorkItem] = |dynamic_buffer|::as_slice::<LowerWorkItem>(buf);
-        transition off < slice.length {
-            true -> slice[off],
-            false -> LowerWorkItem { .. }
-        }
-    }
 }
 
 machine work_stack_set(
@@ -365,52 +352,11 @@ machine work_stack_set(
             let offset: u64 = index - WORKLIST_INLINE_CAP;
             match offset >= 4294967294u64 {
                 true -> false,
-                false -> {
-                    let previous: LowerWorkOverflow = swap_work_overflow(@mutable stack.overflow, LowerWorkOverflow::Inline);
-                    match move previous {
-                        LowerWorkOverflow::Inline ->
-                            match |dynamic_buffer|::allocate_zeroed::<LowerWorkItem>(offset + 1u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> false,
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                                    mutable buf: |dynamic_buffer|::DynamicBuffer<LowerWorkItem> = move buffer;
-                                    let written: bool8 = write_overflow_item(@mutable buf, offset, item);
-                                    let discarded: LowerWorkOverflow = swap_work_overflow(@mutable stack.overflow, LowerWorkOverflow::Spilled { buf: move buf });
-                                    match move discarded {
-                                        LowerWorkOverflow::Inline -> {},
-                                        LowerWorkOverflow::Spilled { buf as old_buf } -> {
-                                            |dynamic_buffer|::release::<LowerWorkItem>(move old_buf);
-                                        }
-                                    };
-                                    written
-                                }
-                            },
-                        LowerWorkOverflow::Spilled { buf as existing } -> {
-                            mutable buf: |dynamic_buffer|::DynamicBuffer<LowerWorkItem> = move existing;
-                            let written: bool8 = grow_and_write_overflow(@mutable buf, offset, item);
-                            store_overflow(stack, move buf);
-                            written
-                        }
-                    }
-                }
+                false -> grow_and_write_overflow(@mutable stack.overflow, offset, item)
             }
         }
     };
     outcome
-
-    machine store_overflow(
-        stack: @mutable LowerWorkStack,
-        buf: |dynamic_buffer|::DynamicBuffer<LowerWorkItem>
-    )
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let discarded: LowerWorkOverflow = swap_work_overflow(@mutable stack.overflow, LowerWorkOverflow::Spilled { buf: move buf });
-        match move discarded {
-            LowerWorkOverflow::Inline -> {},
-            LowerWorkOverflow::Spilled { buf as old_buf } -> {
-                |dynamic_buffer|::release::<LowerWorkItem>(move old_buf);
-            }
-        };
-    }
 
     machine grow_and_write_overflow(
         buf: @mutable |dynamic_buffer|::DynamicBuffer<LowerWorkItem>,
@@ -492,8 +438,7 @@ public data ExprValueMap [linear] {
     spec_next_by_slot: |dynamic_buffer|::DynamicBuffer<u32>;
     // Reusable work-stack overflow and final-guard buffers carried across machines
     // in a batch so spilled bodies do not mmap/munmap per instance.
-    work_overflow: LowerWorkOverflow;
-    work_final_guards: WorkFinalGuardsStorage;
+    work_storage: WorkStorage;
     // This belongs to the root machine and outlives its instances.
     nested: MachineLowerStack;
 }
@@ -623,8 +568,10 @@ public machine expr_value_map_create(
                                                 spec_index_last_sym: 0u32,
                                                 spec_head_by_sym: move spec_head_by_sym,
                                                 spec_next_by_slot: move spec_next_by_slot,
-                                                work_overflow: LowerWorkOverflow::Inline,
-                                                work_final_guards: WorkFinalGuardsStorage::Empty,
+                                                work_storage: WorkStorage {
+                                                    overflow: LowerWorkOverflow::Inline,
+                                                    guards: WorkFinalGuardsStorage::Empty
+                                                },
                                                 nested: MachineLowerStack { items: move nested_items, len: 0u64 }
                                             }
                                         }
@@ -666,11 +613,11 @@ public machine expr_value_map_release(
         spec_index_last_sym as _,
         spec_head_by_sym,
         spec_next_by_slot,
-        work_overflow,
-        work_final_guards,
+        work_storage,
         nested
     } = move values;
     let { items as nested_buf, len as _ } = move nested;
+    let { overflow as work_overflow, guards as work_final_guards } = move work_storage;
     release_work_final_guards(move work_final_guards);
     release_work_overflow(move work_overflow);
     |dynamic_buffer|::release::<u32>(move spec_next_by_slot);
@@ -1981,20 +1928,14 @@ machine append_value_arguments(
             match {
                 call.value_count != |prepared_syntax_side_table|::value_formals(prepared, callee) -> false,
                 count == 0 -> true,
-                base > page.static_arguments.length || count > page.static_arguments.length - base || base + count >(page.static_count as u64) -> false,
-                _ ->
-                    emit(
-                        resolved,
-                        typed,
-                        prepared,
-                        callee,
-                        @|exprs|::expr_static_arguments_slice(page)[base..base + count],
-                        base,
-                        block,
-                        local_start,
-                        program,
-                        0
-                    )
+                _ -> {
+                    let arguments: @[|exprs|::StaticMachineArgument] = |exprs|::expr_static_arguments_slice(page);
+                    let limit: u64 = base + count;
+                    match base <= limit && limit <= arguments.length && limit <= (page.static_count as u64) {
+                        true -> emit(resolved, typed, prepared, callee, @arguments[base..limit], base, block, local_start, program, 0),
+                        false -> false
+                    }
+                }
             }
         }
     };
@@ -3099,10 +3040,8 @@ machine emit_cpu_supports(
                     |lowered_program|::VALUE_NONE
                 },
                 true -> {
-                    let lookup: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(
-                        arch,
-                        @|resolved_syntax_side_table|::name_bytes_slice(@resolved.names)[name_start..name_end]
-                    );
+                    let name_bytes: @[u8] = |resolved_syntax_side_table|::name_bytes_slice(@resolved.names);
+                    let lookup: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(arch, @name_bytes[name_start..name_end]);
                     match lookup.found {
                         false -> {
                             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, start, end, variant_symbol);
@@ -3164,16 +3103,14 @@ machine emit_atomic_fence(
         false -> 0u32
     };
     let parent_name_slot: u64 = (parent_name_id as u64) -| 1u64;
+    let name_bytes: @[u8] = |resolved_syntax_side_table|::name_bytes_slice(@resolved.names);
     let parent_is_fence_ordering: bool8 = match parent_name_id > 0u32 && parent_name_slot < (resolved.names.count as u64) && parent_name_slot < |resolved_syntax_side_table|::MAX_U32_AS_U64 {
         false -> false,
         true -> {
             let parent_start: u64 = |resolved_syntax_side_table|::name_starts_get(@resolved.names, parent_name_slot) as u64;
             let parent_length: u64 = |resolved_syntax_side_table|::name_lengths_get(@resolved.names, parent_name_slot) as u64;
             let parent_end: u64 = parent_start +| parent_length;
-            parent_start <= parent_end && parent_end <= resolved.names.bytes.length && bytes_eq_literal(
-                @|resolved_syntax_side_table|::name_bytes_slice(@resolved.names)[parent_start..parent_end],
-                "FenceOrdering"
-            )
+            parent_start <= parent_end && parent_end <= resolved.names.bytes.length && bytes_eq_literal(@name_bytes[parent_start..parent_end], "FenceOrdering")
         }
     };
     let name_id: u32 = match parent_is_fence_ordering && variant_slot < resolved.symbol_name.length {
@@ -3193,7 +3130,7 @@ machine emit_atomic_fence(
             let ordering: u32 = match name_start <= name_end && name_end <= resolved.names.bytes.length {
                 false -> 0u32,
                 true -> {
-                    let variant_bytes: @[u8] = @|resolved_syntax_side_table|::name_bytes_slice(@resolved.names)[name_start..name_end];
+                    let variant_bytes: @[u8] = @name_bytes[name_start..name_end];
                     match {
                         bytes_eq_literal(variant_bytes, "Receive") -> |lowered_program|::FENCE_ORDERING_RECEIVE,
                         bytes_eq_literal(variant_bytes, "Publish") -> |lowered_program|::FENCE_ORDERING_PUBLISH,

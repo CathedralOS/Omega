@@ -1724,7 +1724,7 @@ machine collect_successors(
 
 // Function-local tables, recycled for every function and pass in the batch.
 // Each analysis initializes only the rows its function owns.
-data FunctionUseCounts {
+public data FunctionUseCounts {
     built: bool8;
     dirty_len: u64;
 }

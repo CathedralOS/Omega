@@ -703,6 +703,7 @@ public machine analyze(
     state.compare_count = 0;
     state.any_match = false;
     let epoch: u32 = state.epoch;
+    let empty_condition: Condition = Condition { .. };
     let outcome: bool8 = match {
         epoch == 4294967295u32 -> false,
         (query in Query::Reaching) && incoming.length != spans.length -> false,
@@ -711,7 +712,7 @@ public machine analyze(
         !can_answer(state, a_defs, @si_instructions[..]) ->
             // No block has been reached yet, so every incoming fact is unknown.
             !(query in Query::Reaching) || (incoming.length <= si_blocks.length && clear_incoming(incoming, 0)),
-        !offer(state, a_reached, a_input, a_queue, entry, spans.length, @Condition { .. }) -> false,
+        !offer(state, a_reached, a_input, a_queue, entry, spans.length, @empty_condition) -> false,
         !solve(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, spans, targets, state, a_defs, a_reached, a_input, a_queue, 0) ->
             false,
         (query in Query::Reaching) && incoming.length <= si_blocks.length -> save_incoming(a_reached, a_input, incoming, 0),

@@ -269,7 +269,10 @@ public machine supported_clauses(
         count == 0 -> true,
         generation == 0 || span.start.generation != generation -> false,
         used > page.items.length || first == 0 || first > used || count > used - first + 1 -> false,
-        _ -> clauses(@|machines|::clause_items_slice(page)[..used], first - 1, count)
+        _ -> {
+            let items: @[|machines|::OperationalClause] = |machines|::clause_items_slice(page);
+            clauses(@items[..used], first - 1, count)
+        }
     };
     outcome
 }

@@ -65,7 +65,8 @@ machine read(
                         |input|::IdentifierResult::Taken { member as binding, rest } -> {
                             let field: |tokens|::TokenSpan = spelling_span(output_field.source_span.span);
                             let name: |tokens|::TokenSpan = spelling_span(binding.source_span.span);
-                            let conflict: Conflict = check_prior(source, @|flow|::disp_outcome_proof_selectors_slice(page)[first..index], field, name, false);
+                            let selector_rows: @[|flow|::TableOutcomeProofSelector] = |flow|::disp_outcome_proof_selectors_slice(page);
+                            let conflict: Conflict = check_prior(source, @selector_rows[first..index], field, name, false);
                             let separator: u8 = |input|::cursor_code(stream, rest);
                             match {
                                 conflict in Conflict::Output ->
@@ -164,10 +165,11 @@ public machine bind(
     // check_prior already proved the aliases distinct. Keep the field
     // range fixed while new aliases hide bindings in the enclosing arm.
     let field_end: u64 = pending.bound;
+    let selector_rows: @[|flow|::TableOutcomeProofSelector] = |flow|::disp_outcome_proof_selectors_slice(page);
     let outcome: bool8 = match {
         selectors.count == 0 -> true,
         first > 0 && first - 1 <= end && end <= page.outcome_proof_selectors.length && end - (first - 1) == selectors.count as u64 ->
-            bind_names(source, @|flow|::disp_outcome_proof_selectors_slice(page)[first - 1..end], pending, frame, field_end),
+            bind_names(source, @selector_rows[first - 1..end], pending, frame, field_end),
         _ -> false
     };
     outcome

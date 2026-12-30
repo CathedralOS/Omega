@@ -662,7 +662,8 @@ public machine fast_match_start_arm_leaf(
 ) -> u8
     requires limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length
 {
-    let outcome: u8 = match parent_depth < stack.match_frames.length && arm_pos < limit && |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames)[parent_depth].subjects.count > 0u32 {
+    let match_frames: @[|arms|::Frame] = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames);
+    let outcome: u8 = match parent_depth < stack.match_frames.length && arm_pos < limit && match_frames[parent_depth].subjects.count > 0u32 {
         false -> {
             stack.fast_pos = arm_pos;
             |st|::FAST_LEAF_FALLBACK_MATCH
@@ -731,7 +732,7 @@ public machine fast_match_start_arm_leaf(
                                     |st|::FAST_LEAF_FALLBACK_MATCH
                                 },
                                 false -> {
-                                    mutable m_frame: |arms|::Frame = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames)[parent_depth];
+                                    mutable m_frame: |arms|::Frame = match_frames[parent_depth];
                                     m_frame.phase = |arms|::Phase::Value;
                                     m_frame.arm_start_token = arm_pos;
                                     m_frame.binding_base = stack.matches.bound;
@@ -805,8 +806,10 @@ public machine fast_match_close_leaf(
             match parent_depth < stack.match_frames.length && parent_depth < stack.match_decompositions.length {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
-                    let m_frame: |arms|::Frame = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames)[parent_depth];
-                    let decomp: |values|::TableDestructurePattern = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions)[parent_depth];
+                    let match_frames: @[|arms|::Frame] = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames);
+                    let m_frame: |arms|::Frame = match_frames[parent_depth];
+                    let decompositions: @[|values|::TableDestructurePattern] = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions);
+                    let decomp: |values|::TableDestructurePattern = decompositions[parent_depth];
                     match |arms|::push(stream, table, @mutable stack.matches, @m_frame, @decomp, handle, rest_cursor) {
                         false -> |st|::FAST_LEAF_INCOMPLETE,
                         true -> {

@@ -65,7 +65,8 @@ machine lookup(
             match start < stop && stop <= names.bytes.length {
                 false -> |catalog|::RankingViewCatalogRow { .. },
                 true -> {
-                    let path: @[u8] = @|side|::name_bytes_slice(names)[start..stop];
+                    let bytes: @[u8] = |side|::name_bytes_slice(names);
+                    let path: @[u8] = @bytes[start..stop];
                     let supply: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(|core_files|::BF_CORE_NAT, path);
                     match supply.found && supply.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && supply.intrinsic.sub == |sealed|::CP_NATURAL_RANKING {
                         true -> |catalog|::ranking_view_catalog_row(|catalog|::ranking_view_from_canonical_path(path)),

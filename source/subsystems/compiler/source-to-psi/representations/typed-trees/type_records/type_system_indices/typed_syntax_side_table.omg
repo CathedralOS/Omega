@@ -693,8 +693,12 @@ public machine valid_test_group(
     let adapter: ProductOperand = row.operands.provider;
     let target: |relocation|::SyntaxSpan = row.operands.source_span.span;
     let used: u32 = typed.selection_names.count;
+    let tests_receiver: bool8 = match row.receiver {
+        SelectionReceiver::Tests { .. } -> true,
+        _ -> false
+    };
     transition {
-        !(row.receiver in SelectionReceiver::Tests) || row.builder.generation == 0 || row.names.start.generation != row.builder.generation -> false,
+        !tests_receiver || row.builder.generation == 0 || row.names.start.generation != row.builder.generation -> false,
         row.names.start.arena_index == 0 || row.values.count != 0 || row.target != 0 -> false,
         target.start >= target.end || target.end >= requirement.written.start || requirement.written.start >= requirement.written.end -> false,
         requirement.name == 0 || requirement.name > used || adapter.applied -> false,
@@ -6650,7 +6654,8 @@ public machine generic_carrier_matches(
             pending.length == 0 -> true,
             _ -> {
                 let top: u64 = pending.length - 1;
-                let next: CarrierPair = |dynamic_buffer|::as_slice::<CarrierPair>(pending)[top];
+                let pairs: @[CarrierPair] = |dynamic_buffer|::as_slice::<CarrierPair>(pending);
+                let next: CarrierPair = pairs[top];
                 |dynamic_buffer|::truncate::<CarrierPair>(pending, top);
                 walk(pool, pending, next, fuel - 1)
             }
@@ -6925,7 +6930,10 @@ machine same_arguments(
     let end_a: u64 = first + size;
     let end_b: u64 = second + size;
     let outcome: bool8 = match end_a <= used && end_b <= used && first <= end_a && end_a <= pool.args.length && second <= end_b && end_b <= pool.args.length {
-        true -> equal(@pool_args_slice(pool)[first..end_a], @pool_args_slice(pool)[second..end_b], 0u64),
+        true -> {
+            let arguments: @[u32] = pool_args_slice(pool);
+            equal(@arguments[first..end_a], @arguments[second..end_b], 0u64)
+        },
         false -> false
     };
     outcome
@@ -7074,7 +7082,7 @@ machine argument_edges(
                 true -> ArgumentEdges::Leaf,
                 false -> ArgumentEdges::Child { id: count as u64 }
             },
-        kind == TY_KIND_SLICE || kind == TY_KIND_ATOMIC || (kind == TY_KIND_REFERENCE && !boundary && (right == REF_ACCESS_SHARED || right == REF_ACCESS_MUTABLE)) || (kind == TY_KIND_ARRAY && array_length(pool, (slot + 1) as u32) in FixedArrayLength::Literal) ->
+        kind == TY_KIND_SLICE || kind == TY_KIND_ATOMIC || (kind == TY_KIND_REFERENCE && !boundary && (right == REF_ACCESS_SHARED || right == REF_ACCESS_MUTABLE)) || (kind == TY_KIND_ARRAY && match array_length(pool, (slot + 1) as u32) { FixedArrayLength::Literal { .. } -> true, _ -> false }) ->
             ArgumentEdges::Child { id: left },
         (kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE) && left > 0 && left <= |symbols|::SYMBOL_HANDLE_LIMIT && left <= (resolved.symbol_count as u64) && (|symbols|::symbol_kind_get(resolved, left - 1) == owner || (!boundary && !root && |symbols|::symbol_kind_get(resolved, left - 1) == |symbols|::KIND_CONFORMANCE)) && |symbols|::type_parameters_get(resolved, left - 1).count == count ->
             ArgumentEdges::Span { start: right as u64, count: count as u64 },
@@ -7796,8 +7804,9 @@ machine hash_type_row(
             let count: u64 = data_b as u64;
             let used: u64 = pool.args_count as u64;
             let accumulator: u64 = mix_type_hash(mix_type_hash(seed ^ count) ^ (data_c as u64));
+            let arguments: @[u32] = pool_args_slice(pool);
             match start <= pool.args.length && count <= pool.args.length - start && start + count <= used {
-                true -> hash_type_words(accumulator, @pool_args_slice(pool)[start..(start + count)], 0u64),
+                true -> hash_type_words(accumulator, @arguments[start..(start + count)], 0u64),
                 false -> mix_type_hash(accumulator ^ 18446744073709551615u64)
             }
         },
@@ -7806,8 +7815,9 @@ machine hash_type_row(
             let count: u64 = data_c as u64;
             let used: u64 = pool.args_count as u64;
             let accumulated: u64 = mix_type_hash(mix_type_hash(seed ^ (data_a as u64)) ^ count);
+            let arguments: @[u32] = pool_args_slice(pool);
             match start <= pool.args.length && count <= pool.args.length - start && start + count <= used {
-                true -> hash_type_words(accumulated, @pool_args_slice(pool)[start..(start + count)], 0u64),
+                true -> hash_type_words(accumulated, @arguments[start..(start + count)], 0u64),
                 false -> mix_type_hash(accumulated ^ 18446744073709551615u64)
             }
         },

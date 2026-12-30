@@ -164,8 +164,9 @@ machine mark_call(
                     ),
                 _ -> false
             };
+            let argument_ends: @[u32] = |values|::expr_static_argument_ends_slice(table);
             match operation.found && receiver {
-                true -> arguments(operation.op, @|values|::expr_static_argument_ends_slice(table)[first - 1..first - 1 + count], rows, span.end as u64, 0),
+                true -> arguments(operation.op, @argument_ends[first - 1..first - 1 + count], rows, span.end as u64, 0),
                 false -> {}
             };
         }

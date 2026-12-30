@@ -563,8 +563,8 @@ machine seed_alias_constants(
                         true -> {
                             let node: |references|::TypeReferenceNode = |references|::tref_nodes_get(@roots.tables.type_references, reference);
                             let annotation: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, reference);
-                            match node in |references|::TypeReferenceNode::Named {
-                                true -> {
+                            match node {
+                                |references|::TypeReferenceNode::Named { .. } -> {
                                     let annotation_type: u32 = |type_declarations|::get_sym_type(typed, annotation);
                                     match annotation_type != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::type_kind(
                                             @typed.pool,
@@ -575,7 +575,7 @@ machine seed_alias_constants(
                                     };
                                     |type_declarations|::seed_constant_index(@roots.tables, resolved, initializer, symbol, annotation_type, typed)
                                 },
-                                false -> false
+                                _ -> false
                             }
                         },
                         false -> false
@@ -815,7 +815,11 @@ machine has_type_alias(
         false -> false,
         true ->
             match |parser|::root_items_get(roots, index) {
-                |parser|::Root::Data { item } if item in |records|::DataItem::Alias -> true,
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Alias { .. } -> true,
+                        _ -> has_type_alias(roots, index + 1u64, limit)
+                    },
                 _ -> has_type_alias(roots, index + 1u64, limit)
             }
     };
@@ -1164,9 +1168,16 @@ machine type_signatures(
     match root_index < limit && |typed_syntax_side_table|::is_ok(typed) {
         true -> {
             let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
-            let member: bool8 = root_entry in |parser|::Root::Trait || root_entry in |parser|::Root::Conformance;
+            let member: bool8 = match root_entry {
+                |parser|::Root::Trait { .. } -> true,
+                |parser|::Root::Conformance { .. } -> true,
+                _ -> false
+            };
             // Identity operands can call a machine declared later, even on another page.
-            let mathematical: bool8 = root_entry in |parser|::Root::Mathematical;
+            let mathematical: bool8 = match root_entry {
+                |parser|::Root::Mathematical { .. } -> true,
+                _ -> false
+            };
             match member == (phase in Pass::Members) && mathematical == (phase in Pass::Mathematics) {
                 false -> {},
                 true ->
@@ -1433,7 +1444,12 @@ machine type_signatures(
             generation == 0 || span.start.generation != generation || first == 0 -> false,
             first - 1 > roots.tables.generics.types.length || count > roots.tables.generics.types.length - (first - 1) -> false,
             first - 1 >(roots.tables.generics.type_count as u64) || count >(roots.tables.generics.type_count as u64) - (first - 1) -> false,
-            _ -> scan_supported_params(@|decl|::gen_types_slice(@roots.tables.generics)[first - 1..first - 1 + count], 0u64)
+            _ -> {
+                let parameters: @[|decl|::TypeParameter] = |decl|::gen_types_slice(@roots.tables.generics);
+                let start: u64 = first - 1;
+                let end: u64 = start + count;
+                scan_supported_params(@parameters[start..end], 0u64)
+            }
         };
         outcome
 
@@ -1444,10 +1460,19 @@ machine type_signatures(
             requires index <= params.length
             terminates by params.length - index
         {
+            let supported: bool8 = match index < params.length {
+                false -> false,
+                true ->
+                    match params[index].kind {
+                        |decl|::TypeParameterKind::Type -> true,
+                        |decl|::TypeParameterKind::Const { .. } -> true,
+                        |decl|::TypeParameterKind::Value { .. } -> true,
+                        _ -> false
+                    }
+            };
             transition {
                 index == params.length -> true,
-                params[index].kind in |decl|::TypeParameterKind::Type || params[index].kind in |decl|::TypeParameterKind::Const || params[index].kind in |decl|::TypeParameterKind::Value ->
-                    scan_supported_params(params, index + 1u64),
+                supported -> scan_supported_params(params, index + 1u64),
                 _ -> false
             }
         }
@@ -1474,14 +1499,15 @@ machine type_signatures(
                 false,
             tp_count == 0u64 || tp_first == 0u64 || tp_used > roots.tables.generics.types.length || tp_first - 1u64 > roots.tables.generics.types.length || tp_count > roots.tables.generics.types.length - (tp_first - 1u64) || tp_first - 1u64 > tp_used || tp_count > tp_used - (tp_first - 1u64) ->
                 false,
-            _ ->
-                scan_callbacks(
-                    source,
-                    generation,
-                    @|machine_decl|::param_callbacks_slice(@roots.parameters)[cb_first - 1u64..(cb_first - 1u64) + cb_count],
-                    @|decl|::gen_types_slice(@roots.tables.generics)[tp_first - 1u64..(tp_first - 1u64) + tp_count],
-                    0u64
-                )
+            _ -> {
+                let callbacks: @[|machine_decl|::NativeCallbackParameterNode] = |machine_decl|::param_callbacks_slice(@roots.parameters);
+                let type_params: @[|decl|::TypeParameter] = |decl|::gen_types_slice(@roots.tables.generics);
+                let callback_start: u64 = cb_first - 1u64;
+                let callback_end: u64 = callback_start + cb_count;
+                let type_start: u64 = tp_first - 1u64;
+                let type_end: u64 = type_start + tp_count;
+                scan_callbacks(source, generation, @callbacks[callback_start..callback_end], @type_params[type_start..type_end], 0u64)
+            }
         };
         outcome
 
@@ -1519,11 +1545,17 @@ machine type_signatures(
         {
             let outcome: bool8 = match index == type_params.length {
                 true -> false,
-                false ->
-                    match type_params[index].kind in |decl|::TypeParameterKind::Const && same_source_ident(source, generation, type_params[index].name, binder) {
+                false -> {
+                    let parameter: |decl|::TypeParameter = type_params[index];
+                    let constant: bool8 = match parameter.kind {
+                        |decl|::TypeParameterKind::Const { .. } -> true,
+                        _ -> false
+                    };
+                    match constant && same_source_ident(source, generation, parameter.name, binder) {
                         true -> true,
                         false -> has_const_binder(source, generation, type_params, binder, index + 1u64)
                     }
+                }
             };
             outcome
         }
@@ -1573,8 +1605,13 @@ machine type_signatures(
             signature.service_reach_is_installation_bound || clause_mask == 255u8 -> 255u8,
             count == 0 -> clause_mask,
             used > parameters.items.length || first == 0 || first > used || count > used - first + 1 -> 255u8,
-            runtime_parameters(@|machine_decl|::param_items_slice(parameters)[..used], first - 1, count) -> clause_mask,
-            _ -> 255u8
+            _ -> {
+                let items: @[|machine_decl|::StateParameterNode] = |machine_decl|::param_items_slice(parameters);
+                match runtime_parameters(@items[..used], first - 1, count) {
+                    true -> clause_mask,
+                    false -> 255u8
+                }
+            }
         };
         outcome
     }
@@ -1591,7 +1628,10 @@ machine type_signatures(
             count == 0 -> 0u8,
             generation == 0 || span.start.generation != generation -> 255u8,
             used > page.items.length || first == 0 || first > used || count > used - first + 1 -> 255u8,
-            _ -> scan_clauses(@|machine_decl|::clause_items_slice(page)[..used], first - 1, count, 0u8)
+            _ -> {
+                let items: @[|machine_decl|::OperationalClause] = |machine_decl|::clause_items_slice(page);
+                scan_clauses(@items[..used], first - 1, count, 0u8)
+            }
         };
         outcome
 
@@ -2839,13 +2879,18 @@ public machine active_binding_capture(
 ) -> ActiveBindingCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
+    let static_symbols: @[u32] = |resolved_syntax_side_table|::static_syms_slice(resolved);
+    let type_symbols: @[u32] = |resolved_syntax_side_table|::type_syms_slice(resolved);
+    let local_symbols: @[u32] = |resolved_syntax_side_table|::local_syms_slice(resolved);
+    let fact_symbols: @[u32] = |resolved_syntax_side_table|::fact_syms_slice(resolved);
+    let expression_symbols: @[u32] = |resolved_syntax_side_table|::expr_syms_slice(resolved);
     let rows: |resolved_syntax_side_table|::SyntaxRows = |resolved_syntax_side_table|::SyntaxRows {
-        static_arguments: |resolved_syntax_side_table|::static_syms_slice(resolved).length,
-        type_references: |resolved_syntax_side_table|::type_syms_slice(resolved).length,
-        statements: |resolved_syntax_side_table|::local_syms_slice(resolved).length,
-        facts: |resolved_syntax_side_table|::fact_syms_slice(resolved).length
+        static_arguments: static_symbols.length,
+        type_references: type_symbols.length,
+        statements: local_symbols.length,
+        facts: fact_symbols.length
     };
-    active_binding_capture_prefix(resolved, |resolved_syntax_side_table|::expr_syms_slice(resolved).length, rows)
+    active_binding_capture_prefix(resolved, expression_symbols.length, rows)
 }
 
 public machine restore_binding(
@@ -3021,7 +3066,7 @@ machine write_page_tracked(
     dirty_trust: bool8
 ) -> bool8 {
     mutable row: TypedRange = description;
-    let known: bool8 = row.syntax_extent in |resolved_syntax_side_table|::SyntaxExtent::Rows;
+    let known: bool8 = |resolve_batch|::syntax_rows_known(row.syntax_extent);
     let rows: |resolved_syntax_side_table|::SyntaxRows = match row.syntax_extent {
         |resolved_syntax_side_table|::SyntaxExtent::Unknown -> |resolved_syntax_side_table|::SyntaxRows { .. },
         |resolved_syntax_side_table|::SyntaxExtent::Rows { rows as live } -> live
@@ -3260,7 +3305,7 @@ machine reserve_empty_page(
         |resolved_syntax_side_table|::SyntaxExtent::Rows { rows as live } -> live
     };
     let count: u64 = row.len;
-    let reserved: bool8 = (row.syntax_extent in |resolved_syntax_side_table|::SyntaxExtent::Rows) && reserve_zeroed_column::<u32>(
+    let reserved: bool8 = |resolve_batch|::syntax_rows_known(row.syntax_extent) && reserve_zeroed_column::<u32>(
         @mutable storage.words,
         @mutable row.static_types,
         rows.static_arguments
@@ -3338,7 +3383,7 @@ public machine save_identified_page(
             generation: generation,
             module_scope: module_scope,
             len: count,
-            bounded_expressions: typed.expression_extent in |resolved_syntax_side_table|::ExpressionExtent::Rows,
+            bounded_expressions: |resolve_batch|::expression_rows_known(typed.expression_extent),
             syntax_extent: typed.syntax_extent,
             ..
         },
@@ -3396,7 +3441,7 @@ public machine clear_typed_page_after_read(
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     page: @TypedPage
 ) {
-    match page.expr_dirty_known && !page.core_exprs_written && page.expr_dirty == 0u32 && (typed.expression_extent in |resolved_syntax_side_table|::ExpressionExtent::Rows) {
+    match page.expr_dirty_known && !page.core_exprs_written && page.expr_dirty == 0u32 && |resolve_batch|::expression_rows_known(typed.expression_extent) {
         true -> {
             clear_typed_fixed_columns(typed);
             typed.expr_dirty = 0u32;
@@ -3599,8 +3644,11 @@ machine has_mathematical_definition(
 {
     let outcome: bool8 = match {
         remaining == 0 -> false,
-        |parser|::root_items_get(roots, remaining - 1) in |parser|::Root::Mathematical -> true,
-        _ -> has_mathematical_definition(roots, remaining - 1)
+        _ ->
+            match |parser|::root_items_get(roots, remaining - 1) {
+                |parser|::Root::Mathematical { .. } -> true,
+                _ -> has_mathematical_definition(roots, remaining - 1)
+            }
     };
     outcome
 }
@@ -3662,7 +3710,7 @@ machine visit(
             ModuleResult::InvalidPage { source_id: source_id },
         phase in Pass::Mathematics && !has_mathematical_definition(roots, count) -> ModuleResult::Complete,
         skipped && !fresh -> ModuleResult::Complete,
-        !skipped && count != |resolve_batch|::symbols(resolved, binding.root_syms).length -> ModuleResult::InvalidPage { source_id: source_id },
+        !skipped && count != |resolve_batch|::root_symbol_count(resolved, binding.root_syms) -> ModuleResult::InvalidPage { source_id: source_id },
         domain_indices_count > |typed_syntax_side_table|::PAGE_ROW_LIMIT -> ModuleResult::InvalidPage { source_id: source_id },
         fresh && !begin_file(typed, expressions, domain_indices_count, extent) -> ModuleResult::Capacity,
         skipped ->
@@ -4022,18 +4070,19 @@ public machine type_imports(
             },
             remaining == 0 -> ModuleResult::Capacity,
             _ -> {
+                let active_phase: Pass = phases[phase];
                 work.page = 0;
                 let first: ModuleResult = match work.retry && !alias_work_is_waiting(work, 0u64) {
                     true -> ModuleResult::Complete,
-                    false -> visit(entry, roots, entry_binding, phases[phase], false, resolved, typed, output, 0, 0, work)
+                    false -> visit(entry, roots, entry_binding, active_phase, false, resolved, typed, output, 0, 0, work)
                 };
                 match first in ModuleResult::Complete {
                     false -> first,
                     true -> {
-                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, restored, loaded, phases[phase], 0, 0, work);
+                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, restored, loaded, active_phase, 0, 0, work);
                         match {
                             !(rest in ModuleResult::Complete) -> rest,
-                            phases[phase] in Pass::Aliases && finish_alias_round(work, typed) ->
+                            active_phase in Pass::Aliases && finish_alias_round(work, typed) ->
                                 run(
                                     entry,
                                     roots,
@@ -4182,7 +4231,7 @@ public machine type_imports(
                                 let fast_result: ModuleResult = match {
                                     !fresh && (!existing.present || existing.source_id != source_id || existing.generation != bindings[index].generation || existing.module_scope != bindings[index].module_scope || existing.headers_only != bindings[index].headers_only || existing.member_owner != bindings[index].member_owner || existing.start != offset || existing.len != count) ->
                                         ModuleResult::InvalidPage { source_id: source_id },
-                                    !skipped && counts.roots != |resolve_batch|::symbols(resolved, bindings[index].root_syms).length ->
+                                    !skipped && counts.roots != |resolve_batch|::root_symbol_count(resolved, bindings[index].root_syms) ->
                                         ModuleResult::InvalidPage { source_id: source_id },
                                     fresh ->
                                         match reserve_empty_page(

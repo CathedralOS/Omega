@@ -409,7 +409,8 @@ machine fast_simple_call_frame_leaf(
                                     && count <= 4294967295u64 - used {
                                 false -> |st|::FAST_LEAF_INCOMPLETE,
                                 true -> {
-                                    let call_start: u32 = |dynamic_buffer|::as_slice::<u32>(@stack.starts)[parent_depth];
+                                    let frame_starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stack.starts);
+                                    let call_start: u32 = frame_starts[parent_depth];
                                     |st|::fast_copy_handles(
                                         |dynamic_buffer|::as_mut_slice::<|relocation|::PageHandle>(@mutable table.expression_handles),
                                         used,
@@ -588,7 +589,8 @@ machine fast_close_call_leaf(
             && reserved && used <= table.expression_handles.length && count <= table.expression_handles.length - used && count <= 4294967295u64 - used {
         false -> |st|::FAST_LEAF_INCOMPLETE,
         true -> {
-            let call_start: u32 = |dynamic_buffer|::as_slice::<u32>(@stack.starts)[parent_depth];
+            let frame_starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@stack.starts);
+            let call_start: u32 = frame_starts[parent_depth];
             |st|::fast_copy_handles(
                 |dynamic_buffer|::as_mut_slice::<|relocation|::PageHandle>(@mutable table.expression_handles),
                 used,
@@ -837,7 +839,8 @@ public machine fast_enclosed_frame_leaf(
                     match parent_depth < |dynamic_buffer|::len::<|arms|::Frame>(@stack.match_frames) {
                         false -> |st|::FAST_LEAF_INCOMPLETE,
                         true -> {
-                            mutable m_frame: |arms|::Frame = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames)[parent_depth];
+                            let match_frames: @[|arms|::Frame] = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames);
+                            mutable m_frame: |arms|::Frame = match_frames[parent_depth];
                             let m_phase: |arms|::Phase = m_frame.phase;
                             let m_dup_ok: bool8 = m_frame.duplicate.end <= m_frame.duplicate.start;
                             let m_no_subj: bool8 = m_frame.subjects.count == 0u32;

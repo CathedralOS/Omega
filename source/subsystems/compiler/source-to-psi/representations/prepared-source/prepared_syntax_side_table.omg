@@ -821,28 +821,13 @@ machine clear_slice_range_loop<Element [copy]>(
     };
 }
 
-machine clear_slice_range<Element [copy]>(
-    rows: @mutable [Element],
-    start: u64,
-    end: u64
-)
-    requires start <= end
-{
-    let limit: u64 = clamp_prepared_u64(end, rows.length);
-    let empty_row: Element = zero_value::<Element>();
-    transition start < limit {
-        true -> clear_slice_range_loop::<Element>(rows, empty_row, start, limit),
-        false -> {}
-    }
-}
-
 machine clear_buffer_prefix<Element [copy]>(
     buffer: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
     limit: u64
 ) {
     let rows: @mutable [Element] = |dynamic_buffer|::as_mut_slice::<Element>(buffer);
     let end: u64 = clamp_prepared_u64(limit, rows.length);
-    clear_slice_range::<Element>(rows, 0u64, end);
+    clear_slice_range_loop::<Element>(rows, zero_value::<Element>(), 0u64, end);
 }
 
 machine clear_dirty_buffer_prefix<Element [copy]>(
@@ -1978,8 +1963,8 @@ public machine clear_expressions(
     match start < end {
         false -> {},
         true -> {
-            clear_slice_range::<ConstValue>(constants, start, end);
-            clear_slice_range::<PreparedCall>(calls, start, end);
+            clear_slice_range_loop::<ConstValue>(constants, zero_value::<ConstValue>(), start, end);
+            clear_slice_range_loop::<PreparedCall>(calls, zero_value::<PreparedCall>(), start, end);
         }
     };
 }
@@ -2029,7 +2014,11 @@ public machine clear_u8_range(
 )
     requires from <= to
 {
-    clear_slice_range::<u8>(col, from, to);
+    let limit: u64 = clamp_prepared_u64(to, col.length);
+    transition from < limit {
+        true -> clear_slice_range_loop::<u8>(col, 0u8, from, limit),
+        false -> {}
+    }
 }
 
 public machine clear_bodies_range(
@@ -2039,7 +2028,11 @@ public machine clear_bodies_range(
 )
     requires from <= to
 {
-    clear_slice_range::<BodyDemand>(col, from, to);
+    let limit: u64 = clamp_prepared_u64(to, col.length);
+    transition from < limit {
+        true -> clear_slice_range_loop::<BodyDemand>(col, BodyDemand::Unselected, from, limit),
+        false -> {}
+    }
 }
 
 machine clear_prepared_symbol_prefix(
@@ -2441,7 +2434,15 @@ public machine body_prepared(
 ) -> bool8 {
     let symbol_id: u64 = symbol as u64;
     let bodies: @[BodyDemand] = |dynamic_buffer|::as_slice::<BodyDemand>(@prepared.bodies);
-    !needs_call(resolved, symbol) || (symbol_id > 0 && symbol_id <= bodies.length && bodies[symbol_id - 1] in BodyDemand::Prepared)
+    let outcome: bool8 = match {
+        !needs_call(resolved, symbol) -> true,
+        symbol_id == 0 || symbol_id > bodies.length -> false,
+        _ -> {
+            let demand: BodyDemand = bodies[symbol_id - 1];
+            demand in BodyDemand::Prepared
+        }
+    };
+    outcome
 }
 
 public machine find_monomorphic_spec(

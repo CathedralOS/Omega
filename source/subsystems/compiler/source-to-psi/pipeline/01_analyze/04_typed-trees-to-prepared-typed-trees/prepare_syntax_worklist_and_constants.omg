@@ -1668,17 +1668,10 @@ machine expand_expr_node_work(
                 }
             };
         },
-        |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length && expr_slot < resolved.call_routes.length && expr_slot < typed.selection_ids.length && expr_slot < tables.expressions.nodes.length ->
-            |ps_body|::expand_call_expr(
-                caller,
-                tables,
-                resolved,
-                typed,
-                expr_slot,
-                work,
-                @|exprs|::expr_call_expressions_slice(@tables.expressions)[call_slot as u64],
-                prepared
-            ),
+        |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length && expr_slot < resolved.call_routes.length && expr_slot < typed.selection_ids.length && expr_slot < tables.expressions.nodes.length -> {
+            let calls: @[|exprs|::TableCallExpression] = |exprs|::expr_call_expressions_slice(@tables.expressions);
+            |ps_body|::expand_call_expr(caller, tables, resolved, typed, expr_slot, work, @calls[call_slot as u64], prepared);
+        },
         |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < tables.expressions.membership_expressions.length -> {
             let expression: |exprs|::TableMembershipExpression = |exprs|::expr_membership_expressions_get(@tables.expressions, mem_slot as u64);
             push_finish(work, prepared);
@@ -2085,10 +2078,14 @@ public machine request_body(
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
     let body: u64 = symbol as u64;
-    match |prepared_syntax_side_table|::needs_call(resolved, symbol) && body > 0 && body <= prepared.bodies.length && |prepared_syntax_side_table|::bodies_get(
+    match |prepared_syntax_side_table|::needs_call(resolved, symbol) && body > 0 && body <= prepared.bodies.length && match |prepared_syntax_side_table|::bodies_get(
             prepared,
             body - 1
-        ) in |prepared_syntax_side_table|::BodyDemand::Unselected {
+        ) {
+        |prepared_syntax_side_table|::BodyDemand::Unselected -> true,
+        _ -> false
+    }
+    {
         true -> {
             |prepared_syntax_side_table|::bodies_set(prepared, body - 1, |prepared_syntax_side_table|::BodyDemand::Pending);
             prepared.sym_dirty = prepared.sym_dirty | |prepared_syntax_side_table|::SYM_DIRTY_BODIES;

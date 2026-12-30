@@ -25,13 +25,9 @@ public machine retain_application(
     let outcome: Applied = match paths <= table.path_members.length && members < table.static_arguments.length {
         false -> Applied { .. },
         true -> {
-            let name: |ids|::Identifier = |values|::selected_name(
-                source,
-                @mutable table.path_text,
-                root,
-                @|dyn|::as_slice::<|ids|::Identifier>(@table.path_members)[..paths],
-                @|dyn|::as_slice::<|values|::StaticMachineArgument>(@table.static_arguments)[..members]
-            );
+            let static_arguments: @[|values|::StaticMachineArgument] = |dyn|::as_slice::<|values|::StaticMachineArgument>(@table.static_arguments);
+            let path_members: @[|ids|::Identifier] = |dyn|::as_slice::<|ids|::Identifier>(@table.path_members);
+            let name: |ids|::Identifier = |values|::selected_name(source, @mutable table.path_text, root, @path_members[..paths], @static_arguments[..members]);
             let selection: |rel|::PageHandle = |values|::insert_static_argument(table, generation, root);
             match name.kind == |ids|::IDENT_KIND_MISSING || selection.arena_index == 0 {
                 true -> Applied { .. },

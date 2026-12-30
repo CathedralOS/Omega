@@ -942,7 +942,8 @@ machine drain_expr_worklist_loop(
             match top_index < typed.expression_work.length {
                 false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                 true -> {
-                    let work: |work|::ExprWorkItem = |dynamic_buffer|::as_slice::<|work|::ExprWorkItem>(@typed.expression_work)[top_index];
+                    let work_items: @[|work|::ExprWorkItem] = |dynamic_buffer|::as_slice::<|work|::ExprWorkItem>(@typed.expression_work);
+                    let work: |work|::ExprWorkItem = work_items[top_index];
                     match {
                         work.kind == |work|::WORK_EXPR_EXPAND -> expand_expression(source, tables, resolved, work, local_ctx, pending, stack, typed),
                         work.kind == |work|::WORK_EXPR_FINISH -> {

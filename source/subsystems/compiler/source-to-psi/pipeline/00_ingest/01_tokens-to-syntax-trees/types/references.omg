@@ -714,6 +714,7 @@ machine finish_argument(
 ) -> Step {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let end: u64 = stack.pending_arguments.argument_count;
+    let pending_arguments: @[|spans|::PageHandle] = |arguments|::arguments_slice(@stack.pending_arguments);
     let outcome: Step = match {
         code == |input|::PUNCT_COMMA -> {
             match |arguments|::push_argument(@mutable stack.pending_arguments, current) {
@@ -727,8 +728,7 @@ machine finish_argument(
             }
         },
         code != GREATER -> expected(cursor, GREATER),
-        call.start > end || end > |arguments|::arguments_slice(@stack.pending_arguments).length || end > 4294967294u64 ->
-            Step::Stop { result: TypeResult::Incomplete },
+        call.start > end || end > pending_arguments.length || end > 4294967294u64 -> Step::Stop { result: TypeResult::Incomplete },
         _ -> {
             stack.pending_arguments.argument_count = call.start;
             match call.target {
@@ -949,8 +949,9 @@ machine applied_type(
         |types|::TypeReferenceNode::Generic { .. } -> true,
         |types|::TypeReferenceNode::Constrained { constraints,.. } -> {
             let first: u64 = constraints.start.arena_index as u64;
+            let domain_constraints: @[|types|::DomainConstraint] = |types|::tref_constraints_slice(table);
             match first > 0 && first <= table.constraint_count && table.constraint_count <= table.constraints.length {
-                true -> has_arguments(@|types|::tref_constraints_slice(table)[..table.constraint_count], first - 1, constraints.count as u64),
+                true -> has_arguments(@domain_constraints[..table.constraint_count], first - 1, constraints.count as u64),
                 false -> false
             }
         },
@@ -971,6 +972,25 @@ machine applied_type(
             _ -> has_arguments(constraints, offset + 1, remaining - 1)
         }
     }
+}
+
+machine is_application_target(
+    table: @|types|::TypeReferenceTable,
+    index: u64,
+    allow_selection: bool8
+) -> bool8 {
+    let valid: bool8 = match index > 0 && index <= table.nodes.length {
+        false -> false,
+        true -> {
+            let node: |types|::TypeReferenceNode = |types|::tref_nodes_get(table, index - 1);
+            match node {
+                |types|::TypeReferenceNode::Generic { .. } -> true,
+                |types|::TypeReferenceNode::StaticSelection { .. } -> allow_selection,
+                _ -> false
+            }
+        }
+    };
+    valid
 }
 
 machine unwind(
@@ -996,10 +1016,7 @@ machine unwind(
                     match cold_frame {
                         ColdFrame::SelectedReceiver { post_check } -> {
                             let index: u64 = current.arena_index as u64;
-                            match cursor.pos == cursor.end && index > 0 && index <= tables.type_references.nodes.length && |types|::tref_nodes_get(
-                                    @tables.type_references,
-                                    index - 1
-                                ) in |types|::TypeReferenceNode::Generic {
+                            match cursor.pos == cursor.end && is_application_target(@tables.type_references, index, false) {
                                 false -> Step::Stop { result: TypeResult::Incomplete },
                                 true -> {
                                     stack.pending_selection_post_check = post_check;
@@ -1098,10 +1115,7 @@ machine unwind(
                         ColdFrame::AppliedRequirement { applied } -> {
                             stack.expressions.base = applied.base;
                             let index: u64 = current.arena_index as u64;
-                            match cursor.pos == cursor.end && cursor.end > 0 && index > 0 && index <= tables.type_references.nodes.length && (|types|::tref_nodes_get(
-                                    @tables.type_references,
-                                    index - 1
-                                ) in |types|::TypeReferenceNode::Generic || |types|::tref_nodes_get(@tables.type_references, index - 1) in |types|::TypeReferenceNode::StaticSelection) {
+                            match cursor.pos == cursor.end && cursor.end > 0 && is_application_target(@tables.type_references, index, true) {
                                 false -> Step::Stop { result: TypeResult::Incomplete },
                                 true ->
                                     set_expr(
@@ -2881,7 +2895,8 @@ machine finish_call_value(
                                 value: entry.value,
                                 digits: entry.digits
                             };
-                            let frame_copy: TypeFrame = |dynamic_buffer|::as_slice::<TypeFrame>(@stack.frames)[depth - 1];
+                            let frames: @[TypeFrame] = |dynamic_buffer|::as_slice::<TypeFrame>(@stack.frames);
+                            let frame_copy: TypeFrame = frames[depth - 1];
                             match frame_copy {
                                 TypeFrame::StaticType { base,.. } -> {
                                     let targets_view: @[StaticTarget] = |dynamic_buffer|::as_slice::<StaticTarget>(@stack.static_targets);
@@ -2933,7 +2948,8 @@ machine finish_expression(
             }
         },
         depth <= |dynamic_buffer|::len::<TypeFrame>(@stack.frames) -> {
-            let frame_copy: TypeFrame = |dynamic_buffer|::as_slice::<TypeFrame>(@stack.frames)[depth - 1];
+            let frames: @[TypeFrame] = |dynamic_buffer|::as_slice::<TypeFrame>(@stack.frames);
+            let frame_copy: TypeFrame = frames[depth - 1];
             match frame_copy {
                 TypeFrame::Constant { request as selected_request } -> {
                     let probes_view: @[Probe] = |dynamic_buffer|::as_slice::<Probe>(@stack.probes);
@@ -2948,11 +2964,15 @@ machine finish_expression(
                             match request {
                                 Embedded::Length { element } -> fixed_array(stack, stream, probe.cursor, tables, element, result),
                                 Embedded::CallValue -> {
-                                    match {
-                                        result in |expr_state|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
-                                        classify_argument(stream, @tables.expressions, result) in ArgumentResult::Value ->
-                                            finish_call_value(source, stream, generation, tables, stack, probe, result),
-                                        _ -> expected(probe.cursor, GREATER)
+                                    match result {
+                                        |expr_state|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
+                                        _ -> {
+                                            let argument: ArgumentResult = classify_argument(stream, @tables.expressions, result);
+                                            match argument {
+                                                ArgumentResult::Value -> finish_call_value(source, stream, generation, tables, stack, probe, result),
+                                                _ -> expected(probe.cursor, GREATER)
+                                            }
+                                        }
                                     }
                                 },
                                 Embedded::Argument { required } -> finish_argument_probe(source, stream, generation, tables, stack, probe, required, result)
@@ -3481,7 +3501,16 @@ machine advance_type(
                 true -> {
                     // WithoutDomainSuffix applies only to the outer target.
                     let frames_view: @[TypeFrame] = |dynamic_buffer|::as_slice::<TypeFrame>(@stack.frames);
-                    let target: bool8 = (depth == 0 && stack.without_domain_suffix) || (depth > 0 && depth <= frames_view.length && (frames_view[depth - 1] in TypeFrame::CastTarget));
+                    let target: bool8 = match depth > 0 && depth <= frames_view.length {
+                        false -> depth == 0 && stack.without_domain_suffix,
+                        true -> {
+                            let parent: TypeFrame = frames_view[depth - 1];
+                            match parent {
+                                TypeFrame::CastTarget -> true,
+                                _ -> false
+                            }
+                        }
+                    };
                     match {
                         !target && at_domain_suffix(source, stream, node, rest) ->
                             Step::Domain {
@@ -3546,7 +3575,8 @@ machine run(
             match !retired && (result in TypeResult::Refused) && depth > 0 && depth <= |dynamic_buffer|::len::<TypeFrame>(@stack.frames) && remaining > 0 {
                 false -> step,
                 true -> {
-                    let pending: TypeFrame = |dynamic_buffer|::as_slice::<TypeFrame>(@stack.frames)[depth - 1];
+                    let frames: @[TypeFrame] = |dynamic_buffer|::as_slice::<TypeFrame>(@stack.frames);
+                    let pending: TypeFrame = frames[depth - 1];
                     let next: Step = match pending {
                         TypeFrame::TypePrimary { level } -> {
                             let probes_view: @[Probe] = |dynamic_buffer|::as_slice::<Probe>(@stack.probes);

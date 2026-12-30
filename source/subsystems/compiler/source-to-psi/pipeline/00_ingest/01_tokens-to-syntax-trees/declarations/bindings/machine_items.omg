@@ -476,7 +476,8 @@ machine publish(
         start >= page.items.length || start >= 4294967294u64 || children.length > page.items.length - start || children.length > 4294967294u64 || start > 4294967294u64 - children.length ->
             false,
         _ -> {
-            copy_children(@mutable |declarations|::mach_items_mut_slice(page)[start..start + children.length], children, 0);
+            let items: @mutable [|declarations|::Machine] = |declarations|::mach_items_mut_slice(page);
+            copy_children(@mutable items[start..start + children.length], children, 0);
             item.nested_machines = |spans|::PageHandleSpan {
                 start: |spans|::PageHandle {
                     arena_index: (start + 1) as u32,

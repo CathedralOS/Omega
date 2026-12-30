@@ -112,12 +112,9 @@ public machine publish_slice(
             match invoke_start >= 4294967295u64 || first >= 4294967295u64 {
                 true -> false,
                 false -> {
-                    copy_reaches(@handles[0..reaches], @mutable |tref_mod|::tref_arguments_mut_slice(@mutable table.type_references)[first..invoke_start], 0);
-                    publish_invokes(
-                        @handles[capacity - invokes..],
-                        @mutable |tref_mod|::tref_arguments_mut_slice(@mutable table.type_references)[invoke_start..end],
-                        0
-                    );
+                    let arguments_view: @mutable [|spans|::PageHandle] = |tref_mod|::tref_arguments_mut_slice(@mutable table.type_references);
+                    copy_reaches(@handles[0..reaches], @mutable arguments_view[first..invoke_start], 0);
+                    publish_invokes(@handles[capacity - invokes..], @mutable arguments_view[invoke_start..end], 0);
                     table.type_references.argument_count = end;
                     item.service_reaches = |arguments|::span(first, reaches, generation);
                     item.invokes = |arguments|::span(invoke_start, invokes, generation);

@@ -1609,7 +1609,8 @@ machine index_requirements(
         _ -> {
             let slot: u64 = n - 1;
             let count: u64 = |lowered_program|::service_row_count(rows, slot);
-            match !rows.overflowed && count == |lowered_program|::service_row_symbols(rows, slot).length {
+            let symbols: @[u64] = |lowered_program|::service_row_symbols(rows, slot);
+            match !rows.overflowed && count == symbols.length {
                 false -> false,
                 true -> {
                     requirements[slot] = |reach|::BoundaryReachInput {

@@ -1,4 +1,5 @@
 use driver/source_batch/tests/test_helpers.omg;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use driver/source_batch/multi_file_compile.omg as multi;
 use {omega}/language/core/collections/slice.omg;
 use {syntax_trees_text}/storage/string_pool.omg;
@@ -421,7 +422,7 @@ public machine test_import_queue_grows_and_resets_after_a_refused_dependency()
         |multi|::MultiFileEntry { source_len: bytes.length, .. },
         |multi|::MultiFileEntry { path_start: 4, path_len: 8, source_len: 4, .. }
     ];
-    mutable keys: [[u8; 32]; 1];
+    mutable keys: [|blake3|::Digest32; 1];
     let edges: [|multi|::MultiFileProductEdge; 0] = [];
     mutable output: [u8; 1];
     match |multi|::multi_file_compile_workspace_create() {

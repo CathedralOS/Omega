@@ -456,7 +456,14 @@ public machine body_deferred(
     resolved: @ResolvedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    symbol > 0 && (symbol as u64) <= SYMBOL_HANDLE_LIMIT && !(machine_bodies_get(resolved, (symbol - 1) as u64) in MachineBody::Complete)
+    let deferred: bool8 = match symbol > 0 && (symbol as u64) <= SYMBOL_HANDLE_LIMIT {
+        false -> false,
+        true -> {
+            let body: MachineBody = machine_bodies_get(resolved, (symbol - 1) as u64);
+            !(body in MachineBody::Complete)
+        }
+    };
+    deferred
 }
 
 public machine name_path(
@@ -467,18 +474,24 @@ public machine name_path(
     let starts: @[u32] = name_starts_slice(pool);
     let lengths: @[u16] = name_lengths_slice(pool);
     let index: u64 = (id as u64) -| 1;
-    let outcome: @[u8] = match {
+    transition {
         id == 0 || id > pool.count || index >= starts.length || index >= lengths.length -> @bytes[..0],
-        _ -> {
-            let start: u64 = starts[index] as u64;
-            let end: u64 = start + (lengths[index] as u64);
-            match start < end && end <= (pool.byte_len as u64) && end <= bytes.length {
-                true -> @bytes[start..end],
-                false -> @bytes[..0]
-            }
+        _ -> path_bytes(bytes, starts[index], lengths[index], pool.byte_len as u64)
+    }
+
+    machine path_bytes(
+        bytes: @[u8],
+        offset: u32,
+        length: u16,
+        byte_len: u64
+    ) -> @[u8] {
+        let start: u64 = offset as u64;
+        let end: u64 = start + (length as u64);
+        transition start < end && end <= byte_len && end <= bytes.length {
+            true -> @bytes[start..end],
+            false -> @bytes[..0]
         }
-    };
-    outcome
+    }
 }
 
 // Only ordinary free machines from the same file can share this group.
@@ -6584,11 +6597,17 @@ public machine retain_contract_module(
     let slot: u64 = (module_symbol as u64) -| 1;
     let outcome: bool8 = match {
         slot >= SYMBOL_HANDLE_LIMIT -> false,
-        !file_scope(resolved, module_symbol) || isa_module_prefix(resolved, module_symbol).length != 0 -> false,
+        !file_scope(resolved, module_symbol) -> false,
         _ -> {
-            mark_cold(resolved, COLD_MODULE_CONTRACT, slot);
-            module_contract_set(resolved, slot, true);
-            true
+            let prefix: @[u8] = isa_module_prefix(resolved, module_symbol);
+            match prefix.length == 0 {
+                true -> {
+                    mark_cold(resolved, COLD_MODULE_CONTRACT, slot);
+                    module_contract_set(resolved, slot, true);
+                    true
+                },
+                false -> false
+            }
         }
     };
     outcome
@@ -6646,8 +6665,10 @@ public machine installed_intrinsic(
                 let start: u64 = name_starts_get(@resolved.names, slot) as u64;
                 let end: u64 = start + (name_lengths_get(@resolved.names, slot) as u64);
                 match end <= (resolved.names.byte_len as u64) && end <= resolved.names.bytes.length {
-                    true ->
-                        |sealed|::sealed_intrinsic_classify_bundled(module_intrinsic_file_get(resolved, module), @name_bytes_slice(@resolved.names)[start..end]),
+                    true -> {
+                        let name_bytes: @[u8] = name_bytes_slice(@resolved.names);
+                        |sealed|::sealed_intrinsic_classify_bundled(module_intrinsic_file_get(resolved, module), @name_bytes[start..end])
+                    },
                     false -> missing
                 }
             }
@@ -6663,13 +6684,15 @@ public machine isa_module_prefix(
     module_symbol: u32
 ) -> @[u8] {
     let slot: u64 = (module_symbol as u64) -| 1;
-    let outcome: @[u8] = match {
-        !file_scope(resolved, module_symbol) || slot >= SYMBOL_HANDLE_LIMIT -> "",
-        module_intrinsic_file_get(resolved, slot) == |core_files|::BF_CORE_X86_64 -> "x86_64::",
-        module_intrinsic_file_get(resolved, slot) == |core_files|::BF_CORE_AARCH64 -> "aarch64::",
-        _ -> ""
+    let intrinsic_file: u8 = match file_scope(resolved, module_symbol) && slot < SYMBOL_HANDLE_LIMIT {
+        true -> module_intrinsic_file_get(resolved, slot),
+        false -> 0u8
     };
-    outcome
+    transition {
+        intrinsic_file == |core_files|::BF_CORE_X86_64 -> "x86_64::",
+        intrinsic_file == |core_files|::BF_CORE_AARCH64 -> "aarch64::",
+        _ -> ""
+    }
 }
 
 machine copy_slice_into_slice(
@@ -8703,7 +8726,14 @@ public machine resolved_overload_member(
 ) -> bool8
     requires slot < SYMBOL_HANDLE_LIMIT
 {
-    machine_overloads_get(resolved, slot).group == group && machine_bodies_get(resolved, slot) in MachineBody::Complete
+    let complete: bool8 = match machine_overloads_get(resolved, slot).group == group {
+        true -> {
+            let body: MachineBody = machine_bodies_get(resolved, slot);
+            body in MachineBody::Complete
+        },
+        false -> false
+    };
+    complete
 }
 
 public machine lookup_lexical(
@@ -11343,11 +11373,16 @@ public machine retain_file(
         },
         count >= resolved.imported_files.length || file.filename == 0 || file.scope == 0 || file.scope > resolved.symbol_count -> false,
         slot >= resolved.module_filename.length || module_filename_get(resolved, slot) != 0 || file.filename > resolved.names.count -> false,
-        duplicate(@imported_files_slice(resolved)[..count], file, 0) -> false,
         _ -> {
-            imported_files_set(resolved, count, file);
-            resolved.imported_file_count = count + 1;
-            true
+            let files: @[ModuleFile] = imported_files_slice(resolved);
+            match duplicate(@files[..count], file, 0) {
+                true -> false,
+                false -> {
+                    imported_files_set(resolved, count, file);
+                    resolved.imported_file_count = count + 1;
+                    true
+                }
+            }
         }
     };
     outcome
@@ -11374,7 +11409,11 @@ public machine retain_file(
         right: FileOwner
     ) -> bool8 {
         let outcome: bool8 = match left {
-            FileOwner::Toolchain { .. } -> right in FileOwner::Toolchain,
+            FileOwner::Toolchain { .. } ->
+                match right {
+                    FileOwner::Toolchain { .. } -> true,
+                    FileOwner::Package { .. } -> false
+                },
             FileOwner::Package { key } ->
                 match right {
                     FileOwner::Package { key as other } -> |provenance|::package_key_eq(key, other),
@@ -11401,7 +11440,10 @@ public machine declaration_file(
                 owner: FileOwner::Package { key: resolved.product_package }
             },
         count > resolved.imported_files.length -> ModuleFile { .. },
-        _ -> find_file(@imported_files_slice(resolved)[..count], scope, 0)
+        _ -> {
+            let files: @[ModuleFile] = imported_files_slice(resolved);
+            find_file(@files[..count], scope, 0)
+        }
     };
     outcome
 

@@ -1014,7 +1014,8 @@ public machine collect(
                                         right_expression_index - 1,
                                         program
                                     )),
-                                Target::Domain { symbol, subject } ->
+                                Target::Domain { symbol, subject } -> {
+                                    let tests: @[|lowered_program|::DomainTest] = |lowered_program|::domain_test_rows(program);
                                     retain_domain_choices(
                                         tables,
                                         resolved,
@@ -1024,9 +1025,10 @@ public machine collect(
                                         subject,
                                         generation,
                                         id - 1u64,
-                                        |lowered_program|::domain_test_rows(program).length +| 1u64,
+                                        tests.length +| 1u64,
                                         program
-                                    ),
+                                    )
+                                },
                                 Target::Boundary { .. } -> false
                             },
                         _ -> {

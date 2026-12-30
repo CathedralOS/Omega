@@ -2,6 +2,7 @@
 // source arena and Product dependency edge table through Stages 00-07 into
 // canonical PSIART v4 bytes. Unused dependency files are never lexed or parsed.
 
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
 use {checked_program_to_psi}/proof_ledger_publication.omg as stage07_ledger;
@@ -295,7 +296,7 @@ machine make_source_file(
 machine load_compile_pages(
     bytes: @[u8],
     files: @[MultiFileEntry],
-    keys: @[[u8; 32]],
+    keys: @[|blake3|::Digest32],
     edges: @[MultiFileProductEdge],
     entry_index: u64,
     queue: @mutable |multi_lower|::ImportQueue,
@@ -415,7 +416,7 @@ machine load_compile_pages(
 public machine compile_multi_file(
     bytes: @[u8],
     files: @[MultiFileEntry],
-    keys: @[[u8; 32]],
+    keys: @[|blake3|::Digest32],
     edges: @[MultiFileProductEdge],
     entry_index: u64,
     workspace: @mutable MultiFileCompileWorkspace,
@@ -438,7 +439,7 @@ public machine compile_multi_file(
     machine run_with_scratch(
         bytes: @[u8],
         files: @[MultiFileEntry],
-        keys: @[[u8; 32]],
+        keys: @[|blake3|::Digest32],
         edges: @[MultiFileProductEdge],
         entry_index: u64,
         workspace: @mutable MultiFileCompileWorkspace,
@@ -481,7 +482,7 @@ public machine compile_multi_file(
                         compile_loaded(
                             bytes,
                             @bytes[entry.source_start..end],
-                            make_source_file(entry, keys[entry.package_index as u64], 0u64),
+                            make_source_file(entry, keys[entry.package_index as u64].bytes, 0u64),
                             count - 1u64,
                             blocks,
                             imports,
@@ -866,7 +867,7 @@ machine nonempty_u64_slots(
 public machine compile_multi_file_with_proof_ledgers(
     bytes: @[u8],
     files: @[MultiFileEntry],
-    keys: @[[u8; 32]],
+    keys: @[|blake3|::Digest32],
     edges: @[MultiFileProductEdge],
     entry_index: u64,
     compiler_identity: @[u8; 32],
@@ -906,7 +907,7 @@ public machine compile_multi_file_with_proof_ledgers(
     machine run_proof_compile_with_scratch(
         bytes: @[u8],
         files: @[MultiFileEntry],
-        keys: @[[u8; 32]],
+        keys: @[|blake3|::Digest32],
         edges: @[MultiFileProductEdge],
         entry_index: u64,
         compiler_identity: @[u8; 32],
@@ -951,7 +952,7 @@ public machine compile_multi_file_with_proof_ledgers(
                         compile_loaded_with_proof_ledgers(
                             bytes,
                             @bytes[entry.source_start..end],
-                            make_source_file(entry, keys[entry.package_index as u64], 0u64),
+                            make_source_file(entry, keys[entry.package_index as u64].bytes, 0u64),
                             count - 1u64,
                             blocks,
                             imports,

@@ -620,18 +620,21 @@ public machine at_pattern_head(
     stack: @|st|::ExpressionStack,
     depth: u64
 ) -> bool8 {
+    let frame_starts: @[u32] = |dyn|::as_slice::<u32>(@stack.starts);
     let outcome: bool8 = match {
         depth == stack.base && depth < |dyn|::len::<u32>(@stack.starts) && stack.goal in |st|::Goal::PatternComponent ->
-            |records|::is_head(table, handle, |dyn|::as_slice::<u32>(@stack.starts)[depth] as u64),
+            |records|::is_head(table, handle, frame_starts[depth] as u64),
         depth <= stack.base || depth > |dyn|::len::<|st|::Frame>(@stack.frames) -> false,
         _ -> {
-            let frame_copy: |st|::Frame = |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1];
+            let frames: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
+            let frame_copy: |st|::Frame = frames[depth - 1];
             match frame_copy {
                 |st|::Frame::Match -> {
                     match depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) {
                         false -> false,
                         true -> {
-                            let state: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
+                            let match_frames: @[|arms|::Frame] = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames);
+                            let state: |arms|::Frame = match_frames[depth - 1];
                             match state.phase {
                                 |arms|::Phase::Condition ->
                                     state.subjects.count == 1 && |records|::is_head(
@@ -665,14 +668,12 @@ public machine begin_named_pattern(
 ) -> |st|::Step
     reaches |vm|::OsPageMemory
 {
-    let is_match: bool8 = match depth > stack.base && depth <= |dyn|::len::<|st|::Frame>(@stack.frames) {
-        false -> false,
-        true -> |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1] in |st|::Frame::Match
-    };
+    let is_match: bool8 = depth > stack.base && |st|::is_match_frame(stack, depth - 1u64);
     let outcome: |st|::Step = match is_match && depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) && depth <= |dyn|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
-            let next: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
+            let match_frames: @[|arms|::Frame] = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames);
+            let next: |arms|::Frame = match_frames[depth - 1];
             let pattern: |values|::TableDestructurePattern = |records|::retain_pattern(source, table, types, handle);
             _ = |st|::set_decomp(@mutable stack.match_decompositions, depth - 1, pattern);
             let first: u64 = stack.match_fields.used;
@@ -843,14 +844,26 @@ public machine allows_constructor(
     let outcome: bool8 = match depth > stack.base && depth <= |dyn|::len::<|st|::Frame>(@stack.frames) {
         false -> !before_body(stack.goal),
         true -> {
-            let frame_copy: |st|::Frame = |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1];
+            let frames: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
+            let frame_copy: |st|::Frame = frames[depth - 1];
             match frame_copy {
                 |st|::Frame::Binary { .. } -> allows_constructor(stack, depth - 1),
                 |st|::Frame::Prefix -> allows_constructor(stack, depth - 1),
                 |st|::Frame::SimplePrefix { .. } -> allows_constructor(stack, depth - 1),
                 |st|::Frame::FieldValue -> false,
-                |st|::Frame::Match ->
-                    depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) && |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1].phase in |arms|::Phase::Value,
+                |st|::Frame::Match -> {
+                    let match_frames: @[|arms|::Frame] = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames);
+                    match depth <= match_frames.length {
+                        false -> false,
+                        true -> {
+                            let phase: |arms|::Phase = match_frames[depth - 1].phase;
+                            match phase {
+                                |arms|::Phase::Value -> true,
+                                _ -> false
+                            }
+                        }
+                    }
+                },
                 |st|::Frame::Arguments -> true,
                 |st|::Frame::SimpleCall -> true,
                 |st|::Frame::StructLiteral -> true,

@@ -419,7 +419,8 @@ public machine equal_bytes(
 ) -> bool8
     reaches none
 {
-    byte_order(left, right) in ByteOrder::Equal
+    let order: ByteOrder = byte_order(left, right);
+    order in ByteOrder::Equal
 }
 
 data ByteOrder [copy] {
@@ -467,8 +468,7 @@ public machine matches_supplier(
     reaches none
 {
     let outcome: bool8 = match owner.origin {
-        |standalone|::PackageOrigin::Named { name, name_end,.. } ->
-            name < name_end && name_end <= bytes.length && byte_order(@bytes[name..name_end], declared) in ByteOrder::Equal,
+        |standalone|::PackageOrigin::Named { name, name_end,.. } -> name < name_end && name_end <= bytes.length && equal_bytes(@bytes[name..name_end], declared),
         _ -> false
     };
     outcome
@@ -487,7 +487,10 @@ machine valid_snapshot_path(
         !relative(path, 0u64, 0u64) -> false,
         !previous.complete -> true,
         previous.path_start > previous.path_end || previous.path_end > bytes.length -> false,
-        _ -> byte_order(@bytes[previous.path_start..previous.path_end], path) in ByteOrder::Earlier
+        _ -> {
+            let order: ByteOrder = byte_order(@bytes[previous.path_start..previous.path_end], path);
+            order in ByteOrder::Earlier
+        }
     };
     outcome
 
@@ -515,7 +518,7 @@ machine valid_snapshot_path(
     ) -> bool8
         reaches none
     {
-        name.length > 0u64 && !(byte_order(name, ".") in ByteOrder::Equal) && !(byte_order(name, "..") in ByteOrder::Equal)
+        name.length > 0u64 && !equal_bytes(name, ".") && !equal_bytes(name, "..")
     }
 }
 
@@ -526,7 +529,7 @@ machine is_omega_source_path(
 {
     let outcome: bool8 = match path.length > 4u64 {
         false -> false,
-        true -> byte_order(@path[path.length - 4u64..], ".omg") in ByteOrder::Equal
+        true -> equal_bytes(@path[path.length - 4u64..], ".omg")
     };
     outcome
 }
@@ -659,7 +662,7 @@ machine collect_snapshot(
 {
     let row: |standalone|::SnapshotRow = |standalone|::read_snapshot_row(bytes, current.cursor, limit);
     let path: @[u8] = @bytes[row.path_start..row.path_end];
-    let manifest: bool8 = byte_order(path, "build.omg") in ByteOrder::Equal;
+    let manifest: bool8 = equal_bytes(path, "build.omg");
     let source: bool8 = row.kind == |standalone|::SNAPSHOT_REGULAR_FILE && is_omega_source_path(path);
     let outcome: SnapshotCollectResult = match {
         !row.complete -> snapshot_failure(current, EXTRACT_MALFORMED, row.malformed_offset),
@@ -714,7 +717,7 @@ machine collect_snapshot(
                         true -> current.file_count,
                         false -> current.first_root_file
                     };
-                    let is_main: bool8 = is_root_package && (byte_order(path, "main.omg") in ByteOrder::Equal);
+                    let is_main: bool8 = is_root_package && equal_bytes(path, "main.omg");
                     advanced.has_root_main = current.has_root_main || is_main;
                     advanced.root_main_file = match is_main {
                         true -> current.file_count,
@@ -766,7 +769,7 @@ machine collect_anonymous_package_in(
     limit: u64,
     catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     graph: @[OwnerDependencies],
-    keys: @mutable [[u8; 32]],
+    keys: @mutable [|blake3|::Digest32],
     builds: @mutable BuildSources,
     snapshot_rows: @mutable [|tree|::TreeEntryRef],
     current: SnapshotCollectResult
@@ -829,7 +832,7 @@ machine collect_anonymous_package_in(
                                             build: graph[slot].build,
                                             origin: header.origin,
                                             resolution: header.resolution,
-                                            key: keys[slot],
+                                            key: keys[slot].bytes,
                                             first: current.member_count,
                                             end: collected.member_count,
                                             entry: collected.entry
@@ -879,7 +882,7 @@ machine collect_anonymous_package_small(
     limit: u64,
     catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     graph: @[OwnerDependencies],
-    keys: @mutable [[u8; 32]],
+    keys: @mutable [|blake3|::Digest32],
     builds: @mutable BuildSources,
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
@@ -898,7 +901,7 @@ machine collect_anonymous_package_medium(
     limit: u64,
     catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     graph: @[OwnerDependencies],
-    keys: @mutable [[u8; 32]],
+    keys: @mutable [|blake3|::Digest32],
     builds: @mutable BuildSources,
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
@@ -917,7 +920,7 @@ machine collect_anonymous_package_large(
     limit: u64,
     catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     graph: @[OwnerDependencies],
-    keys: @mutable [[u8; 32]],
+    keys: @mutable [|blake3|::Digest32],
     builds: @mutable BuildSources,
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
@@ -955,7 +958,7 @@ machine collect_anonymous_package(
     limit: u64,
     catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     graph: @[OwnerDependencies],
-    keys: @mutable [[u8; 32]],
+    keys: @mutable [|blake3|::Digest32],
     builds: @mutable BuildSources,
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
@@ -980,7 +983,7 @@ machine collect_all_packages(
     limit: u64,
     catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     graph: @[OwnerDependencies],
-    keys: @mutable [[u8; 32]],
+    keys: @mutable [|blake3|::Digest32],
     builds: @mutable BuildSources,
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
@@ -1044,7 +1047,7 @@ machine collect_all_packages(
                                     snapshot_failure(collected, EXTRACT_REJECT_SUBJECT, header.build_offset),
                                 (package_index as u64) >= graph.length || (package_index as u64) >= keys.length ->
                                     snapshot_failure(collected, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
-                                !set_owner_range(@mutable builds.owners, package_index as u64, BuildRange { product: graph[package_index as u64].product, build: graph[package_index as u64].build, origin: header.origin, resolution: header.resolution, key: keys[package_index as u64], first: current.member_count, end: collected.member_count, entry: collected.entry }) ->
+                                !set_owner_range(@mutable builds.owners, package_index as u64, BuildRange { product: graph[package_index as u64].product, build: graph[package_index as u64].build, origin: header.origin, resolution: header.resolution, key: keys[package_index as u64].bytes, first: current.member_count, end: collected.member_count, entry: collected.entry }) ->
                                     snapshot_failure(collected, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
                                 _ ->
                                     collect_all_packages(
@@ -1352,7 +1355,7 @@ machine collect_dependency_edges(
 machine extract_compiler_request_subject(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
-    keys: @mutable [[u8; 32]],
+    keys: @mutable [|blake3|::Digest32],
     catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     builds: @mutable BuildSources,
     activation_order: @mutable |dynamic_buffer|::DynamicBuffer<u32>
@@ -1370,7 +1373,7 @@ machine extract_compiler_request_subject(
 machine extract_compiler_request_subject_small(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
-    keys: @mutable [[u8; 32]],
+    keys: @mutable [|blake3|::Digest32],
     catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     builds: @mutable BuildSources,
     activation_order: @mutable |dynamic_buffer|::DynamicBuffer<u32>
@@ -1384,7 +1387,7 @@ machine extract_compiler_request_subject_small(
 machine extract_compiler_request_subject_medium(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
-    keys: @mutable [[u8; 32]],
+    keys: @mutable [|blake3|::Digest32],
     catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     builds: @mutable BuildSources,
     activation_order: @mutable |dynamic_buffer|::DynamicBuffer<u32>
@@ -1398,7 +1401,7 @@ machine extract_compiler_request_subject_medium(
 machine extract_compiler_request_subject_large(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
-    keys: @mutable [[u8; 32]],
+    keys: @mutable [|blake3|::Digest32],
     catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     builds: @mutable BuildSources,
     activation_order: @mutable |dynamic_buffer|::DynamicBuffer<u32>
@@ -1437,7 +1440,7 @@ machine extract_compiler_request_subject_large(
 machine extract_compiler_request_subject_in(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
-    keys: @mutable [[u8; 32]],
+    keys: @mutable [|blake3|::Digest32],
     catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     builds: @mutable BuildSources,
     activation_order: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
@@ -1495,7 +1498,7 @@ machine extract_compiler_request_subject_in(
     machine finalize_subject_extraction(
         request_bytes: @[u8],
         structure: |standalone|::RequestStructureResult,
-        keys: @mutable [[u8; 32]],
+        keys: @mutable [|blake3|::Digest32],
         catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
         graph: @[OwnerDependencies],
         builds: @mutable BuildSources,
@@ -1588,7 +1591,7 @@ machine extract_compiler_request_subject_in(
 
 machine compile_extracted_subject(
     request_bytes: @[u8],
-    keys: @[[u8; 32]],
+    keys: @[|blake3|::Digest32],
     file_count: u64,
     edge_count: u64,
     entry_file_index: u64,
@@ -1650,9 +1653,9 @@ machine collect_authored_owners_and_builds(
     package_index: u64,
     all_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     manifest_owners: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::ManifestOwner>,
-    keys: @mutable |dynamic_buffer|::DynamicBuffer<[u8; 32]>
+    keys: @mutable [|blake3|::Digest32]
 ) -> bool8
-    requires package_index <= owners.length && owners.length <= 4294967295u64
+    requires package_index <= owners.length && owners.length <= 4294967295u64 && owners.length <= keys.length
     reaches |virtual_memory|::OsPageMemory
     terminates by owners.length - package_index
 {
@@ -1660,44 +1663,34 @@ machine collect_authored_owners_and_builds(
         true -> true,
         false -> {
             let owner_row: BuildRange = owners[package_index];
-            match !|dynamic_buffer|::push_in_place::<[u8; 32]>(keys, owner_row.key) {
-                true -> false,
-                false -> {
-                    let step_ok: bool8 = match owner_row.entry {
-                        |member|::EntryPath::Missing ->
-                            |dynamic_buffer|::push_in_place::<|compiler|::ManifestOwner>(
-                                manifest_owners,
-                                |compiler|::manifest_owner(package_index as u32, false, 0u64)
-                            ),
-                        |member|::EntryPath::Main { .. } ->
-                            |dynamic_buffer|::push_in_place::<|compiler|::ManifestOwner>(
-                                manifest_owners,
-                                |compiler|::manifest_owner(package_index as u32, false, 0u64)
-                            ),
-                        |member|::EntryPath::Build { file } ->
-                            match file.start <= file.end && file.end <= request_bytes.length && file.body <= file.limit && file.limit <= request_bytes.length {
-                                false -> false,
-                                true -> {
-                                    let build_file_index: u64 = all_files.length;
-                                    let build_source: |compiler|::SourceFile = |compiler|::source_file(
-                                        package_index as u32,
-                                        file.start,
-                                        file.end - file.start,
-                                        file.body,
-                                        file.limit - file.body
-                                    );
-                                    |dynamic_buffer|::push_in_place::<|compiler|::SourceFile>(all_files, build_source) && |dynamic_buffer|::push_in_place::<|compiler|::ManifestOwner>(
-                                        manifest_owners,
-                                        |compiler|::manifest_owner(package_index as u32, true, build_file_index)
-                                    )
-                                }
-                            }
-                    };
-                    match step_ok {
+            keys[package_index].bytes = owner_row.key;
+            let step_ok: bool8 = match owner_row.entry {
+                |member|::EntryPath::Missing ->
+                    |dynamic_buffer|::push_in_place::<|compiler|::ManifestOwner>(manifest_owners, |compiler|::manifest_owner(package_index as u32, false, 0u64)),
+                |member|::EntryPath::Main { .. } ->
+                    |dynamic_buffer|::push_in_place::<|compiler|::ManifestOwner>(manifest_owners, |compiler|::manifest_owner(package_index as u32, false, 0u64)),
+                |member|::EntryPath::Build { file } ->
+                    match file.start <= file.end && file.end <= request_bytes.length && file.body <= file.limit && file.limit <= request_bytes.length {
                         false -> false,
-                        true -> collect_authored_owners_and_builds(request_bytes, owners, package_index + 1u64, all_files, manifest_owners, keys)
+                        true -> {
+                            let build_file_index: u64 = all_files.length;
+                            let build_source: |compiler|::SourceFile = |compiler|::source_file(
+                                package_index as u32,
+                                file.start,
+                                file.end - file.start,
+                                file.body,
+                                file.limit - file.body
+                            );
+                            |dynamic_buffer|::push_in_place::<|compiler|::SourceFile>(all_files, build_source) && |dynamic_buffer|::push_in_place::<|compiler|::ManifestOwner>(
+                                manifest_owners,
+                                |compiler|::manifest_owner(package_index as u32, true, build_file_index)
+                            )
+                        }
                     }
-                }
+            };
+            match step_ok {
+                false -> false,
+                true -> collect_authored_owners_and_builds(request_bytes, owners, package_index + 1u64, all_files, manifest_owners, keys)
             }
         }
     };
@@ -1710,7 +1703,7 @@ machine activate_compile_borrowed(
     workspace: @mutable AlphaCompileWorkspace,
     all_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     manifest_owners: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::ManifestOwner>,
-    keys: @mutable |dynamic_buffer|::DynamicBuffer<[u8; 32]>,
+    keys: @mutable [|blake3|::Digest32],
     response_output: @mutable [u8]
 ) -> StandaloneDispatchOutcome
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
@@ -1724,7 +1717,7 @@ machine activate_compile_borrowed(
     let build_edges: @[|compiler|::ProductEdge] = |dynamic_buffer|::as_slice::<|compiler|::ProductEdge>(@workspace.builds.build_edges);
     let order: @[u32] = |dynamic_buffer|::as_slice::<u32>(@workspace.activation_order);
     let valid_subject: bool8 = subject.package_count > 0u64 && subject.package_count <= 4294967295u64 && subject.package_count <= owners.length
-        && subject.package_count <= order.length && subject.file_count <= catalog_files.length && subject.product_edge_count <= product_edges.length
+        && subject.package_count <= keys.length && subject.package_count <= order.length && subject.file_count <= catalog_files.length && subject.product_edge_count <= product_edges.length
         && subject.build_edge_count <= build_edges.length && order[subject.package_count - 1u64] == subject.root;
     let outcome: StandaloneDispatchOutcome = match !valid_subject {
         true -> unsupported_request(response_output),
@@ -1743,7 +1736,7 @@ machine activate_compile_borrowed(
                     let compile_outcome: |compiler|::Outcome = |compiler|::compile_authored_target(
                         request_bytes,
                         |dynamic_buffer|::as_slice::<|compiler|::SourceFile>(all_files),
-                        |dynamic_buffer|::as_slice::<[u8; 32]>(keys),
+                        @keys[..subject.package_count],
                         @product_edges[..subject.product_edge_count],
                         @build_edges[..subject.build_edge_count],
                         |dynamic_buffer|::as_slice::<|compiler|::ManifestOwner>(manifest_owners),
@@ -1776,20 +1769,24 @@ machine activate_alloc_keys(
     crashes? Trap
 {
     mutable manifest_owners: |dynamic_buffer|::DynamicBuffer<|compiler|::ManifestOwner> = move owned_owners;
-    let outcome: StandaloneDispatchOutcome = match |dynamic_buffer|::allocate::<[u8; 32]>(0u64) {
+    let count: u64 = match subject.package_count <= workspace.builds.owners.length && subject.package_count <= 4294967295u64 {
+        true -> subject.package_count,
+        false -> 0u64
+    };
+    let outcome: StandaloneDispatchOutcome = match |dynamic_buffer|::allocate_zeroed::<|blake3|::Digest32>(count) {
         |dynamic_buffer|::CreateOutcome::Failed -> unsupported_request(response_output),
         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_keys } -> {
-            mutable keys: |dynamic_buffer|::DynamicBuffer<[u8; 32]> = move raw_keys;
+            mutable keys: |dynamic_buffer|::DynamicBuffer<|blake3|::Digest32> = move raw_keys;
             let result: StandaloneDispatchOutcome = activate_compile_borrowed(
                 request_bytes,
                 subject,
                 workspace,
                 all_files,
                 @mutable manifest_owners,
-                @mutable keys,
+                |dynamic_buffer|::as_mut_slice::<|blake3|::Digest32>(@mutable keys),
                 response_output
             );
-            |dynamic_buffer|::release::<[u8; 32]>(move keys);
+            |dynamic_buffer|::release::<|blake3|::Digest32>(move keys);
             result
         }
     };
@@ -1837,6 +1834,25 @@ public machine activate(
         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_files } -> activate_alloc_owners(request_bytes, subject, workspace, move raw_files, response_output)
     };
     outcome
+}
+
+machine dispatch_complete(
+    written: u64,
+    capacity: u64
+) -> StandaloneDispatchOutcome
+    ensures result.response_length <= capacity
+    crashes? Trap
+{
+    transition written <= capacity {
+        false -> {
+            crash Trap;
+        },
+        true -> StandaloneDispatchOutcome {
+                encoded: true,
+                response_length: written,
+                exit_code: ALPHA_EXIT_COMPLETE
+            }
+    }
 }
 
 machine dispatch_compilation(
@@ -1892,17 +1908,7 @@ machine dispatch_compilation(
             );
             dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
         },
-        |compiler|::Outcome::Complete { written } ->
-            match written <= response_output.length {
-                false -> {
-                    crash Trap;
-                },
-                true -> StandaloneDispatchOutcome {
-                        encoded: true,
-                        response_length: written,
-                        exit_code: ALPHA_EXIT_COMPLETE
-                    }
-            },
+        |compiler|::Outcome::Complete { written } -> dispatch_complete(written, response_output.length),
         |compiler|::Outcome::TapeCapacity { site, required } -> {
             let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
                 response_output,
@@ -2111,7 +2117,7 @@ machine dispatch_identities_small(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable identities: [[u8; 32]; OWNERS_SMALL];
+    mutable identities: [|blake3|::Digest32; OWNERS_SMALL];
     dispatch_with_identities(request_bytes, structure, workspace, response_output, @mutable identities[..])
 }
 
@@ -2128,7 +2134,7 @@ machine dispatch_identities_medium(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable identities: [[u8; 32]; OWNERS_MEDIUM];
+    mutable identities: [|blake3|::Digest32; OWNERS_MEDIUM];
     dispatch_with_identities(request_bytes, structure, workspace, response_output, @mutable identities[..])
 }
 
@@ -2145,13 +2151,13 @@ machine dispatch_identities_large(
     crashes? Trap
 {
     let count: u64 = structure.package_count as u64;
-    let selected_outcome: Dispatch = match |dynamic_buffer|::allocate_zeroed::<[u8; 32]>(count) {
+    let selected_outcome: Dispatch = match |dynamic_buffer|::allocate_zeroed::<|blake3|::Digest32>(count) {
         |dynamic_buffer|::CreateOutcome::Failed -> Dispatch::Respond { outcome: unsupported_request(response_output) },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_identities } -> {
-            mutable identities_buffer: |dynamic_buffer|::DynamicBuffer<[u8; 32]> = move owned_identities;
-            let id_slice: @mutable [[u8; 32]] = |dynamic_buffer|::as_mut_slice::<[u8; 32]>(@mutable identities_buffer);
+            mutable identities_buffer: |dynamic_buffer|::DynamicBuffer<|blake3|::Digest32> = move owned_identities;
+            let id_slice: @mutable [|blake3|::Digest32] = |dynamic_buffer|::as_mut_slice::<|blake3|::Digest32>(@mutable identities_buffer);
             let result: Dispatch = dispatch_with_identities(request_bytes, structure, workspace, response_output, id_slice);
-            |dynamic_buffer|::release::<[u8; 32]>(move identities_buffer);
+            |dynamic_buffer|::release::<|blake3|::Digest32>(move identities_buffer);
             result
         }
     };
@@ -2163,7 +2169,7 @@ machine dispatch_with_identities(
     structure: |standalone|::RequestStructureResult,
     workspace: @mutable AlphaCompileWorkspace,
     response_output: @mutable [u8],
-    identities: @mutable [[u8; 32]]
+    identities: @mutable [|blake3|::Digest32]
 ) -> Dispatch
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
         && structure.subject_end >= |standalone|::COMPILER_REQUEST_HEADER_BYTES
@@ -2174,7 +2180,7 @@ machine dispatch_with_identities(
 {
     // Check canonical keys before interpreting any edge ordinal.
     mutable hasher: |blake3|::Hasher;
-    let keys: |identity|::Phase3Outcome = |identity|::validate_compiler_request_package_identities_phase3(
+    let keys: |identity|::Phase3Outcome = |identity|::validate_compiler_request_package_digests_phase3(
         @mutable hasher,
         request_bytes,
         |standalone|::COMPILER_REQUEST_HEADER_BYTES,

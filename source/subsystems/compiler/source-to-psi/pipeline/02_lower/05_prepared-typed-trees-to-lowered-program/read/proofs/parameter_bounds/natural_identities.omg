@@ -158,27 +158,28 @@ machine normalize(
     let outcome: Natural = match {
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || remaining == 0 -> Natural::Unknown,
         _ -> {
+            let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, index - 1);
             let call: |contracts|::Application = |contracts|::application(tables, resolved, typed, index);
             let empty: bool8 = call.type_argument == 0 && call.second == 0 && |contracts|::vocabulary_is(
                 resolved,
                 call.symbol,
                 |vocabulary|::CV_PROOF_SEQUENCE_LENGTH
-            ) && call.first > 0 && call.first <= tables.expressions.nodes.length && (|exprs|::expr_nodes_get(@tables.expressions, call.first - 1) in |exprs|::ExpressionNode::Name)
-                && constructor(resolved, typed, call.first, |vocabulary|::CV_PROOF_SEQUENCE, 0) != 0;
-            let zero: bool8 = (|exprs|::expr_nodes_get(@tables.expressions, index - 1) in |exprs|::ExpressionNode::Name) && constructor(
+            ) && call.first > 0 && call.first <= tables.expressions.nodes.length && is_name(tables, call.first - 1) && constructor(
                 resolved,
                 typed,
-                index,
-                |vocabulary|::CV_PROOF_NATURAL,
+                call.first,
+                |vocabulary|::CV_PROOF_SEQUENCE,
                 0
             ) != 0;
+            let zero: bool8 = (node in |exprs|::ExpressionNode::Name) && constructor(resolved, typed, index, |vocabulary|::CV_PROOF_NATURAL, 0) != 0;
             match {
                 empty || zero -> {
                     let length: u64 = pending.length;
                     match length == 0 {
                         true -> Natural::Known { count: count },
                         false -> {
-                            let next: u64 = |dynamic_buffer|::as_slice::<u64>(pending)[length - 1];
+                            let summands: @[u64] = |dynamic_buffer|::as_slice::<u64>(pending);
+                            let next: u64 = summands[length - 1];
                             |dynamic_buffer|::truncate::<u64>(pending, length - 1);
                             normalize(source, tables, resolved, typed, pending, next, count, remaining - 1)
                         }
@@ -190,7 +191,7 @@ machine normalize(
                         false -> Natural::Unknown
                     },
                 _ ->
-                    match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+                    match node {
                         |exprs|::ExpressionNode::StructLiteral { slot } if (slot as u64) < tables.expressions.struct_literals.length && count < tables.expressions.count -> {
                             let next: u64 = predecessor(source, tables, resolved, typed, index, |exprs|::struct_literal_at(@tables.expressions, slot));
                             normalize(source, tables, resolved, typed, pending, next, count + 1, remaining - 1)
@@ -201,4 +202,15 @@ machine normalize(
         }
     };
     outcome
+
+    machine is_name(
+        tables: @|trees|::SyntaxTreeTables,
+        slot: u64
+    ) -> bool8 {
+        let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
+        transition node {
+            |exprs|::ExpressionNode::Name { .. } -> true,
+            _ -> false
+        }
+    }
 }

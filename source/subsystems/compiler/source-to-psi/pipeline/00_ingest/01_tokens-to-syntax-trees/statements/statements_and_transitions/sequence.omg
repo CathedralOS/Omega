@@ -1294,7 +1294,8 @@ machine publish(
                         |dispatch|::BLOCK_STATEMENT_ALLOWED -> {
                             match node {
                                 |flow|::StatementNode::LocalData { slot as stmt_slot } if (stmt_slot as u64) < table.local_data.length -> {
-                                    let value: |flow|::TableLocalData = |dynamic_buffer|::as_slice::<|flow|::TableLocalData>(@table.local_data)[stmt_slot as u64];
+                                    let local_data: @[|flow|::TableLocalData] = |dynamic_buffer|::as_slice::<|flow|::TableLocalData>(@table.local_data);
+                                    let value: |flow|::TableLocalData = local_data[stmt_slot as u64];
                                     match |arms|::shadow_local(@mutable stack.parser.expressions.matches, value.name.source_span.span) {
                                         true -> next_tag,
                                         false -> set_incomplete(stack)
@@ -1808,7 +1809,8 @@ machine fast_emit_tail_statement(
             && t_idx < 4294967295u32 && (tr_index as u64) < table.statements.transitions.length && tr_index < 4294967295u32 && (h_idx as u64) < table.statements.handles.length
             && h_idx < 4294967295u32 && (stack.depth == 0u64 || stack.depth <= stack.blocks.length) {
         true -> {
-            let span: |spans|::SyntaxSourceSpan = |dynamic_buffer|::as_slice::<|spans|::SyntaxSourceSpan>(@table.expressions.spans)[id - 1u64];
+            let expression_spans: @[|spans|::SyntaxSourceSpan] = |dynamic_buffer|::as_slice::<|spans|::SyntaxSourceSpan>(@table.expressions.spans);
+            let span: |spans|::SyntaxSourceSpan = expression_spans[id - 1u64];
             let tr_view: @mutable [|flow|::TableTransition] = |dynamic_buffer|::as_mut_slice::<|flow|::TableTransition>(@mutable table.statements.transitions);
             let tgt_view: @mutable [|flow|::TransitionTargetNode] = |dynamic_buffer|::as_mut_slice::<|flow|::TransitionTargetNode>(@mutable table.statements.targets);
             let st_view: @mutable [|flow|::StatementNode] = |dynamic_buffer|::as_mut_slice::<|flow|::StatementNode>(@mutable table.statements.statements);

@@ -7,6 +7,7 @@
 // selections are enqueued on demand when their subject trait's declaring file
 // enters the loaded closure.
 
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {omega_source_text}/source_text.omg;
@@ -611,6 +612,7 @@ machine resolve_import_from_roots(
                 true -> {
                     let start_index: u64 = first_comp - 1u64;
                     let end_index: u64 = start_index +| comp_count;
+                    let members: @[|syntax_ids|::Identifier] = |parser|::root_members_slice(roots);
                     match start_index < end_index && end_index <= used_members && end_index <= roots.members.length && comp_count == end_index - start_index {
                         false -> TargetLookup { found: false, ambiguous: false, catalog_index: 0u64 },
                         true ->
@@ -621,7 +623,7 @@ machine resolve_import_from_roots(
                                 importer_package,
                                 importer_source,
                                 root_ident,
-                                @|parser|::root_members_slice(roots)[start_index..end_index]
+                                @members[start_index..end_index]
                             )
                     }
                 }
@@ -805,7 +807,7 @@ machine parse_page(
 machine load_pages(
     source_arena: @[u8],
     files: @[MultiLowerEntry],
-    keys: @[[u8; 32]],
+    keys: @[|blake3|::Digest32],
     product_edges: @[MultiLowerProductEdge],
     providers: @[ManifestProviderSelection],
     type_args: @[ManifestTypeArg],
@@ -835,7 +837,7 @@ machine load_pages(
                     match owner_package < keys.length {
                         false -> MULTI_LOWER_ERR_IMPORT,
                         true -> {
-                            let key: [u8; 32] = keys[owner_package];
+                            let key: [u8; 32] = keys[owner_package].bytes;
                             let parse_status: u8 = match slot == 0u64 {
                                 true -> parse_page(source_arena, files, product_edges, slot, file, entry, parse_scratch, queue),
                                 false -> parse_page(source_arena, files, product_edges, slot, file, scratch, parse_scratch, queue)
@@ -886,7 +888,7 @@ machine load_pages(
 public machine load_multi_file_pages(
     source_arena: @[u8],
     files: @[MultiLowerEntry],
-    keys: @[[u8; 32]],
+    keys: @[|blake3|::Digest32],
     product_edges: @[MultiLowerProductEdge],
     providers: @[ManifestProviderSelection],
     type_args: @[ManifestTypeArg],
@@ -1217,7 +1219,8 @@ machine request_selected_provider_bodies(
                             member_slot
                         );
                         |resolved_syntax_side_table|::call_demanded_set(resolved, member_slot, false);
-                        match |resolved_syntax_side_table|::machine_bodies_get(@$resolved, member_slot) in |resolved_syntax_side_table|::MachineBody::Deferred {
+                        let body: |resolved_syntax_side_table|::MachineBody = |resolved_syntax_side_table|::machine_bodies_get(@$resolved, member_slot);
+                        match body in |resolved_syntax_side_table|::MachineBody::Deferred {
                             true -> {
                                 |resolved_syntax_side_table|::machine_bodies_set(resolved, member_slot, |resolved_syntax_side_table|::MachineBody::Requested);
                                 resolved.outstanding_bodies = resolved.outstanding_bodies +| 1u64;
@@ -1848,7 +1851,7 @@ public machine summarize_loaded_pages(
 public machine prepare_multi_file_lowered(
     source_arena: @[u8],
     files: @[MultiLowerEntry],
-    keys: @[[u8; 32]],
+    keys: @[|blake3|::Digest32],
     product_edges: @[MultiLowerProductEdge],
     entry_file_index: u64,
     entry_machine_name: @[u8],
@@ -1899,15 +1902,16 @@ public machine prepare_multi_file_lowered(
                     failed_summary(MULTI_LOWER_ERR_IMPORT),
                 (entry_file_row.package_index as u64) >= keys.length -> failed_summary(MULTI_LOWER_ERR_IMPORT),
                 _ -> {
+                    let import_bindings: @[|sources|::SourceImportBinding] = |dynamic_buffer|::as_slice::<|sources|::SourceImportBinding>(@workspace.queue.bindings);
                     let summary_status: u8 = summarize_loaded_pages(
                         source_arena,
                         @source_arena[entry_start..entry_end],
-                        make_source_file(entry_file_row, keys[entry_file_row.package_index as u64], 0u64),
+                        make_source_file(entry_file_row, keys[entry_file_row.package_index as u64].bytes, 0u64),
                         @workspace.entry_parsed,
                         @workspace.additional,
                         additional_count,
                         |dynamic_buffer|::as_slice::<u64>(@workspace.queue.catalog),
-                        @|dynamic_buffer|::as_slice::<|sources|::SourceImportBinding>(@workspace.queue.bindings)[..import_count],
+                        @import_bindings[..import_count],
                         providers,
                         type_args,
                         manifest_text_pool,
@@ -1927,7 +1931,8 @@ public machine prepare_multi_file_lowered(
                         true -> failed_summary(summary_status),
                         false -> {
                             let catalog_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@workspace.queue.catalog);
-                            let bindings_slice: @[|resolve_batch|::ResolvedPage] = @|dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@workspace.bindings)[..additional_count];
+                            let bindings: @[|resolve_batch|::ResolvedPage] = |dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@workspace.bindings);
+                            let bindings_slice: @[|resolve_batch|::ResolvedPage] = @bindings[..additional_count];
                             let provider_status: u8 = inject_provider_selections(
                                 catalog_slice,
                                 @workspace.entry_binding,
@@ -2008,13 +2013,14 @@ public machine lower_multi_file_wave(
         entry_start > entry_end || entry_end > source_arena.length || entry_end - entry_start != workspace.entry_source_len -> MULTI_LOWER_ERR_IMPORT,
         _ -> {
             let additional_view: |packed|::View = |packed|::prefix(|packed|::view(@workspace.additional), additional_count);
+            let bindings: @[|resolve_batch|::ResolvedPage] = |dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@workspace.bindings);
             map_lower_result(|lower|::lower_wave_with_scratch(
                 @source_arena[entry_start..entry_end],
                 @workspace.entry_parsed,
                 @workspace.entry_binding,
                 source_arena,
                 additional_view,
-                @|dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@workspace.bindings)[..additional_count],
+                @bindings[..additional_count],
                 @workspace.typed_pages,
                 @workspace.prepared_pages,
                 @mutable workspace.resolved,

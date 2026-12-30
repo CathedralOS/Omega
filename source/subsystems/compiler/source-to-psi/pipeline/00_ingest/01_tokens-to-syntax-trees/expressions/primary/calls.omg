@@ -208,11 +208,8 @@ machine static_target(
     let outcome: bool8 = match used <= table.path_members.length {
         false -> false,
         true -> {
-            let path: |postfix|::CallPath = |postfix|::call_path_target_and_receiver(
-                @|values|::expr_path_members_slice(table)[..used],
-                call.callee.generation,
-                members
-            );
+            let path_members: @[|identifiers|::Identifier] = |values|::expr_path_members_slice(table);
+            let path: |postfix|::CallPath = |postfix|::call_path_target_and_receiver(@path_members[..used], call.callee.generation, members);
             call.target = path.target;
             call.target_is_static = true;
             match {
@@ -288,10 +285,11 @@ machine name_receiver(
     let outcome: bool8 = match used <= table.path_members.length {
         false -> false,
         true -> {
+            let path_members: @[|identifiers|::Identifier] = |values|::expr_path_members_slice(table);
             let facet: |postfix|::CallPath = |postfix|::spell_test_group_facet(
                 source,
                 @table.path_text,
-                @|values|::expr_path_members_slice(table)[..used],
+                @path_members[..used],
                 generation,
                 path,
                 call.machine_arguments.count as u64

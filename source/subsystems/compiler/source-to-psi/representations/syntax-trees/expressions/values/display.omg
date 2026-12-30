@@ -145,11 +145,13 @@ machine write_identifiers(
         _ -> {
             let start: u64 = first - 1;
             let end: u64 = start + count;
+            let path_members: @[|identifiers|::Identifier] = |values|::expr_path_members_slice(table);
+            let lifetime_names: @[|identifiers|::Identifier] = |values|::expr_lifetimes_slice(table);
             match {
                 lifetimes && end <= (table.lifetime_count as u64) && end <= table.lifetimes.length ->
-                    write_list(source, table, arena, spelling, @|values|::expr_lifetimes_slice(table)[start..end], true, 0),
+                    write_list(source, table, arena, spelling, @lifetime_names[start..end], true, 0),
                 !lifetimes && end <= (table.path_count as u64) && end <= table.path_members.length ->
-                    write_list(source, table, arena, spelling, @|values|::expr_path_members_slice(table)[start..end], false, 0),
+                    write_list(source, table, arena, spelling, @path_members[start..end], false, 0),
                 _ -> false
             }
         }

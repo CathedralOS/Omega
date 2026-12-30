@@ -200,12 +200,9 @@ machine finish_expression_type_with_narrowing(
                             |destinations|::integer_literal_type(|exprs|::integer_at(@tables.expressions, int_slot).value, typed),
                         |exprs|::ExpressionNode::Float { slot as float_slot } ->
                             match (float_slot as u64) < tables.expressions.float_spellings.length {
-                                true ->
-                                    match |floats|::pooled_landing(
-                                            @|exprs|::expr_float_spellings_slice(@tables.expressions)[float_slot as u64],
-                                            @tables.text,
-                                            source
-                                        ) {
+                                true -> {
+                                    let spellings: @[|floats|::FloatSpelling] = |exprs|::expr_float_spellings_slice(@tables.expressions);
+                                    match |floats|::pooled_landing(@spellings[float_slot as u64], @tables.text, source) {
                                         |floats|::FloatLanding::F32 -> |typed_syntax_side_table|::TYPE_F32,
                                         |floats|::FloatLanding::F64 -> |typed_syntax_side_table|::TYPE_F64,
                                         |floats|::FloatLanding::Anonymous -> |typed_syntax_side_table|::TYPE_UNTYPED_FLOAT,
@@ -220,7 +217,8 @@ machine finish_expression_type_with_narrowing(
                                             );
                                             |typed_syntax_side_table|::TYPE_NONE
                                         }
-                                    },
+                                    }
+                                },
                                 false -> {
                                     |typed_syntax_side_table|::record_refusal(
                                         typed,
@@ -810,10 +808,14 @@ machine finish_expression_type_with_narrowing(
                                     };
                                     let value_index: u64 = expression.value.arena_index as u64;
                                     let policy_value_cast: bool8 = kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER && expression.form.tag == |semantics|::CAST_FORM_VALUE
-                                        && value_index > 0u64 && value_index <= tables.expressions.nodes.length && (|exprs|::expr_nodes_get(
-                                        @tables.expressions,
-                                        value_index - 1u64
-                                    ) in |exprs|::ExpressionNode::Name || |exprs|::expr_kind(@tables.expressions, value_index - 1u64) == |exprs|::EXPR_CAST);
+                                        && value_index > 0u64 && value_index <= tables.expressions.nodes.length && match |exprs|::expr_nodes_get(
+                                            @tables.expressions,
+                                            value_index - 1u64
+                                        ) {
+                                        |exprs|::ExpressionNode::Name { .. } -> true,
+                                        |exprs|::ExpressionNode::Cast { .. } -> true,
+                                        _ -> false
+                                    };
                                     match {
                                         source_type == |typed_syntax_side_table|::TYPE_NONE || destination_type == |typed_syntax_side_table|::TYPE_NONE || policy_value_cast || invalid_proof || (recast && !|compatibility|::view_recast_admitted(@typed.pool, expression, source_type, destination_type)) -> {
                                             |typed_syntax_side_table|::record_refusal(
@@ -1431,40 +1433,49 @@ machine check_runtime_invoke_use(
 
 // Lists and DFS stacks spill independently. Copy the inline prefix once,
 // then reuse already allocated slots on subsequent pops and pushes.
-public data LifetimeStorage<T [copy]> {
-    case Local;
-    case Wide(buffer: |dynamic_buffer|::DynamicBuffer<T>);
-}
-
 public data LifetimeScratch<T [copy]> [linear] {
     local: [T; 32];
-    storage: LifetimeStorage<T>;
+    wide: |dynamic_buffer|::DynamicBuffer<T>;
+    is_wide: bool8;
     count: u64;
     failed: bool8;
 }
 
+public data LifetimeScratchOutcome<T [copy]> {
+    case Ready(value: LifetimeScratch<T>);
+    case Failed;
+}
+
 public machine lifetime_list<T [copy]>(
-) -> LifetimeScratch<T> {
-    LifetimeScratch::<T> {
-        local: zero_value::<[T; 32]>(),
-        storage: LifetimeStorage::<T>::Local,
-        count: 0u64,
-        failed: false
+) -> LifetimeScratchOutcome<T> {
+    let allocated: |dynamic_buffer|::CreateOutcome<T> = |dynamic_buffer|::allocate::<T>(0u64);
+    transition allocated {
+        |dynamic_buffer|::CreateOutcome::Failed -> LifetimeScratchOutcome::<T>::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as wide } ->
+            LifetimeScratchOutcome::<T>::Ready {
+                value: LifetimeScratch::<T> {
+                    local: zero_value::<[T; 32]>(),
+                    wide: move wide,
+                    is_wide: false,
+                    count: 0u64,
+                    failed: false
+                }
+            }
     }
 }
 
 public machine release_lifetime_scratch<T [copy]>(
     scratch: LifetimeScratch<T>
 ) {
-    let { local as _, storage, count as _, failed as _ } = move scratch;
-    release_lifetime_storage::<T>(move storage)
+    let { local as _, wide, is_wide as _, count as _, failed as _ } = move scratch;
+    |dynamic_buffer|::release::<T>(move wide)
 }
 
 machine lifetime_values<'view, T [copy]>(
     scratch: @'view LifetimeScratch<T>
 ) -> @'view [T] {
-    transition scratch.storage in LifetimeStorage::Wide {
-        true -> |dynamic_buffer|::as_slice::<T>(@scratch.storage.buffer),
+    transition scratch.is_wide {
+        true -> |dynamic_buffer|::as_slice::<T>(@scratch.wide),
         false -> @scratch.local[..]
     }
 }
@@ -1474,40 +1485,54 @@ machine lifetime_store<T [copy]>(
     index: u64,
     item: T
 ) -> bool8 {
-    let stored: bool8 = store_value::<T>(@mutable scratch.storage, @mutable scratch.local[..], index, item);
+    let stored: bool8 = store_value::<T>(@mutable scratch.wide, @mutable scratch.is_wide, @mutable scratch.local[..], index, item);
     scratch.failed = scratch.failed || !stored;
     stored
 }
 
 public data LifetimeStack<T [copy]> [linear] {
     local: [T; 64];
-    storage: LifetimeStorage<T>;
+    wide: |dynamic_buffer|::DynamicBuffer<T>;
+    is_wide: bool8;
     count: u64;
     failed: bool8;
 }
 
+public data LifetimeStackOutcome<T [copy]> {
+    case Ready(value: LifetimeStack<T>);
+    case Failed;
+}
+
 public machine lifetime_stack<T [copy]>(
-) -> LifetimeStack<T> {
-    LifetimeStack::<T> {
-        local: zero_value::<[T; 64]>(),
-        storage: LifetimeStorage::<T>::Local,
-        count: 0u64,
-        failed: false
+) -> LifetimeStackOutcome<T> {
+    let allocated: |dynamic_buffer|::CreateOutcome<T> = |dynamic_buffer|::allocate::<T>(0u64);
+    transition allocated {
+        |dynamic_buffer|::CreateOutcome::Failed -> LifetimeStackOutcome::<T>::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as wide } ->
+            LifetimeStackOutcome::<T>::Ready {
+                value: LifetimeStack::<T> {
+                    local: zero_value::<[T; 64]>(),
+                    wide: move wide,
+                    is_wide: false,
+                    count: 0u64,
+                    failed: false
+                }
+            }
     }
 }
 
 public machine release_lifetime_stack<T [copy]>(
     scratch: LifetimeStack<T>
 ) {
-    let { local as _, storage, count as _, failed as _ } = move scratch;
-    release_lifetime_storage::<T>(move storage)
+    let { local as _, wide, is_wide as _, count as _, failed as _ } = move scratch;
+    |dynamic_buffer|::release::<T>(move wide)
 }
 
 public machine stack_values<'view, T [copy]>(
     scratch: @'view LifetimeStack<T>
 ) -> @'view [T] {
-    transition scratch.storage in LifetimeStorage::Wide {
-        true -> |dynamic_buffer|::as_slice::<T>(@scratch.storage.buffer),
+    transition scratch.is_wide {
+        true -> |dynamic_buffer|::as_slice::<T>(@scratch.wide),
         false -> @scratch.local[..]
     }
 }
@@ -1517,30 +1542,22 @@ public machine stack_store<T [copy]>(
     index: u64,
     item: T
 ) -> bool8 {
-    let stored: bool8 = store_value::<T>(@mutable scratch.storage, @mutable scratch.local[..], index, item);
+    let stored: bool8 = store_value::<T>(@mutable scratch.wide, @mutable scratch.is_wide, @mutable scratch.local[..], index, item);
     scratch.failed = scratch.failed || !stored;
     stored
 }
 
-machine release_lifetime_storage<T [copy]>(
-    storage: LifetimeStorage<T>
-) {
-    transition move storage {
-        LifetimeStorage::Local -> {},
-        LifetimeStorage::Wide { buffer } -> |dynamic_buffer|::release::<T>(move buffer)
-    }
-}
-
 machine store_value<T [copy]>(
-    storage: @mutable LifetimeStorage<T>,
+    wide: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    is_wide: @mutable bool8,
     local: @mutable [T],
     index: u64,
     item: T
 ) -> bool8 {
-    let outcome: bool8 = match $storage in LifetimeStorage::Wide {
-        true -> {
-            let grown: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<T>(@mutable storage.buffer, index +| 1u64);
-            let items: @mutable [T] = |dynamic_buffer|::as_mut_slice::<T>(@mutable storage.buffer);
+    let stored: bool8 = match {
+        $is_wide -> {
+            let grown: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<T>(wide, index +| 1u64);
+            let items: @mutable [T] = |dynamic_buffer|::as_mut_slice::<T>(wide);
             match grown && index < items.length {
                 true -> {
                     items[index] = item;
@@ -1549,36 +1566,20 @@ machine store_value<T [copy]>(
                 false -> false
             }
         },
-        false ->
-            match index < local.length {
-                true -> {
-                    local[index] = item;
-                    true
-                },
-                false ->
-                    match |dynamic_buffer|::allocate::<T>(index +| 1u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> false,
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                            mutable wide: |dynamic_buffer|::DynamicBuffer<T> = move buffer;
-                            let copied: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<T>(@mutable wide, @local[..]);
-                            let appended: bool8 = |dynamic_buffer|::push_in_place::<T>(@mutable wide, item);
-                            match local.length == index && copied && appended {
-                                false -> {
-                                    |dynamic_buffer|::release::<T>(move wide);
-                                    false
-                                },
-                                true -> {
-                                    let old: LifetimeStorage<T> = move $storage;
-                                    $storage = LifetimeStorage::<T>::Wide { buffer: move wide };
-                                    release_lifetime_storage::<T>(move old);
-                                    true
-                                }
-                            }
-                        }
-                    }
-            }
+        index < local.length -> {
+            local[index] = item;
+            true
+        },
+        index != local.length -> false,
+        _ -> {
+            let reserved: bool8 = |dynamic_buffer|::ensure_capacity_in_place::<T>(wide, index +| 1u64);
+            let copied: bool8 = reserved && |dynamic_buffer|::extend_from_slice_in_place::<T>(wide, @local[..]);
+            let appended: bool8 = copied && |dynamic_buffer|::push_in_place::<T>(wide, item);
+            $is_wide = appended;
+            appended
+        }
     };
-    outcome
+    stored
 }
 
 public machine ordinal_values<'view>(
@@ -1875,27 +1876,36 @@ machine type_ref_pins_lifetime_behind_writable(
     behind_writable: bool8,
     failed: @mutable bool8
 ) -> bool8 {
-    mutable stack: LifetimeStack<TypePinWalkEntry> = lifetime_stack::<TypePinWalkEntry>();
-    _ = stack_store::<TypePinWalkEntry>(
-        @mutable stack,
-        0u64,
-        TypePinWalkEntry {
-            type_ref: root_type_ref,
-            behind_writable: behind_writable,
-            is_static_arg: false
+    let pinned: bool8 = match lifetime_stack::<TypePinWalkEntry>() {
+        LifetimeStackOutcome::Failed -> {
+            $failed = true;
+            false
+        },
+        LifetimeStackOutcome::Ready { value as initial_stack } -> {
+            mutable stack: LifetimeStack<TypePinWalkEntry> = move initial_stack;
+            _ = stack_store::<TypePinWalkEntry>(
+                @mutable stack,
+                0u64,
+                TypePinWalkEntry {
+                    type_ref: root_type_ref,
+                    behind_writable: behind_writable,
+                    is_static_arg: false
+                }
+            );
+            let result: bool8 = walk(
+                source,
+                tables,
+                @mutable stack,
+                1u64,
+                target_lifetime,
+                (tables.type_references.count as u64) +| (tables.expressions.static_count as u64)
+            );
+            $failed = $failed || stack.failed;
+            release_lifetime_stack::<TypePinWalkEntry>(move stack);
+            result
         }
-    );
-    let result: bool8 = walk(
-        source,
-        tables,
-        @mutable stack,
-        1u64,
-        target_lifetime,
-        (tables.type_references.count as u64) +| (tables.expressions.static_count as u64)
-    );
-    $failed = $failed || stack.failed;
-    release_lifetime_stack::<TypePinWalkEntry>(move stack);
-    result
+    };
+    pinned
 
     machine expr_lifetime_span_contains(
         source: @|spelling_pool|::StringPool,
@@ -2204,11 +2214,18 @@ machine collect_written_lifetimes_in_type_ref(
     root_type_ref: |relocation|::PageHandle,
     out: @mutable LifetimeScratch<|identifiers|::Identifier>
 ) {
-    mutable stack: LifetimeStack<|relocation|::PageHandle> = lifetime_stack::<|relocation|::PageHandle>();
-    _ = stack_store::<|relocation|::PageHandle>(@mutable stack, 0u64, root_type_ref);
-    walk(source, tables, @mutable stack, 1u64, out, tables.type_references.count as u64);
-    out.failed = out.failed || stack.failed;
-    release_lifetime_stack::<|relocation|::PageHandle>(move stack);
+    match lifetime_stack::<|relocation|::PageHandle>() {
+        LifetimeStackOutcome::Failed -> {
+            out.failed = true;
+        },
+        LifetimeStackOutcome::Ready { value as initial_stack } -> {
+            mutable stack: LifetimeStack<|relocation|::PageHandle> = move initial_stack;
+            _ = stack_store::<|relocation|::PageHandle>(@mutable stack, 0u64, root_type_ref);
+            walk(source, tables, @mutable stack, 1u64, out, tables.type_references.count as u64);
+            out.failed = out.failed || stack.failed;
+            release_lifetime_stack::<|relocation|::PageHandle>(move stack);
+        }
+    };
 
     machine push_handle(
         stack: @mutable LifetimeStack<|relocation|::PageHandle>,
@@ -2393,11 +2410,18 @@ machine collect_written_parameter_lifetimes(
                         |types|::TypeReferenceNode::ConstExpression { .. } -> peeled,
                         |types|::TypeReferenceNode::FixedArray { .. } -> peeled
                     };
-                    mutable names: LifetimeScratch<|identifiers|::Identifier> = lifetime_list::<|identifiers|::Identifier>();
-                    collect_written_lifetimes_in_type_ref(source, tables, inner_reference, @mutable names);
-                    out.failed = out.failed || names.failed;
-                    record_names(source, tables, enclosing_lifetimes, @names, 0u64, out);
-                    release_lifetime_scratch::<|identifiers|::Identifier>(move names);
+                    match lifetime_list::<|identifiers|::Identifier>() {
+                        LifetimeScratchOutcome::Failed -> {
+                            out.failed = true;
+                        },
+                        LifetimeScratchOutcome::Ready { value as initial_names } -> {
+                            mutable names: LifetimeScratch<|identifiers|::Identifier> = move initial_names;
+                            collect_written_lifetimes_in_type_ref(source, tables, inner_reference, @mutable names);
+                            out.failed = out.failed || names.failed;
+                            record_names(source, tables, enclosing_lifetimes, @names, 0u64, out);
+                            release_lifetime_scratch::<|identifiers|::Identifier>(move names);
+                        }
+                    };
                 }
             }
     };
@@ -2490,7 +2514,10 @@ machine find_local_type_ref(
 ) -> |relocation|::PageHandle {
     let index: u64 = |work|::local_position(typed, local_ctx.local_count, binding_symbol);
     let outcome: |relocation|::PageHandle = match index < local_ctx.local_count && index < typed.local_bindings.length {
-        true -> |dynamic_buffer|::as_slice::<|typed_syntax_side_table|::LocalBinding>(@typed.local_bindings)[index].type_reference,
+        true -> {
+            let bindings: @[|typed_syntax_side_table|::LocalBinding] = |dynamic_buffer|::as_slice::<|typed_syntax_side_table|::LocalBinding>(@typed.local_bindings);
+            bindings[index].type_reference
+        },
         false -> |relocation|::PageHandle { .. }
     };
     outcome
@@ -2528,18 +2555,25 @@ machine collect_expression_carried_lifetimes(
     root_on_outer_reference: bool8,
     out: @mutable LifetimeScratch<u32>
 ) {
-    mutable pending: LifetimeStack<ExprCarryWalkEntry> = lifetime_stack::<ExprCarryWalkEntry>();
-    _ = stack_store::<ExprCarryWalkEntry>(
-        @mutable pending,
-        0u64,
-        ExprCarryWalkEntry {
-            expression: root_expression,
-            on_outer_reference: root_on_outer_reference
+    match lifetime_stack::<ExprCarryWalkEntry>() {
+        LifetimeStackOutcome::Failed -> {
+            out.failed = true;
+        },
+        LifetimeStackOutcome::Ready { value as initial_pending } -> {
+            mutable pending: LifetimeStack<ExprCarryWalkEntry> = move initial_pending;
+            _ = stack_store::<ExprCarryWalkEntry>(
+                @mutable pending,
+                0u64,
+                ExprCarryWalkEntry {
+                    expression: root_expression,
+                    on_outer_reference: root_on_outer_reference
+                }
+            );
+            walk(source, tables, resolved, parameters, local_ctx, typed, @mutable pending, 1u64, out, (tables.expressions.count as u64) *| 2u64);
+            out.failed = out.failed || pending.failed;
+            release_lifetime_stack::<ExprCarryWalkEntry>(move pending);
         }
-    );
-    walk(source, tables, resolved, parameters, local_ctx, typed, @mutable pending, 1u64, out, (tables.expressions.count as u64) *| 2u64);
-    out.failed = out.failed || pending.failed;
-    release_lifetime_stack::<ExprCarryWalkEntry>(move pending);
+    };
 
     machine push_pending(
         pending: @mutable LifetimeStack<ExprCarryWalkEntry>,
@@ -2642,11 +2676,20 @@ machine collect_expression_carried_lifetimes(
                                     },
                                 false -> peeled_parameter
                             };
-                            mutable inner_names: LifetimeScratch<|identifiers|::Identifier> = lifetime_list::<|identifiers|::Identifier>();
-                            collect_written_lifetimes_in_type_ref(source, tables, inner_reference, @mutable inner_names);
-                            let matches_inner: bool8 = any_lifetime_overlap(source, @inner_names, result_lifetimes, 0u64);
-                            pending.failed = pending.failed || inner_names.failed;
-                            release_lifetime_scratch::<|identifiers|::Identifier>(move inner_names);
+                            let matches_inner: bool8 = match lifetime_list::<|identifiers|::Identifier>() {
+                                LifetimeScratchOutcome::Failed -> {
+                                    pending.failed = true;
+                                    false
+                                },
+                                LifetimeScratchOutcome::Ready { value as initial_inner_names } -> {
+                                    mutable inner_names: LifetimeScratch<|identifiers|::Identifier> = move initial_inner_names;
+                                    collect_written_lifetimes_in_type_ref(source, tables, inner_reference, @mutable inner_names);
+                                    let overlaps: bool8 = any_lifetime_overlap(source, @inner_names, result_lifetimes, 0u64);
+                                    pending.failed = pending.failed || inner_names.failed;
+                                    release_lifetime_scratch::<|identifiers|::Identifier>(move inner_names);
+                                    overlaps
+                                }
+                            };
                             let next_length: u64 = match matches_inner {
                                 true -> push_pending(pending, after_outer, actual, false),
                                 false -> after_outer
@@ -2828,15 +2871,23 @@ machine collect_expression_carried_lifetimes(
         let outcome: u64 = match peeled_return.arena_index > 0u32 && return_slot < tables.type_references.count && return_slot < tables.type_references.nodes.length {
             false -> len,
             true -> {
-                mutable result_lifetimes: LifetimeScratch<|identifiers|::Identifier> = lifetime_list::<|identifiers|::Identifier>();
-                collect_ret_node_lifetimes(source, tables, peeled_return, return_slot, on_outer_reference, @mutable result_lifetimes);
-                pending.failed = pending.failed || result_lifetimes.failed;
-                let next: u64 = match result_lifetimes.count > 0u64 {
-                    true -> push_matching_call_args(source, tables, parameters, sig, call_arguments, @result_lifetimes, pending, len),
-                    false -> len
-                };
-                release_lifetime_scratch::<|identifiers|::Identifier>(move result_lifetimes);
-                next
+                match lifetime_list::<|identifiers|::Identifier>() {
+                    LifetimeScratchOutcome::Failed -> {
+                        pending.failed = true;
+                        len
+                    },
+                    LifetimeScratchOutcome::Ready { value as initial_result_lifetimes } -> {
+                        mutable result_lifetimes: LifetimeScratch<|identifiers|::Identifier> = move initial_result_lifetimes;
+                        collect_ret_node_lifetimes(source, tables, peeled_return, return_slot, on_outer_reference, @mutable result_lifetimes);
+                        pending.failed = pending.failed || result_lifetimes.failed;
+                        let next: u64 = match result_lifetimes.count > 0u64 {
+                            true -> push_matching_call_args(source, tables, parameters, sig, call_arguments, @result_lifetimes, pending, len),
+                            false -> len
+                        };
+                        release_lifetime_scratch::<|identifiers|::Identifier>(move result_lifetimes);
+                        next
+                    }
+                }
             }
         };
         outcome
@@ -3064,7 +3115,10 @@ machine carried_lifetimes_for_binding(
     let peeled_reference: |relocation|::PageHandle = peel_constrained_type_ref(tables, type_reference, tables.type_references.count as u64);
     let reference_slot: u64 = (peeled_reference.arena_index -| 1u32) as u64;
     let is_reference_syntax: bool8 = peeled_reference.arena_index > 0u32 && reference_slot < tables.type_references.count && reference_slot < tables.type_references.nodes.length
-        && |types|::tref_nodes_get(@tables.type_references, reference_slot) in |types|::TypeReferenceNode::Reference;
+        && match |types|::tref_nodes_get(@tables.type_references, reference_slot) {
+        |types|::TypeReferenceNode::Reference { .. } -> true,
+        _ -> false
+    };
     let is_reference: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, binding_type) == |typed_syntax_side_table|::TY_KIND_REFERENCE
         || is_reference_syntax;
     match is_reference {
@@ -3084,44 +3138,55 @@ machine check_explicit_binding_carried_lifetimes(
     carried: @LifetimeScratch<u32>,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
-    mutable explicit_names: LifetimeScratch<|identifiers|::Identifier> = lifetime_list::<|identifiers|::Identifier>();
-    collect_written_lifetimes_in_type_ref(source, tables, type_reference, @mutable explicit_names);
-    match {
-        explicit_names.failed -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
-        explicit_names.count == 0u64 -> {},
-        _ -> {
-            mutable explicit_ordinals: LifetimeScratch<u32> = lifetime_list::<u32>();
-            map_explicit_names(source, tables, local_ctx.machine_lifetime_parameters, @explicit_names, 0u64, @mutable explicit_ordinals);
-            let mismatch: bool8 = explicit_ordinals.failed || (explicit_ordinals.count > 0u64 && |sig_life|::check_explicit_lifetime_subset(
-                ordinal_values(@explicit_ordinals),
-                ordinal_values(carried)
-            ) == |sig_life|::LIFETIME_MATCH_EXPLICIT_LOCAL_MISMATCH);
-            release_lifetime_scratch::<u32>(move explicit_ordinals);
-            match mismatch {
-                true -> {
-                    let slot: u64 = (initializer.arena_index -| 1u32) as u64;
-                    let span_start: u64 = match initializer.arena_index > 0u32 && slot < tables.expressions.spans.length {
-                        true -> |exprs|::expr_spans_get(@tables.expressions, slot).span.start as u64,
-                        false -> 0u64
+    match lifetime_list::<|identifiers|::Identifier>() {
+        LifetimeScratchOutcome::Failed -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+        LifetimeScratchOutcome::Ready { value as initial_explicit_names } -> {
+            mutable explicit_names: LifetimeScratch<|identifiers|::Identifier> = move initial_explicit_names;
+            collect_written_lifetimes_in_type_ref(source, tables, type_reference, @mutable explicit_names);
+            match {
+                explicit_names.failed -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                explicit_names.count == 0u64 -> {},
+                _ -> {
+                    let mismatch: bool8 = match lifetime_list::<u32>() {
+                        LifetimeScratchOutcome::Failed -> true,
+                        LifetimeScratchOutcome::Ready { value as initial_explicit_ordinals } -> {
+                            mutable explicit_ordinals: LifetimeScratch<u32> = move initial_explicit_ordinals;
+                            map_explicit_names(source, tables, local_ctx.machine_lifetime_parameters, @explicit_names, 0u64, @mutable explicit_ordinals);
+                            let invalid: bool8 = explicit_ordinals.failed || (explicit_ordinals.count > 0u64 && |sig_life|::check_explicit_lifetime_subset(
+                                ordinal_values(@explicit_ordinals),
+                                ordinal_values(carried)
+                            ) == |sig_life|::LIFETIME_MATCH_EXPLICIT_LOCAL_MISMATCH);
+                            release_lifetime_scratch::<u32>(move explicit_ordinals);
+                            invalid
+                        }
                     };
-                    let span_end: u64 = match initializer.arena_index > 0u32 && slot < tables.expressions.spans.length {
-                        true -> |exprs|::expr_spans_get(@tables.expressions, slot).span.end as u64,
-                        false -> 0u64
+                    match mismatch {
+                        true -> {
+                            let slot: u64 = (initializer.arena_index -| 1u32) as u64;
+                            let span_start: u64 = match initializer.arena_index > 0u32 && slot < tables.expressions.spans.length {
+                                true -> |exprs|::expr_spans_get(@tables.expressions, slot).span.start as u64,
+                                false -> 0u64
+                            };
+                            let span_end: u64 = match initializer.arena_index > 0u32 && slot < tables.expressions.spans.length {
+                                true -> |exprs|::expr_spans_get(@tables.expressions, slot).span.end as u64,
+                                false -> 0u64
+                            };
+                            |typed_syntax_side_table|::record_refusal(
+                                typed,
+                                |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT,
+                                span_start,
+                                span_end,
+                                binding_type,
+                                0u32
+                            );
+                        },
+                        false -> {}
                     };
-                    |typed_syntax_side_table|::record_refusal(
-                        typed,
-                        |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT,
-                        span_start,
-                        span_end,
-                        binding_type,
-                        0u32
-                    );
-                },
-                false -> {}
+                }
             };
+            release_lifetime_scratch::<|identifiers|::Identifier>(move explicit_names);
         }
     };
-    release_lifetime_scratch::<|identifiers|::Identifier>(move explicit_names);
 
     machine map_explicit_names(
         source: @|spelling_pool|::StringPool,
@@ -3168,31 +3233,38 @@ machine record_local_binding_lifetimes(
                 true -> |work|::record_local(local_ctx, local_sym, type_reference, false, typed),
                 false -> {}
             };
-            mutable carried: LifetimeScratch<u32> = lifetime_list::<u32>();
-            carried_lifetimes_for_binding(
-                source,
-                tables,
-                resolved,
-                parameters,
-                local_ctx,
-                typed,
-                initializer,
-                effective_reference,
-                local_type,
-                @mutable carried
-            );
-            let init_slot: u64 = (initializer.arena_index -| 1u32) as u64;
-            let is_struct_literal: bool8 = initializer.arena_index > 0u32 && init_slot < tables.expressions.count && init_slot < tables.expressions.nodes.length
-                && |exprs|::expr_kind(@tables.expressions, init_slot) == |exprs|::EXPR_STRUCT_LITERAL;
-            match effective_reference.arena_index != 0u32 && carried.count > 0u64 && (is_assignment || !is_struct_literal) && |typed_syntax_side_table|::is_ok(typed) {
-                true -> check_explicit_binding_carried_lifetimes(source, tables, local_ctx, effective_reference, initializer, local_type, @carried, typed),
-                false -> {}
+            match lifetime_list::<u32>() {
+                LifetimeScratchOutcome::Failed ->
+                    |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, local_sym, 0),
+                LifetimeScratchOutcome::Ready { value as initial_carried } -> {
+                    mutable carried: LifetimeScratch<u32> = move initial_carried;
+                    carried_lifetimes_for_binding(
+                        source,
+                        tables,
+                        resolved,
+                        parameters,
+                        local_ctx,
+                        typed,
+                        initializer,
+                        effective_reference,
+                        local_type,
+                        @mutable carried
+                    );
+                    let init_slot: u64 = (initializer.arena_index -| 1u32) as u64;
+                    let is_struct_literal: bool8 = initializer.arena_index > 0u32 && init_slot < tables.expressions.count && init_slot < tables.expressions.nodes.length
+                        && |exprs|::expr_kind(@tables.expressions, init_slot) == |exprs|::EXPR_STRUCT_LITERAL;
+                    match effective_reference.arena_index != 0u32 && carried.count > 0u64 && (is_assignment || !is_struct_literal) && |typed_syntax_side_table|::is_ok(typed) {
+                        true ->
+                            check_explicit_binding_carried_lifetimes(source, tables, local_ctx, effective_reference, initializer, local_type, @carried, typed),
+                        false -> {}
+                    };
+                    match carried.failed {
+                        true -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, local_sym, 0),
+                        false -> append_carried(local_ctx, local_sym, @carried, 0u64, typed)
+                    };
+                    release_lifetime_scratch::<u32>(move carried);
+                }
             };
-            match carried.failed {
-                true -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, local_sym, 0),
-                false -> append_carried(local_ctx, local_sym, @carried, 0u64, typed)
-            };
-            release_lifetime_scratch::<u32>(move carried);
         }
     };
 
@@ -3274,38 +3346,52 @@ machine check_shared_call_lifetimes(
                     || (arguments.count as u64) > tables.expressions.expression_handles.length - (argument_first - 1u64) {
                 true -> {},
                 false -> {
-                    mutable distinct_lifetimes: LifetimeScratch<|identifiers|::Identifier> = lifetime_list::<|identifiers|::Identifier>();
-                    collect_param_distinct_lifetimes(
-                        source,
-                        tables,
-                        parameters,
-                        parameter_first - 1u64,
-                        signature.params.count as u64,
-                        0u64,
-                        @mutable distinct_lifetimes
-                    );
-                    match distinct_lifetimes.failed {
-                        true -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, span_start, span_end, 0, 0),
-                        false ->
-                            check_each_lifetime(
+                    match lifetime_list::<|identifiers|::Identifier>() {
+                        LifetimeScratchOutcome::Failed ->
+                            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, span_start, span_end, 0, 0),
+                        LifetimeScratchOutcome::Ready { value as initial_distinct_lifetimes } -> {
+                            mutable distinct_lifetimes: LifetimeScratch<|identifiers|::Identifier> = move initial_distinct_lifetimes;
+                            collect_param_distinct_lifetimes(
                                 source,
                                 tables,
-                                resolved,
                                 parameters,
-                                local_ctx,
-                                signature,
                                 parameter_first - 1u64,
-                                argument_first - 1u64,
-                                arguments.count as u64,
-                                explicit_call_lifetimes,
-                                @distinct_lifetimes,
+                                signature.params.count as u64,
                                 0u64,
-                                span_start,
-                                span_end,
-                                typed
-                            )
+                                @mutable distinct_lifetimes
+                            );
+                            match distinct_lifetimes.failed {
+                                true ->
+                                    |typed_syntax_side_table|::record_refusal(
+                                        typed,
+                                        |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
+                                        span_start,
+                                        span_end,
+                                        0,
+                                        0
+                                    ),
+                                false ->
+                                    check_each_lifetime(
+                                        source,
+                                        tables,
+                                        resolved,
+                                        parameters,
+                                        local_ctx,
+                                        signature,
+                                        parameter_first - 1u64,
+                                        argument_first - 1u64,
+                                        arguments.count as u64,
+                                        explicit_call_lifetimes,
+                                        @distinct_lifetimes,
+                                        0u64,
+                                        span_start,
+                                        span_end,
+                                        typed
+                                    )
+                            };
+                            release_lifetime_scratch::<|identifiers|::Identifier>(move distinct_lifetimes);
+                        }
                     };
-                    release_lifetime_scratch::<|identifiers|::Identifier>(move distinct_lifetimes);
                 }
             }
         }
@@ -3377,63 +3463,76 @@ machine check_shared_call_lifetimes(
             false -> {
                 let target_lt: |identifiers|::Identifier = entries[lt_index];
                 mutable pinned_by_writable: bool8 = false;
-                mutable pinned_ordinals: LifetimeScratch<u32> = lifetime_list::<u32>();
-                mutable all_ordinals: LifetimeScratch<u32> = lifetime_list::<u32>();
+                let mismatch: bool8 = match lifetime_list::<u32>() {
+                    LifetimeScratchOutcome::Failed -> true,
+                    LifetimeScratchOutcome::Ready { value as initial_pinned_ordinals } -> {
+                        mutable pinned_ordinals: LifetimeScratch<u32> = move initial_pinned_ordinals;
+                        let invalid_set: bool8 = match lifetime_list::<u32>() {
+                            LifetimeScratchOutcome::Failed -> true,
+                            LifetimeScratchOutcome::Ready { value as initial_all_ordinals } -> {
+                                mutable all_ordinals: LifetimeScratch<u32> = move initial_all_ordinals;
 
-                // Seed explicit static call lifetime argument (`::<'lt>`) if positional order is known.
-                let explicit_first: u64 = explicit_call_lifetimes.start.arena_index as u64;
-                let explicit_count: u64 = explicit_call_lifetimes.count as u64;
-                let explicit_position: u64 = match {
-                    sig.lifetime_params.count > 0u32 -> find_lifetime_param_position(source, tables, sig.lifetime_params, target_lt),
-                    distinct_lifetimes.count == 1u64 && explicit_count == 1u64 -> 0u64,
-                    _ -> explicit_count
-                };
-                let explicit_ord: u32 = match explicit_position < explicit_count && explicit_first > 0u64 && explicit_first - 1u64 <= tables.expressions.lifetimes.length
-                        && explicit_count <= tables.expressions.lifetimes.length - (explicit_first - 1u64) {
-                    true -> {
-                        let explicit_slot: u64 = (explicit_first - 1u64) + explicit_position;
-                        match explicit_slot < tables.expressions.lifetimes.length {
-                            true -> {
-                                find_enclosing_lifetime_ordinal(
+                                // Seed explicit static call lifetime argument (`::<'lt>`) if positional order is known.
+                                let explicit_first: u64 = explicit_call_lifetimes.start.arena_index as u64;
+                                let explicit_count: u64 = explicit_call_lifetimes.count as u64;
+                                let explicit_position: u64 = match {
+                                    sig.lifetime_params.count > 0u32 -> find_lifetime_param_position(source, tables, sig.lifetime_params, target_lt),
+                                    distinct_lifetimes.count == 1u64 && explicit_count == 1u64 -> 0u64,
+                                    _ -> explicit_count
+                                };
+                                let explicit_ord: u32 = match explicit_position < explicit_count && explicit_first > 0u64 && explicit_first - 1u64 <= tables.expressions.lifetimes.length
+                                        && explicit_count <= tables.expressions.lifetimes.length - (explicit_first - 1u64) {
+                                    true -> {
+                                        let explicit_slot: u64 = (explicit_first - 1u64) + explicit_position;
+                                        match explicit_slot < tables.expressions.lifetimes.length {
+                                            true -> {
+                                                find_enclosing_lifetime_ordinal(
+                                                    source,
+                                                    tables,
+                                                    local_ctx.machine_lifetime_parameters,
+                                                    |exprs|::expr_lifetimes_get(@tables.expressions, explicit_slot)
+                                                )
+                                            },
+                                            false -> |sig_life|::NO_LIFETIME_ORDINAL
+                                        }
+                                    },
+                                    false -> |sig_life|::NO_LIFETIME_ORDINAL
+                                };
+                                push_unique_ordinal(@mutable pinned_ordinals, explicit_ord);
+                                push_unique_ordinal(@mutable all_ordinals, explicit_ord);
+
+                                let any_pinned: bool8 = collect_for_params(
                                     source,
                                     tables,
-                                    local_ctx.machine_lifetime_parameters,
-                                    |exprs|::expr_lifetimes_get(@tables.expressions, explicit_slot)
-                                )
-                            },
-                            false -> |sig_life|::NO_LIFETIME_ORDINAL
-                        }
-                    },
-                    false -> |sig_life|::NO_LIFETIME_ORDINAL
+                                    resolved,
+                                    parameters,
+                                    local_ctx,
+                                    typed,
+                                    param_base,
+                                    arg_base,
+                                    param_count,
+                                    0u64,
+                                    target_lt,
+                                    false,
+                                    @mutable pinned_ordinals,
+                                    @mutable all_ordinals
+                                );
+                                pinned_by_writable = pinned_by_writable || any_pinned;
+
+                                let invalid: bool8 = pinned_ordinals.failed || all_ordinals.failed || |sig_life|::check_pinned_lifetime_sets(
+                                    pinned_by_writable,
+                                    ordinal_values(@pinned_ordinals),
+                                    ordinal_values(@all_ordinals)
+                                ) == |sig_life|::LIFETIME_MATCH_PINNED_MISMATCH;
+
+                                release_lifetime_scratch::<u32>(move all_ordinals);
+                                invalid
+                            }
+                        };
+                        release_lifetime_scratch::<u32>(move pinned_ordinals);
+                        invalid_set
+                    }
                 };
-                push_unique_ordinal(@mutable pinned_ordinals, explicit_ord);
-                push_unique_ordinal(@mutable all_ordinals, explicit_ord);
-
-                let any_pinned: bool8 = collect_for_params(
-                    source,
-                    tables,
-                    resolved,
-                    parameters,
-                    local_ctx,
-                    typed,
-                    param_base,
-                    arg_base,
-                    param_count,
-                    0u64,
-                    target_lt,
-                    false,
-                    @mutable pinned_ordinals,
-                    @mutable all_ordinals
-                );
-                pinned_by_writable = pinned_by_writable || any_pinned;
-
-                let mismatch: bool8 = pinned_ordinals.failed || all_ordinals.failed || |sig_life|::check_pinned_lifetime_sets(
-                    pinned_by_writable,
-                    ordinal_values(@pinned_ordinals),
-                    ordinal_values(@all_ordinals)
-                ) == |sig_life|::LIFETIME_MATCH_PINNED_MISMATCH;
-                release_lifetime_scratch::<u32>(move pinned_ordinals);
-                release_lifetime_scratch::<u32>(move all_ordinals);
                 match mismatch {
                     true ->
                         |typed_syntax_side_table|::record_refusal(
@@ -3519,11 +3618,20 @@ machine check_shared_call_lifetimes(
                         },
                     false -> peeled_parameter
                 };
-                mutable inner_names: LifetimeScratch<|identifiers|::Identifier> = lifetime_list::<|identifiers|::Identifier>();
-                collect_written_lifetimes_in_type_ref(source, tables, inner_reference, @mutable inner_names);
-                let on_inner: bool8 = lifetime_ident_list_contains(source, @inner_names, target_lt);
-                all_ordinals.failed = all_ordinals.failed || inner_names.failed;
-                release_lifetime_scratch::<|identifiers|::Identifier>(move inner_names);
+                let on_inner: bool8 = match lifetime_list::<|identifiers|::Identifier>() {
+                    LifetimeScratchOutcome::Failed -> {
+                        all_ordinals.failed = true;
+                        false
+                    },
+                    LifetimeScratchOutcome::Ready { value as initial_inner_names } -> {
+                        mutable inner_names: LifetimeScratch<|identifiers|::Identifier> = move initial_inner_names;
+                        collect_written_lifetimes_in_type_ref(source, tables, inner_reference, @mutable inner_names);
+                        let contains_target: bool8 = lifetime_ident_list_contains(source, @inner_names, target_lt);
+                        all_ordinals.failed = all_ordinals.failed || inner_names.failed;
+                        release_lifetime_scratch::<|identifiers|::Identifier>(move inner_names);
+                        contains_target
+                    }
+                };
                 let pins_here: bool8 = type_ref_pins_lifetime_behind_writable(
                     source,
                     tables,

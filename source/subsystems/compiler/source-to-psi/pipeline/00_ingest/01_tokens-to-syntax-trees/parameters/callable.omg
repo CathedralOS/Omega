@@ -341,9 +341,10 @@ machine append_callback(
 {
     let first: u64 = parameters.callback_count as u64;
     let index: u64 = first + (callbacks as u64);
+    let prior_callbacks: @[|syntax|::NativeCallbackParameterNode] = |syntax|::param_callbacks_slice(parameters);
     let outcome: Slot = match {
         index >= parameters.callbacks.length -> Slot::Stop { result: Parameters::Incomplete },
-        duplicate_callback(source, @|syntax|::param_callbacks_slice(parameters)[first..index], name, 0u64) ->
+        duplicate_callback(source, @prior_callbacks[first..index], name, 0u64) ->
             Slot::Stop {
                 result: Parameters::Refused { error: Error::DuplicateCallback { name: name }, site: rest }
             },
