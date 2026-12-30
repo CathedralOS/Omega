@@ -1,0 +1,26 @@
+data Run [copy] {
+    count: u64;
+}
+
+data Buffer [copy]
+    requires self.size <= self.run.count
+{
+    run: Run;
+    size: u64;
+}
+
+data Allocation {
+    case Failed;
+    case Ready(run: Run);
+}
+
+machine start(
+    allocated: Allocation,
+    size: u64
+) -> Buffer {
+    transition allocated {
+        Allocation::Failed -> Buffer { run: Run { count: 0u64 }, size: 0u64 },
+        Allocation::Ready { run } if size > run.count -> Buffer { run: run, size: 0u64 },
+        Allocation::Ready { run } -> Buffer { run: run, size: size }
+    }
+}
