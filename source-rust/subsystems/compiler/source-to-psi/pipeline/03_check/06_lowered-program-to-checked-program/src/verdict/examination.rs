@@ -108,6 +108,15 @@ pub(super) fn examine(
                 reason,
             ))
         })?;
+    // Only the optimizer may attest that declarations and unedited bodies
+    // belong to this accepted closure. Ad hoc reuse still runs every check.
+    let edited = match &pass_one_reuse {
+        crate::PassOneDischargeReuse::Reuse(reuse) => reuse
+            .edited_bodies
+            .as_deref()
+            .filter(|flags| flags.len() == elaboration.module.machines.len()),
+        crate::PassOneDischargeReuse::None | crate::PassOneDischargeReuse::Capture(_) => None,
+    };
     // Diagnose a bad reference recast before descriptor analysis reports a downstream use.
     let has_target_sum = elaboration.module.types.structural_types.iter().any(|row| {
         matches!(
@@ -123,7 +132,10 @@ pub(super) fn examine(
             &elaboration.module,
             &type_index,
         );
-        for machine in &elaboration.module.machines {
+        for (slot, machine) in elaboration.module.machines.iter().enumerate() {
+            if edited.is_some_and(|flags| !flags[slot]) {
+                continue;
+            }
             for operation in machine.blocks.iter().flat_map(|block| &block.operations) {
                 let terminal_psi::OperationKind::EstablishReference {
                     storage: Some(storage),
@@ -202,15 +214,37 @@ pub(super) fn examine(
     #[cfg(feature = "publication-profile")]
     crate::reports::profile::boundary("examination");
     let _phase = monitor.handle().phase("pre_checks");
-    crate::generic_storage::declared(&elaboration).map_err(fall_back_or_defect)?;
-    crate::nominal_calls::validate(&elaboration).map_err(fall_back_or_defect)?;
-    crate::static_reach::validate(&elaboration).map_err(fall_back_or_defect)?;
-    crate::effects::fx_control::validate(&elaboration).map_err(fall_back_or_defect)?;
-    crate::effects::gs_regime::validate(&elaboration).map_err(fall_back_or_defect)?;
-    drop(_phase);
-    {
-        let _phase = monitor.handle().phase("owned_cleanup");
+    if edited.is_none() {
+        crate::generic_storage::declared(&elaboration).map_err(fall_back_or_defect)?;
+    }
+    // Both validators read actual call sites and cross-machine declarations.
+    if !edited.is_some_and(|flags| flags.iter().all(|changed| !changed)) {
+        crate::nominal_calls::validate(&elaboration).map_err(fall_back_or_defect)?;
+        crate::static_reach::validate(&elaboration).map_err(fall_back_or_defect)?;
+
+        // These local walks consume blocks. Keep every header addressable for
+        // cleanup target lookup, and leave hardware entries intact because GS
+        // validation also starts from their entry regime. On refusal the whole
+        // elaboration is discarded.
+        let mut accepted_blocks = Vec::new();
+        if let Some(flags) = edited {
+            accepted_blocks.reserve(flags.len());
+            for (slot, machine) in elaboration.module.machines.iter_mut().enumerate() {
+                if !flags[slot] && machine.hardware_entry().is_none() {
+                    accepted_blocks.push((slot, std::mem::take(&mut machine.blocks)));
+                }
+            }
+        }
+        crate::effects::fx_control::validate(&elaboration).map_err(fall_back_or_defect)?;
+        crate::effects::gs_regime::validate(&elaboration).map_err(fall_back_or_defect)?;
+        drop(_phase);
+        let _cleanup = monitor.handle().phase("owned_cleanup");
         crate::owned_cleanup::materialize(&mut elaboration).map_err(fall_back_or_defect)?;
+        for (slot, blocks) in accepted_blocks {
+            elaboration.module.machines[slot].blocks = blocks;
+        }
+    } else {
+        drop(_phase);
     }
     let preserve_lowered_tables = capture_lowered_forwarded_suppliers.is_some();
     if let Some(forwarded_lens) = capture_lowered_forwarded_suppliers {
@@ -541,9 +575,22 @@ pub(super) fn conclude(
     let mut unestablished = affine_unestablished;
     let mut conflicts = Vec::new();
     let requirements = crate::effects::ceilings::MachineIdLookup::new(&elaboration.requirements);
-    for (machine, result) in discharged.machines.iter() {
+    // Scan verdicts once. Diagnostic rendering and condition interning must
+    // still follow machine and obligation order, including on mixed failures.
+    let machines = &discharged.machines;
+    let inspect = |slot: usize| {
+        let machine = machines.identity_at(slot).expect("indexed machine");
+        let result = &machines.as_slice()[slot];
+        let mut targets = Vec::new();
+        let mut needs_diagnostics = false;
+        for (obligation, verdict) in result.verdicts.iter() {
+            if let Ok(crate::Discharged::TargetCondition(condition)) = verdict {
+                targets.push((machine, obligation, condition));
+            }
+            needs_diagnostics |= verdict.is_err();
+        }
         if applied == AppliedContracts::OwnCheckForms && requirements.contains(machine) {
-            continue;
+            return Ok((None, targets));
         }
         let tables = terminal_check_tables::row(
             &elaboration.tables.machines,
@@ -567,6 +614,33 @@ pub(super) fn conclude(
                 "verdicts do not cover the machine's obligations one to one",
             ));
         }
+        needs_diagnostics |= !result.conflicts.is_empty()
+            || result.uses.iter().any(|used| used.verdict.is_err())
+            || result.windows.iter().any(|window| window.verdict.is_err());
+        Ok((
+            needs_diagnostics.then_some((machine, result, tables, sources)),
+            targets,
+        ))
+    };
+    let mut targets_in_order = Vec::new();
+    let parallel = worker_budget::current_workers() > 1 && machines.len() >= 256;
+    let inspected = parallel.then(|| {
+        use worker_budget::prelude::*;
+        (0..machines.len())
+            .into_par_iter()
+            .map(inspect)
+            .collect::<Vec<_>>()
+    });
+    let mut inspected = inspected.map(Vec::into_iter);
+    for slot in 0..machines.len() {
+        let (diagnostics, targets) = match &mut inspected {
+            Some(rows) => rows.next().expect("one verdict scan per machine"),
+            None => inspect(slot),
+        }?;
+        targets_in_order.extend(targets);
+        let Some((machine, result, tables, sources)) = diagnostics else {
+            continue;
+        };
         for (obligation, verdict) in result.verdicts.iter() {
             let Err(refused) = verdict else {
                 continue;
@@ -984,40 +1058,34 @@ pub(super) fn conclude(
     }
     let applications = &mut elaboration.module.scalars.scalar_applications;
     let mut pending = Vec::new();
-    for (machine, result) in discharged.machines.iter() {
-        for (obligation, verdict) in result.verdicts.iter() {
-            let Ok(crate::Discharged::TargetCondition(condition)) = verdict else {
-                continue;
-            };
-            let owner = match condition.as_ref() {
-                crate::TargetCondition::Predicate(condition) => {
-                    let terminal_psi::ScalarConditionSubject::Declaration(owner) =
-                        condition.subject
-                    else {
-                        return fall_back_or_defect(refusal(
-                            RefusalReason::ForeignIdentity,
-                            machine,
-                            Construct::Obligation(obligation),
-                            "ground predicate lost its declaration owner",
-                        ));
-                    };
-                    applications.conditions.insert_predicate(condition.clone());
-                    owner
+    for (machine, obligation, condition) in targets_in_order {
+        let owner = match condition.as_ref() {
+            crate::TargetCondition::Predicate(condition) => {
+                let terminal_psi::ScalarConditionSubject::Declaration(owner) = condition.subject
+                else {
+                    return fall_back_or_defect(refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine,
+                        Construct::Obligation(obligation),
+                        "ground predicate lost its declaration owner",
+                    ));
+                };
+                applications.conditions.insert_predicate(condition.clone());
+                owner
+            }
+            crate::TargetCondition::Range(range) => {
+                if let Err(detail) = range.retain(&mut applications.conditions) {
+                    return fall_back_or_defect(refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine,
+                        Construct::Obligation(obligation),
+                        detail,
+                    ));
                 }
-                crate::TargetCondition::Range(range) => {
-                    if let Err(detail) = range.retain(&mut applications.conditions) {
-                        return fall_back_or_defect(refusal(
-                            RefusalReason::ForeignIdentity,
-                            machine,
-                            Construct::Obligation(obligation),
-                            detail,
-                        ));
-                    }
-                    range.owner
-                }
-            };
-            pending.push(owner);
-        }
+                range.owner
+            }
+        };
+        pending.push(owner);
     }
     let mut array_extent_conditions = Vec::new();
     // Skip rebuilding `ModuleAnalyses` across all machines when no fixed array
@@ -1360,6 +1428,100 @@ mod refusal_tests {
         assert_eq!(check(3), serial);
     }
 
+    fn check_with_seals(
+        elaboration: Elaboration,
+        pass_one_reuse: crate::PassOneDischargeReuse<'_>,
+    ) -> Examined {
+        examine(
+            Ok(elaboration),
+            &[],
+            &[],
+            None,
+            ExamineOptions {
+                retention: crate::discharge::DischargeRetention::ReleaseProofEvidence {
+                    seal_operations: true,
+                    advisories: crate::AdvisoryRequest::Discard,
+                    fact_accounting: crate::FactAccountingMode::Disabled,
+                },
+                pass_one_reuse,
+                ..ExamineOptions::default()
+            },
+            &mut crate::ProofSearchActivity::default(),
+            &mut Vec::new(),
+        )
+        .expect("well-formed addition")
+    }
+
+    #[test]
+    fn pass_two_decodes_compressed_seals_in_machine_order() {
+        use std::fmt::Write;
+        let mut source = String::new();
+        for increment in 1..=257 {
+            writeln!(source, "machine offset_{increment}(base: u64) -> u64 {{ (base % 1000u64) + {increment}u64 }}").unwrap();
+        }
+        source.push_str("machine entry(base: u64) -> u64 { mutable total: u64 = base;\n");
+        for increment in 1..=257 {
+            writeln!(source, "total = offset_{increment}(total);").unwrap();
+        }
+        source.push_str("total }");
+        let check = || {
+            let mut captured = None;
+            let first = check_with_seals(
+                crate::test_pipeline::lower_entry_with_core(&source),
+                crate::PassOneDischargeReuse::Capture(&mut captured),
+            );
+            let snapshots = captured.expect("captured snapshots");
+            let compressed = snapshots.slots.iter().filter(|slot| {
+                matches!(
+                    &slot.seals,
+                    Some(crate::discharge::PassOneMachineSeals::Compressed { count, .. }) if *count > 0
+                )
+            }).count();
+            assert!(compressed >= 257);
+            let expected = snapshots.decode_seals();
+            let count = snapshots.slots.len();
+            let reuse = crate::PassOneMachineReuse::build(
+                snapshots,
+                first.discharged,
+                Vec::new(),
+                None,
+                &vec![false; count],
+                vec![false; count],
+            );
+            assert!(
+                reuse
+                    .slots
+                    .iter()
+                    .filter(|slot| slot.pending.lock().unwrap().entry.is_some())
+                    .count()
+                    >= 257
+            );
+            let second = check_with_seals(
+                crate::test_pipeline::lower_entry_with_core(&source),
+                crate::PassOneDischargeReuse::Reuse(&reuse),
+            );
+            assert_eq!(second.discharged.seals, expected);
+            assert!(
+                reuse
+                    .slots
+                    .iter()
+                    .all(|slot| slot.pending.lock().unwrap().entry.is_none())
+            );
+            let evidence = terminal_codec::EvidenceSeals::for_module(
+                &second.elaboration.module,
+                second.discharged.seals,
+            )
+            .unwrap();
+            terminal_codec::encode_operation_evidence(&evidence).unwrap()
+        };
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(check)
+        };
+        assert_eq!(run(1), run(16));
+    }
+
     #[test]
     fn changed_body_cannot_inherit_a_proof_for_the_same_obligation_slot() {
         let lower = |amount: u64| {
@@ -1367,31 +1529,8 @@ mod refusal_tests {
                 "machine entry(base: u64) -> u64 {{ (base % 1000u64) + {amount}u64 }}"
             ))
         };
-        fn check(
-            elaboration: Elaboration,
-            pass_one_reuse: crate::PassOneDischargeReuse<'_>,
-        ) -> Examined {
-            examine(
-                Ok(elaboration),
-                &[],
-                &[],
-                None,
-                ExamineOptions {
-                    retention: crate::discharge::DischargeRetention::ReleaseProofEvidence {
-                        seal_operations: true,
-                        advisories: crate::AdvisoryRequest::Discard,
-                        fact_accounting: crate::FactAccountingMode::Disabled,
-                    },
-                    pass_one_reuse,
-                    ..ExamineOptions::default()
-                },
-                &mut crate::ProofSearchActivity::default(),
-                &mut Vec::new(),
-            )
-            .expect("well-formed addition")
-        }
         let mut captured = None;
-        let first = check(
+        let first = check_with_seals(
             lower(1),
             crate::PassOneDischargeReuse::Capture(&mut captured),
         );
@@ -1408,7 +1547,8 @@ mod refusal_tests {
             &vec![true; count],
             vec![false; count],
         );
-        let changed = check(lower(u64::MAX), crate::PassOneDischargeReuse::Reuse(&reuse));
+        let changed =
+            check_with_seals(lower(u64::MAX), crate::PassOneDischargeReuse::Reuse(&reuse));
         assert!(changed.discharged.machines.values().any(|result|
             result.verdicts.values().any(|verdict| matches!(verdict, Err(refusal) if matches!(refusal.reason, RefusalReason::Unproved(_))))
         ));

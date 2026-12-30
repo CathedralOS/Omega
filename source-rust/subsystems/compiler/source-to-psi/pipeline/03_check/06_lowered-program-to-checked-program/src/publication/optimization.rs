@@ -3877,38 +3877,26 @@ pub(super) fn apply_closure(
                 true,
             )
         };
-        const OPTIMIZE_WAVE_MACHINES: usize = 256;
-        let parallel = worker_budget::current_workers() > 1 && machine_count >= 16;
-        let mut all_changes = Vec::with_capacity(machine_count);
+        let machines = &mut closure.module.machines;
+        let tables = closure.tables.machines.values_mut();
+        let changes: Vec<_> = if worker_budget::current_workers() > 1 && machine_count >= 16 {
+            use worker_budget::prelude::*;
+            machines
+                .par_iter_mut()
+                .zip_eq(tables.par_iter_mut())
+                .map(optimize)
+                .collect()
+        } else {
+            machines.iter_mut().zip(tables).map(optimize).collect()
+        };
         let mut any_edited = false;
-        let mut wave_start = 0usize;
-        while wave_start < machine_count {
-            let wave_end = (wave_start + OPTIMIZE_WAVE_MACHINES).min(machine_count);
-            let machine_wave = &mut closure.module.machines[wave_start..wave_end];
-            let table_wave = &mut closure.tables.machines.values_mut()[wave_start..wave_end];
-            let wave_changes: Vec<(DetailedChange, bool)> =
-                if parallel && wave_end - wave_start >= 16 {
-                    use worker_budget::prelude::*;
-                    machine_wave
-                        .iter_mut()
-                        .zip(table_wave.iter_mut())
-                        .collect::<Vec<_>>()
-                        .into_par_iter()
-                        .map(optimize)
-                        .collect()
-                } else {
-                    machine_wave
-                        .iter_mut()
-                        .zip(table_wave.iter_mut())
-                        .map(optimize)
-                        .collect()
-                };
-            for (change, edited) in wave_changes {
+        let all_changes: Vec<_> = changes
+            .into_iter()
+            .map(|(change, edited)| {
                 any_edited |= edited;
-                all_changes.push(change);
-            }
-            wave_start = wave_end;
-        }
+                change
+            })
+            .collect();
         (all_changes, any_edited)
     };
     let _phase = monitor.phase("refresh_suspension_frontiers");

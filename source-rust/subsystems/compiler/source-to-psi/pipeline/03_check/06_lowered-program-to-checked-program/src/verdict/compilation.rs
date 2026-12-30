@@ -394,8 +394,7 @@ pub(crate) fn rejudge_optimized_closure(
                 snapshots.slots.len(),
             );
         }
-        let snapshot_count = snapshots.slots.len();
-        let built = crate::PassOneMachineReuse::build(
+        let mut built = crate::PassOneMachineReuse::build(
             snapshots,
             accepted.discharge,
             accepted.seals,
@@ -404,9 +403,12 @@ pub(crate) fn rejudge_optimized_closure(
             structural_changes,
         )
         .with_opt_hints(opt_hints);
-        if snapshot_count >= 256 {
-            worker_budget::purge_phase_memory();
-        }
+        built.edited_bodies = Some(
+            changes
+                .iter()
+                .map(|change| *change != Recheck::None)
+                .collect(),
+        );
         Some(built)
     };
     let form_count = reuse.form_templates.len();
