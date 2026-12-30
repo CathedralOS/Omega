@@ -101,6 +101,46 @@ pub fn bind_fixed_read<B: ClauseBindings + ?Sized>(
     bindings.field(version, root, &fixed, value_type)
 }
 
+/// An overapproximation for a goal only. For a single indexed store the
+/// two alternatives are ordered by whether the selectors coincide.
+pub struct GoalValues {
+    values: Vec<ScalarTerm>,
+    selectors: Option<Box<(ScalarTerm, ScalarTerm)>>,
+}
+
+impl GoalValues {
+    pub fn choices(values: Vec<ScalarTerm>) -> Self {
+        Self {
+            values,
+            selectors: None,
+        }
+    }
+
+    pub fn single(value: ScalarTerm) -> Self {
+        Self::choices(vec![value])
+    }
+
+    pub fn after_store(
+        written: ScalarTerm,
+        selected: ScalarTerm,
+        stored: ScalarTerm,
+        previous: ScalarTerm,
+    ) -> Self {
+        if stored == previous {
+            return Self::single(stored);
+        }
+        Self {
+            values: vec![stored, previous],
+            selectors: Some(Box::new((written, selected))),
+        }
+    }
+
+    /// Combining several possible addresses loses the selector correspondence.
+    pub fn into_values(self) -> Vec<ScalarTerm> {
+        self.values
+    }
+}
+
 /// What each name of a clause stands for where the clause is used. A clause
 /// is written over its owner's names: a callee's formals, or the fields of
 /// the value a data type's `requires` is about.
@@ -148,8 +188,8 @@ pub trait ClauseBindings {
         &mut self,
         id: ValueId,
         scalar_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, Self::Error> {
-        self.value(id, scalar_type).map(|value| vec![value])
+    ) -> Result<GoalValues, Self::Error> {
+        self.value(id, scalar_type).map(GoalValues::single)
     }
 
     /// The value the scalar field at `path` beneath `root` holds. Entry
@@ -183,9 +223,9 @@ pub trait ClauseBindings {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         scalar_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, Self::Error> {
+    ) -> Result<GoalValues, Self::Error> {
         self.field(version, root, path, scalar_type)
-            .map(|value| vec![value])
+            .map(GoalValues::single)
     }
 
     /// A conservative set of values a projected scalar read (such as a dynamic
@@ -197,9 +237,9 @@ pub trait ClauseBindings {
         root: PlaceId,
         path: &[ScalarReadProjection],
         value_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, Self::Error> {
+    ) -> Result<GoalValues, Self::Error> {
         self.structural_read(version, root, path, value_type)
-            .map(|value| vec![value])
+            .map(GoalValues::single)
     }
 
     /// The current extent of this exact descriptor at the consumer's point.

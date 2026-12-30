@@ -103,27 +103,29 @@ impl<'a> Storage<'a> {
         budget: &Reaching,
     ) -> Option<ValueId> {
         let observations = &self.observations[index(block.get())];
-        if let Some(value) = observations.entry_value(leaf) {
-            return Some(value);
-        }
+        let exact = observations.entry_value(leaf);
         if observations.at_entry.is_empty()
             || !leaf
                 .segments
                 .iter()
                 .any(|part| matches!(part, Segment::RuntimeIndex { .. }))
         {
-            return None;
+            return exact;
         }
         let start = observations
             .at_entry
             .partition_point(|(path, _)| path.root < leaf.root);
+        // The same leaf can be named twice, once with a local selector
+        // and once with its forwarded invocation input. Use a single
+        // representative for the invariant and the return obligation.
         observations.at_entry[start..]
             .iter()
             .take_while(|(path, _)| path.root == leaf.root)
-            .find_map(|(path, value)| {
-                self.same_indexed_snapshot(block, path, leaf, budget)
+            .filter_map(|(path, value)| {
+                (Some(*value) == exact || self.same_indexed_snapshot(block, path, leaf, budget))
                     .then_some(*value)
             })
+            .min()
     }
 
     /// Two spellings of one cell can use different forwarded indices. Check

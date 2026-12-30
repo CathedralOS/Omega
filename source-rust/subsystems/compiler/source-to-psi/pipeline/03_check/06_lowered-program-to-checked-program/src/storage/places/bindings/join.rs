@@ -328,9 +328,9 @@ impl crate::Bindings for AtJoin<'_, '_> {
         &mut self,
         value: ValueId,
         scalar_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, Self::Error> {
+    ) -> Result<GoalValues, Self::Error> {
         match self.value(value, scalar_type) {
-            Ok(value) => return Ok(vec![value]),
+            Ok(value) => return Ok(GoalValues::single(value)),
             Err(crate::Unbound::Unproved(_)) => {}
             Err(error) => return Err(error),
         }
@@ -467,13 +467,34 @@ impl crate::Bindings for AtJoin<'_, '_> {
         }
     }
 
+    fn structural_read_alternatives(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        value_type: ScalarType,
+    ) -> Result<GoalValues, crate::Unbound> {
+        if terminal_psi::StructuralParameterDeclaration::find_by_place(
+            self.inputs.callee_formals,
+            root,
+        )
+        .is_some()
+        {
+            self.inputs
+                .structural_read_alternatives(version, root, path, value_type)
+        } else {
+            self.structural_read(version, root, path, value_type)
+                .map(GoalValues::single)
+        }
+    }
+
     fn field_alternatives(
         &mut self,
         version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         scalar_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
+    ) -> Result<GoalValues, crate::Unbound> {
         if self
             .inputs
             .callee_formals
@@ -484,7 +505,7 @@ impl crate::Bindings for AtJoin<'_, '_> {
                 .field_alternatives(version, root, path, scalar_type)
         } else {
             self.field(version, root, path, scalar_type)
-                .map(|value| vec![value])
+                .map(GoalValues::single)
         }
     }
 

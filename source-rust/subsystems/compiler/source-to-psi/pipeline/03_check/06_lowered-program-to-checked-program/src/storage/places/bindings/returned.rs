@@ -460,13 +460,51 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         }
     }
 
+    fn structural_read_alternatives(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        value_type: ScalarType,
+    ) -> Result<GoalValues, crate::Unbound> {
+        match self.structural_read(version, root, path, value_type) {
+            Ok(term) => return Ok(GoalValues::single(term)),
+            Err(crate::Unbound::Unproved(_))
+                if version == semantic_vocabulary::ContentPlaceVersion::Current
+                    && !matches!(
+                        path.last(),
+                        Some(semantic_vocabulary::ScalarReadProjection::Alignment)
+                    ) => {}
+            Err(error) => return Err(error),
+        }
+        let actual = if let Some(result) = self.result_place(root) {
+            result.clone()
+        } else if self.formal_access(root)? == StructuralAccess::Owned {
+            return self
+                .inputs
+                .structural_read_alternatives(version, root, path, value_type);
+        } else {
+            self.inputs.input_place(root, &[])?
+        };
+        let leaf = indexed_place(
+            self.storage,
+            self.inputs.references(),
+            self.tables,
+            actual,
+            path,
+            self.point,
+        )?;
+        self.held_at(&leaf)?
+            .observation_alternatives(&leaf, value_type)
+    }
+
     fn field_alternatives(
         &mut self,
         version: semantic_vocabulary::ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         scalar_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
+    ) -> Result<GoalValues, crate::Unbound> {
         if let Some(actual) = self.result_projection(root, path)? {
             if version == semantic_vocabulary::ContentPlaceVersion::Entry {
                 return Err(crate::Unbound::Refused(self.storage.foreign(

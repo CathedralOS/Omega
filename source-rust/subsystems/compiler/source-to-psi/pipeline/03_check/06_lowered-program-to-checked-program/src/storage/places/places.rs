@@ -63,6 +63,7 @@ use terminal_psi::{
     StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape, TerminalMachine,
     TerminalMachineResult, Terminator, ValueDeclaration,
 };
+use terminal_semantics::substitution::clauses::GoalValues;
 
 use crate::graph::Graph;
 use crate::{CaseAnswer, StorageUse, refusal};

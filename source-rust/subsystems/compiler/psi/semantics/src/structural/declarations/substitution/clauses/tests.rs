@@ -585,8 +585,8 @@ mod sufficient_goal_tests {
             _: PlaceId,
             _: &[CanonicalStructuralPathSegment],
             _: ScalarType,
-        ) -> Result<Vec<ScalarTerm>, Self::Error> {
-            Ok(vec![literal(1), literal(2)])
+        ) -> Result<GoalValues, Self::Error> {
+            Ok(GoalValues::choices(vec![literal(1), literal(2)]))
         }
         fn case(
             &mut self,

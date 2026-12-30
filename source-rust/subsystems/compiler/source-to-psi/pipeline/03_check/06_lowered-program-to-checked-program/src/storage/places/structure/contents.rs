@@ -2034,7 +2034,7 @@ impl crate::Bindings for ReturnedOwner<'_, '_> {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         scalar_type: ScalarType,
-    ) -> Result<Vec<ScalarTerm>, Self::Error> {
+    ) -> Result<GoalValues, Self::Error> {
         self.with_held(|held| held.field_alternatives(version, root, path, scalar_type))
     }
 
