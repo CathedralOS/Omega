@@ -136,7 +136,7 @@ impl PackageSourceBinding {
         tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
     ) -> Result<Self, String> {
         self.build_entries.require_capture(&tree)?;
-        let input = source_snapshot::retained_source_input_cached(&tree)?;
+        let input = source_snapshot::retained_source_input(&tree)?;
         self.canonical_source_metadata = None;
         self.captured_source = Some(tree);
         self.captured_build_source = Some(input);

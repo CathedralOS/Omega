@@ -60,8 +60,9 @@ pub fn try_load_verified_stdlib_build(
     capture: &crate::CapturedLocalSource,
     project_core: &mut ProjectCore,
     catalogue: &mut CompilationSources,
+    stdlib_reuse: stdlib_bundle::StdlibReusePolicy,
 ) -> Option<(AssembledSyntax, SideTableBuildJudgment)> {
-    let stdlib_dir = stdlib_bundle::shipped_stdlib_dir()?;
+    let stdlib_dir = stdlib_bundle::shipped_stdlib_dir(stdlib_reuse)?;
     let package_root = capture.canonical_live_root();
     let package_name = stdlib_bundle::bundled_package_name_for_root(package_root)?;
     let psi_path = stdlib_bundle::stdlib_build_psi_path(&stdlib_dir, &package_name);

@@ -272,7 +272,7 @@ machine checked_value() -> u64 ensures result > 0u64 {{ {value} }}"#
                 "{report}"
             );
         } else {
-            assert!(report.contains("cohort_fallback"), "{report}");
+            assert!(!report.contains("cohort_fallback"), "{report}");
             assert!(
                 report.contains("cannot prove ensures contract for exit from checked_value")
                     && !report.contains("passed on Psi interpreter"),

@@ -1054,10 +1054,91 @@ pub struct MappedProofLedger {
 }
 
 impl MappedProofLedger {
+    /// Opens a verified lazy handle over a memory-mapped Format 332 Product
+    /// `.psi` artifact (Mode A user-package modular ledger when
+    /// `expected_source_digest` is `None`, or Mode B shipped stdlib ledger when
+    /// `Some(digest)`) after verifying whole-file BLAKE3, compiler binary
+    /// identity, module identity, optional live source digest, and absence of a
+    /// Build companion without eagerly decoding per-machine proof seals.
+    pub fn open_verified_with_source_digest(
+        mapped: Arc<MappedPsiFile>,
+        prefix: usize,
+        module: TerminalPsiIdentity,
+        expected_compiler: Digest,
+        expected_source_digest: Option<Digest>,
+    ) -> Option<Self> {
+        Self::parse_verified(
+            MappedLedgerStorage::Mmap(mapped),
+            prefix,
+            module,
+            expected_compiler,
+            expected_source_digest,
+        )
+    }
+
+    /// In-memory equivalent of [`Self::open_verified_with_source_digest`] over
+    /// an owned byte buffer.
+    pub fn from_owned_verified_with_source_digest(
+        bytes: Arc<[u8]>,
+        prefix: usize,
+        module: TerminalPsiIdentity,
+        expected_compiler: Digest,
+        expected_source_digest: Option<Digest>,
+    ) -> Option<Self> {
+        Self::parse_verified(
+            MappedLedgerStorage::Owned(bytes),
+            prefix,
+            module,
+            expected_compiler,
+            expected_source_digest,
+        )
+    }
+
+    /// Verifies and opens a lazy [`MappedProofLedger`] directly from borrowed
+    /// artifact prefix sections and Section 6 (`ledger_section`) by streaming
+    /// BLAKE3 across the sections without copying or concatenating Sections 1..5.
+    pub fn open_verified_sections(
+        prefix_sections: &[&[u8]],
+        ledger_section: &[u8],
+        module: TerminalPsiIdentity,
+        expected_compiler: Digest,
+        expected_source_digest: Option<Digest>,
+    ) -> Option<Self> {
+        if expected_source_digest == Some([0; 32]) {
+            return None;
+        }
+        let prefix_len = prefix_sections
+            .iter()
+            .try_fold(0usize, |total, section| total.checked_add(section.len()))?;
+        let (ledger_payload, commitment) =
+            ledger_section.split_at_checked(ledger_section.len().checked_sub(32)?)?;
+        let mut hasher = blake3::Hasher::new();
+        for section in prefix_sections {
+            hasher.update(section);
+        }
+        hasher.update(ledger_payload);
+        if hasher.finalize().as_bytes() != commitment {
+            return None;
+        }
+        let mut cursor = Cursor::new(ledger_payload);
+        let header = parse_ledger_header_from_cursor(&mut cursor, module)?;
+        if header.compiler_binary_identity != expected_compiler {
+            return None;
+        }
+        Self::finish_verified_from_section(
+            MappedLedgerStorage::Owned(Arc::from(ledger_section)),
+            prefix_len,
+            ledger_payload,
+            cursor,
+            header,
+            module,
+            expected_compiler,
+            expected_source_digest,
+        )
+    }
+
     /// Opens a verified zero-copy `mmap` handle over a shipped Mode B stdlib
-    /// `.psi` artifact after checking whole-file BLAKE3, compiler identity,
-    /// live source digest, and absence of a Build companion without eagerly
-    /// decoding per-machine proof seals.
+    /// `.psi` artifact.
     pub fn open_verified(
         mapped: Arc<MappedPsiFile>,
         prefix: usize,
@@ -1065,12 +1146,12 @@ impl MappedProofLedger {
         expected_compiler: Digest,
         expected_source_digest: Digest,
     ) -> Option<Self> {
-        Self::parse_verified_stdlib(
-            MappedLedgerStorage::Mmap(mapped),
+        Self::open_verified_with_source_digest(
+            mapped,
             prefix,
             module,
             expected_compiler,
-            expected_source_digest,
+            Some(expected_source_digest),
         )
     }
 
@@ -1082,31 +1163,23 @@ impl MappedProofLedger {
         expected_compiler: Digest,
         expected_source_digest: Digest,
     ) -> Option<Self> {
-        Self::parse_verified_stdlib(
-            MappedLedgerStorage::Owned(bytes),
+        Self::from_owned_verified_with_source_digest(
+            bytes,
             prefix,
             module,
             expected_compiler,
-            expected_source_digest,
+            Some(expected_source_digest),
         )
     }
 
-    /// Opens a verified lazy handle over any Format 332 Product `.psi`
-    /// artifact (Mode A user-package modular ledger or Mode B stdlib ledger)
-    /// after checking whole-file BLAKE3, compiler identity, module identity,
-    /// and absence of a Build companion.
+    /// Opens a verified lazy handle over any Format 332 Product `.psi` artifact.
     pub fn open_verified_artifact(
         mapped: Arc<MappedPsiFile>,
         prefix: usize,
         module: TerminalPsiIdentity,
         expected_compiler: Digest,
     ) -> Option<Self> {
-        Self::parse_verified_artifact(
-            MappedLedgerStorage::Mmap(mapped),
-            prefix,
-            module,
-            expected_compiler,
-        )
+        Self::open_verified_with_source_digest(mapped, prefix, module, expected_compiler, None)
     }
 
     /// In-memory equivalent of [`Self::open_verified_artifact`] over an owned
@@ -1117,103 +1190,156 @@ impl MappedProofLedger {
         module: TerminalPsiIdentity,
         expected_compiler: Digest,
     ) -> Option<Self> {
-        Self::parse_verified_artifact(
-            MappedLedgerStorage::Owned(bytes),
-            prefix,
-            module,
-            expected_compiler,
-        )
+        Self::from_owned_verified_with_source_digest(bytes, prefix, module, expected_compiler, None)
     }
 
-    fn parse_verified_stdlib(
+    fn parse_verified(
         storage: MappedLedgerStorage,
         prefix: usize,
         module: TerminalPsiIdentity,
         expected_compiler: Digest,
-        expected_source_digest: Digest,
+        expected_source_digest: Option<Digest>,
     ) -> Option<Self> {
-        if expected_source_digest == [0; 32] {
+        if expected_source_digest == Some([0; 32]) {
             return None;
         }
-        let machines = {
-            let bytes = storage.as_bytes();
-            let (payload, mut cursor, header) =
-                parse_verified_ledger_header(bytes, prefix, module)?;
-            if header.compiler_binary_identity != expected_compiler
-                || header.source_digest != expected_source_digest
-            {
-                return None;
-            }
-            parse_stdlib_aligned_spans(payload, &mut cursor, header.count)?
-        };
-        Some(Self {
-            backing: MappedProofBacking::StdlibAligned {
-                storage,
-                module_identity: module,
-            },
-            compiler_binary_identity: expected_compiler,
-            source_digest: expected_source_digest,
-            machines,
-        })
-    }
-
-    fn parse_verified_artifact(
-        storage: MappedLedgerStorage,
-        prefix: usize,
-        module: TerminalPsiIdentity,
-        expected_compiler: Digest,
-    ) -> Option<Self> {
-        let header = {
-            let (_, _, header) = parse_verified_ledger_header(storage.as_bytes(), prefix, module)?;
+        let parsed = {
+            let (payload, cursor, header) =
+                parse_verified_ledger_header(storage.as_bytes(), prefix, module)?;
             if header.compiler_binary_identity != expected_compiler {
                 return None;
             }
-            header
+            Self::parse_verified_body(
+                0,
+                payload,
+                payload.len().checked_sub(prefix)?,
+                cursor,
+                header,
+                expected_source_digest,
+            )?
         };
-        if header.source_digest != [0; 32] {
-            let machines = {
-                let bytes = storage.as_bytes();
-                let (payload, _) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
-                let section = payload.get(prefix..)?;
-                let mut cursor = Cursor::new(section.get(HEADER_BYTES..)?);
-                parse_stdlib_aligned_spans(payload, &mut cursor, header.count)?
-            };
-            return Some(Self {
+        Some(Self::from_parsed_verified_body(
+            storage,
+            module,
+            expected_compiler,
+            parsed,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_verified_from_section(
+        storage: MappedLedgerStorage,
+        prefix_len: usize,
+        ledger_payload: &[u8],
+        cursor: Cursor<'_>,
+        header: ParsedLedgerHeader,
+        module: TerminalPsiIdentity,
+        expected_compiler: Digest,
+        expected_source_digest: Option<Digest>,
+    ) -> Option<Self> {
+        let parsed = Self::parse_verified_body(
+            prefix_len,
+            ledger_payload,
+            ledger_payload.len(),
+            cursor,
+            header,
+            expected_source_digest,
+        )?;
+        Some(Self::from_parsed_verified_body(
+            storage,
+            module,
+            expected_compiler,
+            parsed,
+        ))
+    }
+
+    fn parse_verified_body(
+        payload_base_offset: usize,
+        section_payload: &[u8],
+        section_len: usize,
+        mut cursor: Cursor<'_>,
+        header: ParsedLedgerHeader,
+        expected_source_digest: Option<Digest>,
+    ) -> Option<ParsedVerifiedBody> {
+        match expected_source_digest {
+            Some(expected_digest) => {
+                if header.source_digest != expected_digest {
+                    return None;
+                }
+                let machines = parse_stdlib_aligned_spans(
+                    payload_base_offset,
+                    section_payload,
+                    &mut cursor,
+                    header.count,
+                )?;
+                Some(ParsedVerifiedBody::StdlibAligned {
+                    source_digest: expected_digest,
+                    machines,
+                })
+            }
+            None if header.source_digest != [0; 32] => {
+                let machines = parse_stdlib_aligned_spans(
+                    payload_base_offset,
+                    section_payload,
+                    &mut cursor,
+                    header.count,
+                )?;
+                Some(ParsedVerifiedBody::StdlibAligned {
+                    source_digest: header.source_digest,
+                    machines,
+                })
+            }
+            None => {
+                let parsed = parse_modular_columnar(section_len, &mut cursor, header, false)?;
+                if parsed.build_companion.is_some() {
+                    return None;
+                }
+                let mut machines = Vec::with_capacity(parsed.index.machines.len());
+                for (slot, key) in parsed.index.machines.iter().enumerate() {
+                    let seal_count = parsed.data.seal_count(slot)?;
+                    machines.push(MappedMachineSealSpan {
+                        identity_hash: key.identity_hash,
+                        abi_hash: key.abi_hash,
+                        content_sha256: key.content_sha256,
+                        seal_count,
+                        file_offset: 0,
+                        byte_len: 0,
+                    });
+                }
+                Some(ParsedVerifiedBody::ModularColumnar {
+                    data: Arc::new(parsed.data),
+                    machines: machines.into_boxed_slice(),
+                })
+            }
+        }
+    }
+
+    fn from_parsed_verified_body(
+        storage: MappedLedgerStorage,
+        module: TerminalPsiIdentity,
+        expected_compiler: Digest,
+        parsed: ParsedVerifiedBody,
+    ) -> Self {
+        match parsed {
+            ParsedVerifiedBody::StdlibAligned {
+                source_digest,
+                machines,
+            } => Self {
                 backing: MappedProofBacking::StdlibAligned {
                     storage,
                     module_identity: module,
                 },
                 compiler_binary_identity: expected_compiler,
-                source_digest: header.source_digest,
+                source_digest,
                 machines,
-            });
+            },
+            ParsedVerifiedBody::ModularColumnar { data, machines } => Self {
+                backing: MappedProofBacking::ModularColumnar(data),
+                compiler_binary_identity: expected_compiler,
+                source_digest: [0; 32],
+                machines,
+            },
         }
-        let bytes = storage.as_bytes();
-        let (payload, _) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
-        let section = payload.get(prefix..)?;
-        let mut cursor = Cursor::new(section.get(HEADER_BYTES..)?);
-        let parsed = parse_modular_columnar(section.len(), &mut cursor, header, false)?;
-        if parsed.build_companion.is_some() {
-            return None;
-        }
-        let mut machines = Vec::with_capacity(parsed.index.machines.len());
-        for (slot, key) in parsed.index.machines.iter().enumerate() {
-            let seal_count = parsed.data.seal_count(slot)?;
-            machines.push(MappedMachineSealSpan {
-                identity_hash: key.identity_hash,
-                abi_hash: key.abi_hash,
-                content_sha256: key.content_sha256,
-                seal_count,
-                file_offset: 0,
-                byte_len: 0,
-            });
-        }
-        Some(Self {
-            backing: MappedProofBacking::ModularColumnar(Arc::new(parsed.data)),
-            compiler_binary_identity: expected_compiler,
-            source_digest: [0; 32],
-            machines: machines.into_boxed_slice(),
-        })
     }
 
     pub const fn compiler_binary_identity(&self) -> Digest {
@@ -1266,18 +1392,31 @@ impl MappedProofLedger {
     }
 }
 
+enum ParsedVerifiedBody {
+    StdlibAligned {
+        source_digest: Digest,
+        machines: Box<[MappedMachineSealSpan]>,
+    },
+    ModularColumnar {
+        data: Arc<ModularColumnarData>,
+        machines: Box<[MappedMachineSealSpan]>,
+    },
+}
+
 fn parse_stdlib_aligned_spans(
-    payload: &[u8],
+    payload_base_offset: usize,
+    section_payload: &[u8],
     cursor: &mut Cursor<'_>,
     count: usize,
 ) -> Option<Box<[MappedMachineSealSpan]>> {
-    let (keys, row_spans, expected_blob_offset) = read_stdlib_machine_rows(payload, cursor, count)?;
+    let (keys, row_spans, expected_blob_offset) =
+        read_stdlib_machine_rows(payload_base_offset, section_payload, cursor, count)?;
     skip_csr_graph(cursor, count)?;
     skip_csr_graph(cursor, count)?;
     if cursor.u32().ok()? != 0 {
         return None;
     }
-    let seals_start = payload.len().checked_sub(cursor.remaining())?;
+    let seals_start = section_payload.len().checked_sub(cursor.remaining())?;
     if u64::try_from(cursor.remaining()).ok()? != expected_blob_offset {
         return None;
     }
@@ -1285,7 +1424,7 @@ fn parse_stdlib_aligned_spans(
         .zip(row_spans)
         .map(|(key, (seal_count, rel_offset, byte_len))| {
             let file_offset = seals_start.checked_add(rel_offset)?;
-            if file_offset.checked_add(byte_len)? > payload.len() {
+            if file_offset.checked_add(byte_len)? > section_payload.len() {
                 return None;
             }
             Some(MappedMachineSealSpan {
@@ -1308,16 +1447,10 @@ struct ParsedLedgerHeader {
     source_digest: Digest,
 }
 
-fn parse_verified_ledger_header<'bytes>(
-    bytes: &'bytes [u8],
-    prefix: usize,
+fn parse_ledger_header_from_cursor(
+    cursor: &mut Cursor<'_>,
     module: TerminalPsiIdentity,
-) -> Option<(&'bytes [u8], Cursor<'bytes>, ParsedLedgerHeader)> {
-    let (payload, commitment) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
-    if blake3::hash(payload).as_bytes() != commitment {
-        return None;
-    }
-    let mut cursor = Cursor::new(payload.get(prefix..)?);
+) -> Option<ParsedLedgerHeader> {
     if cursor.take(8).ok()? != MAGIC || cursor.u32().ok()? != REVISION {
         return None;
     }
@@ -1332,16 +1465,26 @@ fn parse_verified_ledger_header<'bytes>(
     {
         return None;
     }
-    Some((
-        payload,
-        cursor,
-        ParsedLedgerHeader {
-            count,
-            compiler_binary_identity,
-            declarations_digest,
-            source_digest,
-        },
-    ))
+    Some(ParsedLedgerHeader {
+        count,
+        compiler_binary_identity,
+        declarations_digest,
+        source_digest,
+    })
+}
+
+fn parse_verified_ledger_header<'bytes>(
+    bytes: &'bytes [u8],
+    prefix: usize,
+    module: TerminalPsiIdentity,
+) -> Option<(&'bytes [u8], Cursor<'bytes>, ParsedLedgerHeader)> {
+    let (payload, commitment) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
+    if blake3::hash(payload).as_bytes() != commitment {
+        return None;
+    }
+    let mut cursor = Cursor::new(payload.get(prefix..)?);
+    let header = parse_ledger_header_from_cursor(&mut cursor, module)?;
+    Some((payload, cursor, header))
 }
 
 fn write_ledger_header(
@@ -1363,11 +1506,14 @@ fn write_ledger_header(
 type StdlibRowSpans = Vec<(u32, usize, usize)>;
 
 fn read_stdlib_machine_rows(
-    payload: &[u8],
+    payload_base_offset: usize,
+    section_payload: &[u8],
     cursor: &mut Cursor<'_>,
     count: usize,
 ) -> Option<(Vec<MachineKey>, StdlibRowSpans, u64)> {
-    let padding = (payload.len() - cursor.remaining()).wrapping_neg() % 64;
+    let absolute_offset =
+        payload_base_offset.checked_add(section_payload.len().checked_sub(cursor.remaining())?)?;
+    let padding = absolute_offset.wrapping_neg() % 64;
     if cursor.take(padding).ok()?.iter().any(|&byte| byte != 0)
         || count > cursor.remaining() / STDLIB_ROW_BYTES
     {
@@ -1957,7 +2103,7 @@ impl ProofLedger {
             let section = payload.get(prefix..)?;
             let mut cursor = Cursor::new(section.get(HEADER_BYTES..)?);
             let (machines, row_spans, expected_blob_offset) =
-                read_stdlib_machine_rows(payload, &mut cursor, header.count)?;
+                read_stdlib_machine_rows(0, payload, &mut cursor, header.count)?;
             let abi_rev = read_csr_graph(&mut cursor, header.count)?;
             let body_rev = read_csr_graph(&mut cursor, header.count)?;
             let companion_len = cursor.u32().ok()? as usize;
@@ -2872,5 +3018,75 @@ mod tests {
         trailing.push(0);
         assert!(decode_verified_goals_blob(&trailing).is_none());
         assert!(decode_verified_goals_blob(&encoded[..encoded.len() - 1]).is_none());
+    }
+
+    #[test]
+    fn open_verified_sections_streams_blake3_across_mode_a_and_mode_b_without_concatenation() {
+        let prefix_part_a = b"PSIART\x00\x00header-bytes-";
+        let prefix_part_b = b"non-64-aligned-semantic-section-payload-12345";
+        let seal = make_seal(
+            1,
+            3,
+            &Proposition::Truth,
+            &[],
+            1,
+            ProofRule::Primitive(PrimitiveJudgment::Truth),
+        );
+        for (source_digest, expected_source) in [([0; 32], None), ([0x77; 32], Some([0x77; 32]))] {
+            let ledger = ProofLedger::new(
+                ProofIndex {
+                    compiler_binary_identity: [0x11; 32],
+                    declarations_digest: [0x22; 32],
+                    source_digest,
+                    machines: vec![MachineKey {
+                        abi_hash: [0x33; 32],
+                        content_sha256: [0x44; 32],
+                        identity_hash: [0x66; 32],
+                    }],
+                    abi_rev: vec![Vec::new()],
+                    body_rev: vec![Vec::new()],
+                },
+                vec![vec![seal.clone()]],
+            );
+            let sections: [&[u8]; 2] = [prefix_part_a, prefix_part_b];
+            let ledger_section = ledger.encode(&sections, module()).unwrap();
+            let opened = MappedProofLedger::open_verified_sections(
+                &sections,
+                &ledger_section,
+                module(),
+                [0x11; 32],
+                expected_source,
+            )
+            .expect("verified sections open cleanly without concatenating prefix");
+            assert_eq!(opened.source_digest(), source_digest);
+            assert_eq!(opened.machines().len(), 1);
+            assert_eq!(opened.decode_machine_seals(0), Some(vec![seal.clone()]));
+
+            // Wrong compiler fails closed.
+            assert!(
+                MappedProofLedger::open_verified_sections(
+                    &sections,
+                    &ledger_section,
+                    module(),
+                    [0x12; 32],
+                    expected_source,
+                )
+                .is_none()
+            );
+
+            // Tampered prefix section fails closed via streaming BLAKE3 check.
+            let mut tampered_b = prefix_part_b.to_vec();
+            tampered_b[0] ^= 0x01;
+            assert!(
+                MappedProofLedger::open_verified_sections(
+                    &[prefix_part_a.as_slice(), tampered_b.as_slice()],
+                    &ledger_section,
+                    module(),
+                    [0x11; 32],
+                    expected_source,
+                )
+                .is_none()
+            );
+        }
     }
 }

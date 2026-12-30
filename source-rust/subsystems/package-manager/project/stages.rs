@@ -255,6 +255,7 @@ impl SourceHost<'_, '_> {
         let mut execution =
             self.session
                 .source_build_inputs(self.profile, child_snapshot, dependency.is_some())?;
+        execution.stdlib_reuse = self.stdlib_reuse;
         match self.diagnostic_sink {
             super::DiagnosticSinkGrant::Default => {}
             super::DiagnosticSinkGrant::Bounded(limit) => {

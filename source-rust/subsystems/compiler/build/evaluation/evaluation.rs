@@ -390,6 +390,7 @@ pub(crate) fn prepare_build_evaluation(
         snapshot,
         restricted_grants: mut restricted_build_grants,
         dependency_activation,
+        stdlib_reuse: _,
     } = execution;
     let snapshot = snapshot.as_ref();
     if default_source && artifact_only {

@@ -56,7 +56,7 @@ pub struct ProductStage<'a> {
     proof_index_expansion_terms: u64, // Upper bound inherited (never raised) by independent dependency suppliers.
     automatic_discharge: source_compiler::AutomaticDischargeMode,
     owned_syntax: std::cell::RefCell<Option<source_compiler::SourceSyntax>>, // Moved out of `PlannedProduct` for single-use builds so deferred parse pages drop after Psi.
-    skip_stdlib_proofs: bool, // Set for `--verify`; shipped stdlib `.psi` proof ledgers are never consulted.
+    stdlib_ledgers: std::cell::RefCell<package_compilation::stdlib_bundle::StdlibLedgerSession>, // Session-owned stdlib proof-ledger cache and reuse policy for this Product stage.
 }
 
 /// Shared source publication and the Build that supplied its target rows.
@@ -225,7 +225,11 @@ impl PlannedProduct {
             proof_index_expansion_terms: configuration.settings.proof_index_expansion_terms,
             automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
             owned_syntax: std::cell::RefCell::new(None),
-            skip_stdlib_proofs: false,
+            stdlib_ledgers: std::cell::RefCell::new(
+                package_compilation::stdlib_bundle::StdlibLedgerSession::new(
+                    package_compilation::stdlib_bundle::StdlibReusePolicy::Enabled,
+                ),
+            ),
         })
     }
 
@@ -343,7 +347,11 @@ impl PlannedProduct {
                 .proof_index_expansion_terms,
             automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
             owned_syntax: std::cell::RefCell::new(None),
-            skip_stdlib_proofs: false,
+            stdlib_ledgers: std::cell::RefCell::new(
+                package_compilation::stdlib_bundle::StdlibLedgerSession::new(
+                    package_compilation::stdlib_bundle::StdlibReusePolicy::Enabled,
+                ),
+            ),
         })
     }
 }
@@ -532,9 +540,9 @@ impl<'a> ProductStage<'a> {
         &self,
         target_name: &str,
     ) -> Vec<Arc<terminal_codec::proof_ledger::MappedProofLedger>> {
-        if self.skip_stdlib_proofs
-            || self.automatic_discharge == source_compiler::AutomaticDischargeMode::FloorOnly
-            || package_compilation::stdlib_bundle::shipped_stdlib_dir().is_none()
+        let mut ledger_session = self.stdlib_ledgers.borrow_mut();
+        if self.automatic_discharge == source_compiler::AutomaticDischargeMode::FloorOnly
+            || ledger_session.shipped_stdlib_dir().is_none()
         {
             return Vec::new();
         }
@@ -601,14 +609,12 @@ impl<'a> ProductStage<'a> {
         let mut ledgers = Vec::new();
         for (package_name, tree) in selected_bundled {
             for product in package_compilation::stdlib_bundle::bundled_products(&package_name) {
-                let Some(ledger) =
-                    package_compilation::stdlib_bundle::load_verified_stdlib_product_ledger(
-                        product.name(),
-                        target_name,
-                        &tree,
-                        &core_capture,
-                    )
-                else {
+                let Some(ledger) = ledger_session.load_verified_product_ledger(
+                    product.name(),
+                    target_name,
+                    &tree,
+                    &core_capture,
+                ) else {
                     return Vec::new();
                 };
                 ledgers.push(ledger);
@@ -659,8 +665,11 @@ impl<'a> ProductStage<'a> {
         self.automatic_discharge = mode;
     }
 
-    pub fn set_skip_stdlib_proofs(&mut self, skip: bool) {
-        self.skip_stdlib_proofs = skip;
+    pub fn set_stdlib_reuse(
+        &mut self,
+        policy: package_compilation::stdlib_bundle::StdlibReusePolicy,
+    ) {
+        self.stdlib_ledgers.get_mut().set_policy(policy);
     }
 
     pub fn artifact_only(&self) -> bool {

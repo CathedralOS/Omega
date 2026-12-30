@@ -8,53 +8,39 @@
 //! `source/library`.
 
 use build_consent::source_acquisition::capture::CapturedSourceTree;
-use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use terminal_codec::proof_ledger::MappedProofLedger;
 use wire::digest_encoder::DomainDigestEncoder;
 
 const BUILD_SOURCE_DIGEST_DOMAIN: &[u8] = b"omega-stdlib-build-psi-source-v1\0";
 const PRODUCT_SOURCE_DIGEST_DOMAIN: &[u8] = b"omega-stdlib-product-psi-source-v1\0";
 
-thread_local! {
-    /// Scoped disable counter used by `--verify` and `--floor-only` checks so
-    /// every verification run starts fresh without consulting shipped `.psi`.
-    static STDLIB_PSI_DISABLED: Cell<u32> = const { Cell::new(0) };
+/// Explicit per-invocation policy controlling whether verified shipped stdlib
+/// `.psi` artifacts may be consulted. Replaces process-global/TLS disable flags.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StdlibReusePolicy {
+    /// Consult verified shipped stdlib `.psi` artifacts when present and matching.
+    #[default]
+    Enabled,
+    /// Never consult shipped stdlib `.psi` artifacts (used by `--verify`,
+    /// `--floor-only`, and stdlib emission).
+    Disabled,
 }
 
-struct DisableGuard;
-
-impl Drop for DisableGuard {
-    fn drop(&mut self) {
-        STDLIB_PSI_DISABLED.with(|counter| {
-            counter.set(counter.get().saturating_sub(1));
-        });
+impl StdlibReusePolicy {
+    pub const fn is_enabled(self) -> bool {
+        matches!(self, Self::Enabled)
     }
 }
 
-/// Runs `body` with shipped stdlib `.psi` reuse disabled on this thread.
-pub fn with_stdlib_psi_disabled<R>(body: impl FnOnce() -> R) -> R {
-    STDLIB_PSI_DISABLED.with(|counter| {
-        counter.set(counter.get().saturating_add(1));
-    });
-    let _guard = DisableGuard;
-    body()
-}
-
-/// Returns `true` when shipped stdlib `.psi` loading is explicitly suppressed
-/// (for `--verify`, `--floor-only`, or emission runs).
-pub fn stdlib_psi_disabled() -> bool {
-    STDLIB_PSI_DISABLED.with(|counter| counter.get() > 0)
-}
-
-/// Resolves the explicit shipped stdlib `.psi` directory, if present:
+/// Resolves the explicit shipped stdlib `.psi` directory under `policy`, if present:
 /// 1. `OMEGA_STDLIB_PSI_DIR` (empty string or non-absolute value such as `"off"`
 ///    fails closed as `None`; absolute existing directories are accepted).
 /// 2. `<install>/lib/omega/stdlib` beside the installed `omega` executable.
 /// 3. `<exe_dir>/stdlib` in non-release development checkouts.
-pub fn shipped_stdlib_dir() -> Option<PathBuf> {
-    if stdlib_psi_disabled() {
+pub fn shipped_stdlib_dir(policy: StdlibReusePolicy) -> Option<PathBuf> {
+    if !policy.is_enabled() {
         return None;
     }
     if let Some(explicit) = std::env::var_os("OMEGA_STDLIB_PSI_DIR") {
@@ -216,70 +202,89 @@ pub fn bundled_product_source_digest(
     encoder.finish()
 }
 
-/// In-process memoized verified stdlib Product ledgers keyed by
-/// `(stdlib_dir, compiler_identity, source_digest)`. Never persists across
-/// invocations and never masks live source edits because `source_digest` is
-/// derived freshly from the live `CapturedSourceTree`.
-type RetainedLedgerEntry = (PathBuf, [u8; 32], [u8; 32], Option<Arc<MappedProofLedger>>);
-
-static RETAINED_STDLIB_LEDGERS: OnceLock<Mutex<Vec<RetainedLedgerEntry>>> = OnceLock::new();
-
-fn retained_ledgers() -> &'static Mutex<Vec<RetainedLedgerEntry>> {
-    RETAINED_STDLIB_LEDGERS.get_or_init(|| Mutex::new(Vec::new()))
+/// Session-scoped memoized table of verified shipped stdlib Product proof
+/// ledgers keyed by `(psi_path, compiler_identity, source_digest)`.
+/// Owned directly by one build invocation (`ProductStage`) — zero process-global
+/// locks or thread-local flags, released automatically when the stage drops.
+#[derive(Debug, Default)]
+pub struct StdlibLedgerSession {
+    policy: StdlibReusePolicy,
+    entries: Vec<SessionLedgerEntry>,
 }
 
-/// Releases process-local verified stdlib Product ledgers when an invocation
-/// clears its retained bundled records.
-pub fn clear_in_process_stdlib_ledgers() {
-    if let Some(table) = RETAINED_STDLIB_LEDGERS.get()
-        && let Ok(mut guard) = table.lock()
-    {
-        guard.clear();
-        guard.shrink_to_fit();
-    }
+#[derive(Debug)]
+struct SessionLedgerEntry {
+    psi_path: PathBuf,
+    compiler_identity: [u8; 32],
+    source_digest: [u8; 32],
+    ledger: Option<Arc<MappedProofLedger>>,
 }
 
-/// Opens and verifies `<stdlib_dir>/product/<target>/<pkg>.psi` via zero-copy
-/// `MappedPsiFile` without unpacking semantic tables or eagerly decoding unused
-/// machine proof seals. Fails closed (`None`) on missing, truncated, tampered,
-/// or mismatched artifacts.
-pub fn load_verified_stdlib_product_ledger(
-    package_name: &str,
-    target_name: &str,
-    package_tree: &CapturedSourceTree,
-    core_tree: &CapturedSourceTree,
-) -> Option<Arc<MappedProofLedger>> {
-    let stdlib_dir = shipped_stdlib_dir()?;
-    let compiler = compiler_identity::compiler_identity();
-    let expected_source_digest =
-        bundled_product_source_digest(package_name, target_name, package_tree, core_tree);
-    let psi_path = stdlib_product_psi_path(&stdlib_dir, target_name, package_name);
-
-    if let Ok(guard) = retained_ledgers().lock()
-        && let Some((_, _, _, cached)) = guard.iter().find(|(path, comp, digest, _)| {
-            *path == psi_path && *comp == compiler && *digest == expected_source_digest
-        })
-    {
-        return cached.clone();
+impl StdlibLedgerSession {
+    pub const fn new(policy: StdlibReusePolicy) -> Self {
+        Self {
+            policy,
+            entries: Vec::new(),
+        }
     }
 
-    let verified = terminal_codec::MappedPsiFile::open(&psi_path)
-        .ok()
-        .and_then(|mapped| {
-            terminal_codec::CanonicalTerminalArtifact::open_verified_stdlib_ledger(
-                Arc::new(mapped),
-                compiler,
-                expected_source_digest,
-            )
+    pub const fn policy(&self) -> StdlibReusePolicy {
+        self.policy
+    }
+
+    pub fn set_policy(&mut self, policy: StdlibReusePolicy) {
+        self.policy = policy;
+        if !policy.is_enabled() {
+            self.entries.clear();
+        }
+    }
+
+    pub fn shipped_stdlib_dir(&self) -> Option<PathBuf> {
+        shipped_stdlib_dir(self.policy)
+    }
+
+    /// Opens and verifies `<stdlib_dir>/product/<target>/<pkg>.psi` via zero-copy
+    /// `MappedPsiFile` without unpacking semantic tables or eagerly decoding
+    /// unused machine proof seals. Fails closed (`None`) when disabled or on any
+    /// missing, truncated, tampered, or mismatched artifact.
+    pub fn load_verified_product_ledger(
+        &mut self,
+        package_name: &str,
+        target_name: &str,
+        package_tree: &CapturedSourceTree,
+        core_tree: &CapturedSourceTree,
+    ) -> Option<Arc<MappedProofLedger>> {
+        let stdlib_dir = self.shipped_stdlib_dir()?;
+        let compiler = compiler_identity::compiler_identity();
+        let expected_source_digest =
+            bundled_product_source_digest(package_name, target_name, package_tree, core_tree);
+        let psi_path = stdlib_product_psi_path(&stdlib_dir, target_name, package_name);
+
+        if let Some(existing) = self.entries.iter().find(|entry| {
+            entry.psi_path == psi_path
+                && entry.compiler_identity == compiler
+                && entry.source_digest == expected_source_digest
+        }) {
+            return existing.ledger.clone();
+        }
+
+        let verified = terminal_codec::MappedPsiFile::open(&psi_path)
+            .ok()
+            .and_then(|mapped| {
+                terminal_codec::CanonicalTerminalArtifact::open_verified_proof_ledger(
+                    Arc::new(mapped),
+                    compiler,
+                    Some(expected_source_digest),
+                )
+            });
+        self.entries.push(SessionLedgerEntry {
+            psi_path,
+            compiler_identity: compiler,
+            source_digest: expected_source_digest,
+            ledger: verified.clone(),
         });
-    if let Ok(mut guard) = retained_ledgers().lock()
-        && !guard.iter().any(|(path, comp, digest, _)| {
-            *path == psi_path && *comp == compiler && *digest == expected_source_digest
-        })
-    {
-        guard.push((psi_path, compiler, expected_source_digest, verified.clone()));
+        verified
     }
-    verified
 }
 
 #[cfg(test)]
@@ -338,15 +343,18 @@ mod tests {
     }
 
     #[test]
-    fn disable_guard_nests_and_restores_cleanly() {
-        assert!(!stdlib_psi_disabled());
-        with_stdlib_psi_disabled(|| {
-            assert!(stdlib_psi_disabled());
-            with_stdlib_psi_disabled(|| {
-                assert!(stdlib_psi_disabled());
-            });
-            assert!(stdlib_psi_disabled());
-        });
-        assert!(!stdlib_psi_disabled());
+    fn disabled_reuse_policy_suppresses_stdlib_dir_and_session_loads() {
+        assert_eq!(StdlibReusePolicy::default(), StdlibReusePolicy::Enabled);
+        assert!(shipped_stdlib_dir(StdlibReusePolicy::Disabled).is_none());
+        let mut session = StdlibLedgerSession::new(StdlibReusePolicy::Disabled);
+        assert_eq!(session.policy(), StdlibReusePolicy::Disabled);
+        assert!(session.shipped_stdlib_dir().is_none());
+        let pkg = single_file_tree("build.omg", b"machine build() {}");
+        let core = single_file_tree("core.omg", b"public data Core {}");
+        assert!(
+            session
+                .load_verified_product_ledger("system", "linux_x86_64", &pkg, &core)
+                .is_none()
+        );
     }
 }

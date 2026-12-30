@@ -149,6 +149,7 @@ fn project_request(arguments: &CompileArguments) -> ProjectBuildRequest {
         build_directories: arguments.build_directories.clone(),
         stage_validators: arguments.stage_validators.clone(),
         installation_assumptions: Vec::new(),
+        stdlib_reuse: package_compilation::stdlib_bundle::StdlibReusePolicy::Enabled,
     }
 }
 

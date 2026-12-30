@@ -8,7 +8,7 @@
 //! `source_digest` + whole-file BLAKE3, writes atomically, and self-verifies
 //! each emitted file via zero-copy `MappedPsiFile::open`.
 
-use package_compilation::stdlib_bundle::{self, StdlibProduct};
+use package_compilation::stdlib_bundle::{self, StdlibProduct, StdlibReusePolicy};
 use source_compiler::compile_product::compile_product_via_side_tables_with_proof_session;
 use std::path::{Path, PathBuf};
 use target::TargetProfile;
@@ -57,11 +57,7 @@ pub fn emit_stdlib_bundle(
 ) -> Result<EmittedStdlibBundle, String> {
     let owned_dir = output_dir.to_path_buf();
     let owned_targets = targets.to_vec();
-    worker_budget::within_budget(move || {
-        stdlib_bundle::with_stdlib_psi_disabled(|| {
-            emit_stdlib_bundle_inner(&owned_dir, &owned_targets)
-        })
-    })
+    worker_budget::within_budget(move || emit_stdlib_bundle_inner(&owned_dir, &owned_targets))
 }
 
 fn emit_stdlib_bundle_inner(
@@ -213,7 +209,6 @@ fn emit_stdlib_bundle_inner(
                 std::sync::Arc::clone(core_tree)
             };
             for product in stdlib_bundle::bundled_products(owner) {
-                stdlib_bundle::clear_in_process_stdlib_ledgers();
                 let package_name = product.name();
                 let planned = match product {
                     StdlibProduct::Package(name) => std::rc::Rc::new(
@@ -272,10 +267,10 @@ fn emit_stdlib_bundle_inner(
                 let mapped = MappedPsiFile::open(&destination).map_err(|error| {
                     format!("cannot mmap emitted {}: {error}", destination.display())
                 })?;
-                if CanonicalTerminalArtifact::open_verified_stdlib_ledger(
+                if CanonicalTerminalArtifact::open_verified_proof_ledger(
                     std::sync::Arc::new(mapped),
                     compiler_id,
-                    source_digest,
+                    Some(source_digest),
                 )
                 .is_none()
                 {
@@ -313,12 +308,13 @@ fn open_inventory(
     std::fs::create_dir(&package).map_err(|error| error.to_string())?;
     std::fs::write(&build_file, build).map_err(|error| error.to_string())?;
     std::fs::write(package.join("main.omg"), roots).map_err(|error| error.to_string())?;
-    package_manager::project::open_product(
+    package_manager::project::open_product_with_stdlib_reuse(
         &build_file,
         target,
         true,
         &scratch.join(format!("{name}-{}-session", target.target_name())),
         None,
+        StdlibReusePolicy::Disabled,
     )
     .map_err(|rows| diagnostics::join_messages(&rows))
 }

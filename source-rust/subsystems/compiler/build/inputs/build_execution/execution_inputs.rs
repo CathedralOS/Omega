@@ -41,6 +41,7 @@ pub struct BuildExecutionInputs {
     pub snapshot: Option<BuildSnapshotRequest>,
     pub restricted_grants: Option<Box<dyn RestrictedBuildGrants>>, // `None` reports restricted requests without executing them.
     pub dependency_activation: bool, // True when running a dependency's Build for a consumer; checks only what its entry reaches.
+    pub stdlib_reuse: crate::stdlib_bundle::StdlibReusePolicy, // Explicit per-invocation policy for shipped stdlib `.psi` reuse.
 }
 
 impl BuildExecutionInputs {
