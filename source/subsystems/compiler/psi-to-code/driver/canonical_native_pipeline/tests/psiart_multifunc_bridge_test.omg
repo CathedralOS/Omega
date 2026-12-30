@@ -87,8 +87,8 @@ public data PsiartMultifuncTestBufs<'storage>
     publish_input: |canonical_publish|::CanonicalPublishInput<'storage>;
     publish_scratch: |canonical_publish|::CanonicalPublishScratch<'storage>;
     psiart_bytes: [u8; 65536];
-    ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::DEFAULT_IDENTITY_SLOTS];
-    inspection: |scalar_inspection|::InspectionWorkspace;
+    ids: @'storage mutable [|semantic_prefix|::IdentitySlot];
+    inspection: @'storage mutable |scalar_inspection|::InspectionWorkspace;
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     test_scalar_blocks: |scalar_body|::ScalarBlocks;
     test_record_rows: [|inputs|::Input; 64];
@@ -107,7 +107,13 @@ public machine with_psiart_multifunc_bufs<const Test: PsiartMultifuncTestFn>()
 
     mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
+    // Borrow these large workspaces in place. Building them as record fields
+    // also materializes a full-size initializer alongside the bound record.
+    mutable ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::DEFAULT_IDENTITY_SLOTS];
+    mutable inspection: |scalar_inspection|::InspectionWorkspace;
     mutable buffers: PsiartMultifuncTestBufs = PsiartMultifuncTestBufs {
+        ids: @mutable ids[..],
+        inspection: @mutable inspection,
         publish_input: |pub_test_storage|::bind_test_input(@mutable input_storage),
         publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch_storage),
         ..
@@ -448,7 +454,7 @@ machine compile_for_profile(
                 @mutable state.wasm_workspace,
                 @mutable state.image_output[..],
                 @mutable state.ids[..],
-                @mutable state.inspection
+                state.inspection
             ),
         false ->
             |psiart_bridge|::compile_saved_psi(
@@ -457,7 +463,7 @@ machine compile_for_profile(
                 @mutable state.bridge_workspace,
                 @mutable state.image_output[..],
                 @mutable state.ids[..],
-                @mutable state.inspection
+                state.inspection
             )
     };
     result.admitted && result.failed_stage == |driver|::STAGE_NONE
@@ -1012,7 +1018,7 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(elf_result.admitted && elf_result.failed_stage == |driver|::STAGE_NONE);
     let admitted: |publication|::AdmittedEntry = bufs.bridge_workspace.pipeline_workspace.abstract_batch.entry;
@@ -1039,7 +1045,7 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(macho_result.admitted && macho_result.failed_stage == |driver|::STAGE_NONE);
     require_ok(macho_result.abstract_operation_count == 4u64);
@@ -1055,7 +1061,7 @@ public machine test_native_direct_calls_across_eighteen_machines(
 {
     // Every helper is reachable. Seventeen calls exercise both the function
     // inventory and the independent call-site patch table.
-    direct_call_chain(@mutable bufs.publish_input, 18);
+    |pub_test_storage|::direct_call_chain(@mutable bufs.publish_input, 18);
     // Cross the boundary in both directions without creating a cycle.
     // 1 -> 17 -> 2 -> ... -> 16 -> 18
     bufs.publish_input.ops[0].callee = 17;
@@ -1074,7 +1080,7 @@ public machine test_native_direct_calls_across_eighteen_machines(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(image.admitted && image.failed_stage == |driver|::STAGE_NONE && image.machine_count == 18);
     require_ok(image.object_format == |target_profile_mod|::FMT_ELF && image.text_byte_length > 0);
@@ -1101,7 +1107,7 @@ public machine test_native_direct_calls_across_eighteen_machines(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(forwarded.admitted && forwarded.machine_count == 18 && forwarded.text_byte_length > 0);
     require_ok(|driver|::allocation_summary(@bufs.bridge_workspace.pipeline_workspace).argument_count == 68);
@@ -1194,93 +1200,6 @@ public machine test_native_direct_calls_across_eighteen_machines(
     }
 }
 
-machine direct_call_chain(
-    input: @mutable |canonical_publish|::CanonicalPublishInput,
-    count: u64
-)
-    requires count > 0 && count <= 99999
-    crashes? Trap
-{
-    |pub_test_storage|::require_test_input(input);
-    |canonical_publish|::reset_publish_input(input);
-    require_ok(count <= input.machines.length && count <= input.blocks.rows.length && count <= input.ops.length);
-    input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
-    input.machine_count = count;
-    input.blocks.count = count;
-    input.op_count = count;
-    add_machines(input, count);
-
-    machine add_machines(
-        input: @mutable |canonical_publish|::CanonicalPublishInput,
-        remaining: u64
-    )
-        requires remaining <= 99999
-        terminates by remaining
-        crashes? Trap
-    {
-        |pub_test_storage|::require_test_input(input);
-        match {
-            remaining == 0 -> {},
-            remaining > input.machines.length || remaining > input.blocks.rows.length || remaining > input.ops.length -> {
-                crash Trap;
-            },
-            _ -> {
-                let index: u64 = remaining - 1;
-                mutable name: [u8; 12] = "root::f00000";
-                name[7] = (48 + index / 10000) as u8;
-                name[8] = (48 + index / 1000 % 10) as u8;
-                name[9] = (48 + index / 100 % 10) as u8;
-                name[10] = (48 + index / 10 % 10) as u8;
-                name[11] = (48 + index % 10) as u8;
-                let start: u64 = |canonical_publish|::push_name_bytes(input, @name[..]);
-                let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 1, scalar_type: |scalar_body|::unsigned_type(64) };
-                mutable key: [u8; 32];
-                key[0] = 1;
-                input.machines[index] = |canonical_publish|::PublishedMachineSpec {
-                    package_key: key,
-                    promises: |canonical_publish|::ScalarPromises { termination: true, .. },
-                    id: index + 1,
-                    name_start: start,
-                    name_len: name.length,
-                    first_block: index,
-                    block_count: 1,
-                    entry_block: 1,
-                    result: value,
-                    ..
-                };
-                input.blocks.rows[index] = |scalar_body|::ScalarBlock {
-                    id: 1,
-                    first_op: index,
-                    op_count: 1,
-                    exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 1 },
-                    ..
-                };
-                match remaining < input.machine_count {
-                    true -> {
-                        input.ops[index] = |scalar_body|::ScalarOperation {
-                            id: 1,
-                            result: value,
-                            kind: |scalar_body|::SCALAR_CALL,
-                            callee: index + 2,
-                            ..
-                        };
-                    },
-                    false -> {
-                        input.ops[index] = |scalar_body|::ScalarOperation {
-                            id: 1,
-                            result: value,
-                            kind: |scalar_body|::INTEGER_CONSTANT,
-                            constant: 42,
-                            ..
-                        };
-                    }
-                };
-                add_machines(input, remaining - 1)
-            }
-        };
-    }
-}
-
 // The last machine and the call to it both fall outside the old directory.
 public machine test_publish_and_emit_1025_reachable_machines(
     bufs: @mutable PsiartMultifuncTestBufs
@@ -1299,36 +1218,26 @@ public machine test_full_machine_directory_and_overflow(
 {
     // Each machine needs its own identities in addition to the shared result type.
     check_chain_image(bufs, |semantic_prefix|::PROGRAM_ROWS);
-    bufs.publish_input.machine_count = bufs.publish_input.machines.length + 1;
-    let rejected: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @bufs.publish_input,
-        @mutable bufs.publish_scratch,
-        @mutable bufs.psiart_bytes[..]
-    );
-    require_ok(!rejected.ok && rejected.written == 0);
 }
 
 machine check_chain_image(
     bufs: @mutable PsiartMultifuncTestBufs,
     count: u64
 )
-    requires count > 0 && count <= 99999
+    requires count > 0 && count <= |semantic_prefix|::PROGRAM_ROWS
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    direct_call_chain(@mutable bufs.publish_input, count);
-    match |vm_pages|::allocate_zeroed::<u8>(|semantic_prefix|::PROGRAM_ROWS * 2048u64) {
+    match |vm_pages|::allocate_zeroed::<u8>(count * 256u64 + 1048576u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             crash Trap;
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as raw_artifact } -> {
             mutable artifact_page: |vm_pages|::PageBuffer<u8> = move raw_artifact;
             let artifact: @mutable [u8] = |vm_pages|::as_mut_slice::<u8>(@mutable artifact_page);
-            let publication: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-                @bufs.publish_input,
-                @mutable bufs.publish_scratch,
-                artifact
-            );
+            let directory: |pub_test_storage|::TestDirectoryPublication = |pub_test_storage|::publish_test_directory(count, artifact);
+            let publication: |canonical_publish|::CanonicalPublishResult = directory.valid;
+            require_ok(!directory.overflow.ok && directory.overflow.written == 0);
             let published: bool8 = publication.ok && publication.written > 0 && publication.written <= artifact.length;
             match published {
                 false -> {
@@ -1342,12 +1251,12 @@ machine check_chain_image(
                         @mutable bufs.bridge_workspace,
                         @mutable bufs.image_output[..],
                         @mutable bufs.ids[..],
-                        @mutable bufs.inspection
+                        bufs.inspection
                     );
                     |vm_pages|::release_plain::<u8>(move artifact_page);
                     require_ok(image.admitted && image.machine_count == count && image.text_byte_length > 0);
                     require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.call_patch_count == count - 1);
-                    check_chain(bufs, image, count - 1);
+                    check_chain(bufs, image, count - 1, 0);
                 }
             }
         }
@@ -1356,7 +1265,8 @@ machine check_chain_image(
     machine check_chain(
         buffers: @PsiartMultifuncTestBufs,
         image: |driver|::CanonicalNativeResult,
-        remaining: u64
+        remaining: u64,
+        cursor: u64
     )
         terminates by remaining
         crashes? Trap
@@ -1364,8 +1274,8 @@ machine check_chain_image(
         match remaining == 0 {
             true -> {},
             false -> {
-                check_call(buffers, image, remaining - 1, remaining);
-                check_chain(buffers, image, remaining - 1)
+                let next: u64 = check_call_from(buffers, image, 0, cursor);
+                check_chain(buffers, image, remaining - 1, next)
             }
         };
     }
@@ -1405,13 +1315,27 @@ machine check_call(
 )
     crashes? Trap
 {
+    _ = check_call_from(buffers, image, caller, 0);
+}
+
+// Continue past the previous displacement instead of rescanning all earlier calls.
+machine check_call_from(
+    buffers: @PsiartMultifuncTestBufs,
+    image: |driver|::CanonicalNativeResult,
+    ordinal: u64,
+    cursor: u64
+) -> u64
+    crashes? Trap
+{
+    require_ok(cursor <= image.text_byte_length);
     require_ok(image.text_byte_length >= 5 && image.text_file_offset <= buffers.image_output.length && image.text_byte_length <= buffers.image_output.length - image.text_file_offset);
-    let patch: u64 = find_nth_call_patch(@buffers.image_output[image.text_file_offset..], image.text_byte_length, caller, 0u64, 0u64);
+    let patch: u64 = find_nth_call_patch(@buffers.image_output[image.text_file_offset..], image.text_byte_length, ordinal, cursor, 0u64);
     require_ok(patch >= 1u64 && patch <= image.text_byte_length - 4u64 && patch <= LAST_REL32 && image.text_file_offset <= LAST_REL32 - patch);
     let at: u64 = image.text_file_offset + patch;
     let delta: u64 = (buffers.image_output[at] as u64) | ((buffers.image_output[at + 1] as u64) <<% 8) | ((buffers.image_output[at + 2] as u64) <<% 16) | ((buffers.image_output[at + 3] as u64) <<% 24);
     let target: u64 = (patch +% 4 +% delta) & 4294967295u64;
     require_ok(target < image.text_byte_length);
+    patch + 4
 }
 
 machine text_has_pair(
@@ -1681,7 +1605,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(x64_six.admitted && x64_six.failed_stage == |driver|::STAGE_NONE);
     require_ok(x64_six.text_byte_length > 0u64 && x64_six.text_byte_length <= 4096u64);
@@ -1695,7 +1619,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(arm64_six.admitted && arm64_six.failed_stage == |driver|::STAGE_NONE);
     require_ok(arm64_six.text_byte_length > 0u64 && arm64_six.text_byte_length <= 4096u64);
@@ -1709,7 +1633,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(win64_six.admitted && win64_six.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.scalar_calls.shadow_bytes == 32);
@@ -1963,7 +1887,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(arm64_eight.admitted && arm64_eight.failed_stage == |driver|::STAGE_NONE);
     require_ok(arm64_eight.text_byte_length > 0u64 && arm64_eight.text_byte_length <= 4096u64);
@@ -1977,7 +1901,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(x64_eight.admitted && x64_eight.failed_stage == |driver|::STAGE_NONE);
     let mac_eight: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
@@ -1986,7 +1910,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(mac_eight.admitted && mac_eight.failed_stage == |driver|::STAGE_NONE);
     let win_eight: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
@@ -1995,7 +1919,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(win_eight.admitted && win_eight.failed_stage == |driver|::STAGE_NONE);
 
@@ -2069,7 +1993,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
             @mutable state_buffers.bridge_workspace,
             @mutable state_buffers.image_output[..],
             @mutable state_buffers.ids[..],
-            @mutable state_buffers.inspection
+            state_buffers.inspection
         );
         require_ok(native.admitted && native.failed_stage == |driver|::STAGE_NONE);
         require_ok(|driver|::allocation_summary(@state_buffers.bridge_workspace.pipeline_workspace).argument_count == count);
@@ -2080,7 +2004,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
             @mutable state_buffers.bridge_workspace,
             @mutable state_buffers.image_output[..],
             @mutable state_buffers.ids[..],
-            @mutable state_buffers.inspection
+            state_buffers.inspection
         );
         require_ok(arm.admitted && arm.failed_stage == |driver|::STAGE_NONE);
         // The 49 words after the extended bank occupy 392 bytes, rounded to 16.
@@ -2104,7 +2028,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
             @mutable state_buffers.bridge_workspace,
             @mutable state_buffers.image_output[..],
             @mutable state_buffers.ids[..],
-            @mutable state_buffers.inspection
+            state_buffers.inspection
         );
         require_ok(native.admitted && native.failed_stage == |driver|::STAGE_NONE);
     }
@@ -2228,7 +2152,7 @@ public machine test_psiart_v4_unary_not_widen_and_saturating_ops_five_stage_nati
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(elf_result.admitted && elf_result.failed_stage == |driver|::STAGE_NONE);
     require_ok(elf_result.abstract_operation_count == 7u64);
@@ -2241,7 +2165,7 @@ public machine test_psiart_v4_unary_not_widen_and_saturating_ops_five_stage_nati
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(macho_result.admitted && macho_result.failed_stage == |driver|::STAGE_NONE);
     require_ok(macho_result.abstract_operation_count == 7u64);
@@ -2390,7 +2314,7 @@ public machine test_parameterized_helper_psiart_v4_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(elf_x64.admitted && elf_x64.failed_stage == |driver|::STAGE_NONE);
     require_ok(elf_x64.abstract_operation_count == 4u64);
@@ -2403,7 +2327,7 @@ public machine test_parameterized_helper_psiart_v4_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(mac_x64.admitted && mac_x64.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[4] == 7u8);
@@ -2415,7 +2339,7 @@ public machine test_parameterized_helper_psiart_v4_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(win_x64.admitted && win_x64.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
@@ -2427,7 +2351,7 @@ public machine test_parameterized_helper_psiart_v4_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(elf_arm64.admitted && elf_arm64.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[18] == 183u8);
@@ -2439,7 +2363,7 @@ public machine test_parameterized_helper_psiart_v4_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(mac_arm64.admitted && mac_arm64.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[4] == 12u8);
@@ -2451,7 +2375,7 @@ public machine test_parameterized_helper_psiart_v4_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(win_arm64.admitted && win_arm64.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
@@ -2596,7 +2520,7 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(elf_x64.admitted && elf_x64.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8);
@@ -2608,7 +2532,7 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(mac_arm64.admitted && mac_arm64.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8);
@@ -2799,7 +2723,7 @@ public machine test_diamond_phi_block_params_psiart_v4_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(elf_x64.admitted && elf_x64.failed_stage == |driver|::STAGE_NONE);
     require_ok(elf_x64.abstract_operation_count == 7u64);
@@ -2813,7 +2737,7 @@ public machine test_diamond_phi_block_params_psiart_v4_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(win_x64.admitted && win_x64.failed_stage == |driver|::STAGE_NONE);
     require_ok(win_x64.abstract_operation_count == 7u64);
@@ -2827,7 +2751,7 @@ public machine test_diamond_phi_block_params_psiart_v4_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(mac_arm64.admitted && mac_arm64.failed_stage == |driver|::STAGE_NONE);
     require_ok(mac_arm64.abstract_operation_count == 7u64);
@@ -3026,7 +2950,7 @@ public machine test_signed_loop_backedge_with_block_params_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(elf_x64.admitted && elf_x64.failed_stage == |driver|::STAGE_NONE);
     require_ok(elf_x64.abstract_operation_count == 7u64);
@@ -3040,7 +2964,7 @@ public machine test_signed_loop_backedge_with_block_params_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(win_x64.admitted && win_x64.failed_stage == |driver|::STAGE_NONE);
     require_ok(win_x64.abstract_operation_count == 7u64);
@@ -3054,7 +2978,7 @@ public machine test_signed_loop_backedge_with_block_params_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(mac_arm64.admitted && mac_arm64.failed_stage == |driver|::STAGE_NONE);
     require_ok(mac_arm64.abstract_operation_count == 7u64);
@@ -3217,7 +3141,7 @@ public machine test_psiart_v4_signed_and_unsigned_saturating_arithmetic_five_sta
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(x64_sat.admitted && x64_sat.failed_stage == |driver|::STAGE_NONE);
     // Saturating i64 MUL by constant 3 must NOT be strength-reduced by Stage 02.
@@ -3230,7 +3154,7 @@ public machine test_psiart_v4_signed_and_unsigned_saturating_arithmetic_five_sta
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(arm_sat.admitted && arm_sat.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.strength_reductions == 0u64);
@@ -3259,7 +3183,7 @@ public machine test_psiart_v4_signed_and_unsigned_saturating_arithmetic_five_sta
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(narrow_result.admitted && narrow_result.abstract_operation_count == 3 && narrow_result.image_byte_length > 0);
 }
@@ -3418,7 +3342,7 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(x64_result.admitted && x64_result.failed_stage == |driver|::STAGE_NONE);
     require_ok(x64_result.image_byte_length > 0u64);
@@ -3429,7 +3353,7 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(arm_result.admitted && arm_result.failed_stage == |driver|::STAGE_NONE);
     require_ok(arm_result.image_byte_length > 0u64);
@@ -3456,7 +3380,7 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
                 @mutable bufs.bridge_workspace,
                 @mutable bufs.image_output[..],
                 @mutable bufs.ids[..],
-                @mutable bufs.inspection
+                bufs.inspection
             );
             require_ok(!invalid_result.admitted);
         },
@@ -3635,7 +3559,7 @@ public machine test_psiart_v4_conditional_crash_exit_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(x64_result.admitted && x64_result.failed_stage == |driver|::STAGE_NONE);
 
@@ -3646,7 +3570,7 @@ public machine test_psiart_v4_conditional_crash_exit_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(arm_result.admitted && arm_result.failed_stage == |driver|::STAGE_NONE);
     require_ok(checked_text_has_u32(@bufs.image_output[..], arm_result, 0xD4200000u32));
@@ -3893,7 +3817,7 @@ public machine test_psiart_v4_parallel_phi_swap_and_conditional_edge_args_five_s
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(x64_result.admitted && x64_result.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_batch.binding_count == 15);
@@ -3905,7 +3829,7 @@ public machine test_psiart_v4_parallel_phi_swap_and_conditional_edge_args_five_s
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(arm_result.admitted && arm_result.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_batch.binding_count == 15);
@@ -4194,7 +4118,7 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(x64_result.admitted && x64_result.failed_stage == |driver|::STAGE_NONE);
 
@@ -4204,7 +4128,7 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(arm_result.admitted && arm_result.failed_stage == |driver|::STAGE_NONE);
 }
@@ -4458,7 +4382,7 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(x64_result.admitted && x64_result.failed_stage == |driver|::STAGE_NONE);
     // The helper starts numbering again at one. Its result IDs start at five.
@@ -4469,7 +4393,7 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(arm_result.admitted && arm_result.failed_stage == |driver|::STAGE_NONE);
 }
@@ -5024,7 +4948,7 @@ public machine test_tier3_hosted_ipra_wave_streaming_all_targets_and_rollback(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     let lx64_no_ipra: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..published.written],
@@ -5032,7 +4956,7 @@ public machine test_tier3_hosted_ipra_wave_streaming_all_targets_and_rollback(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(lx64_ipra.admitted && lx64_no_ipra.admitted);
     require_ok(lx64_ipra.machine_count == 2u64 && lx64_ipra.abstract_operation_count == lx64_no_ipra.abstract_operation_count);
@@ -5045,7 +4969,7 @@ public machine test_tier3_hosted_ipra_wave_streaming_all_targets_and_rollback(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     let la64_no_ipra: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..published.written],
@@ -5053,7 +4977,7 @@ public machine test_tier3_hosted_ipra_wave_streaming_all_targets_and_rollback(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(la64_ipra.admitted && la64_no_ipra.admitted);
     require_ok(la64_ipra.total_frame_bytes < la64_no_ipra.total_frame_bytes || la64_ipra.text_byte_length < la64_no_ipra.text_byte_length);
@@ -5065,7 +4989,7 @@ public machine test_tier3_hosted_ipra_wave_streaming_all_targets_and_rollback(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     let ma64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..published.written],
@@ -5073,7 +4997,7 @@ public machine test_tier3_hosted_ipra_wave_streaming_all_targets_and_rollback(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     let wa64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..published.written],
@@ -5081,7 +5005,7 @@ public machine test_tier3_hosted_ipra_wave_streaming_all_targets_and_rollback(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(wx64.admitted && ma64.admitted && wa64.admitted);
 
@@ -5092,7 +5016,7 @@ public machine test_tier3_hosted_ipra_wave_streaming_all_targets_and_rollback(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
-        @mutable bufs.inspection
+        bufs.inspection
     );
     require_ok(lx64_all.admitted && lx64_all.abstract_operation_count == lx64_ipra.abstract_operation_count);
 }
