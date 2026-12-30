@@ -314,6 +314,75 @@ fn direct_simple_literal_bounds(
     direct_simple_literal_bounds_inner(target, integer, assumptions, axioms, false)
 }
 
+fn proposition_mentions_any_value(proposition: &Proposition, targets: &[ValueId]) -> bool {
+    proposition.any_value_id(|value| targets.binary_search(&value).is_ok())
+}
+
+/// Collect `target` and its direct arithmetic/equality predecessors present in
+/// `assumptions` and `axioms` (bounded fixpoint) so we can detect whether any
+/// disjunction/implication in the narrowed component actually references them.
+fn relevant_predecessor_values(
+    target: ValueId,
+    assumptions: &[&Proposition],
+    axioms: &[&Proposition],
+) -> Vec<ValueId> {
+    let mut relevant = vec![target];
+    // Walk up to 4 hops of direct equalities/arithmetic definitions so derived
+    // counters (`next == prev + 1`) stay linked to disjunctions over `prev`.
+    let mut additions = Vec::new();
+    for _hop in 0..4 {
+        additions.clear();
+        for &prop in assumptions.iter().chain(axioms.iter()) {
+            let Proposition::Equal(left, right) = prop else {
+                continue;
+            };
+            let defined_on_left =
+                matches!(left, ScalarTerm::Value { id, .. } if relevant.binary_search(id).is_ok());
+            let defined_on_right =
+                matches!(right, ScalarTerm::Value { id, .. } if relevant.binary_search(id).is_ok());
+            if defined_on_left {
+                let _ = right.visit_value_ids(|id| {
+                    if relevant.binary_search(&id).is_err() {
+                        additions.push(id);
+                    }
+                    true
+                });
+            }
+            if defined_on_right {
+                let _ = left.visit_value_ids(|id| {
+                    if relevant.binary_search(&id).is_err() {
+                        additions.push(id);
+                    }
+                    true
+                });
+            }
+        }
+        if additions.is_empty() {
+            break;
+        }
+        relevant.extend_from_slice(&additions);
+        relevant.sort_unstable();
+        relevant.dedup();
+    }
+    relevant
+}
+
+fn component_disjunction_mentions_relevant(
+    target: ValueId,
+    assumptions: &[&Proposition],
+    axioms: &[&Proposition],
+) -> bool {
+    let relevant = relevant_predecessor_values(target, assumptions, axioms);
+    assumptions.iter().chain(axioms.iter()).any(|prop| {
+        (matches!(
+            prop,
+            Proposition::Falsehood | Proposition::Disjunction(_) | Proposition::Implication { .. }
+        ) || proposition_contains_disjunction(prop))
+            && (matches!(prop, Proposition::Falsehood)
+                || proposition_mentions_any_value(prop, &relevant))
+    })
+}
+
 fn direct_simple_literal_bounds_ignoring_unrelated(
     target: ValueId,
     integer: semantic_vocabulary::IntegerType,
@@ -731,7 +800,25 @@ pub(super) fn argument_bounds(
                     }
                 } else {
                     for (pos, &argument) in combined.iter().enumerate() {
-                        if !exact_resolved[pos] {
+                        if exact_resolved[pos] {
+                            continue;
+                        }
+                        if let Some(ScalarType::Integer(int_ty)) =
+                            tables.values.get(argument).map(|row| row.scalar_type)
+                            && let Some(simple) = direct_simple_literal_bounds_ignoring_unrelated(
+                                argument,
+                                int_ty,
+                                &known.assumptions,
+                                &known.axioms,
+                            )
+                            && !component_disjunction_mentions_relevant(
+                                argument,
+                                &known.assumptions,
+                                &known.axioms,
+                            )
+                        {
+                            seen.insert(argument, simple);
+                        } else {
                             unresolved.push(argument);
                         }
                     }
@@ -845,6 +932,17 @@ pub(super) fn argument_bounds(
             } else if let Some(simple) =
                 direct_simple_literal_bounds(*argument, integer, &known.assumptions, &known.axioms)
             {
+                simple
+            } else if let Some(simple) = direct_simple_literal_bounds_ignoring_unrelated(
+                *argument,
+                integer,
+                &known.assumptions,
+                &known.axioms,
+            ) && !component_disjunction_mentions_relevant(
+                *argument,
+                &known.assumptions,
+                &known.axioms,
+            ) {
                 simple
             } else {
                 let mut prover = crate::prove::Prover::from_slice(

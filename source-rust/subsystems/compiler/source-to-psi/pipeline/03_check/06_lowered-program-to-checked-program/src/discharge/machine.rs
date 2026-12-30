@@ -63,19 +63,20 @@ fn dispatch_trail(
     id: MachineId,
 ) -> Checked<Vec<Result<prove::dominator_trail::Verified, usize>>> {
     let mut selected = Vec::new();
+    let records_output = verified.records_output();
 
     for (index, item) in items.iter().enumerate() {
-        if item.mode != EvidenceMode::None
+        let mode_supported = matches!(
+            item.mode,
+            EvidenceMode::None | EvidenceMode::OperationSafety
+        );
+        if !mode_supported
             || matches!(
                 item.point,
                 ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. }
             )
             || !tables.obligations.get(item.obligation).is_some_and(|row| {
-                !matches!(
-                    row.kind,
-                    ObligationKind::OperationSafety { .. }
-                        | ObligationKind::CollectionRequirement { .. }
-                )
+                !matches!(row.kind, ObligationKind::CollectionRequirement { .. })
             })
             || verified.proofs().is_some_and(|proofs| {
                 proofs.candidate(id, item.obligation, &item.goal).is_some()
@@ -83,22 +84,27 @@ fn dispatch_trail(
                         .candidate_post_opt(id, item.obligation, &item.goal)
                         .is_some()
             })
-            || verified
-                .lookup_direct(shared, graph, tables, item.point, &item.goal, false)
-                .is_some()
+            || (item.mode == EvidenceMode::None
+                && verified
+                    .lookup_direct(shared, graph, tables, item.point, &item.goal, false)
+                    .is_some())
         {
             continue;
         }
         selected.push(index);
     }
-    let results = shared.verify_trail(
+    let results = shared.verify_trail_with_proof_requests(
         trail,
         context,
         graph,
         tables,
         selected
             .iter()
-            .map(|&index| (items[index].point, &items[index].goal, None))
+            .map(|&index| {
+                let item = &items[index];
+                let needs_proof = item.mode == EvidenceMode::OperationSafety || records_output;
+                (item.point, &item.goal, None, needs_proof)
+            })
             .collect(),
     )?;
     Ok(results
@@ -122,14 +128,33 @@ impl super::knowledge_index::SharedKnowledgeIndex {
         tables: &MachineTables,
         items: Vec<(ProgramPoint, &Proposition, Option<usize>)>,
     ) -> Checked<Vec<Result<prove::dominator_trail::Verified, usize>>> {
-        use semantic_vocabulary::BlockId;
+        self.verify_trail_with_proof_requests(
+            trail,
+            context,
+            graph,
+            tables,
+            items
+                .into_iter()
+                .map(|(point, goal, hint)| (point, goal, hint, false))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn verify_trail_with_proof_requests(
+        &self,
+        trail: &mut prove::dominator_trail::DominatorTrailState,
+        context: &semantic_vocabulary::PropositionContext,
+        graph: &crate::Graph,
+        tables: &MachineTables,
+        items: Vec<(ProgramPoint, &Proposition, Option<usize>, bool)>,
+    ) -> Checked<Vec<Result<prove::dominator_trail::Verified, usize>>> {
         let shared = self;
         if !self.can_verify_hint_directly(graph) {
             return Ok(Vec::new());
         }
         let slot = Self::block_slot;
         let mut queries = Vec::with_capacity(items.len());
-        for (index, &(point, _, _)) in items.iter().enumerate() {
+        for (index, &(point, _, _, _)) in items.iter().enumerate() {
             let (block, position) = graph.locate(point)?;
             let edge = if let ProgramPoint::Edge(edge) = point {
                 Some(edge)
@@ -143,31 +168,11 @@ impl super::knowledge_index::SharedKnowledgeIndex {
         }
         queries.sort_unstable();
         trail.begin(tables.values.len());
-        let count = graph.block_count();
-        let mut offsets = vec![0usize; count + 1];
-        let mut parents = Vec::with_capacity(count);
-        let mut stack = Vec::new();
-        for block in 0..count {
-            let parent = graph
-                .immediate_dominator(BlockId::new(block as u64 + 1).expect("dense block"))?
-                .map(slot);
-            if let Some(parent) = parent {
-                offsets[parent + 1] += 1;
-            } else {
-                stack.push((block, None));
-            }
-            parents.push(parent);
-        }
-        for block in 0..count {
-            offsets[block + 1] += offsets[block];
-        }
-        let mut children = vec![0; offsets[count]];
-        let mut cursor = offsets.clone();
-        for (block, parent) in parents.into_iter().enumerate() {
-            if let Some(parent) = parent {
-                children[cursor[parent]] = block;
-                cursor[parent] += 1;
-            }
+        let csr = self.dom_tree_csr(graph)?;
+        let mut stack: Vec<(usize, Option<prove::dominator_trail::TrailWatermark>)> =
+            Vec::with_capacity(csr.roots.len() + 16);
+        for &root in csr.roots.iter() {
+            stack.push((root as usize, None));
         }
         let resolve = |index| shared.row_proposition(tables, index);
         let ingest = |trail: &mut prove::dominator_trail::DominatorTrailState, index| {
@@ -184,8 +189,10 @@ impl super::knowledge_index::SharedKnowledgeIndex {
                 continue;
             }
             stack.push((block, Some(trail.push_watermark())));
-            for &child in &children[offsets[block]..offsets[block + 1]] {
-                stack.push((child, None));
+            let child_start = csr.offsets[block] as usize;
+            let child_end = csr.offsets[block + 1] as usize;
+            for &child in &csr.children[child_start..child_end] {
+                stack.push((child as usize, None));
             }
             for &row in shared.edge_target_rows_of(block) {
                 ingest(trail, row);
@@ -222,7 +229,7 @@ impl super::knowledge_index::SharedKnowledgeIndex {
                 ingest(trail, row.row_idx);
             }
         }
-        Ok(trail.batch.verify(
+        Ok(trail.batch.verify_with_proof_requests(
             context,
             tables.knowledge.len(),
             |index| items[index].1,
@@ -232,6 +239,7 @@ impl super::knowledge_index::SharedKnowledgeIndex {
                     .ok()?
                     .then(|| (shared.row_is_axiom(row), resolve(row)))
             },
+            |index| items[index].3,
         ))
     }
 }
@@ -1693,15 +1701,14 @@ fn check_prepared_machine(
         deferred_unique = deferred;
     }
     let shared = knowledge.shared_handle();
+    let mut deferred_verified_inserts: Vec<(Proposition, Vec<Proposition>, Vec<Proposition>)> =
+        Vec::new();
     if !deferred_unique.is_empty()
         && prove::dominator_trail::eligible(graph, activity.mode())
         && shared.can_verify_hint_directly(graph)
-        // A verdict alone cannot supply the per-obligation wire seals that
-        // publication and the next pass consume, even for EvidenceMode::None.
-        && !verified_goals.proofs().is_some_and(|ledger|ledger.records_output())
     {
         let trail = &mut activity.scratch.worker().dominator_trail;
-        let results = dispatch_trail(
+        let mut results = dispatch_trail(
             trail,
             &deferred_unique,
             context,
@@ -1711,12 +1718,165 @@ fn check_prepared_machine(
             &verified_goals,
             id,
         )?;
+        let mut trail_ok = vec![false; deferred_unique.len()];
+        for hit in results.iter().flatten() {
+            trail_ok[hit.index] = true;
+        }
+        results.sort_unstable_by_key(|result| match result {
+            Ok(hit) => deferred_unique[hit.index].index,
+            Err(index) => deferred_unique[*index].index,
+        });
+        let proofs_ref = verified_goals.proofs();
         for result in results {
             match result {
                 Ok(hit) => {
                     let item = &deferred_unique[hit.index];
-                    verified_goals.insert(item.goal.clone(), hit.assumptions, hit.axioms);
-                    decided[item.index] = Some(Ok(Discharged::Verified));
+                    match item.mode {
+                        EvidenceMode::None => {
+                            if let Some(proofs) = proofs_ref
+                                && proofs.records_output()
+                            {
+                                let earlier_pending_same_goal = deferred_unique[..hit.index]
+                                    .iter()
+                                    .enumerate()
+                                    .any(|(prior_pos, prior)| {
+                                        prior.mode == EvidenceMode::None
+                                            && prior.goal == item.goal
+                                            && !trail_ok[prior_pos]
+                                    });
+                                if earlier_pending_same_goal {
+                                    continue;
+                                }
+                                if verified_goals.contains_empty(&item.goal) {
+                                    decided[item.index] = Some(Ok(Discharged::Verified));
+                                    continue;
+                                }
+                                let Some(proof_node) = hit.proof else {
+                                    continue;
+                                };
+                                let Some(identity) = semantic_vocabulary::EvidenceIdentity::new(
+                                    item.obligation.get(),
+                                ) else {
+                                    continue;
+                                };
+                                let envelope = proof_admission::ProofEvidenceEnvelope {
+                                    identity,
+                                    proof_system_marker:
+                                        proof_admission::ProofSystemMarker::CURRENT,
+                                    proof: proof_node,
+                                };
+                                proofs.search();
+                                proofs.record(
+                                    id,
+                                    item.obligation,
+                                    &item.goal,
+                                    &hit.assumptions,
+                                    &hit.axioms,
+                                    &envelope,
+                                );
+                                if hit.assumptions.is_empty() && hit.axioms.is_empty() {
+                                    verified_goals.insert(
+                                        item.goal.clone(),
+                                        hit.assumptions,
+                                        hit.axioms,
+                                    );
+                                } else {
+                                    deferred_verified_inserts.push((
+                                        item.goal.clone(),
+                                        hit.assumptions,
+                                        hit.axioms,
+                                    ));
+                                }
+                                decided[item.index] = Some(Ok(Discharged::Verified));
+                            } else {
+                                verified_goals.insert(
+                                    item.goal.clone(),
+                                    hit.assumptions,
+                                    hit.axioms,
+                                );
+                                decided[item.index] = Some(Ok(Discharged::Verified));
+                            }
+                        }
+                        EvidenceMode::OperationSafety => {
+                            let Some(proof_node) = hit.proof else {
+                                continue;
+                            };
+                            let Some(identity) =
+                                semantic_vocabulary::EvidenceIdentity::new(item.obligation.get())
+                            else {
+                                continue;
+                            };
+                            let envelope = proof_admission::ProofEvidenceEnvelope {
+                                identity,
+                                proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+                                proof: proof_node,
+                            };
+                            if let Some(proofs) = proofs_ref {
+                                proofs.search();
+                            }
+                            let observed = super::knowledge_index::formed_observation_axioms(
+                                &item.goal,
+                                &hit.axioms,
+                            );
+                            let encoding_refusal = |error| Refusal {
+                                reason: RefusalReason::ForeignIdentity,
+                                site: terminal_check_tables::RefusalSite::Machine(
+                                    id,
+                                    Construct::Obligation(item.obligation),
+                                ),
+                                source_span: None,
+                                detail: format!("evidence encoding {error:?}").into_boxed_str(),
+                                obligation: None,
+                            };
+                            let sealed = match observed {
+                                std::borrow::Cow::Borrowed(_) => {
+                                    terminal_codec::ObligationEvidenceSeal::seal(
+                                        id,
+                                        item.obligation,
+                                        &item.goal,
+                                        &hit.assumptions,
+                                        &hit.axioms,
+                                        &envelope,
+                                    )
+                                    .map_err(encoding_refusal)
+                                    .map(|seal| {
+                                        if let Some(proofs) = proofs_ref {
+                                            proofs.record_seal(seal.clone());
+                                        }
+                                        Discharged::OperationSeal(std::sync::Arc::new(seal))
+                                    })
+                                }
+                                std::borrow::Cow::Owned(observed_axioms) => {
+                                    if let Some(proofs) = proofs_ref {
+                                        proofs.record(
+                                            id,
+                                            item.obligation,
+                                            &item.goal,
+                                            &hit.assumptions,
+                                            &hit.axioms,
+                                            &envelope,
+                                        );
+                                    }
+                                    terminal_codec::ObligationEvidenceSeal::seal(
+                                        id,
+                                        item.obligation,
+                                        &item.goal,
+                                        &hit.assumptions,
+                                        &observed_axioms,
+                                        &envelope,
+                                    )
+                                    .map_err(encoding_refusal)
+                                    .map(|seal| {
+                                        Discharged::OperationSeal(std::sync::Arc::new(seal))
+                                    })
+                                }
+                            };
+                            decided[item.index] = Some(sealed);
+                        }
+                        EvidenceMode::CollectionRequirement | EvidenceMode::Retained => {
+                            unreachable!("dispatch_trail only selects None and OperationSafety")
+                        }
+                    }
                 }
                 Err(index) => {
                     let item = &deferred_unique[index];
@@ -2207,6 +2367,9 @@ fn check_prepared_machine(
                 }
             }
         }
+    }
+    for (goal, assumptions, axioms) in deferred_verified_inserts {
+        verified_goals.insert(goal, assumptions, axioms);
     }
     for (dup_item, canonical_index) in deferred_dups {
         if matches!(decided[canonical_index], Some(Ok(_))) {
