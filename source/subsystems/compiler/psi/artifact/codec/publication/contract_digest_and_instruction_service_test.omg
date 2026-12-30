@@ -30,6 +30,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
 use {psi_declaration_encoding}/declarations/places.omg as decl_places;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as declaration_routes;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as decl_fields;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/terms/proposition_table.omg as decl_props;
@@ -350,6 +351,260 @@ public machine test_h5a_merged_requires_order_and_parity(
     buffers.input.machines[0].raw_require_count = 2u32;
     let d_dup_raw: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
     require_ok(|machine_decl|::is_zero_digest(@d_dup_raw));
+}
+
+public machine test_publish_long_requirement_list(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ContractDigestAndInstructionServiceTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    setup_scalar_digest_fixture(buffers, 0u8);
+    add_bounds(@mutable buffers.input, 48u64);
+    buffers.input.machines[0].contract_require_count = 48u32;
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    require_ok(published.ok && published.written > 0u64);
+
+    // Backing storage still contains all 48 rows. Neither the commitment
+    // nor publication may take a row outside the active input.
+    buffers.input.contract_require_count = 47u64;
+    let truncated: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(|machine_decl|::is_zero_digest(@truncated));
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+
+    machine add_bounds(
+        input: @mutable |canon|::CanonicalPublishInput,
+        remaining: u64
+    )
+        crashes? Trap
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let clause: |evidence|::ScalarContractProp = |evidence|::ScalarContractProp {
+                    relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+                    left_value_id: 1u64,
+                    right_literal: remaining as i128,
+                    carrier: |scalar|::unsigned_type(64u16),
+                    ..
+                };
+                require_ok(|canon|::push_contract_require(input, clause));
+                add_bounds(input, remaining - 1u64)
+            }
+        };
+    }
+}
+
+machine check_scalar_and_framed_commitments(
+    buffers: @mutable |fixture|::PublishTestBufs,
+    clause: |evidence|::ScalarContractProp
+) -> [u8; 32]
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    buffers.input.contract_requires[0] = clause;
+    buffers.input.contract_require_count = 1u64;
+    buffers.input.machines[0].contract_require_count = 1u32;
+    buffers.input.machines[0].raw_require_count = 0u32;
+    let scalar_digest: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(!|machine_decl|::is_zero_digest(@scalar_digest));
+
+    clear_raw_requires(@mutable buffers.input);
+    require_ok(append_encoded_scalar_raw(@mutable buffers.input, clause));
+    buffers.input.machines[0].contract_require_count = 0u32;
+    buffers.input.machines[0].raw_require_count = 1u32;
+    let framed_digest: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(|closed_module|::digest32_eq(@scalar_digest, @framed_digest));
+    scalar_digest
+}
+
+public machine test_integer_contract_carrier_and_literal_width(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ContractDigestAndInstructionServiceTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    setup_scalar_digest_fixture(buffers, 0u8);
+    mutable clause: |evidence|::ScalarContractProp = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_EQUAL,
+        left_value_id: 1u64,
+        right_literal: 7i128,
+        carrier: |scalar|::address_type(),
+        ..
+    };
+    let address: [u8; 32] = check_scalar_and_framed_commitments(buffers, clause);
+    clause.carrier = |scalar|::unsigned_type(64u16);
+    let fixed: [u8; 32] = check_scalar_and_framed_commitments(buffers, clause);
+    require_ok(!|closed_module|::digest32_eq(@address, @fixed));
+
+    clause.carrier = |scalar|::signed_type(128u16);
+    let narrow_literal: [u8; 32] = check_scalar_and_framed_commitments(buffers, clause);
+    clause.right_literal = 18446744073709551623i128;
+    let wide_literal: [u8; 32] = check_scalar_and_framed_commitments(buffers, clause);
+    require_ok(!|closed_module|::digest32_eq(@narrow_literal, @wide_literal));
+
+    // An out-of-range literal must fail even when it is the only requirement.
+    buffers.input.contract_requires[0] = clause;
+    buffers.input.contract_requires[0].carrier = |scalar|::unsigned_type(64u16);
+    buffers.input.machines[0].contract_require_count = 1u32;
+    buffers.input.machines[0].raw_require_count = 0u32;
+    let invalid: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(|machine_decl|::is_zero_digest(@invalid));
+
+    buffers.input.machines[0].contract_require_count = 0u32;
+    buffers.input.machines[0].promises.crash_mask = |scalar|::CRASH_MASK_TRAP;
+    buffers.input.machines[0].trap_guard = |canon|::PublishedCrashGuard {
+        present: true,
+        relation: |canon|::CRASH_GUARD_EQ,
+        value_id: 1u64,
+        literal: 7u64,
+        carrier: |scalar|::address_type(),
+        ..
+    };
+    let address_guard: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(!|machine_decl|::is_zero_digest(@address_guard));
+    buffers.input.machines[0].trap_guard.carrier.signed = true;
+    let signed_address: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(|machine_decl|::is_zero_digest(@signed_address));
+}
+
+public machine test_math_contract_literal_sign_framing(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ContractDigestAndInstructionServiceTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
+    setup_scalar_digest_fixture(buffers, 0u8);
+    let clause: |evidence|::ScalarContractProp = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        left_literal: 10i128,
+        right_literal: 99i128,
+        carrier: |scalar|::unsigned_type(64u16)
+    };
+    let actual: [u8; 32] = check_scalar_and_framed_commitments(buffers, clause);
+
+    // Rust hashes v1 + v2 * 10 <= 99 in prefix order. Each math literal
+    // contributes a one-byte Boolean sign followed by a u128 magnitude.
+    mutable inner: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable inner, "omega.psi.portable-proposition.v1\0");
+    |digest|::dde_byte(@mutable inner, 8u8);
+    |digest|::dde_byte(@mutable inner, 3u8);
+    unsigned_math_value(@mutable inner, 1u64);
+    |digest|::dde_byte(@mutable inner, 5u8);
+    unsigned_math_value(@mutable inner, 2u64);
+    positive_literal(@mutable inner, 10u64);
+    positive_literal(@mutable inner, 99u64);
+    let expected: [u8; 32] = reference_contract_digest_with_single_prop_digest(@buffers.scratch, |digest|::dde_finish(@inner), buffers.scratch.empty_frame[0]);
+    require_ok(|closed_module|::digest32_eq(@actual, @expected));
+
+    buffers.input.machines[0].contract_require_count = 1u32;
+    buffers.input.machines[0].raw_require_count = 0u32;
+    buffers.input.contract_requires[0].left_literal = 0i128;
+    let invalid: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(|machine_decl|::is_zero_digest(@invalid));
+
+    machine unsigned_math_value(
+        encoder: @mutable |digest|::DomainDigestEncoder,
+        value_id: u64
+    ) {
+        |digest|::dde_byte(encoder, 1u8);
+        |digest|::dde_len(encoder, 8u64);
+        |digest|::dde_u64(encoder, 0u64);
+        |digest|::dde_len(encoder, 8u64);
+        |digest|::dde_u64(encoder, 1u64);
+        |digest|::dde_len(encoder, 2u64);
+        |digest|::dde_u16(encoder, 64u16);
+        |digest|::dde_len(encoder, 8u64);
+        |digest|::dde_u64(encoder, value_id);
+    }
+
+    machine positive_literal(
+        encoder: @mutable |digest|::DomainDigestEncoder,
+        magnitude: u64
+    ) {
+        |digest|::dde_byte(encoder, 0u8);
+        |digest|::dde_len(encoder, 1u64);
+        |digest|::dde_bool(encoder, false);
+        |digest|::dde_len(encoder, 16u64);
+        |digest|::dde_u64(encoder, magnitude);
+        |digest|::dde_u64(encoder, 0u64);
+    }
+}
+
+public machine test_boolean_width_in_contract_and_crash_guard(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ContractDigestAndInstructionServiceTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    setup_scalar_digest_fixture(buffers, 0u8);
+    mutable clause: |evidence|::ScalarContractProp = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_EQUAL,
+        left_value_id: 2u64,
+        right_literal: 1i128,
+        carrier: |scalar|::boolean_type(),
+        ..
+    };
+    let byte_digest: [u8; 32] = check_scalar_and_framed_commitments(buffers, clause);
+    clause.carrier = |scalar|::boolean_storage_type(16u64);
+    let wide_digest: [u8; 32] = check_scalar_and_framed_commitments(buffers, clause);
+    require_ok(!|closed_module|::digest32_eq(@byte_digest, @wide_digest));
+    require_ok(buffers.input.machine_require_byte_count == 27u64 && buffers.input.machine_require_bytes[18] == |decl_places|::SCALAR_BOOLEAN_BITS
+        && buffers.input.machine_require_bytes[19] == 16u8 && buffers.input.machine_require_bytes[20] == 0u8);
+
+    buffers.input.machines[0].raw_require_count = 0u32;
+    require_ok(|canon|::push_contract_ensure(@mutable buffers.input, clause));
+    buffers.input.machines[0].contract_ensure_count = 1u32;
+    let guarantee: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(!|machine_decl|::is_zero_digest(@guarantee));
+    buffers.input.contract_ensure_count = 0u64;
+    let truncated: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(|machine_decl|::is_zero_digest(@truncated));
+    buffers.input.machines[0].contract_ensure_count = 0u32;
+    buffers.input.machines[0].promises.crash_mask = |scalar|::CRASH_MASK_TRAP;
+    buffers.input.machines[0].trap_guard = |canon|::PublishedCrashGuard {
+        present: true,
+        relation: |canon|::CRASH_GUARD_EQ,
+        value_id: 2u64,
+        param_index: 1u32,
+        literal: 1u64,
+        carrier: clause.carrier
+    };
+    let start: |cbytes|::WriteResult = |cbytes|::WriteResult { ok: true, next_pos: 0u64 };
+    let absent: |canon|::PublishedCrashGuard = |canon|::PublishedCrashGuard { .. };
+    mutable encoded: [u8; 37];
+    let written: |cbytes|::WriteResult = |m_sig|::write_guarded_crash_routes(
+        @mutable encoded[..],
+        start,
+        |scalar|::CRASH_MASK_TRAP,
+        buffers.input.machines[0].trap_guard,
+        absent
+    );
+    require_ok(written.ok && written.next_pos == encoded.length);
+    require_ok(encoded[28] == |decl_places|::SCALAR_BOOLEAN_BITS && encoded[29] == 16u8 && encoded[30] == 0u8);
+    mutable reader: |decl_wire|::WireReader = |decl_wire|::reader_new();
+    let routes: |decl_wire|::ReadU64Result = |declaration_routes|::read(@mutable reader, @encoded[..]);
+    require_ok(routes.status == |decl_err|::CODEC_OK && routes.value == 1u64 && reader.offset == encoded.length);
+    let guarded: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(!|machine_decl|::is_zero_digest(@guarded));
+
+    // An explicit width of eight is a second encoding of the byte tag.
+    buffers.input.machines[0].trap_guard.carrier.width = 8u16;
+    let noncanonical: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0u64, "root::check");
+    require_ok(|machine_decl|::is_zero_digest(@noncanonical));
+    require_ok(!|m_sig|::write_guarded_crash_routes(@mutable encoded[..], start, |scalar|::CRASH_MASK_TRAP, buffers.input.machines[0].trap_guard, absent).ok);
 }
 
 // Encodes `Equal(IntegerField(Current, root=1, [Field(field_id)], u64), Integer(u64, 5))`
