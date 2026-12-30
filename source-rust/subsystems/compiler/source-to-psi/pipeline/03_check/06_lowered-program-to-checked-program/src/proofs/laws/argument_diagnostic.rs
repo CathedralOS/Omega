@@ -144,7 +144,27 @@ impl Printer<'_> {
                 KernelSort::TypeParam(_) | KernelSort::TypeComplex(_) => "Type<…>".into(),
                 KernelSort::StrictParam(_) | KernelSort::StrictComplex(_) => "Strict<…>".into(),
             },
-            _ => "…".into(),
+            KernelTerm::Dummy
+            | KernelTerm::Lambda { .. }
+            | KernelTerm::Sigma { .. }
+            | KernelTerm::Pair { .. }
+            | KernelTerm::Fst { .. }
+            | KernelTerm::Snd { .. }
+            | KernelTerm::Two
+            | KernelTerm::TwoZero
+            | KernelTerm::TwoOne
+            | KernelTerm::CaseTwo { .. }
+            | KernelTerm::Id { .. }
+            | KernelTerm::Refl { .. }
+            | KernelTerm::IdElim { .. }
+            | KernelTerm::Empty
+            | KernelTerm::EmptyElim { .. }
+            | KernelTerm::Squash { .. }
+            | KernelTerm::SquashIntro { .. }
+            | KernelTerm::SquashElim { .. }
+            | KernelTerm::Box { .. }
+            | KernelTerm::BoxIntro { .. }
+            | KernelTerm::BoxElim { .. } => "…".into(),
         }
     }
 }
