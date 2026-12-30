@@ -1,7 +1,7 @@
 // Locates unique invocation sites, installation/cleanup/no-normal calls, and
 // same-block producer ordering cuts in a legalized function.
 
-use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarTerminator};
+use legalized_operations::LegalizedScalarTerminator;
 use semantic_vocabulary::{BlockId, InvocationSite, OperationId};
 
 pub(crate) fn installation_call<'input>(
@@ -18,7 +18,7 @@ pub(crate) fn installation_call<'input>(
     }
     let legalized_operations::LegalizedScalarInstructionKind::InstallStaticInterrupt {
         calls, ..
-    } = &row.kind
+    } = row.structural()?
     else {
         return None;
     };
@@ -120,7 +120,11 @@ pub(crate) fn producer_before_cut<'input>(
     source: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
     producer: OperationId,
     used: (BlockId, usize),
-) -> Option<(BlockId, usize, &'input LegalizedScalarInstruction)> {
+) -> Option<(
+    BlockId,
+    usize,
+    legalized_operations::native_geometry::NativeRow<'input>,
+)> {
     let mut producers = source.blocks.iter().flat_map(|block| {
         block
             .instructions
@@ -142,7 +146,11 @@ pub(crate) fn producer_before_use<'input>(
     source: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
     producer: OperationId,
     site: InvocationSite,
-) -> Option<(BlockId, usize, &'input LegalizedScalarInstruction)> {
+) -> Option<(
+    BlockId,
+    usize,
+    legalized_operations::native_geometry::NativeRow<'input>,
+)> {
     let used = use_cut(source, site)?;
     producer_before_cut(source, producer, used)
 }

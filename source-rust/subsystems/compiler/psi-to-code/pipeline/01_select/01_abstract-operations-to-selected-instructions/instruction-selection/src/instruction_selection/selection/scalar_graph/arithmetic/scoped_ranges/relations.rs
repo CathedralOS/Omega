@@ -1,9 +1,7 @@
 // Path-local order facts between immutable SSA values and effect-chained sealed index bounds for `scoped_ranges`.
 
 use super::{ConditionDef, GuardComparisons, OutgoingEdge, ScopedValueRanges};
-use legalized_operations::{
-    LegalizedScalarComparison, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-};
+use legalized_operations::{LegalizedScalarComparison, LegalizedScalarInstructionKind};
 use operation_evidence::value_ranges::{
     ProvedValueRanges, SealedIndexOrder, ValueOrder, ValueRange,
 };
@@ -35,9 +33,11 @@ pub(super) struct CheckedAccess<'a> {
     effect: u64,
 }
 
-fn shared_length(instruction: &LegalizedScalarInstruction) -> Option<ValueId> {
+fn shared_length(
+    instruction: legalized_operations::native_geometry::NativeRow<'_>,
+) -> Option<ValueId> {
     use semantic_vocabulary::{ClosedScalarType, IntegerSign};
-    let LegalizedScalarInstructionKind::ByteSequenceLength { source, .. } = &instruction.kind
+    let LegalizedScalarInstructionKind::ByteSequenceLength { source, .. } = &*instruction.kind()
     else {
         return None;
     };
@@ -55,16 +55,16 @@ fn shared_length(instruction: &LegalizedScalarInstruction) -> Option<ValueId> {
 /// Bind the descriptor to the sealed SSA length at the checked access. Later
 /// observations must match its complete path, index operands and offset.
 fn checked_descriptor<'a>(
-    preceding: &'a [LegalizedScalarInstruction],
-    access: &LegalizedScalarInstruction,
+    preceding: legalized_operations::native_geometry::NativeRows<'a>,
+    access: legalized_operations::native_geometry::NativeRow<'_>,
     length: ValueId,
 ) -> Option<&'a LegalizedScalarInstructionKind> {
     use LegalizedScalarInstructionKind as Kind;
     use terminal_psi::StructuralAccess::{MutableBorrow, SharedBorrow};
-    let first = preceding.last()?;
+    let first = preceding.iter().next_back()?;
     let Kind::ByteSequenceLength {
         source, indices, ..
-    } = &first.kind
+    } = first.structural()?
     else {
         return None;
     };
@@ -72,7 +72,7 @@ fn checked_descriptor<'a>(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let (view, mode, operands) = match &access.kind {
+    let (view, mode, operands) = match access.structural()? {
         Kind::ByteSequenceRead {
             source, indices, ..
         } => (source, SharedBorrow, indices),
@@ -91,7 +91,7 @@ fn checked_descriptor<'a>(
         && indices == operands
         && first.effect.output == access.effect.input
         && access.ownership.is_empty())
-    .then_some(&first.kind)
+    .then_some(first.structural()?)
 }
 
 impl<'a> CheckedAccess<'a> {
@@ -141,15 +141,15 @@ impl<'a> CheckedAccess<'a> {
         &mut self,
         machine: MachineId,
         orders: &[SealedIndexOrder],
-        preceding: &'a [LegalizedScalarInstruction],
-        instruction: &'a LegalizedScalarInstruction,
+        preceding: legalized_operations::native_geometry::NativeRows<'a>,
+        instruction: legalized_operations::native_geometry::NativeRow<'a>,
     ) -> Option<(ValueId, bool, AcceptedObligationFactIdentity)> {
         use LegalizedScalarInstructionKind as Kind;
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        let (index, length, obligation, accepted_fact) = match instruction.kind {
+        let (index, length, obligation, accepted_fact) = match *instruction.kind() {
             Kind::ByteSequenceRead {
                 index,
                 length,
@@ -189,19 +189,20 @@ impl<'a> CheckedAccess<'a> {
                     return None;
                 }
                 self.effect = instruction.effect.output;
-                if matches!(instruction.kind, Kind::ByteSequenceLength { .. }) {
+                if matches!(*instruction.kind(), Kind::ByteSequenceLength { .. }) {
                     let Some(fresh) = shared_length(instruction) else {
                         self.close();
                         return None;
                     };
                     if let Err(at) = self.lengths.binary_search_by_key(&fresh, |row| row.0) {
                         self.lengths
-                            .insert(at, (fresh, preceding.len(), &instruction.kind));
+                            .push((fresh, preceding.len(), instruction.structural()?));
+                        self.lengths[at..].rotate_right(1);
                     }
                     return None;
                 }
                 if let Kind::Constant(semantic_vocabulary::IntegerValue::Unsigned(literal)) =
-                    instruction.kind
+                    *instruction.kind()
                     && literal == u128::from(u64::MAX)
                 {
                     self.maximum = Some((preceding.len(), instruction.result?.value));
@@ -213,7 +214,7 @@ impl<'a> CheckedAccess<'a> {
                     predicate,
                     operand_type,
                     right_operand_type,
-                } = instruction.kind
+                } = *instruction.kind()
                 else {
                     return None;
                 };
@@ -256,7 +257,7 @@ impl<'a> CheckedAccess<'a> {
         }
         let descriptor = checked_descriptor(preceding, instruction, length);
         let shared_read =
-            descriptor.is_some() && matches!(instruction.kind, Kind::ByteSequenceRead { .. });
+            descriptor.is_some() && matches!(*instruction.kind(), Kind::ByteSequenceRead { .. });
         if let Some(previous) = self.active
             && previous.shared_read
             && shared_read

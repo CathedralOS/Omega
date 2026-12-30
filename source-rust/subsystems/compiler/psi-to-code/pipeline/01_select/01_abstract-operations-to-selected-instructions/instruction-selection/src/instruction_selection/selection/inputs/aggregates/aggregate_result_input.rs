@@ -163,7 +163,7 @@ pub(crate) fn parameter_homes(
                     parameter.target.shape != parameter.target.placement.shape
                 })
         };
-        for row in &block.instructions {
+        for row in block.instructions.iter() {
             if tracker.remaining_unmarked == 0 {
                 return tracker.required;
             }
@@ -176,7 +176,7 @@ pub(crate) fn parameter_homes(
                             if source.path.is_empty() && is_direct_slice(source.place)
                     )
                 };
-            match &row.kind {
+            match &*row.kind() {
                 LegalizedScalarInstructionKind::StructuralScalarFieldRead {
                     source: arg, ..
                 } => {
@@ -526,7 +526,7 @@ fn scalar_read_avoids_parameter_home(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     signature: &legalized_operations::LegalizedStructuralContract,
     eligible: &[(PlaceId, usize)],
-    row: &LegalizedScalarInstruction,
+    row: legalized_operations::native_geometry::NativeRow<'_>,
     place: PlaceId,
 ) -> bool {
     eligible
@@ -921,12 +921,11 @@ pub(crate) fn returned_descriptor<'a>(
                 ),
             ));
         }
-        for row in &block.instructions {
+        for row in block.instructions.iter() {
             if row
-                .kind
-                .get_structural_result()
+                .structural_result()
                 .is_some_and(|result| result.place == *place)
-                || matches!(&row.kind,
+                || matches!(&*row.kind(),
                     LegalizedScalarInstructionKind::EstablishByteSequenceLiteral {
                         destination, ..
                     } if destination.id == *place)
@@ -1662,7 +1661,7 @@ pub(crate) fn operation_result<'input>(
 )> {
     let mut selected = source.structural_result_instructions(place);
     let row = selected.next()?;
-    let result = row.kind.get_structural_result()?;
+    let result = row.structural_result()?;
     let operation = row.operation;
     let signature = source.structural.as_ref()?;
     let declaration = if let Some((places_unique, _)) =

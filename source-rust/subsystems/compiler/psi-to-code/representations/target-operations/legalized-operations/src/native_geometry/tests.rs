@@ -241,6 +241,40 @@ fn native_geometry_preparation_shares_catalogs_without_eager_layout_rejection() 
         target::NativeTarget::linux_x64(),
     )
     .unwrap();
+    let shared = super::FrozenNativeGeometries::new(
+        std::iter::repeat_n((declarations.as_slice(), StorageLayoutInputs::default()), 4),
+        target::NativeTarget::linux_x64(),
+    )
+    .unwrap();
+    assert_eq!(shared.layouts.len(), 1);
+    std::thread::scope(|scope| {
+        for _worker in 0..4 {
+            scope.spawn(|| {
+                let shared_geometry = shared
+                    .get(&declarations, StorageLayoutInputs::default())
+                    .unwrap();
+                let resolver =
+                    NativeGeometry::new(&declarations, target::NativeTarget::linux_x64()).unwrap();
+                for id in [root, deferred, StructuralTypeId::new(3).unwrap()] {
+                    assert_eq!(shared_geometry.shape(id), resolver.shape(id));
+                    assert_eq!(
+                        shared_geometry.owned_sequence(id),
+                        resolver.owned_sequence(id)
+                    );
+                    assert_eq!(
+                        shared_geometry.scalar_storage_type(id),
+                        resolver.scalar_storage_type(id)
+                    );
+                    assert_eq!(
+                        shared_geometry
+                            .formal_storage_shape(id, terminal_psi::StructuralAccess::SharedBorrow),
+                        resolver
+                            .formal_storage_shape(id, terminal_psi::StructuralAccess::SharedBorrow)
+                    );
+                }
+            });
+        }
+    });
     assert_eq!(prepared.catalogs.len(), 1);
     let first = prepared
         .get(&declarations, StorageLayoutInputs::default())

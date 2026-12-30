@@ -438,10 +438,13 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
         .iter()
         .filter_map(|instruction| instruction.result.map(|result| result.value))
         .collect();
-    let required_values =
-        value_transport::required_values(&function, &all_results, Default::default());
+    let required_values = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &all_results,
+        Default::default(),
+    );
     let aarch64 = ImmediateConstants::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         caps(target::Architecture::Aarch64),
         &no_branch,
         &[],
@@ -462,7 +465,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
 
     // A pinned shift count must still be materialized even with one instruction use.
     let pinned = ImmediateConstants::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         caps(target::Architecture::Aarch64),
         &no_branch,
         &[v_shift],
@@ -520,7 +523,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
 
     // On x86-64, 0xffff_ffff exceeds the 31-bit immediate mask width.
     let x86 = ImmediateConstants::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         caps(target::Architecture::X86_64),
         &no_branch,
         &[],
@@ -678,10 +681,13 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
         .iter()
         .filter_map(|instruction| instruction.result.map(|result| result.value))
         .collect();
-    let required_values =
-        value_transport::required_values(&function, &all_results, Default::default());
+    let required_values = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &all_results,
+        Default::default(),
+    );
     let analyzed = ImmediateConstants::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         caps,
         &branch_suffix,
         &[v_byte],
@@ -865,10 +871,19 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
         .iter()
         .filter_map(|instruction| instruction.result.map(|result| result.value))
         .collect();
-    let required_values =
-        value_transport::required_values(&function, &all_results, Default::default());
-    let analyzed =
-        ImmediateConstants::analyze(&function, caps, &[0usize], &[], &required_values, None);
+    let required_values = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &all_results,
+        Default::default(),
+    );
+    let analyzed = ImmediateConstants::analyze(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        caps,
+        &[0usize],
+        &[],
+        &required_values,
+        None,
+    );
 
     // Positive: `20 < x` folds to `!(x < 21)` for branch compares only.
     let left_lt = analyzed
@@ -1103,9 +1118,19 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
         }],
     };
     let caps = all_caps(target::Architecture::Aarch64);
-    let required = value_transport::required_values(&function, &[], Default::default());
-    let analyzed =
-        ImmediateConstants::analyze(&function, caps, &[usize::MAX], &[], &required, None);
+    let required = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &[],
+        Default::default(),
+    );
+    let analyzed = ImmediateConstants::analyze(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        caps,
+        &[usize::MAX],
+        &[],
+        &required,
+        None,
+    );
 
     assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[0]));
 
@@ -1320,7 +1345,7 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
     let function = function_with_instructions(instructions, v_exact_mul);
     let caps = all_caps(target::Architecture::Aarch64);
     let required = value_transport::required_values(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         &[
             v_exact_mul,
             v_comm_wrap_mul,
@@ -1333,7 +1358,7 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         Default::default(),
     );
     let analyzed = ImmediateConstants::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         caps,
         &[usize::MAX],
         &[v_x, v_sx],
@@ -1641,7 +1666,7 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
 
     let function = function_with_instructions(instructions, v_sdiv_pos);
     let required = value_transport::required_values(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         &[
             v_sdiv_pos,
             v_sdiv_neg,
@@ -1675,7 +1700,7 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
     for architecture in [target::Architecture::Aarch64, target::Architecture::X86_64] {
         let caps = all_caps(architecture);
         let analyzed = ImmediateConstants::analyze_with_aliases(
-            &function,
+            &legalized_operations::native_geometry::NativeBody::new(&function),
             caps,
             &[usize::MAX],
             &[v_nonneg, v_signed, v_nonneg32, v_clamped, v_high],
@@ -1966,7 +1991,7 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
             );
             let required_for = |roots: &[ValueId]| {
                 value_transport::required_values(
-                    &function,
+                    &legalized_operations::native_geometry::NativeBody::new(&function),
                     roots,
                     value_transport::DemandInputs {
                         ranges: Some(&scoped),
@@ -1989,7 +2014,7 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
                 assert!(shared.contains(&value));
             }
             let analysis = ImmediateConstants::analyze_with_scoped_ranges(
-                &function,
+                &legalized_operations::native_geometry::NativeBody::new(&function),
                 all_caps(target::Architecture::Aarch64),
                 &[usize::MAX],
                 &[],
@@ -2104,13 +2129,13 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
     )];
     let function = function_with_blocks(vec![(v_x, i64_type())], blocks);
     let required = value_transport::required_values(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         &[v_x, v_masked, v_div_pos, v_rem_pos, v_div_neg],
         Default::default(),
     );
     let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         caps,
         &[usize::MAX],
         &[v_x],
@@ -2778,7 +2803,7 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
     // needs the upper parameter at runtime. The return keeps the lower one.
     let demand = |root| {
         value_transport::required_values(
-            &function,
+            &legalized_operations::native_geometry::NativeBody::new(&function),
             &[value(root)],
             value_transport::DemandInputs {
                 ranges: Some(&analysis),
@@ -3286,7 +3311,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
     }
     let scoped = super::super::scoped_ranges::ScopedValueRanges::analyze(&function, None, None);
     let demands = value_transport::required_values(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         &roots,
         value_transport::DemandInputs {
             ranges: Some(&scoped),
@@ -3303,7 +3328,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
         assert_eq!(demands.contains(&intermediate), !guarded);
     }
     let required = value_transport::required_values(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         &[
             v_x,
             v_cond_ge0,
@@ -3317,7 +3342,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
     );
     let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         caps,
         &[usize::MAX; 5],
         &[v_x],
@@ -3480,13 +3505,13 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
 
     let function = function_with_blocks(Vec::new(), blocks);
     let required = value_transport::required_values(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         &[v_zero, v_i_phi, v_cond, v_div, v_rem, v_i_next],
         Default::default(),
     );
     let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         caps,
         &[usize::MAX; 4],
         &[],
@@ -3615,7 +3640,7 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
         blocks,
     );
     let required = value_transport::required_values(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         &[v_cond, v_x, v_y, v_joined, v_div, v_le20],
         Default::default(),
     );
@@ -3628,7 +3653,7 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
     };
     let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         caps,
         &[usize::MAX; 4],
         &[v_cond, v_x, v_y],
@@ -3768,7 +3793,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
     // Negative twin: `allow_scalar_cleanup = false` disables dead pure-scalar DCE
     // and range-driven bitwise mask elision.
     let required_no_cleanup = value_transport::required_values(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         &[v_param, v_cmp, v_masked],
         value_transport::DemandInputs {
             ranges: Some(&scoped),
@@ -3785,7 +3810,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
     // Positive twin: `allow_scalar_cleanup = true` elides the dead pure scalar
     // and records the unchanged bitwise source.
     let required_with_cleanup = value_transport::required_values(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         &[v_param, v_cmp, v_masked],
         value_transport::DemandInputs {
             ranges: Some(&scoped),
@@ -3805,7 +3830,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
 
     // Empty folding policy: neither power-of-two mul/div nor static compare folds.
     let empty_policy = ImmediateConstants::analyze_with_scoped_ranges(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         caps,
         &[usize::MAX],
         &[v_param, v_cmp, v_masked],
@@ -3834,7 +3859,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
 
     // TargetInstructionFusion only: folds power-of-two mul/div, leaves static compare unfolded.
     let fusion_only = ImmediateConstants::analyze_with_scoped_ranges(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         caps,
         &[usize::MAX],
         &[v_param, v_cmp, v_masked],
@@ -3868,7 +3893,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
 
     // TargetScalarCleanup only: folds static compare, leaves power-of-two mul/div unfolded.
     let cleanup_only = ImmediateConstants::analyze_with_scoped_ranges(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         caps,
         &[usize::MAX],
         &[v_param, v_cmp, v_masked],
@@ -3985,8 +4010,19 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
             },
         )],
     };
-    let required = value_transport::required_values(&invoke_func, &[], Default::default());
-    let immediate = ImmediateConstants::analyze(&invoke_func, caps, &[2], &[], &required, None);
+    let required = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&invoke_func),
+        &[],
+        Default::default(),
+    );
+    let immediate = ImmediateConstants::analyze(
+        &legalized_operations::native_geometry::NativeBody::new(&invoke_func),
+        caps,
+        &[2],
+        &[],
+        &required,
+        None,
+    );
     assert!(
         !immediate.is_folded_constant(&invoke_func.blocks[0].instructions[0]),
         "constant used as InvokeNoNormal callable selector must remain materialized"
@@ -4090,9 +4126,19 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
             ),
         ],
     };
-    let required_guard = value_transport::required_values(&guard_func, &[], Default::default());
-    let immediate_guard =
-        ImmediateConstants::analyze(&guard_func, caps, &[3, 0], &[], &required_guard, None);
+    let required_guard = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&guard_func),
+        &[],
+        Default::default(),
+    );
+    let immediate_guard = ImmediateConstants::analyze(
+        &legalized_operations::native_geometry::NativeBody::new(&guard_func),
+        caps,
+        &[3, 0],
+        &[],
+        &required_guard,
+        None,
+    );
     assert!(
         !immediate_guard.is_folded_constant(&guard_func.blocks[0].instructions[0]),
         "constant serving as branch-suffix BooleanGuard operand must not be folded away"
@@ -4158,8 +4204,19 @@ fn bitwise_and_two_constants_folds_mask_operand_matching_emit_precedence() {
             )],
         };
         let caps = all_caps(architecture);
-        let required = value_transport::required_values(&function, &[], Default::default());
-        let immediate = ImmediateConstants::analyze(&function, caps, &[3], &[], &required, None);
+        let required = value_transport::required_values(
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &[],
+            Default::default(),
+        );
+        let immediate = ImmediateConstants::analyze(
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            caps,
+            &[3],
+            &[],
+            &required,
+            None,
+        );
 
         // `emit` tries `bitwise_and_mask` before `bitwise_logical_immediate`, so `v_left` (1)
         // is folded as the mask and `v_right` (logical immediate only) must remain materialized.

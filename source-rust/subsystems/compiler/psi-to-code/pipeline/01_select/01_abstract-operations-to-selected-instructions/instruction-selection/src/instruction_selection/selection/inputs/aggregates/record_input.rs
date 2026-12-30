@@ -5,7 +5,7 @@ use crate::instruction_selection::selection::established_view_input::{
     element_view_type, view_access, view_type,
 };
 use calling_conventions::ValueShape;
-use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use legalized_operations::LegalizedScalarInstructionKind;
 use terminal_psi::{
     RecordFieldValue, StructuralFieldType, StructuralMultiplicity, StructuralTypeShape,
 };
@@ -29,16 +29,17 @@ pub(crate) fn declared_parameters<'source>(
     )
 }
 
-pub(crate) fn fields(
+pub(crate) fn fields<'op>(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
 ) -> Option<Vec<(u32, ValueShape, Option<semantic_vocabulary::ScalarType>)>> {
+    let row = row.into();
     let LegalizedScalarInstructionKind::EstablishRecord {
         result,
         fields,
         instantiated,
         shape,
-    } = &row.kind
+    } = row.structural()?
     else {
         return None;
     };
@@ -406,7 +407,7 @@ pub(crate) fn structural_operand_shape(
                     .chain(
                         source
                             .structural_result_instructions(argument.place)
-                            .filter_map(|row| row.kind.get_structural_result())
+                            .filter_map(|row| row.structural_result())
                             .map(|result| (result.structural_type, true)),
                     );
                 let (child_type, plain_owned) = matches.next()?;

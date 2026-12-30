@@ -121,7 +121,7 @@ fn view_access_with_budget(
                 || expected_type.is_some_and(|expected| !same_descriptor_presentation(function, structural_type, expected))
                 || !function.geometry().declaration(structural_type).is_ok_and(|row| row.shape.is_borrowed_byte_view())
                 || !function.instructions().any(|row|
-                    matches!(&row.kind, I::EstablishByteSequenceLiteral { destination, structural_type: actual, .. }
+                    matches!(&*row.kind(), I::EstablishByteSequenceLiteral { destination, structural_type: actual, .. }
                         if destination == declaration && actual.id == structural_type)) {
                 return None;
             }
@@ -149,7 +149,7 @@ fn view_access_with_budget(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        let result = match &row.kind {
+        let result = match row.structural()? {
             I::ByteSequenceSubslice { result, .. }
             | I::ElementViewSubslice { result, .. }
             | I::EstablishElementView { result, .. }
@@ -181,7 +181,7 @@ fn view_access_with_budget(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        match &row.kind {
+        match &*row.kind() {
             I::StructuralLeafCopy {
                 source,
                 path,

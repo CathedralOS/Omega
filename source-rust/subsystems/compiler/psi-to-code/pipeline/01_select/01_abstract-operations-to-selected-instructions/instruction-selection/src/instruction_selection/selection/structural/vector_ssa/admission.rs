@@ -3,7 +3,7 @@
 use super::super::aggregates::place_aliasing::PlaceAliasingFacts;
 use super::super::scalars::packed_f32x8::is_f32x8_op;
 use super::super::scalars::packed_int256::is_int256_op;
-use super::super::{LegalizedScalarInstruction, LegalizedScalarInstructionKind, PlaceId};
+use super::super::{LegalizedScalarInstructionKind, PlaceId};
 use super::emission::avx2_packed_input_chunk_bytes;
 use super::{CandidateKind, MAX_VECTOR_CHUNKS, VectorMemoryReason, VectorSsaSpec};
 use crate::instruction_selection::native_geometry::NativeFunction;
@@ -624,12 +624,14 @@ pub(super) fn projected_element_view_window(
     Some((geometry.byte_offset, selected_shape.byte_size))
 }
 
-pub(super) fn multi_field_vector_record_sources(
+pub(super) fn multi_field_vector_record_sources<'op>(
     source: &NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
     spec: VectorSsaSpec,
 ) -> Option<([PlaceId; MAX_VECTOR_CHUNKS], usize)> {
-    let LegalizedScalarInstructionKind::EstablishRecord { fields, shape, .. } = &row.kind else {
+    let row = row.into();
+    let kind = row.kind();
+    let LegalizedScalarInstructionKind::EstablishRecord { fields, shape, .. } = &*kind else {
         return None;
     };
     let chunk_count = spec.chunk_count();
@@ -947,14 +949,16 @@ pub(super) struct BlockVectorFeatures {
     pub(super) proved: X86FeatureSet,
 }
 
-pub(super) fn instruction_admits_vector_place(
+pub(super) fn instruction_admits_vector_place<'op>(
     target: VectorPlaceTarget<'_>,
-    instruction: &LegalizedScalarInstruction,
+    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
     block_features: BlockVectorFeatures,
     place_aliasing: &PlaceAliasingFacts,
     has_view_length: &impl Fn(PlaceId) -> bool,
     lookup: impl Fn(PlaceId) -> Option<(VectorSsaSpec, CandidateKind)>,
 ) -> Result<(), VectorMemoryReason> {
+    let instruction = instruction.into();
+    let kind = instruction.kind();
     let VectorPlaceTarget {
         source,
         target_env,
@@ -965,7 +969,7 @@ pub(super) fn instruction_admits_vector_place(
     let check = |condition: bool, reason: VectorMemoryReason| {
         if condition { Ok(()) } else { Err(reason) }
     };
-    match &instruction.kind {
+    match &*kind {
         LegalizedScalarInstructionKind::ReleaseReference { .. }
         | LegalizedScalarInstructionKind::DecomposeStructuralValue { .. } => Ok(()),
 
@@ -1374,8 +1378,7 @@ pub(super) fn instruction_admits_vector_place(
                 return Err(VectorMemoryReason::UnsupportedScalarLaneRead);
             };
             let indices_empty =
-                if let LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. } =
-                    &instruction.kind
+                if let LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. } = &*kind
                 {
                     indices.is_empty()
                 } else {
@@ -1526,33 +1529,35 @@ pub(super) fn instruction_admits_vector_place(
     }
 }
 
-pub(super) fn packed_op_admits_vector_input(
+pub(super) fn packed_op_admits_vector_input<'op>(
     source: &NativeFunction<'_>,
     target_env: NativeTarget,
-    instruction: &LegalizedScalarInstruction,
+    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
     argument: &terminal_psi::StructuralArgument,
     place: PlaceId,
     spec: VectorSsaSpec,
     block_features: BlockVectorFeatures,
     constraints: &SelectedConstraintKeys,
 ) -> bool {
+    let instruction = instruction.into();
+    let kind = instruction.kind();
     if argument.place != place || argument.access != StructuralAccess::SharedBorrow {
         return false;
     }
-    if is_int256_op(&instruction.kind) {
+    if is_int256_op(&kind) {
         if !argument_projects_vector_whole_zero(source, argument, spec.total_bytes) {
             return false;
         }
         // 64B ZMM ops expect 64B chunks; AVX2 ops expect 32B chunks except
         // 16B-input widen/concat/f16 ops (16B chunks), MovemaskU8x32 (32B when
         // `packed_movemask_u8x32_reg` is present, else 16B), and memory-only ops.
-        let uses_zmm = packed_op_uses_zmm(&instruction.kind, block_features.chunk);
+        let uses_zmm = packed_op_uses_zmm(&kind, block_features.chunk);
         if uses_zmm {
             return spec.chunk_bytes == 64;
         }
         if constraints.packed_load_256.is_some() {
             return avx2_packed_input_chunk_bytes(
-                &instruction.kind,
+                &kind,
                 constraints.packed_movemask_u8x32_reg.is_some(),
             ) == Some(spec.chunk_bytes);
         }
@@ -1560,7 +1565,7 @@ pub(super) fn packed_op_admits_vector_input(
             .for_semantic(MachineSemanticKind::PackedWidenHighU8x16ToI16x8Reg)
             .is_some();
         if matches!(
-            instruction.kind,
+            *kind,
             LegalizedScalarInstructionKind::PackedIntegerUnary {
                 operation: semantic_vocabulary::PackedIntegerUnaryOperation::WidenU8x8ToI32x8,
                 ..
@@ -1571,7 +1576,7 @@ pub(super) fn packed_op_admits_vector_input(
             }
         ) || (!has_widen_high_u8x16
             && matches!(
-                instruction.kind,
+                *kind,
                 LegalizedScalarInstructionKind::PackedIntegerUnary {
                     operation: semantic_vocabulary::PackedIntegerUnaryOperation::WidenU8x16ToI16x16
                         | semantic_vocabulary::PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16
@@ -1580,7 +1585,7 @@ pub(super) fn packed_op_admits_vector_input(
                 }
             ))
             || (matches!(
-                instruction.kind,
+                *kind,
                 LegalizedScalarInstructionKind::PackedFloatUnary {
                     operation: semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x8ToF32x8,
                     ..
@@ -1593,23 +1598,23 @@ pub(super) fn packed_op_admits_vector_input(
         }
         return spec.chunk_bytes == 16;
     }
-    if is_f32x8_op(&instruction.kind) {
+    if is_f32x8_op(&kind) {
         if !argument_projects_vector_whole_zero(source, argument, spec.total_bytes) {
             return false;
         }
-        let uses_zmm = packed_op_uses_zmm(&instruction.kind, block_features.chunk);
+        let uses_zmm = packed_op_uses_zmm(&kind, block_features.chunk);
         if uses_zmm {
             return spec.chunk_bytes == 64;
         }
         if constraints.packed_load_256.is_some() {
             return avx2_packed_input_chunk_bytes(
-                &instruction.kind,
+                &kind,
                 constraints.packed_movemask_u8x32_reg.is_some(),
             ) == Some(spec.chunk_bytes);
         }
         return spec.chunk_bytes == 16
             && !matches!(
-                instruction.kind,
+                *kind,
                 LegalizedScalarInstructionKind::PackedFloatUnary {
                     operation: semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
                         | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8,
@@ -1636,16 +1641,18 @@ pub(super) fn packed_op_admits_vector_input(
 /// Returns the chunk index when `inst` is a scalar lane read of `place` that
 /// lowers through per-read `BoundaryStaging` stack spilling in
 /// `primitive_locals::read` rather than a direct register-to-GPR extract.
-pub(super) fn staged_scalar_lane_read_chunk(
+pub(super) fn staged_scalar_lane_read_chunk<'op>(
     source: &NativeFunction<'_>,
     target_env: NativeTarget,
-    instruction: &LegalizedScalarInstruction,
+    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
     place: PlaceId,
     spec: VectorSsaSpec,
     constraints: &SelectedConstraintKeys,
 ) -> Option<usize> {
+    let instruction = instruction.into();
+    let kind = instruction.kind();
     if !matches!(
-        &instruction.kind,
+        &*kind,
         LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
             | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
     ) {

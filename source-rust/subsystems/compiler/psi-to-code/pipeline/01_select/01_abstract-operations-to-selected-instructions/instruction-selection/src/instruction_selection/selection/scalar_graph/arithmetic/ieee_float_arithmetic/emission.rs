@@ -169,18 +169,19 @@ pub(crate) fn try_emit_immediate_constant(
     Ok(true)
 }
 
-pub(crate) fn fusable_branch_compare(
-    instruction: &LegalizedScalarInstruction,
+pub(crate) fn fusable_branch_compare<'row>(
+    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
     target: target::NativeTarget,
 ) -> Option<(
     IeeeFloatFormat,
     semantic_vocabulary::IeeeFloatComparisonOperation,
 )> {
+    let instruction = instruction.into();
     if classify_supported_float_op(instruction, target) != Some(SupportedFloatOp::Compare) {
         return None;
     }
     let LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { realization, .. } =
-        &instruction.kind
+        &*instruction.kind()
     else {
         return None;
     };

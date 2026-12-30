@@ -110,12 +110,23 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
     let source = NativeFunction::new(&function, &geometry);
 
     // Positive: `v_param` is unused in the join block, so `Compare(LessOrEqual)` fuses into the branch suffix.
-    assert_eq!(branch_suffix_start(&source, &block, |_| false), 0);
+    assert_eq!(
+        branch_suffix_start(
+            &source,
+            &legalized_operations::native_geometry::NativeBlock::new(&block),
+            |_| false
+        ),
+        0
+    );
 
     // Positive (short-circuit): `v_param` is required, and `v_cond` is only forwarded as a
     // `Boolean` binding on `when_true`, so Stage 05 materializes `1` on that edge and fuses `Compare`.
     assert_eq!(
-        branch_suffix_start(&source, &block, |value_id| value_id == v_param),
+        branch_suffix_start(
+            &source,
+            &legalized_operations::native_geometry::NativeBlock::new(&block),
+            |value_id| value_id == v_param
+        ),
         0
     );
 
@@ -155,8 +166,11 @@ fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
     let external_source = NativeFunction::new(&with_external_use, &geometry);
     let v_ext = ValueId::new(5).unwrap();
     assert_eq!(
-        branch_suffix_start(&external_source, &block, |value_id| value_id == v_param
-            || value_id == v_ext),
+        branch_suffix_start(
+            &external_source,
+            &legalized_operations::native_geometry::NativeBlock::new(&block),
+            |value_id| value_id == v_param || value_id == v_ext
+        ),
         1
     );
 }
@@ -299,23 +313,37 @@ fn branch_suffix_start_fuses_compare_when_false_branch_boolean_not_is_dead() {
     let geometry = NativeGeometry::new(&[], HOST()).unwrap();
     // Positive: dead `BooleanNot(v_cond)` in the false block is not required and does not block branch fusion.
     let dead_fn = build(false);
-    let dead_req = value_transport::required_values(&dead_fn, &[], Default::default());
+    let dead_req = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&dead_fn),
+        &[],
+        Default::default(),
+    );
     assert!(!dead_req.contains(&v_not));
     let dead_src = NativeFunction::new(&dead_fn, &geometry);
     assert_eq!(
-        branch_suffix_start(&dead_src, &dead_fn.blocks[0], |value_id| dead_req
-            .contains(&value_id)),
+        branch_suffix_start(
+            &dead_src,
+            &legalized_operations::native_geometry::NativeBlock::new(&dead_fn.blocks[0]),
+            |value_id| dead_req.contains(&value_id)
+        ),
         0
     );
 
     // Negative: live `BooleanNot(v_cond)` returned by the false block keeps `v_cond` materialized.
     let live_fn = build(true);
-    let live_req = value_transport::required_values(&live_fn, &[], Default::default());
+    let live_req = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&live_fn),
+        &[],
+        Default::default(),
+    );
     assert!(live_req.contains(&v_not));
     let live_src = NativeFunction::new(&live_fn, &geometry);
     assert_eq!(
-        branch_suffix_start(&live_src, &live_fn.blocks[0], |value_id| live_req
-            .contains(&value_id)),
+        branch_suffix_start(
+            &live_src,
+            &legalized_operations::native_geometry::NativeBlock::new(&live_fn.blocks[0]),
+            |value_id| live_req.contains(&value_id)
+        ),
         1
     );
 }
@@ -510,7 +538,7 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
                 &super::BranchPlan::default(),
                 0,
                 &source,
-                &block,
+                &legalized_operations::native_geometry::NativeBlock::new(&block),
                 &[],
                 builder,
                 &x64_env,
@@ -587,7 +615,7 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
                     &super::BranchPlan::default(),
                     0,
                     &arm_source,
-                    &block,
+                    &legalized_operations::native_geometry::NativeBlock::new(&block),
                     &[],
                     builder,
                     &arm_env
@@ -616,7 +644,7 @@ fn full_context_privilege_exit_selects_register_block_pointer_and_read_access_on
                 &super::BranchPlan::default(),
                 0,
                 &source,
-                &missing_block,
+                &legalized_operations::native_geometry::NativeBlock::new(&missing_block),
                 &[],
                 builder,
                 &x64_env
@@ -1012,7 +1040,7 @@ fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
         super::plan_branch(
             &BooleanGuards::analyze(&source),
             &source,
-            &function.blocks[0],
+            &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
             target,
             |_| true,
             &mut Vec::new(),
@@ -1175,9 +1203,11 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
     };
     let materialized = |function: LegalizedScalarFunction| {
         super::plan_branch(
-            &BooleanGuards::analyze(&function),
-            &function,
-            &function.blocks[0],
+            &BooleanGuards::analyze(&legalized_operations::native_geometry::NativeBody::new(
+                &function,
+            )),
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
             None,
             |_| true,
             &mut Vec::new(),
@@ -1230,7 +1260,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
             let x_reg = builder.register(v_x, x_site, u64_ty).unwrap();
             builder.definitions.push((v_x, x_reg, x_site, u64_ty));
             builder.required_values =
-                crate::instruction_selection::selection::transport::value_transport::required_values(&function, &[], Default::default());
+                crate::instruction_selection::selection::transport::value_transport::required_values(&legalized_operations::native_geometry::NativeBody::new(&function), &[], Default::default());
             let caps = integer_arithmetic::ImmediateCapabilities {
                 architecture: target.architecture,
                 add_i64_immediate: true,
@@ -1240,7 +1270,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
             let branch = super::plan_branch(
                 &BooleanGuards::analyze(&source),
                 &source,
-                &function.blocks[0],
+                &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
                 None,
                 |value| builder.required_values.contains(&value),
                 &mut Vec::new(),
@@ -1274,7 +1304,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                 &branch,
                 0,
                 &source,
-                &function.blocks[0],
+                &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
                 &[0, 1, 2],
                 builder,
                 &env,
@@ -1321,7 +1351,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                 &branch,
                 0,
                 &source,
-                &function.blocks[0],
+                &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
                 &[0, 1, 2],
                 builder,
                 &env,
@@ -1346,7 +1376,7 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                 &branch,
                 0,
                 &source,
-                &function.blocks[0],
+                &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
                 &[0, 1, 2],
                 builder,
                 &env,
@@ -1515,7 +1545,10 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
             let env = register_environment::baseline_target_register_environment(target).unwrap();
 
             assert_eq!(
-                BooleanGuards::analyze(&function).get(&function.blocks[0].instructions[1]),
+                BooleanGuards::analyze(&legalized_operations::native_geometry::NativeBody::new(
+                    &function
+                ))
+                .get(&function.blocks[0].instructions[1]),
                 Some(BooleanGuard {
                     operand: v_b,
                     constant: v_const,
@@ -1525,9 +1558,11 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
             );
             let mut absorbed = Vec::new();
             let branch = super::plan_branch(
-                &BooleanGuards::analyze(&function),
-                &function,
-                &function.blocks[0],
+                &BooleanGuards::analyze(&legalized_operations::native_geometry::NativeBody::new(
+                    &function,
+                )),
+                &legalized_operations::native_geometry::NativeBody::new(&function),
+                &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
                 None,
                 |_| true,
                 &mut absorbed,
@@ -1549,9 +1584,13 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                 });
             let mut shared_literals = Vec::new();
             super::plan_branch(
-                &BooleanGuards::analyze(&shared_const_fn),
-                &shared_const_fn,
-                &shared_const_fn.blocks[0],
+                &BooleanGuards::analyze(&legalized_operations::native_geometry::NativeBody::new(
+                    &shared_const_fn,
+                )),
+                &legalized_operations::native_geometry::NativeBody::new(&shared_const_fn),
+                &legalized_operations::native_geometry::NativeBlock::new(
+                    &shared_const_fn.blocks[0],
+                ),
                 None,
                 |_| true,
                 &mut shared_literals,
@@ -1566,12 +1605,12 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                 let b_reg = builder.register(v_b, b_site, bool_type).unwrap();
                 builder.definitions.push((v_b, b_reg, b_site, bool_type));
                 builder.required_values =
-                    crate::instruction_selection::selection::transport::value_transport::required_values(&function, &[], Default::default());
+                    crate::instruction_selection::selection::transport::value_transport::required_values(&legalized_operations::native_geometry::NativeBody::new(&function), &[], Default::default());
                 let terminator = build(
                     &branch,
                     0,
                     &source,
-                    &function.blocks[0],
+                    &legalized_operations::native_geometry::NativeBlock::new(&function.blocks[0]),
                     &[0, 1, 2],
                     builder,
                     &env,
@@ -1761,11 +1800,13 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
     };
 
     let with_cleanup = make_func(vec![cleanup_call].into());
-    let guards = BooleanGuards::analyze(&with_cleanup);
+    let guards = BooleanGuards::analyze(&legalized_operations::native_geometry::NativeBody::new(
+        &with_cleanup,
+    ));
     let plan_with_cleanup = super::plan_branch(
         &guards,
-        &with_cleanup,
-        &with_cleanup.blocks[0],
+        &legalized_operations::native_geometry::NativeBody::new(&with_cleanup),
+        &legalized_operations::native_geometry::NativeBlock::new(&with_cleanup.blocks[0]),
         None,
         |_| true,
         &mut Vec::new(),
@@ -1778,8 +1819,8 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
     let without_cleanup = make_func(Vec::new().into());
     let plan_without_cleanup = super::plan_branch(
         &guards,
-        &without_cleanup,
-        &without_cleanup.blocks[0],
+        &legalized_operations::native_geometry::NativeBody::new(&without_cleanup),
+        &legalized_operations::native_geometry::NativeBlock::new(&without_cleanup.blocks[0]),
         None,
         |_| true,
         &mut Vec::new(),

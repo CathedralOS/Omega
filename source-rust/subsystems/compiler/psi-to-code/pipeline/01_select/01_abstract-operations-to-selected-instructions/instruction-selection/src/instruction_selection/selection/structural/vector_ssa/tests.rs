@@ -390,7 +390,11 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
         },
     ];
     let aliasing = PlaceAliasingFacts::analyze(&source, true);
-    let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
+    let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &aliasing,
+        None,
+    );
     let plan = VectorSsaPlan::analyze(
         &source,
         super::VectorSsaAnalysisInputs {
@@ -620,7 +624,11 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
             escapes_address: false,
         }];
         let aliasing = PlaceAliasingFacts::analyze(&source, true);
-        let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
+        let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &aliasing,
+            None,
+        );
         VectorSsaPlan::analyze(
             &source,
             super::VectorSsaAnalysisInputs {
@@ -921,7 +929,11 @@ fn vector_ssa_retains_block_parameter_with_multiple_staged_lane_reads() {
         },
     ];
     let aliasing = PlaceAliasingFacts::analyze(&source, true);
-    let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
+    let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &aliasing,
+        None,
+    );
     let plan = VectorSsaPlan::analyze(
         &source,
         super::VectorSsaAnalysisInputs {
@@ -1280,7 +1292,11 @@ fn vector_ssa_retains_block_parameter_across_memory_backed_leaf_copy_and_fails_c
             },
         ];
         let aliasing = PlaceAliasingFacts::analyze(&source, true);
-        let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
+        let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &aliasing,
+            None,
+        );
         let plan = VectorSsaPlan::analyze(
             &source,
             super::VectorSsaAnalysisInputs {

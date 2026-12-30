@@ -54,7 +54,7 @@ pub(crate) fn requires_descriptor(
                 clippy::wildcard_enum_match_arm,
                 reason = "subset query over full 110+ variant LegalizedScalarInstructionKind catalog for view descriptor uses"
             )]
-            match &row.kind {
+            match &*row.kind() {
                 LegalizedScalarInstructionKind::Call(call) => call.arguments.iter().any(|argument| needs_address(argument, place)),
                 LegalizedScalarInstructionKind::NormalizedForeignCall(call) => call
                     .structural_arguments.iter().any(|argument| argument.place == place),
@@ -188,7 +188,7 @@ fn declared_view_type(
     if let Some(result) = source
         .structural_result_instructions(place)
         .next()
-        .and_then(|row| row.kind.get_structural_result())
+        .and_then(|row| row.structural_result())
     {
         return Some(result.structural_type);
     }
@@ -277,7 +277,7 @@ pub(crate) fn accepts_at(
     if producer.2.result.is_some() {
         return None;
     }
-    if let Some(result) = producer.2.kind.get_structural_result()
+    if let Some(result) = producer.2.structural_result()
         && !terminal_semantics::borrowed_referent_matches(
             source.declarations(),
             result.structural_type,
@@ -290,7 +290,7 @@ pub(crate) fn accepts_at(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match &producer.2.kind {
+    match &*producer.2.kind() {
         LegalizedScalarInstructionKind::EstablishByteSequenceLiteral {
             destination,
             structural_type,
@@ -412,7 +412,7 @@ pub(crate) fn accepts_view_loan(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let (result, destination) = match &producer.2.kind {
+    let (result, destination) = match producer.2.structural()? {
         LegalizedScalarInstructionKind::EstablishElementView {
             result,
             destination,
@@ -493,7 +493,7 @@ pub(crate) fn descriptor_home<'input>(
     let (operation, result) = completed_descriptor(source, place)?;
     let row = source.instructions_by_operation(operation).next()?;
     matches!(
-        &row.kind,
+        &*row.kind(),
         LegalizedScalarInstructionKind::EstablishStructuralLocal {
             result: established,
             ..
@@ -515,7 +515,7 @@ pub(crate) fn descriptor_result<'input>(
 ) -> Option<(OperationId, &'input terminal_psi::StructuralOperationResult)> {
     let (operation, result) = completed_descriptor(source, place)?;
     let row = source.instructions_by_operation(operation).next()?;
-    let LegalizedScalarInstructionKind::Call(call) = &row.kind else {
+    let LegalizedScalarInstructionKind::Call(call) = &*row.kind() else {
         return None;
     };
     if call.descriptor_origins.is_empty()

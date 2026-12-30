@@ -359,7 +359,7 @@ pub(crate) fn emit_branch_comparison(
 
 pub(crate) fn merge_static_branch_provenance(
     mut compare_provenance: super::super::SelectedInstructionProvenance,
-    not_rows: &[&legalized_operations::LegalizedScalarInstruction],
+    not_rows: &[legalized_operations::native_geometry::NativeRow<'_>],
     condition: semantic_vocabulary::ValueId,
 ) -> super::super::SelectedInstructionProvenance {
     for not_row in not_rows {

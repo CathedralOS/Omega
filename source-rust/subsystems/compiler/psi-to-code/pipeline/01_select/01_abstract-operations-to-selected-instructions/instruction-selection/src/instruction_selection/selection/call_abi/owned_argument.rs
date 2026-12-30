@@ -66,7 +66,7 @@ pub(crate) fn validate_owned_arguments(
                 if let LegalizedScalarInstructionKind::EstablishTrivialAffineLocal {
                     place,
                     structural_type,
-                } = &producer.kind
+                } = &*producer.kind()
                 {
                     if place.id != semantic.place
                         || structural_type.id != target.root_structural_type

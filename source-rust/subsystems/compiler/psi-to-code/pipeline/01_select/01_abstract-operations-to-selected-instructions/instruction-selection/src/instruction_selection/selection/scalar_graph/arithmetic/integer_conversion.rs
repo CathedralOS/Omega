@@ -71,7 +71,7 @@ impl ConversionAliasPlan {
     }
 
     pub(crate) fn analyze(
-        source: &legalized_operations::LegalizedScalarFunction,
+        source: &legalized_operations::native_geometry::NativeBody<'_>,
         pinned_values: &[ValueId],
         required_values: &crate::instruction_selection::selection::value_transport::RequiredValues,
     ) -> Self {
@@ -88,7 +88,7 @@ impl ConversionAliasPlan {
         let mut remaining_aliasable: usize = 0;
         let mut direct_identity_candidates: Vec<ValueId> = Vec::new();
         for block in &source.blocks {
-            for row in &block.instructions {
+            for row in block.instructions.iter() {
                 if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
                     row,
                     required_values,
@@ -102,33 +102,33 @@ impl ConversionAliasPlan {
                     continue;
                 };
                 let is_field_read_candidate = matches!(
-                    &row.kind,
+                    &*row.kind(),
                     LegalizedScalarInstructionKind::StructuralScalarFieldRead {
                         source,
                         case: None,
                         ..
                     } if source.path.is_empty()
                 ) || matches!(
-                    &row.kind,
+                    &*row.kind(),
                     LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. }
                         if indices.is_empty()
                 );
                 let is_direct_alias_candidate = is_field_read_candidate
                     || matches!(
-                        &row.kind,
+                        &*row.kind(),
                         LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
                             | LegalizedScalarInstructionKind::ElementViewLength { source, .. }
                             if source.path.is_empty()
                     );
                 if !is_direct_alias_candidate {
                     if !matches!(
-                        row.kind,
+                        *row.kind(),
                         LegalizedScalarInstructionKind::IntegerWiden { .. }
                             | LegalizedScalarInstructionKind::IntegerExactCast { .. }
                     ) {
                         continue;
                     }
-                    if super::conversion_policy::normalization(&row.kind, result.scalar_type)
+                    if super::conversion_policy::normalization(&row.kind(), result.scalar_type)
                         != Some(selected_instructions::SelectedInstructionKind::CopyI64)
                     {
                         continue;
@@ -177,7 +177,7 @@ impl ConversionAliasPlan {
             }
         }
         for block in &source.blocks {
-            for instruction in &block.instructions {
+            for instruction in block.instructions.iter() {
                 if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
                     instruction,
                     required_values,
@@ -188,7 +188,7 @@ impl ConversionAliasPlan {
                     clippy::wildcard_enum_match_arm,
                     reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
                 )]
-                match &instruction.kind {
+                match &*instruction.kind() {
                     // Exact arithmetic and backed-fact wrapping div/rem require
                     // operand ValueId identity in fact_transport verification.
                     // Direct fragment field reads and subslice/element-view
@@ -579,8 +579,16 @@ mod tests {
                 }),
             }],
         };
-        let required = value_transport::required_values(&function, &[v_sum], Default::default());
-        let plan = ConversionAliasPlan::analyze(&function, &[], &required);
+        let required = value_transport::required_values(
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &[v_sum],
+            Default::default(),
+        );
+        let plan = ConversionAliasPlan::analyze(
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &[],
+            &required,
+        );
         assert!(plan.can_alias(v_aliased));
         assert!(!plan.can_alias(v_returned));
     }
@@ -694,8 +702,16 @@ mod tests {
                 }),
             }],
         };
-        let required = value_transport::required_values(&function, &[], Default::default());
-        let plan = ConversionAliasPlan::analyze(&function, &[], &required);
+        let required = value_transport::required_values(
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &[],
+            Default::default(),
+        );
+        let plan = ConversionAliasPlan::analyze(
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &[],
+            &required,
+        );
         assert!(plan.can_alias(v_len));
     }
 
@@ -833,8 +849,16 @@ mod tests {
                 }),
             }],
         };
-        let required = value_transport::required_values(&function, &[v_pinned], Default::default());
-        let plan = ConversionAliasPlan::analyze(&function, &[v_pinned], &required);
+        let required = value_transport::required_values(
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &[v_pinned],
+            Default::default(),
+        );
+        let plan = ConversionAliasPlan::analyze(
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &[v_pinned],
+            &required,
+        );
         assert_eq!(plan.states, [1]);
         assert_eq!(plan.overflow.len(), 2);
         assert!(plan.can_alias_same_type(v_stored));
@@ -1015,8 +1039,16 @@ mod tests {
                 }),
             }],
         };
-        let required = value_transport::required_values(&function, &[], Default::default());
-        let plan = ConversionAliasPlan::analyze(&function, &[], &required);
+        let required = value_transport::required_values(
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &[],
+            Default::default(),
+        );
+        let plan = ConversionAliasPlan::analyze(
+            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &[],
+            &required,
+        );
         assert!(
             !plan.can_alias_same_type(v_exact_field) && !plan.can_alias(v_exact_field),
             "field read feeding ExactBinary must not alias away its ValueId"

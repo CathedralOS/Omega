@@ -14,15 +14,13 @@ use std::sync::Arc;
 
 use crate::input::{BoundExecutionPlan, SelectionInput};
 use crate::instruction_selection::SelectedInstructionError;
-use crate::instruction_selection::native_geometry::NativeGeometries;
 use crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex;
 use crate::instruction_selection::selection::constraints::require_key_rows;
 use crate::instruction_selection::selection::construction::caller_ranges::{
     self, Updates as CallerRangeUpdates,
 };
 use crate::instruction_selection::selection::construction::{
-    needs_wide_reselect, needs_wide_reselect_slab, scan_plan_streaming_facts_in,
-    vectorize_deferred_loops,
+    needs_wide_reselect_slab, scan_plan_streaming_facts_in, vectorize_deferred_loops,
 };
 use crate::instruction_selection::selection::foreign_scalar_backings::{
     BackingAnalysis, BackingProof, ForeignScalarBackings, ForeignScalarBackingsIndex,
@@ -35,6 +33,7 @@ use crate::instruction_selection::selection::scalar_graph::{
 use crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch;
 use crate::selected::{OptimizedSelectionPipelineError, selection_custody_core};
 use legalized_operations::function_ranges::{FunctionRanges, instruction_ranges};
+use legalized_operations::native_geometry::FrozenNativeGeometries as NativeGeometries;
 use legalized_operations::{
     LegalizedOperationPlan, LegalizedScalarFunction, LegalizedSlab, PreparationReceipt,
     PreparedExecutionPlan,
@@ -85,8 +84,6 @@ enum SelectionPlanStorage {
     Retained {
         plan: Arc<PreparedExecutionPlan>,
         slabs: RetainedSlabStorage,
-        /// Maps canonical `MachineId` order `0..count` -> `plan.plan().scalar_functions` index when materialized.
-        sorted_materialized: Option<Vec<usize>>,
     },
 }
 
@@ -177,7 +174,7 @@ pub struct SelectedFunctionOutput {
 
 /// Recycled scratch owned by one streaming worker across all waves.
 pub struct SelectionWorkerScratch<'session> {
-    geometries: NativeGeometries<'session>,
+    geometries: &'session NativeGeometries,
     cleanup: CleanupScratch,
     instructions: Vec<SelectedInstruction>,
 }
@@ -198,6 +195,7 @@ pub struct PreparedSelectionSession {
     selection_receipt: SelectedInstructionValidationReceipt,
     call_key_index: CallKeyIndex,
     target_facts: scalar_graph::TargetSelectionFacts,
+    layouts: NativeGeometries,
     unique_catalogs:
         Vec<Option<structural_storage::structural_type_catalog::StructuralTypeCatalog>>,
     proofs: Vec<Vec<BackingProof>>,
@@ -266,13 +264,13 @@ impl PreparedSelectionSession {
                 )
             }
             Err(retained) => {
-                let (slabs, sorted_materialized) = if !retained.scalar_slabs().is_empty() {
+                let slabs = if !retained.scalar_slabs().is_empty() {
                     let raw = retained.scalar_slabs();
                     let mut sorted_indices: Vec<usize> = (0..raw.len()).collect();
                     if !raw.is_sorted_by_key(|slab| slab.header().machine) {
                         sorted_indices.sort_unstable_by_key(|&index| raw[index].header().machine);
                     }
-                    (RetainedSlabStorage::PlanSlabs(sorted_indices), None)
+                    RetainedSlabStorage::PlanSlabs(sorted_indices)
                 } else {
                     let scalar_functions = &retained.plan().scalar_functions;
                     let mut sorted_indices: Vec<usize> = (0..scalar_functions.len()).collect();
@@ -285,13 +283,12 @@ impl PreparedSelectionSession {
                         |index| LegalizedSlab::from_function(&scalar_functions[index]),
                     )
                     .into_boxed_slice();
-                    (RetainedSlabStorage::Built(built), Some(sorted_indices))
+                    RetainedSlabStorage::Built(built)
                 };
                 (
                     SelectionPlanStorage::Retained {
                         plan: retained,
                         slabs,
-                        sorted_materialized,
                     },
                     false,
                 )
@@ -408,8 +405,15 @@ impl PreparedSelectionSession {
                 RetainedSlabStorage::Built(built) => built.iter().collect(),
             },
         };
-        let function_refs: Vec<&LegalizedScalarFunction> =
-            slabs.iter().map(|slab| slab.header()).collect();
+        let function_refs: Vec<&LegalizedScalarFunction> = slabs
+            .iter()
+            .enumerate()
+            .map(|(index, slab)| {
+                slab.checked_header().ok_or_else(|| {
+                    OptimizedSelectionPipelineError::Selection(scalar_graph::invalid_slab(index))
+                })
+            })
+            .collect::<Result<_, _>>()?;
         let ordered_machines: Vec<MachineId> = function_refs
             .iter()
             .map(|function| function.machine)
@@ -453,6 +457,10 @@ impl PreparedSelectionSession {
             .map(|(_, catalog)| catalog)
             .collect();
 
+        let layouts = NativeGeometries::new(catalog_inputs(&unique_catalogs), target.target)
+            .map_err(|_| {
+                OptimizedSelectionPipelineError::Selection(SelectedInstructionError::custody())
+            })?;
         let streaming_facts =
             scan_plan_streaming_facts_in::<Workers>(&bound, &function_refs, &slabs);
         let backings_index = ForeignScalarBackingsIndex::new_in::<Workers>(
@@ -475,7 +483,7 @@ impl PreparedSelectionSession {
                     if !any_query_in_range {
                         return Ok((0..range.len()).map(|_| Vec::new()).collect());
                     }
-                    let layouts = build_geometries(&unique_catalogs, target.target)?;
+
                     let analysis =
                         BackingAnalysis::with_index(Arc::clone(&backings_index), &layouts);
                     range
@@ -580,6 +588,7 @@ impl PreparedSelectionSession {
             selection_receipt,
             call_key_index,
             target_facts,
+            layouts,
             unique_catalogs,
             proofs,
             base_contracts: Arc::new(base_contracts),
@@ -798,31 +807,12 @@ impl PreparedSelectionSession {
         }
     }
 
-    fn observer_source(&self, index: usize) -> std::borrow::Cow<'_, LegalizedScalarFunction> {
-        if let SelectionPlanStorage::Retained {
-            plan,
-            sorted_materialized: Some(sorted_indices),
-            ..
-        } = &self.storage
-        {
-            return std::borrow::Cow::Borrowed(
-                &plan.plan().scalar_functions[sorted_indices[index]],
-            );
-        }
-        std::borrow::Cow::Owned(self.slab(index).clone().into_function())
-    }
-
-    fn source_ref(&self, sorted_index: usize) -> &LegalizedScalarFunction {
-        self.slab(sorted_index).header()
-    }
-
     /// Creates recycled per-worker selection scratch borrowing this session's
     /// deduplicated native type geometries.
     pub fn new_worker_scratch(
         &self,
     ) -> Result<SelectionWorkerScratch<'_>, OptimizedSelectionPipelineError> {
-        let geometries = build_geometries(&self.unique_catalogs, self.target())
-            .map_err(OptimizedSelectionPipelineError::Selection)?;
+        let geometries = &self.layouts;
         Ok(SelectionWorkerScratch {
             geometries,
             cleanup: CleanupScratch::new(),
@@ -855,13 +845,15 @@ impl PreparedSelectionSession {
             self.operation_counts.iter().map(|&count| count.max(1)),
             |range| {
                 let geometries = if check_encoded_scalar || check_x86_probe_or_wide {
-                    Some(build_geometries(&self.unique_catalogs, self.target())?)
+                    Some(&self.layouts)
                 } else {
                     None
                 };
                 let mut rows = Vec::with_capacity(range.len());
                 let mut visited = Vec::new();
                 let mut stack = Vec::new();
+                let mut edges = Vec::new();
+                let mut callees = Vec::new();
                 for sorted_index in range {
                     let row = prescan_one_legalized_function(
                         self.slab(sorted_index),
@@ -870,15 +862,17 @@ impl PreparedSelectionSession {
                         ordered_machines,
                         check_encoded_scalar,
                         check_x86_probe_or_wide,
-                        geometries.as_ref(),
+                        geometries,
                         &self.unique_catalogs,
                         &catalog_has_noncanonical,
                         &mut visited,
                         &mut stack,
+                        &mut callees,
                     )?;
+                    edges.append(&mut callees);
                     rows.push(row);
                 }
-                Ok::<_, SelectedInstructionError>(rows)
+                Ok::<_, SelectedInstructionError>((rows, edges))
             },
         );
         let mut direct_callee_offsets = Vec::with_capacity(function_count + 1);
@@ -890,13 +884,15 @@ impl PreparedSelectionSession {
         let mut may_emit_encoded_scalar = Vec::with_capacity(function_count);
         direct_callee_offsets.push(0u32);
         for part in parts {
-            for (callees, indirect, x86_probe, wide_candidate, enc) in
-                part.map_err(OptimizedSelectionPipelineError::Selection)?
-            {
-                for (callee, returns) in callees {
+            let (rows, edges) = part.map_err(OptimizedSelectionPipelineError::Selection)?;
+            let mut offset = 0;
+            for (count, indirect, x86_probe, wide_candidate, enc) in rows {
+                let end = offset + count;
+                for &(callee, returns) in &edges[offset..end] {
                     direct_callee_items.push(callee);
                     non_tail.push(returns);
                 }
+                offset = end;
                 direct_callee_offsets.push(u32::try_from(direct_callee_items.len()).map_err(
                     |_| {
                         OptimizedSelectionPipelineError::Selection(
@@ -1003,8 +999,8 @@ impl PreparedSelectionSession {
                     };
                     let mut rows = Vec::with_capacity(range.len());
                     for &sorted_index in &indices[range] {
-                        let source_body = self.observer_source(sorted_index);
-                        let source = source_body.as_ref();
+                        let slab = self.slab(sorted_index);
+                        let source = slab.header();
                         let backings = ForeignScalarBackings(&proofs[sorted_index]);
                         let (declarations, inputs) = source.native_layout_inputs();
                         let wide_features = proved.map(|(entries, local)| WideFeatures {
@@ -1018,10 +1014,10 @@ impl PreparedSelectionSession {
                         let is_wide_seed = proved.is_some()
                             || prescan.has_x86_probe[sorted_index]
                             || (deployment_has_avx && prescan.has_wide_candidate[sorted_index]);
-                        let bundle = scalar_graph::build(
+                        let bundle = scalar_graph::build_from_slab(
                             sorted_index,
-                            source,
-                            scratch
+                            slab,
+                            &scratch
                                 .geometries
                                 .get(declarations, inputs)
                                 .ok_or_else(|| {
@@ -1072,7 +1068,7 @@ impl PreparedSelectionSession {
                         let observed = match observed {
                             Some(Err(error)) => {
                                 if guards.is_none()
-                                    || !needs_wide_reselect(source, deployment_features, None)
+                                    || !needs_wide_reselect_slab(slab, deployment_features, None)
                                 {
                                     return Err(Err(error));
                                 }
@@ -1270,8 +1266,8 @@ impl PreparedSelectionSession {
                 let mut worker_state = init_worker().map_err(Err)?;
                 let mut rows = Vec::with_capacity(range.len());
                 for &sorted_index in &indices[range] {
-                    let source_body = self.observer_source(sorted_index);
-                    let source = source_body.as_ref();
+                    let slab = self.slab(sorted_index);
+                    let source = slab.header();
                     let backings = ForeignScalarBackings(&proofs[sorted_index]);
                     let (declarations, inputs) = source.native_layout_inputs();
                     let wide_features = if self.dispatch {
@@ -1285,10 +1281,10 @@ impl PreparedSelectionSession {
                     } else {
                         None
                     };
-                    let bundle = scalar_graph::build(
+                    let bundle = scalar_graph::build_from_slab(
                         sorted_index,
-                        source,
-                        scratch
+                        slab,
+                        &scratch
                             .geometries
                             .get(declarations, inputs)
                             .ok_or_else(|| {
@@ -1352,10 +1348,11 @@ impl PreparedSelectionSession {
             provenance: self.can_defer_contracts,
             structural: self.can_defer_contracts && !self.defer_loops,
         };
-        let source_ref = match &source {
-            WaveFunctionSource::Owned(body) => body.header(),
-            WaveFunctionSource::Retained(index) => self.source_ref(*index),
+        let slab = match &source {
+            WaveFunctionSource::Owned(body) => body,
+            WaveFunctionSource::Retained(index) => self.slab(*index),
         };
+        let source_ref = slab.header();
         let target_op_count = self.operation_counts[sorted_index] as u64;
         let wide_features = if self.dispatch {
             self.local_wide_features[sorted_index]
@@ -1389,28 +1386,28 @@ impl PreparedSelectionSession {
             defer_contracts,
             target_facts: self.target_facts,
         };
-        let mut bundle = match source {
-            WaveFunctionSource::Owned(body) => scalar_graph::build_from_slab(
-                sorted_index,
-                body,
-                geometry,
-                context,
-                &mut scratch.cleanup,
-                &mut scratch.instructions,
-            ),
-            WaveFunctionSource::Retained(index) => {
-                let source_body = self.observer_source(index);
-                scalar_graph::build(
-                    sorted_index,
-                    source_body.as_ref(),
-                    geometry,
-                    context,
-                    &mut scratch.cleanup,
-                    &mut scratch.instructions,
-                )
+        let mut bundle = scalar_graph::build_from_slab(
+            sorted_index,
+            slab,
+            &geometry,
+            context,
+            &mut scratch.cleanup,
+            &mut scratch.instructions,
+        )
+        .map_err(OptimizedSelectionPipelineError::Selection)?;
+        if let WaveFunctionSource::Owned(body) = source {
+            let header = body.into_header().ok_or_else(|| {
+                OptimizedSelectionPipelineError::Selection(scalar_graph::invalid_slab(sorted_index))
+            })?;
+            let contracts = Arc::get_mut(&mut bundle.function.contracts)
+                .expect("freshly selected function contracts must be unique");
+            if defer_contracts.provenance {
+                contracts.provenance = header.provenance;
+            }
+            if defer_contracts.structural {
+                contracts.structural = header.structural;
             }
         }
-        .map_err(OptimizedSelectionPipelineError::Selection)?;
 
         self.caller_updates.apply(&mut bundle);
 
@@ -1490,23 +1487,23 @@ fn map_selection_ranges<Workers: FunctionRanges, Output: Send>(
     })
 }
 
-fn build_geometries<'catalog>(
-    unique_catalogs: &'catalog [Option<
+fn catalog_inputs(
+    unique_catalogs: &[Option<
         structural_storage::structural_type_catalog::StructuralTypeCatalog,
     >],
-    target: target::NativeTarget,
-) -> Result<NativeGeometries<'catalog>, SelectedInstructionError> {
-    NativeGeometries::new(
-        unique_catalogs.iter().map(|catalog| {
-            catalog
-                .as_ref()
-                .map_or((&[][..], Default::default()), |catalog| {
-                    (catalog.as_slice(), catalog.storage_inputs())
-                })
-        }),
-        target,
-    )
-    .map_err(|_| SelectedInstructionError::custody())
+) -> impl ExactSizeIterator<
+    Item = (
+        &[terminal_psi::StructuralTypeDeclaration],
+        calling_conventions::terminal_layout::StorageLayoutInputs<'_>,
+    ),
+> {
+    unique_catalogs.iter().map(|catalog| {
+        catalog
+            .as_ref()
+            .map_or((&[][..], Default::default()), |catalog| {
+                (catalog.as_slice(), catalog.storage_inputs())
+            })
+    })
 }
 
 fn catalog_has_noncanonical_or_odd_scalar(
@@ -1640,14 +1637,15 @@ fn prescan_one_legalized_function(
     ordered_machines: &[MachineId],
     check_encoded_scalar: bool,
     check_x86_probe_or_wide: bool,
-    geometries: Option<&NativeGeometries<'_>>,
+    geometries: Option<&NativeGeometries>,
     unique_catalogs: &[Option<
         structural_storage::structural_type_catalog::StructuralTypeCatalog,
     >],
     catalog_has_noncanonical: &[bool],
     visited: &mut Vec<bool>,
     stack: &mut Vec<usize>,
-) -> Result<(PrescanEdges, bool, bool, bool, bool), SelectedInstructionError> {
+    direct_callees: &mut PrescanEdges,
+) -> Result<(usize, bool, bool, bool, bool), SelectedInstructionError> {
     use crate::instruction_selection::native_geometry::NativeFunction;
     use crate::instruction_selection::selection::primitive_local_input::{
         read_geometry_parts, read_storage_codec_parts,
@@ -1726,7 +1724,7 @@ fn prescan_one_legalized_function(
         }
     }
 
-    let mut direct_callees = Vec::new();
+    direct_callees.clear();
     let mut has_indirect_call = false;
     let mut has_x86_probe = false;
     let mut has_wide_candidate = false;
@@ -1734,12 +1732,15 @@ fn prescan_one_legalized_function(
 
     let mut catalog_noncanonical = false;
     let mut native_fn_opt = None;
+    let geometry_storage;
     let mut geometry_opt = None;
     if (check_encoded_scalar || check_x86_probe_or_wide) && source.structural.is_some() {
         let (declarations, inputs) = source.native_layout_inputs();
         if let Some(geos) = geometries
             && let Some(geometry) = geos.get(declarations, inputs)
         {
+            geometry_storage = geometry;
+            let geometry = &geometry_storage;
             geometry_opt = Some(geometry);
             if check_encoded_scalar {
                 native_fn_opt = Some(NativeFunction::new(source, geometry));
@@ -2202,7 +2203,7 @@ fn prescan_one_legalized_function(
         });
     }
     Ok((
-        direct_callees,
+        direct_callees.len(),
         has_indirect_call,
         has_x86_probe,
         has_wide_candidate,
@@ -2307,6 +2308,212 @@ mod pass0_prescan_tests {
     }
 
     #[test]
+    fn slab_selection_matches_materialized_cfg_across_workers() {
+        use legalized_operations::{LegalizedScalarSuccessor, LegalizedValueDefinition};
+        use operation_evidence::provenance::ValueDefinitionSite;
+        use semantic_vocabulary::{
+            ClosedIntegerType, ClosedScalarType, IntegerSign, IntegerValue, ValueId,
+            WorkScheduleIdentity,
+        };
+        use target_lowering::test_support::{psi, standalone_budget};
+        let target = target::NativeTarget::linux_x64();
+        let entry = MachineId::new(1).unwrap();
+        let roots = target_vocabulary::NativeExecutionRoots {
+            psi: psi(),
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
+            work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+            entry,
+            selection: OptimizationSelections::default().identity(),
+            budget_per_pass: standalone_budget(),
+        };
+        let execution = target_vocabulary::NativeExecutionFacts::seal(
+            roots,
+            Arc::new(
+                terminal_semantics::callable_values::ReachableCallableInvocations {
+                    roots: vec![entry],
+                    reached_machines: vec![entry],
+                    inputs: vec![],
+                    invocations: vec![],
+                },
+            ),
+            vec![],
+        )
+        .unwrap();
+        let mut function = make_structural_function(8, vec![]);
+        function.call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(target),
+            &CallSignature {
+                parameters: vec![],
+                result: Some(ValueShape::integer(8, 8)),
+            },
+        )
+        .unwrap();
+        function.structural = None;
+        let mut exit = function.blocks[0].clone();
+        let scalar_type =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let LegalizedScalarTerminator::Return(returned) = &mut exit.terminator else {
+            panic!("expected return block")
+        };
+        returned.value = LegalizedScalarReturnValue::Value {
+            value: ValueId::new(2).unwrap(),
+            scalar_type,
+        };
+        exit.id = BlockId::new(2).unwrap();
+        let effect = EffectLink {
+            input: 0,
+            output: 0,
+        };
+        let row = |number: u64, kind| LegalizedScalarInstruction {
+            operation: OperationId::new(number).unwrap(),
+            kind,
+            result: (number < 3).then(|| LegalizedValueDefinition {
+                value: ValueId::new(number).unwrap(),
+                scalar_type,
+                definition_site: ValueDefinitionSite::Node {
+                    block: function.entry_block,
+                    node: (number - 1) as u32,
+                },
+            }),
+            work: Arc::from([]),
+            ownership: Arc::from([]),
+            effect,
+        };
+        function.blocks[0].instructions = vec![
+            row(1, Kind::Constant(IntegerValue::Unsigned(42))),
+            row(
+                2,
+                Kind::BitwiseNot {
+                    operand: ValueId::new(1).unwrap(),
+                },
+            ),
+        ];
+        function.blocks[0].terminator = LegalizedScalarTerminator::Jump {
+            successor: LegalizedScalarSuccessor {
+                edge: EdgeId::new(2).unwrap(),
+                target: exit.id,
+                bindings: vec![],
+                structural_bindings: vec![],
+                work: Arc::from([]),
+                cleanup_calls: Arc::from([]),
+            },
+            effect,
+            ownership: Arc::from([]),
+        };
+        exit.instructions.push(row(
+            3,
+            Kind::AtomicFence {
+                ordering: terminal_psi::FenceOrdering::ReceivePublish,
+            },
+        ));
+        function.blocks.push(exit);
+        let slab = LegalizedSlab::take_function(function);
+        let plan = LegalizedOperationPlan {
+            psi: roots.psi,
+            optimization_unit: roots.optimization_unit,
+            work_schedule: roots.work_schedule,
+            target,
+            entry,
+            execution: Some(execution),
+            profile: None,
+            scalar_functions: vec![],
+            invariant_scalar_parameters: Default::default(),
+            installation_operations: vec![],
+            function_abis: Arc::from([]),
+            place_facts: Default::default(),
+            inlined_origins: Default::default(),
+            publication: Default::default(),
+            borrowed_storage_layouts: Default::default(),
+            proved_value_ranges: Default::default(),
+        };
+        let prepared = PreparedExecutionPlan::seal_with_slabs(
+            plan,
+            optimization_core::OptimizationValidatorIdentity::from_canonical_bytes(
+                b"slab selection",
+            ),
+            vec![slab],
+        )
+        .unwrap();
+        let slab = &prepared.scalar_slabs()[0];
+        let installations = crate::input::BoundInstallations::empty(roots.psi);
+        let input =
+            BoundExecutionPlan::bind(prepared.plan(), prepared.receipt(), &installations).unwrap();
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let constraints = environment.selected_keys_ref();
+        let catalog = environment.constraints();
+        let keys = CallKeyIndex::new(&environment);
+        let context = SelectionContext {
+            constraints,
+            environment: &environment,
+            call_key_index: &keys,
+            backings: &ForeignScalarBackings(&[]),
+            input: &input,
+            wide_features: None,
+            normalize_entry_integers: false,
+            defer_contracts: ContractDeferral::default(),
+            target_facts: scalar_graph::TargetSelectionFacts {
+                materialize_class: scalar_graph::row(catalog, constraints.materialize_i64)
+                    .unwrap()
+                    .operands[0]
+                    .class,
+                immediate_capabilities: scalar_graph::integer_arithmetic::ImmediateCapabilities {
+                    architecture: target.architecture,
+                    add_i64_immediate: true,
+                    subtract_i64_immediate: true,
+                    compare_i64_immediate: true,
+                },
+                float_reg_keys: None,
+            },
+        };
+        let reference = slab.clone().into_function();
+        let geometry =
+            legalized_operations::native_geometry::NativeGeometry::new(&[], target).unwrap();
+        let expected = scalar_graph::build(
+            0,
+            &reference,
+            &geometry,
+            context,
+            &mut CleanupScratch::new(),
+            &mut Vec::new(),
+        )
+        .unwrap()
+        .function;
+        let layouts = NativeGeometries::new(
+            std::iter::once(slab.header().native_layout_inputs()),
+            target,
+        )
+        .unwrap();
+        let select = |body: &LegalizedSlab| {
+            let (types, inputs) = slab.header().native_layout_inputs();
+            scalar_graph::build_from_slab(
+                0,
+                body,
+                &layouts.get(types, inputs).unwrap(),
+                context,
+                &mut CleanupScratch::new(),
+                &mut Vec::new(),
+            )
+            .map(|bundle| bundle.function)
+        };
+        for workers in [1, 4, 16] {
+            std::thread::scope(|scope| {
+                let jobs: Vec<_> = (0..workers).map(|_| scope.spawn(|| select(slab))).collect();
+                for job in jobs {
+                    assert_eq!(job.join().unwrap().unwrap(), expected);
+                }
+            });
+        }
+        let mut bad_block = slab.clone();
+        bad_block.block_ranges[0].end = u32::MAX;
+        let mut bad_operand = slab.clone();
+        bad_operand.ops[1].args_start = u32::MAX;
+        for bad in [bad_block, bad_operand] {
+            assert_eq!(select(&bad).unwrap_err(), scalar_graph::invalid_slab(0));
+        }
+    }
+
+    #[test]
     fn prescan_splits_x86_probe_from_wide_structural_candidates() {
         let small_fn = make_structural_function(16, Vec::new());
         let wide_fn = make_structural_function(64, Vec::new());
@@ -2335,7 +2542,9 @@ mod pass0_prescan_tests {
                     .as_ref()
                     .map(|c| c.structural_types.clone()),
             ];
-            let geos = build_geometries(&catalogs, target::NativeTarget::linux_x64()).unwrap();
+            let geos =
+                NativeGeometries::new(catalog_inputs(&catalogs), target::NativeTarget::linux_x64())
+                    .unwrap();
             let mut visited = Vec::new();
             let mut stack = Vec::new();
             let slab = LegalizedSlab::from_function(source);
@@ -2351,6 +2560,7 @@ mod pass0_prescan_tests {
                 &[],
                 &mut visited,
                 &mut stack,
+                &mut Vec::new(),
             )
             .unwrap()
         };

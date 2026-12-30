@@ -76,7 +76,7 @@ pub(crate) fn referent_used(
             | legalized_operations::LegalizedScalarTerminator::Conditional { .. } => false,
         };
         terminator_uses
-            || block.instructions.iter().any(|row| match &row.kind {
+            || block.instructions.iter().any(|row| match &*row.kind() {
                 LegalizedScalarInstructionKind::RegisterAccess {
                     event: terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. }, ..
                 } => *source == place,

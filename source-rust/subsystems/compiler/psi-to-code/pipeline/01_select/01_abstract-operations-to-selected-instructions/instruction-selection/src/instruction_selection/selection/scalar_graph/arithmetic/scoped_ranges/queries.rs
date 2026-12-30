@@ -2,8 +2,8 @@
 
 use super::relations::{OrderComparison, ordering};
 use super::{
-    ClosedScalarType, LegalizedScalarInstruction, LegalizedScalarInstructionKind, OperationId,
-    ScopedValueRanges, ValueId, ValueRange, fixed_integer_word,
+    ClosedScalarType, LegalizedScalarInstructionKind, OperationId, ScopedValueRanges, ValueId,
+    ValueRange, fixed_integer_word,
 };
 
 impl ScopedValueRanges {
@@ -14,15 +14,16 @@ impl ScopedValueRanges {
 
     /// Read the Boolean established at the comparison's definition. A later
     /// branch that tests this result cannot justify folding its own condition.
-    pub(crate) fn decided_comparison(
+    pub(crate) fn decided_comparison<'row>(
         &self,
-        instruction: &LegalizedScalarInstruction,
+        instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
     ) -> Option<bool> {
+        let instruction = instruction.into();
         let LegalizedScalarInstructionKind::Compare {
             operand_type,
             right_operand_type,
             ..
-        } = instruction.kind
+        } = *instruction.kind()
         else {
             return None;
         };
@@ -42,15 +43,16 @@ impl ScopedValueRanges {
     }
 
     /// Establish the identity at the exact use, before demanding operands.
-    pub(crate) fn unchanged_bitwise_operand(
+    pub(crate) fn unchanged_bitwise_operand<'row>(
         &self,
-        instruction: &LegalizedScalarInstruction,
+        instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
     ) -> Option<ValueId> {
+        let instruction = instruction.into();
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        let (left, right, intersection) = match instruction.kind {
+        let (left, right, intersection) = match *instruction.kind() {
             LegalizedScalarInstructionKind::BitwiseAnd { left, right } => (left, right, true),
             LegalizedScalarInstructionKind::BitwiseOr { left, right }
             | LegalizedScalarInstructionKind::BitwiseXor { left, right } => (left, right, false),
@@ -103,12 +105,12 @@ pub(crate) struct BooleanGuard {
 }
 
 impl BooleanGuards {
-    pub(crate) fn analyze(source: &super::LegalizedScalarFunction) -> Self {
+    pub(crate) fn analyze(source: &legalized_operations::native_geometry::NativeBody<'_>) -> Self {
         let mut literals = Vec::new();
         let mut candidate_compares = Vec::new();
         let mut comparisons = Vec::new();
         for (block_index, block) in source.blocks.iter().enumerate() {
-            for instruction in &block.instructions {
+            for instruction in block.instructions.iter() {
                 if !instruction.ownership.is_empty() {
                     continue;
                 }
@@ -118,7 +120,7 @@ impl BooleanGuards {
                 if result.scalar_type != ClosedScalarType::Boolean {
                     continue;
                 }
-                match instruction.kind {
+                match *instruction.kind() {
                     LegalizedScalarInstructionKind::Constant(
                         semantic_vocabulary::IntegerValue::Unsigned(raw @ 0..=1),
                     ) => {
@@ -305,7 +307,11 @@ impl BooleanGuards {
         Self { rows, comparisons }
     }
 
-    pub(crate) fn get(&self, instruction: &LegalizedScalarInstruction) -> Option<BooleanGuard> {
+    pub(crate) fn get<'row>(
+        &self,
+        instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
+    ) -> Option<BooleanGuard> {
+        let instruction = instruction.into();
         if self.rows.is_empty() {
             return None;
         }

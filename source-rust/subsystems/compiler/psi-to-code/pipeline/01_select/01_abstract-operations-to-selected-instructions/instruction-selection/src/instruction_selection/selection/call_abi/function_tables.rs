@@ -5,7 +5,6 @@
 // for duplicate `OperationId` rows.
 
 use crate::instruction_selection::native_geometry::NativeFunction;
-use legalized_operations::LegalizedScalarInstruction;
 use semantic_vocabulary::{BlockId, ClosedScalarType, InvocationSite, OperationId, ValueId};
 
 const DENSE_RANGE_LIMIT: u64 = 4096;
@@ -76,7 +75,7 @@ impl FunctionCallTables {
         let mut max_op = 0u64;
         let mut op_count = 0usize;
         for block in &source.blocks {
-            for instruction in &block.instructions {
+            for instruction in block.instructions.iter() {
                 let op_raw = instruction.operation.get();
                 min_op = min_op.min(op_raw);
                 max_op = max_op.max(op_raw);
@@ -111,7 +110,7 @@ impl FunctionCallTables {
                 }
             }
             for block in &source.blocks {
-                for instruction in &block.instructions {
+                for instruction in block.instructions.iter() {
                     if let Some(result) = instruction.result {
                         let slot = &mut slots[(result.value.get() - min_value) as usize];
                         if slot.is_none() {
@@ -138,7 +137,7 @@ impl FunctionCallTables {
                 }
             }
             for block in &source.blocks {
-                for instruction in &block.instructions {
+                for instruction in block.instructions.iter() {
                     if let Some(result) = instruction.result {
                         rows.push((result.value, priority, result.scalar_type));
                         priority += 1;
@@ -277,7 +276,11 @@ impl FunctionCallTables {
         source: &'input NativeFunction<'input>,
         producer: OperationId,
         used: (BlockId, usize),
-    ) -> Option<(BlockId, usize, &'input LegalizedScalarInstruction)> {
+    ) -> Option<(
+        BlockId,
+        usize,
+        legalized_operations::native_geometry::NativeRow<'input>,
+    )> {
         let OperationCut::Unique {
             block_index,
             instruction_index,
@@ -290,6 +293,6 @@ impl FunctionCallTables {
         if block.id == used.0 && position >= used.1 {
             return None;
         }
-        Some((block.id, position, &block.instructions[position]))
+        Some((block.id, position, block.instructions.at(position)))
     }
 }

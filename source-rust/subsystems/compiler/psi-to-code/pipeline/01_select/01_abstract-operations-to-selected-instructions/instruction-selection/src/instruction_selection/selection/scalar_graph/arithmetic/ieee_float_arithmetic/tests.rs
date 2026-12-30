@@ -114,12 +114,16 @@ fn scalar_float_plan_keeps_intra_segment_intermediates_vec_only_on_aarch64_and_x
         structural: None,
         blocks: vec![block],
     };
-    let required = value_transport::required_values(&function, &[], Default::default());
+    let required = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &[],
+        Default::default(),
+    );
 
     let arm_env = register_environment::baseline_target_register_environment(arm_target).unwrap();
     let arm_keys = arm_env.selected_keys();
     let arm_plan = ScalarFloatPlan::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         arm_target,
         &arm_keys,
         arm_env.constraints(),
@@ -138,7 +142,7 @@ fn scalar_float_plan_keeps_intra_segment_intermediates_vec_only_on_aarch64_and_x
     let x86_env = register_environment::baseline_target_register_environment(x86_target).unwrap();
     let x86_keys = x86_env.selected_keys();
     let x86_plan = ScalarFloatPlan::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         x86_target,
         &x86_keys,
         x86_env.constraints(),
@@ -265,11 +269,15 @@ fn scalar_float_plan_keeps_entry_param_and_return_vec_only_when_barrier_free() {
             },
         ],
     };
-    let required = value_transport::required_values(&function, &[], Default::default());
+    let required = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &[],
+        Default::default(),
+    );
     let arm_env = register_environment::baseline_target_register_environment(arm_target).unwrap();
     let arm_keys = arm_env.selected_keys();
     let plan = ScalarFloatPlan::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         arm_target,
         &arm_keys,
         arm_env.constraints(),
@@ -281,7 +289,7 @@ fn scalar_float_plan_keeps_entry_param_and_return_vec_only_when_barrier_free() {
     assert!(plan.is_vec_only(v_sum));
     // Disabling entry vector parameters (e.g. hardware entries) keeps v_param in GPR.
     let no_entry_plan = ScalarFloatPlan::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         arm_target,
         &arm_keys,
         arm_env.constraints(),
@@ -383,11 +391,15 @@ fn scalar_float_plan_rejects_entry_param_used_after_barrier() {
             }),
         }],
     };
-    let required = value_transport::required_values(&function, &[], Default::default());
+    let required = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &[],
+        Default::default(),
+    );
     let arm_env = register_environment::baseline_target_register_environment(arm_target).unwrap();
     let arm_keys = arm_env.selected_keys();
     let plan = ScalarFloatPlan::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         arm_target,
         &arm_keys,
         arm_env.constraints(),
@@ -480,10 +492,14 @@ fn scalar_float_plan_admits_encodable_float_constants_only_on_aarch64() {
             }),
         }],
     };
-    let required = value_transport::required_values(&function, &[], Default::default());
+    let required = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &[],
+        Default::default(),
+    );
     let arm_env = register_environment::baseline_target_register_environment(arm_target).unwrap();
     let arm_plan = ScalarFloatPlan::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         arm_target,
         &arm_env.selected_keys(),
         arm_env.constraints(),
@@ -500,7 +516,7 @@ fn scalar_float_plan_admits_encodable_float_constants_only_on_aarch64() {
     // On x86-64, `+0.0` (`vpxor xmm, xmm, xmm`) stays vec_only, while `1.5` stays GPR.
     let x64_env = register_environment::baseline_target_register_environment(x64_target).unwrap();
     let x64_plan = ScalarFloatPlan::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         x64_target,
         &x64_env.selected_keys(),
         x64_env.constraints(),
@@ -654,10 +670,14 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
             },
         ],
     };
-    let required = value_transport::required_values(&function, &[], Default::default());
+    let required = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &[],
+        Default::default(),
+    );
     let arm_env = register_environment::baseline_target_register_environment(arm_target).unwrap();
     let arm_plan = ScalarFloatPlan::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         arm_target,
         &arm_env.selected_keys(),
         arm_env.constraints(),
@@ -674,7 +694,7 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
 
     // Negative: pinned values must not be promoted to `FLOAT64`.
     let pinned_plan = ScalarFloatPlan::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         arm_target,
         &arm_env.selected_keys(),
         arm_env.constraints(),
@@ -689,7 +709,7 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
     // in XMM (`v_sum` stays vec-only).
     let x64_env = register_environment::baseline_target_register_environment(x64_target).unwrap();
     let x64_plan = ScalarFloatPlan::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         x64_target,
         &x64_env.selected_keys(),
         x64_env.constraints(),
@@ -724,7 +744,7 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
         }
     }
     let win_x64_plan = ScalarFloatPlan::analyze(
-        &win_x64_func,
+        &legalized_operations::native_geometry::NativeBody::new(&win_x64_func),
         win_x64_target,
         &win_x64_env.selected_keys(),
         win_x64_env.constraints(),
@@ -753,7 +773,7 @@ fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_sav
         }
     }
     let win_sysv_plan = ScalarFloatPlan::analyze(
-        &win_sysv_func,
+        &legalized_operations::native_geometry::NativeBody::new(&win_sysv_func),
         win_x64_target,
         &win_x64_env.selected_keys(),
         win_x64_env.constraints(),
@@ -955,10 +975,14 @@ fn scalar_float_plan_treats_edge_cleanup_calls_as_barriers_escapes_and_xmm_clobb
             },
         ],
     };
-    let required = value_transport::required_values(&function, &[], Default::default());
+    let required = value_transport::required_values(
+        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &[],
+        Default::default(),
+    );
     let arm_env = register_environment::baseline_target_register_environment(arm_target).unwrap();
     let arm_plan = ScalarFloatPlan::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         arm_target,
         &arm_env.selected_keys(),
         arm_env.constraints(),
@@ -976,7 +1000,7 @@ fn scalar_float_plan_treats_edge_cleanup_calls_as_barriers_escapes_and_xmm_clobb
     // so cross-block float64 residency must stay disabled.
     let x64_env = register_environment::baseline_target_register_environment(x64_target).unwrap();
     let x64_plan = ScalarFloatPlan::analyze(
-        &function,
+        &legalized_operations::native_geometry::NativeBody::new(&function),
         x64_target,
         &x64_env.selected_keys(),
         x64_env.constraints(),

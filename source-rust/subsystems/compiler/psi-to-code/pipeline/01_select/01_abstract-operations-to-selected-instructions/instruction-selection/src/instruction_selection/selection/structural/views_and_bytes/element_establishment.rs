@@ -189,7 +189,7 @@ pub(crate) fn establish(
                 function.blocks.iter().find_map(|block| {
                     block.instructions.iter().find_map(|instruction| {
                         (instruction.operation == producer)
-                            .then(|| instruction.kind.get_structural_result())
+                            .then(|| instruction.structural_result())
                             .flatten()
                             .filter(|result_info| {
                                 result_info.place == source.place

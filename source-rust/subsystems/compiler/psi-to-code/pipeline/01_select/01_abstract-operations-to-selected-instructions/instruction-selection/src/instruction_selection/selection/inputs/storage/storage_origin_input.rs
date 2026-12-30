@@ -24,141 +24,21 @@ struct SourceGeometry<'a, 'b> {
         ),
         semantic_vocabulary::StructuralTypeId,
     )>, // Sorted cache of `(root, prefix) -> selected` to avoid repeating prefix projections.
-    instructions_by_op: Vec<(
-        OperationId,
-        &'a legalized_operations::LegalizedScalarInstruction,
-    )>, // Sorted by `OperationId` for O(log N) producer lookup.
-    stores_by_place: Vec<(
-        PlaceId,
-        &'a legalized_operations::LegalizedScalarInstruction,
-    )>, // Sorted by destination `PlaceId` for contiguous partition-point scans in `stored_sources`.
+    // Only retain cold store payloads. The native input already indexes producers.
+    stores_by_place: Box<[(PlaceId, &'b I)]>,
 }
 
 impl<'a, 'b> SourceGeometry<'a, 'b> {
     fn new(
         function: &'a crate::instruction_selection::native_geometry::NativeFunction<'b>,
     ) -> Self {
-        let mut instructions_by_op = Vec::new();
         let mut stores_by_place = Vec::new();
-        for row in function.instructions() {
-            instructions_by_op.push((row.operation, row));
-            match &row.kind {
-                I::StoreStructuralField { destination, .. } => {
-                    stores_by_place.push((destination.place(), row));
-                }
-                I::StructuralByteViewFieldStore { destination, .. } => {
-                    stores_by_place.push((destination.place, row));
-                }
-                I::InstallStaticInterrupt { .. }
-                | I::StaticInterrupt { .. }
-                | I::AccessLifecycle { .. }
-                | I::EstablishActivationClaim { .. }
-                | I::ReleaseActivationClaim { .. }
-                | I::SplitActivationClaim { .. }
-                | I::MergeActivationClaim { .. }
-                | I::CoreResidentStore { .. }
-                | I::CoreResidentLoad { .. }
-                | I::CoreResidentProject { .. }
-                | I::EstablishNativeCodeLayout { .. }
-                | I::ProgramImageAddress { .. }
-                | I::MachineAddress { .. }
-                | I::ObserveStorageLocation { .. }
-                | I::ActivateTaskRegister { .. }
-                | I::ReloadSegmentDescriptors { .. }
-                | I::ReadSegmentSelector { .. }
-                | I::ReadTaskRegister { .. }
-                | I::GlobalDescriptorTable { .. }
-                | I::FxState { .. }
-                | I::RegisterAccess { .. }
-                | I::PortWrite { .. }
-                | I::AccessorScalarAccess { .. }
-                | I::AtomicFence { .. }
-                | I::SelectMachine { .. }
-                | I::FloatResultPolicy { .. }
-                | I::AtomicAccess { .. }
-                | I::IeeeFloatCompare { .. }
-                | I::IeeeFloatClassify { .. }
-                | I::NearestIeeeFloatArithmetic { .. }
-                | I::EstablishByteSequenceConcatenation { .. }
-                | I::PackedIntegerUnary { .. }
-                | I::PackedIntegerBinary { .. }
-                | I::PackedFloatUnary { .. }
-                | I::PackedFloatBinary { .. }
-                | I::PackedIntegerTernary { .. }
-                | I::PackedFloatTernary { .. }
-                | I::EstablishStructuralArray { .. }
-                | I::EstablishScalarArray { .. }
-                | I::EstablishRecord { .. }
-                | I::EstablishZeroedStructural { .. }
-                | I::EstablishStructuralLocal { .. }
-                | I::EstablishCase { .. }
-                | I::EstablishAccessReference { .. }
-                | I::ElementViewFixedArray { .. }
-                | I::BorrowAt { .. }
-                | I::UpgradeMutability { .. }
-                | I::EstablishReference { .. }
-                | I::ReleaseReference { .. }
-                | I::EstablishPrimitiveLocal { .. }
-                | I::PrimitiveLocalStore { .. }
-                | I::PrimitiveScalarRead { .. }
-                | I::StructuralScalarFieldRead { .. }
-                | I::StructuralByteSequenceFieldRead { .. }
-                | I::StructuralByteSequenceFieldLength { .. }
-                | I::ByteSequenceStore { .. }
-                | I::StructuralByteSequenceFieldStore { .. }
-                | I::StructuralByteSequenceFieldByteStore { .. }
-                | I::StructuralCaseMembership { .. }
-                | I::StructuralLeafCopy { .. }
-                | I::DecomposeStructuralValue { .. }
-                | I::EstablishTrivialAffineLocal { .. }
-                | I::WriteOnlyPrimitiveStore { .. }
-                | I::HostedWriteByteI32 { .. }
-                | I::AlphaConsoleReadByte { .. }
-                | I::AlphaConsoleWriteByte { .. }
-                | I::StructuralScalarFieldStore { .. }
-                | I::EstablishByteSequenceLiteral { .. }
-                | I::ByteSequenceSubslice { .. }
-                | I::ByteSequenceWrite { .. }
-                | I::ByteSequenceRead { .. }
-                | I::ByteSequenceLength { .. }
-                | I::ByteSequencePredicate { .. }
-                | I::ByteSequenceEqual { .. }
-                | I::EstablishElementView { .. }
-                | I::ElementViewWrite { .. }
-                | I::ElementViewSubslice { .. }
-                | I::ElementViewRead { .. }
-                | I::ElementViewLength { .. }
-                | I::Constant(_)
-                | I::BooleanNot { .. }
-                | I::IntegerWiden { .. }
-                | I::ScalarRepresentationView { .. }
-                | I::IntegerExactCast { .. }
-                | I::Call(_)
-                | I::BoundarySettlement(_)
-                | I::NormalizedForeignCall(_)
-                | I::SaturatingBinary { .. }
-                | I::TrappingBinary { .. }
-                | I::TrappingConvert { .. }
-                | I::WrappingRemainder { .. }
-                | I::WrappingDivide { .. }
-                | I::WrappingAdd { .. }
-                | I::WrappingSubtract { .. }
-                | I::WrappingMultiply { .. }
-                | I::WrappingShiftLeft { .. }
-                | I::WrappingShiftRight { .. }
-                | I::ExactShiftLeft { .. }
-                | I::ExactShiftRight { .. }
-                | I::ExactBinary { .. }
-                | I::BitwiseAnd { .. }
-                | I::BitwiseOr { .. }
-                | I::BitwiseXor { .. }
-                | I::BitwiseNot { .. }
-                | I::BitOp { .. }
-                | I::Compare { .. } => {}
+        for kind in function.instructions().filter_map(|row| row.structural()) {
+            if let I::StoreStructuralField { destination, .. } = kind {
+                stores_by_place.push((destination.place(), kind));
+            } else if let I::StructuralByteViewFieldStore { destination, .. } = kind {
+                stores_by_place.push((destination.place, kind));
             }
-        }
-        if !instructions_by_op.is_sorted_by_key(|(operation, _)| *operation) {
-            instructions_by_op.sort_unstable_by_key(|(operation, _)| *operation);
         }
         if !stores_by_place.is_sorted_by_key(|(place, _)| *place) {
             stores_by_place.sort_by_key(|(place, _)| *place);
@@ -166,8 +46,7 @@ impl<'a, 'b> SourceGeometry<'a, 'b> {
         Self {
             function,
             selected_types: Vec::new(),
-            instructions_by_op,
-            stores_by_place,
+            stores_by_place: stores_by_place.into_boxed_slice(),
         }
     }
 
@@ -175,12 +54,10 @@ impl<'a, 'b> SourceGeometry<'a, 'b> {
     fn instruction(
         &self,
         operation: OperationId,
-    ) -> Option<&'a legalized_operations::LegalizedScalarInstruction> {
-        let slot = self
-            .instructions_by_op
-            .binary_search_by_key(&operation, |(operation_id, _)| *operation_id)
-            .ok()?;
-        Some(self.instructions_by_op[slot].1)
+    ) -> Option<legalized_operations::native_geometry::NativeRow<'a>> {
+        let mut producers = self.function.instructions_by_operation(operation);
+        let producer = producers.next()?;
+        producers.next().is_none().then_some(producer)
     }
 }
 
@@ -541,7 +418,7 @@ fn access_coordinates(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let coordinates = match &row.kind {
+    let coordinates = match &*row.kind() {
         I::ByteSequenceRead { source, .. } => vec![source.clone()],
         I::ActivateTaskRegister {
             gdt,
@@ -741,7 +618,7 @@ fn collect_calls(
                 clippy::wildcard_enum_match_arm,
                 reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
             )]
-            match &row.kind {
+            match &*row.kind() {
                 I::NormalizedForeignCall(call)
                     if matches!(
                         call.result,
@@ -1411,7 +1288,7 @@ fn stored_sources(
     {
         let row = geometry.stores_by_place[store_index].1;
         store_index += 1;
-        let (destination, field, value) = match &row.kind {
+        let (destination, field, value) = match row {
             I::StoreStructuralField {
                 destination,
                 path,

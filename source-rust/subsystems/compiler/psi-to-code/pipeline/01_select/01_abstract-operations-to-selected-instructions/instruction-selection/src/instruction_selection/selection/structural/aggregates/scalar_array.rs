@@ -5,7 +5,7 @@ use super::super::{Builder, LegalizedScalarInstruction, local_storage};
 use super::place_aliasing::PlaceAliasingFacts;
 use crate::instruction_selection::SelectedInstructionError;
 use calling_conventions::terminal_layout::ScalarArrayStorage;
-use legalized_operations::{LegalizedScalarFunction, LegalizedScalarInstructionKind as Kind};
+use legalized_operations::LegalizedScalarInstructionKind as Kind;
 use semantic_vocabulary::{
     ClosedIntegerType, ClosedScalarType, IntegerSign, IntegerValue, OperationId, PlaceId, ValueId,
 };
@@ -165,7 +165,7 @@ impl ByteSliceArrayAliasPlan {
     /// Such arrays can alias the sequence's backing memory directly instead of
     /// copying `N` bytes onto a fresh stack slot.
     pub(crate) fn analyze(
-        function: &LegalizedScalarFunction,
+        function: &legalized_operations::native_geometry::NativeBody<'_>,
         place_aliasing: &PlaceAliasingFacts,
         publication: Option<&NativeFunctionPublication>,
     ) -> Self {
@@ -217,8 +217,9 @@ impl ByteSliceArrayAliasPlan {
         let mut derived_edges: Vec<(PlaceId, PlaceId)> = Vec::new();
         let mut written_byte_seqs: Vec<PlaceId> = Vec::new();
         for block in &function.blocks {
-            for row in &block.instructions {
-                match &row.kind {
+            for row in block.instructions.iter() {
+                let kind = row.kind();
+                match &*kind {
                     Kind::EstablishScalarArray {
                         elements, storage, ..
                     } if !elements.is_empty()
@@ -407,8 +408,9 @@ impl ByteSliceArrayAliasPlan {
         for block in &function.blocks {
             block_reads.clear();
             let mut block_reads_sorted = true;
-            for row in &block.instructions {
-                match &row.kind {
+            for row in block.instructions.iter() {
+                let kind = row.kind();
+                match &*kind {
                     Kind::ByteSequenceRead {
                         source,
                         indices,
@@ -686,12 +688,12 @@ impl ByteSliceArrayAliasPlan {
             let block_has_512_join =
                 has_512_join && block_features.contains(target::X86TargetFeature::Avx512f);
 
-            for row in &block.instructions {
+            for row in block.instructions.iter() {
+                let kind = row.kind();
                 if let Kind::StructuralScalarFieldRead { .. } | Kind::PrimitiveScalarRead { .. } =
-                    &row.kind
+                    &*kind
                 {
-                    let indices_empty = if let Kind::PrimitiveScalarRead { indices, .. } = &row.kind
-                    {
+                    let indices_empty = if let Kind::PrimitiveScalarRead { indices, .. } = &*kind {
                         indices.is_empty()
                     } else {
                         true
@@ -748,7 +750,7 @@ impl ByteSliceArrayAliasPlan {
                     }
                     let byte_width = codec.byte_size();
                     let deref_referent = matches!(
-                        &row.kind,
+                        &*kind,
                         Kind::StructuralScalarFieldRead { source, .. }
                             if matches!(
                                 source.path.first(),
@@ -771,7 +773,7 @@ impl ByteSliceArrayAliasPlan {
                     result,
                     elements,
                     storage,
-                } = &row.kind
+                } = &*kind
                 {
                     let total_bytes = storage.shape().byte_size;
                     let dest_spec = ctx.vector_ssa.spec(result.place);
@@ -927,7 +929,7 @@ impl ByteSliceArrayAliasPlan {
                     continue;
                 }
 
-                if !instruction_preserves_scalar_reads(&row.kind) {
+                if !instruction_preserves_scalar_reads(&kind) {
                     block_reads.clear();
                 }
             }
@@ -1866,7 +1868,7 @@ mod tests {
             )
             .unwrap();
             let required = value_transport::required_values(
-                &function,
+                &legalized_operations::native_geometry::NativeBody::new(&function),
                 &[],
                 value_transport::DemandInputs {
                     publication: builder.publication,
@@ -2181,9 +2183,13 @@ mod tests {
             let source =
                 NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
             let aliasing = PlaceAliasingFacts::analyze(&source, false);
-            let plan = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
+            let plan = ByteSliceArrayAliasPlan::analyze(
+                &legalized_operations::native_geometry::NativeBody::new(&function),
+                &aliasing,
+                None,
+            );
             let required = value_transport::required_values(
-                &function,
+                &legalized_operations::native_geometry::NativeBody::new(&function),
                 &[],
                 value_transport::DemandInputs {
                     byte_slice_aliases: Some(&plan),

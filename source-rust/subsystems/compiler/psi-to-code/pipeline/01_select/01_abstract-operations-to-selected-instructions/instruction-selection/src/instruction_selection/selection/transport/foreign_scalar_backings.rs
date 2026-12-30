@@ -24,7 +24,7 @@ pub(crate) struct ForeignScalarBackingsIndex<'program> {
 
 pub(crate) struct BackingAnalysis<'program> {
     index: std::sync::Arc<ForeignScalarBackingsIndex<'program>>,
-    geometries: &'program crate::instruction_selection::native_geometry::NativeGeometries<'program>,
+    geometries: &'program crate::instruction_selection::native_geometry::FrozenNativeGeometries,
 }
 
 impl<'program> std::ops::Deref for BackingAnalysis<'program> {
@@ -440,9 +440,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
 impl<'program> BackingAnalysis<'program> {
     pub(crate) fn with_index(
         index: std::sync::Arc<ForeignScalarBackingsIndex<'program>>,
-        geometries: &'program crate::instruction_selection::native_geometry::NativeGeometries<
-            'program,
-        >,
+        geometries: &'program crate::instruction_selection::native_geometry::FrozenNativeGeometries,
     ) -> Self {
         Self { index, geometries }
     }
@@ -463,14 +461,14 @@ impl<'program> BackingAnalysis<'program> {
             .get(declarations, inputs)
             .ok_or_else(SelectedInstructionError::custody)?;
         let function =
-            crate::instruction_selection::native_geometry::NativeInput::new(source, geometry);
+            crate::instruction_selection::native_geometry::NativeInput::new(source, &geometry);
         let mut proofs = Vec::new();
         let mut inspect = |argument: &target_vocabulary::TargetStructuralArgument,
                            semantic: Option<&StructuralArgument>| {
             let scalar = match &argument.derivation {
                 StructuralArgumentDerivation::IndirectLoan(slots) if slots.last().is_some_and(|slot| slot.scalar_descriptor) =>
                     crate::instruction_selection::structural_inputs::structural_reference_input::scalar_storage_type(
-                        argument.structural_type, geometry,
+                        argument.structural_type, &geometry,
                     ),
                 StructuralArgumentDerivation::WholeBorrow if argument.shape.class == calling_conventions::ValueClass::BorrowedReference =>
                     borrowed_scalar_source(&function, semantic.map_or(argument.place, |source| source.place)),
@@ -581,22 +579,19 @@ impl<'program> BackingAnalysis<'program> {
         let mut cursor = 0;
         while cursor < coordinates.len() {
             let function_index = coordinates[cursor].function;
-            let decoded;
-            let function = if let Some(&body) = self.slabs.get(function_index) {
-                decoded = body.clone().into_function();
-                &decoded
-            } else {
-                self.functions[function_index]
-            };
+            let function = self.functions[function_index];
             let (declarations, inputs) = function.native_layout_inputs();
             let geometry = self.geometries.get(declarations, inputs).ok_or_else(|| {
                 SelectedInstructionError::custody_because(
                     "foreign backing query lost its prepared native geometry",
                 )
             })?;
-            let function = &crate::instruction_selection::native_geometry::NativeInput::new(
-                function, geometry,
-            );
+            use legalized_operations::native_geometry::{NativeBody, NativeFunction};
+            let body = match self.slabs.get(function_index) {
+                Some(slab) => NativeBody::from_slab(slab),
+                None => NativeBody::new(function),
+            };
+            let function = &NativeFunction::with_body(body, &geometry);
             let Some(origins) = super::super::storage_origin_input::scalar_storage_origins(
                 function,
                 &coordinates[cursor].source,
@@ -1347,14 +1342,15 @@ ownership: Vec::new().into(),
         // 1. Entry passes `u64` (8 bytes); dead wrapper is ignored so helper matches 8 bytes,
         //    while external callback entry fails closed.
         let plan_ok = make_plan(u64_id, 8);
-        let geometries_ok = crate::instruction_selection::native_geometry::NativeGeometries::new(
-            plan_ok
-                .scalar_functions
-                .iter()
-                .map(|f| f.native_layout_inputs()),
-            target,
-        )
-        .unwrap();
+        let geometries_ok =
+            crate::instruction_selection::native_geometry::FrozenNativeGeometries::new(
+                plan_ok
+                    .scalar_functions
+                    .iter()
+                    .map(|f| f.native_layout_inputs()),
+                target,
+            )
+            .unwrap();
         let index_ok = ForeignScalarBackingsIndex::new_in::<
             legalized_operations::function_ranges::SingleRange,
         >(
@@ -1368,6 +1364,35 @@ ownership: Vec::new().into(),
         let backings_ok = BackingAnalysis::with_index(index_ok, &geometries_ok);
         assert!(backings_ok.matches(2, &parameter_argument, 8).unwrap());
         assert!(!backings_ok.matches(3, &parameter_argument, 8).unwrap());
+        let check_slab = |plan: &LegalizedOperationPlan, expected: bool| {
+            let bodies: Vec<_> = plan
+                .scalar_functions
+                .iter()
+                .map(legalized_operations::LegalizedSlab::from_function)
+                .collect();
+            let index = ForeignScalarBackingsIndex::new_in::<crate::SingleRange>(
+                plan,
+                bodies.iter().map(|body| body.header()).collect(),
+                &bodies.iter().collect::<Vec<_>>(),
+                &callable_invocations,
+                &[entry_id, callback_id],
+            )
+            .unwrap();
+            let layouts = legalized_operations::native_geometry::FrozenNativeGeometries::new(
+                bodies
+                    .iter()
+                    .map(|body| body.header().native_layout_inputs()),
+                target,
+            )
+            .unwrap();
+            let analysis = BackingAnalysis::with_index(index, &layouts);
+            assert_eq!(
+                analysis.matches(2, &parameter_argument, 8).unwrap(),
+                expected
+            );
+            assert!(!analysis.matches(3, &parameter_argument, 8).unwrap());
+        };
+        check_slab(&plan_ok, true);
         let proof = [super::BackingProof {
             machine: helper_id,
             coordinate: parameter_argument.clone(),
@@ -1375,29 +1400,35 @@ ownership: Vec::new().into(),
             result: backings_ok.matches(2, &parameter_argument, 8),
         }];
         let closed = super::ForeignScalarBackings(&proof);
-        let native = |index: usize| {
+        let native = |index: usize, argument: &StructuralArgument, width| {
             let source = &plan_ok.scalar_functions[index];
             let (types, inputs) = source.native_layout_inputs();
-            crate::instruction_selection::native_geometry::NativeInput::new(
-                source,
-                geometries_ok.get(types, inputs).unwrap(),
+            closed.matches(
+                &crate::instruction_selection::native_geometry::NativeInput::new(
+                    source,
+                    &geometries_ok.get(types, inputs).unwrap(),
+                ),
+                argument,
+                width,
             )
         };
-        assert!(closed.matches(&native(2), &parameter_argument, 8).unwrap());
-        assert!(closed.matches(&native(2), &parameter_argument, 4).is_err());
-        assert!(closed.matches(&native(3), &parameter_argument, 8).is_err());
-        assert!(closed.matches(&native(2), &arg(1, &[1]), 8).is_err());
+        assert!(native(2, &parameter_argument, 8).unwrap());
+        assert!(native(2, &parameter_argument, 4).is_err());
+        assert!(native(3, &parameter_argument, 8).is_err());
+        assert!(native(2, &arg(1, &[1]), 8).is_err());
 
         // 2. Entry passes `u32` (4 bytes) to helper expecting 8 bytes -> must still fail closed.
         let plan_bad = make_plan(u32_id, 4);
-        let geometries_bad = crate::instruction_selection::native_geometry::NativeGeometries::new(
-            plan_bad
-                .scalar_functions
-                .iter()
-                .map(|f| f.native_layout_inputs()),
-            target,
-        )
-        .unwrap();
+        check_slab(&plan_bad, false);
+        let geometries_bad =
+            crate::instruction_selection::native_geometry::FrozenNativeGeometries::new(
+                plan_bad
+                    .scalar_functions
+                    .iter()
+                    .map(|f| f.native_layout_inputs()),
+                target,
+            )
+            .unwrap();
         let index_bad = ForeignScalarBackingsIndex::new_in::<
             legalized_operations::function_ranges::SingleRange,
         >(

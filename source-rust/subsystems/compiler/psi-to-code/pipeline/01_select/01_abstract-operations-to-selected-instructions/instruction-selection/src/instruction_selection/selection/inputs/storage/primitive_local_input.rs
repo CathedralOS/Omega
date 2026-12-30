@@ -35,7 +35,7 @@ pub(crate) fn local<'input>(
                 clippy::wildcard_enum_match_arm,
                 reason = "subset filter over full 110+ variant LegalizedScalarInstructionKind catalog"
             )]
-            match &row.kind {
+            match row.structural()? {
             Instruction::EstablishPrimitiveLocal {
                 result,
                 value,
@@ -129,11 +129,12 @@ fn projected_read_root(
         .or_else(|| read_parameter(source, place).map(|parameter| parameter.structural_type))
 }
 
-pub(crate) fn read_storage_codec(
+pub(crate) fn read_storage_codec<'op>(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &legalized_operations::LegalizedScalarInstruction,
+    row: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
 ) -> Option<runtime_abi::ScalarStorageCodec> {
-    read_storage_codec_parts(source, &row.kind, row.result)
+    let row = row.into();
+    read_storage_codec_parts(source, row.structural()?, row.result)
 }
 
 pub(crate) fn read_storage_codec_parts(
@@ -171,16 +172,17 @@ pub(crate) fn read_storage_codec_parts(
     }
 }
 
-pub(crate) fn read_storage_fragments<'source>(
+pub(crate) fn read_storage_fragments<'source, 'op>(
     source: &'source crate::instruction_selection::native_geometry::NativeFunction<'source>,
-    row: &legalized_operations::LegalizedScalarInstruction,
+    row: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
 ) -> Option<&'source semantic_vocabulary::AuthoredBitFragments> {
+    let row = row.into();
     source.structural.as_ref()?;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match &row.kind {
+    match row.structural()? {
         Instruction::PrimitiveScalarRead {
             source: place,
             path,
@@ -217,11 +219,12 @@ fn length_count_matches(
     .then_some(())
 }
 
-pub(crate) fn read_geometry(
+pub(crate) fn read_geometry<'op>(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &legalized_operations::LegalizedScalarInstruction,
+    row: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
 ) -> Option<(PlaceId, u32, Vec<PointerSlot>)> {
-    read_geometry_parts(source, &row.kind, row.result)
+    let row = row.into();
+    read_geometry_parts(source, row.structural()?, row.result)
 }
 
 pub(crate) fn read_geometry_parts(
