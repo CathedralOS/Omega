@@ -635,6 +635,7 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
     mutable requests: |build_imports|::EntryImports;
     expect(!|support|::request_core_four_segment("use {omega}/language/core/cryptography/siphash_missing.omg;", 38u64, 0u64, 7u64, @mutable requests));
     expect(!|support|::request_core_four_segment("use {omega}/language/core/cryptography/sha_256_missing.omg;", 38u64, 0u64, 2u64, @mutable requests));
+    expect(!|support|::request_core_four_segment("use {omega}/language/core/cryptography/blake3_portable_missing.omg;", 38u64, 0u64, 8u64, @mutable requests));
     expect(requests.count == 0 && requests.local_count == 0);
     expect(|support|::request_core_four_segment("use {omega}/language/core/cryptography/blake3.omg;", 38u64, 0u64, 1u64, @mutable requests));
     expect(|support|::request_core_four_segment("use {omega}/language/core/cryptography/sha256.omg;", 38u64, 0u64, 2u64, @mutable requests));
@@ -643,10 +644,11 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
     expect(|support|::request_core_four_segment("use {omega}/language/core/memory/record_layout.omg;", 32u64, 0u64, 5u64, @mutable requests));
     expect(|support|::request_core_four_segment("use {omega}/language/core/sandbox/streams.omg;", 33u64, 0u64, 6u64, @mutable requests));
     expect(|support|::request_core_four_segment("use {omega}/language/core/cryptography/siphash.omg;", 38u64, 0u64, 7u64, @mutable requests));
-    expect(requests.count == 7 && requests.local_count == 0);
+    expect(|support|::request_core_four_segment("use {omega}/language/core/cryptography/blake3_portable.omg;", 38u64, 0u64, 8u64, @mutable requests));
+    expect(requests.count == 8 && requests.local_count == 0);
 
-    mutable files: [|custody|::SourceFile; 1 + |prelude_sources|::PRELUDE_UNIT_COUNT + 10];
-    mutable pool: [u8; 655360];
+    mutable files: [|custody|::SourceFile; 1 + |prelude_sources|::PRELUDE_UNIT_COUNT + 11];
+    mutable pool: [u8; 720896];
     mutable selection: |source_selection|::SourceSelection;
     |support|::init_user_build_entry(@mutable files[..], @mutable selection);
     let prepared: |prelude_sources|::PreparedSources = |prelude_sources|::prepare_sources(
@@ -667,6 +669,14 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
     let record_layout_id: u64 = |support|::verify_toolchain_import_edge(@prepared, @files[..], @pool[..], 0, 5, "language/core/memory/record_layout.omg");
     let streams_id: u64 = |support|::verify_toolchain_import_edge(@prepared, @files[..], @pool[..], 0, 6, "language/core/sandbox/streams.omg");
     let siphash_id: u64 = |support|::verify_toolchain_import_edge(@prepared, @files[..], @pool[..], 0, 7, "language/core/cryptography/siphash.omg");
+    let blake_portable_id: u64 = |support|::verify_toolchain_import_edge(
+        @prepared,
+        @files[..],
+        @pool[..],
+        0,
+        8,
+        "language/core/cryptography/blake3_portable.omg"
+    );
 
     _ = |support|::verify_toolchain_import_edge(@prepared, @files[..], @pool[..], blake_id, 0, "language/core/hardware/x86_64.omg");
     _ = |support|::verify_toolchain_import_edge(@prepared, @files[..], @pool[..], blake_id, 1, "language/core/numeric/numeric_conversion.omg");
@@ -678,6 +688,9 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
     _ = |support|::verify_toolchain_import_edge(@prepared, @files[..], @pool[..], sha_id, 2, "language/core/numeric/integer.omg");
     _ = |support|::verify_toolchain_import_edge(@prepared, @files[..], @pool[..], sha_id, 3, "language/core/numeric/numeric_policy.omg");
     _ = |support|::verify_toolchain_import_edge(@prepared, @files[..], @pool[..], siphash_id, 0, "language/core/collections/byte_observation.omg");
+    _ = |support|::verify_toolchain_import_edge(@prepared, @files[..], @pool[..], blake_portable_id, 0, "language/core/collections/byte_observation.omg");
+    _ = |support|::verify_toolchain_import_edge(@prepared, @files[..], @pool[..], blake_portable_id, 1, "language/core/math/nat.omg");
+    _ = |support|::verify_toolchain_import_edge(@prepared, @files[..], @pool[..], blake_portable_id, 2, "language/core/collections/slice.omg");
     _ = |support|::verify_toolchain_import_edge(@prepared, @files[..], @pool[..], record_layout_id, 0, "language/core/memory/layout.omg");
     _ = |support|::verify_toolchain_import_edge(@prepared, @files[..], @pool[..], streams_id, 0, "language/core/authority/process_authority.omg");
 }
@@ -904,6 +917,7 @@ public machine test_build_execution_inputs()
     expect(|installed_math|::exponential_bytes().length > 0u64);
     expect(|installed_prelude|::unit_path(0u64).length > 0u64);
     expect(|installed_wire_and_crypto|::wire_bytes().length > 0u64);
+    expect(|installed_wire_and_crypto|::blake3_portable_bytes().length > 0u64);
 
     // 4. checked_units + prelude_sources + successor_sources
     mutable encoder: |digest_encoder|::DomainDigestEncoder;
