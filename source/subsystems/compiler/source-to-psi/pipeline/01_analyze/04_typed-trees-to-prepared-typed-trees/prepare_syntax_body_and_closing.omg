@@ -662,16 +662,26 @@ machine close_one(
             let selected: u32 = picked.method;
             let conf_spec: u32 = picked.conformance_spec;
             let spec: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@prepared.specs, selected);
+            let selected_generics: u32 = |prepared_syntax_side_table|::get_sym_generic_param_count(prepared, selected);
+            let runtime_only_values: bool8 = count > 0u32 && (selected_generics == 0u32 || selected_generics == count) && |prepared_syntax_side_table|::value_formals(
+                prepared,
+                selected
+            ) == count;
             match {
-                selected == 0u32 || |prepared_syntax_side_table|::has_sym_flag_bits(prepared, selected, |prepared_syntax_side_table|::SYM_FLAG_BODYLESS) || !|prepared_syntax_side_table|::has_sym_flag_bits(prepared, selected, |prepared_syntax_side_table|::SYM_FLAG_PARAM_COUNT_KNOWN) || |prepared_syntax_side_table|::get_sym_param_count(prepared, selected) != arity || |prepared_syntax_side_table|::get_sym_generic_param_count(prepared, selected) != count ->
+                selected == 0u32 || |prepared_syntax_side_table|::has_sym_flag_bits(prepared, selected, |prepared_syntax_side_table|::SYM_FLAG_BODYLESS) || !|prepared_syntax_side_table|::has_sym_flag_bits(prepared, selected, |prepared_syntax_side_table|::SYM_FLAG_PARAM_COUNT_KNOWN) || |prepared_syntax_side_table|::get_sym_param_count(prepared, selected) != arity || (selected_generics != count && !runtime_only_values) ->
                     |prepared_syntax_side_table|::CallTarget::Missing,
                 conf_spec != |prepared_syntax_side_table|::SPEC_NONE ->
-                    match count == 0u32 && |prepared_syntax_side_table|::has_sym_flag_bits(prepared, selected, |prepared_syntax_side_table|::SYM_FLAG_COPYABLE) {
+                    match (count == 0u32 || runtime_only_values) && |prepared_syntax_side_table|::has_sym_flag_bits(
+                            prepared,
+                            selected,
+                            |prepared_syntax_side_table|::SYM_FLAG_COPYABLE
+                        ) {
                         true -> close_conformance_method(resolved, selected, conf_spec, prepared),
                         false -> |prepared_syntax_side_table|::CallTarget::Missing
                     },
-                count == 0u32 && spec != |prepared_syntax_side_table|::SPEC_NONE -> |prepared_syntax_side_table|::CallTarget::Machine { spec: spec },
-                count > 0u32 && |prepared_syntax_side_table|::has_sym_flag_bits(prepared, selected, |prepared_syntax_side_table|::SYM_FLAG_COPYABLE) ->
+                (count == 0u32 || runtime_only_values) && spec != |prepared_syntax_side_table|::SPEC_NONE ->
+                    |prepared_syntax_side_table|::CallTarget::Machine { spec: spec },
+                count > 0u32 && !runtime_only_values && |prepared_syntax_side_table|::has_sym_flag_bits(prepared, selected, |prepared_syntax_side_table|::SYM_FLAG_COPYABLE) ->
                     close_machine(resolved, typed, cursor, row.caller, selected, 0u32, first, count as u64, prepared),
                 _ -> |prepared_syntax_side_table|::CallTarget::Missing
             }
@@ -2626,7 +2636,7 @@ machine verify_closed_conformance_arguments(
 
 // Resolve each captured name against this specialization. A callback
 // carrying a caller parameter must never enter the concrete spec table.
-machine close_callback(
+public machine close_callback(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
