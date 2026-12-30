@@ -96,7 +96,7 @@ fn exchange(
         return None;
     }
     let output = rows[last].operands[2].virtual_register;
-    let call = rows[last + 1..].iter().find(|row| {
+    let (call_offset, call) = rows[last + 1..].iter().enumerate().find(|(_, row)| {
         !matches!(
             row.kind,
             Kind::CopyI64 | Kind::ShiftRightU64Immediate { .. }
@@ -131,7 +131,7 @@ fn exchange(
     if !has_serial_work(&functions[index], argument) {
         return None;
     }
-    let feedback = carried_input(function, block, call)?;
+    let feedback = carried_input(function, block, last + 1 + call_offset)?;
     let early = rows[first].operands[..2]
         .iter()
         .position(|operand| operand.virtual_register == feedback)?;
@@ -244,7 +244,7 @@ fn copy_source(
 fn carried_input(
     function: &SelectedFunction,
     block: &SelectedBlock,
-    call: &SelectedInstruction,
+    call_position: usize,
 ) -> Option<VirtualRegisterId> {
     let SelectedTerminator::Jump { successor, .. } = &block.terminator else {
         return None;
@@ -263,8 +263,8 @@ fn carried_input(
     {
         return None;
     }
-    let result = call.vreg_defs().next()?;
-    let tail = &block.instructions[block.instruction_index(call.id)? + 1..];
+    let result = block.instructions[call_position].vreg_defs().next()?;
+    let tail = &block.instructions[call_position + 1..];
     successor.bindings.iter().find_map(|binding| {
         let SelectedValueTransport::Registers {
             argument,

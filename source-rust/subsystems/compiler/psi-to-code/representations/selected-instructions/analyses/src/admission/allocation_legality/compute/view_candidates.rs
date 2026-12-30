@@ -843,7 +843,7 @@ mod tests {
             let block = SelectedBlockId(0);
             let function = FunctionLiveRanges {
                 machine: MachineId::new(1).unwrap(),
-                block_domains: Vec::new(),
+                block_domains: Default::default(),
                 virtual_registers: Vec::new(),
                 architectural_units: model
                     .units

@@ -177,7 +177,7 @@ pub fn compute_scalar_ranges(
         crosses_call,
         ranges: FunctionLiveRanges {
             machine,
-            block_domains,
+            block_domains: block_domains.into(),
             virtual_registers,
             virtual_occurrences: Box::new([]),
             virtual_fixed_constraints: Box::new([]),

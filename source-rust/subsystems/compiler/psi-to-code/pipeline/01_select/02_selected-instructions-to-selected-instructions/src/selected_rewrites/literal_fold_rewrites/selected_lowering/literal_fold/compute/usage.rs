@@ -65,9 +65,8 @@ pub(crate) fn fold_usage(
             applied = applied
                 .checked_add(1)
                 .ok_or(LiteralFoldError::WorkOverflow)?;
-            let Some(consumer) = function
-                .block(action.block)
-                .and_then(|block| block.instruction(action.consumer_instruction))
+            let Some(consumer) =
+                function.instruction_in_block(action.block, action.consumer_instruction)
             else {
                 continue;
             };

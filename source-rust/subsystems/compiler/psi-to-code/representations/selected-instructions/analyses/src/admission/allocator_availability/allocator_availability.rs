@@ -63,6 +63,7 @@ pub use selected_analysis_facts::AllocatorAvailabilityValidationReceipt;
 pub struct ValidatedAllocatorAvailability {
     pub(crate) plan: AllocatorAvailabilityPlan,
     pub(crate) receipt: AllocatorAvailabilityValidationReceipt,
+    class_rows: std::sync::Arc<[Option<usize>]>,
     pub(crate) classes: std::sync::Arc<[views::ClassViews]>,
 }
 
@@ -73,10 +74,21 @@ impl ValidatedAllocatorAvailability {
         physical: &ValidatedPhysicalRegisterModel,
         reservations: &ValidatedRegisterReservationProfile,
     ) -> Self {
-        let classes = views::ClassViews::prepare(&plan, physical, reservations);
+        let count = plan
+            .classes
+            .iter()
+            .map(|row| usize::from(row.class.0) + 1)
+            .max()
+            .unwrap_or_default();
+        let mut class_rows = vec![None; count];
+        for (index, row) in plan.classes.iter().enumerate() {
+            class_rows[usize::from(row.class.0)] = Some(index);
+        }
+        let classes = views::ClassViews::prepare(&plan, &class_rows, physical, reservations);
         Self {
             plan,
             receipt,
+            class_rows: class_rows.into(),
             classes,
         }
     }
@@ -91,14 +103,8 @@ impl ValidatedAllocatorAvailability {
 
     #[inline]
     pub(crate) fn unconstrained_views(&self, class: RegisterClassId) -> Option<&[RegisterViewId]> {
-        // Fast-path direct index when `plan.classes` is dense and identity-ordered;
-        // fall back to a linear scan if class IDs are sparse or reordered.
-        self.plan
-            .classes
-            .get(usize::from(class.0))
-            .filter(|row| row.class == class)
-            .or_else(|| self.plan.classes.iter().find(|row| row.class == class))
-            .map(|row| row.unconstrained_views.as_slice())
+        let index = (*self.class_rows.get(usize::from(class.0))?)?;
+        Some(&self.plan.classes[index].unconstrained_views)
     }
 
     /// Union of all allocatable, non-reserved architectural units belonging to

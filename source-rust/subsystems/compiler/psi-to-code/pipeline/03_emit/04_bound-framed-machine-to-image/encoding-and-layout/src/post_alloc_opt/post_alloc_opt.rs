@@ -2320,7 +2320,7 @@ fn rebuild_fragment_layout(
             let new_offset = new_bytes.len() as u64;
             let delta = i128::from(new_offset) - i128::from(old_offset);
             if delta != 0 {
-                shift_row_fixups_signed(row, delta)?;
+                crate::fixups::shift_row_fixups_signed(row, delta)?;
             }
             row.offset = new_offset;
             new_bytes.extend_from_slice(&row.bytes);
@@ -2335,74 +2335,6 @@ fn rebuild_fragment_layout(
 
     fragment.byte_count = new_bytes.len() as u64;
     fragment.bytes = new_bytes;
-    Ok(())
-}
-
-fn shift_signed(
-    offset: &mut u64,
-    delta: i128,
-) -> Result<(), FunctionFragmentFrameApplicationError> {
-    let shifted = i128::from(*offset) + delta;
-    *offset = u64::try_from(shifted)
-        .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
-    Ok(())
-}
-
-fn shift_row_fixups_signed(
-    row: &mut FunctionFragmentInstructionSpan,
-    delta: i128,
-) -> Result<(), FunctionFragmentFrameApplicationError> {
-    if let Some(fixup) = row
-        .internal_machine_fixup
-        .as_mut()
-        .map(std::sync::Arc::make_mut)
-    {
-        shift_signed(&mut fixup.opcode_function_offset, delta)?;
-        shift_signed(&mut fixup.patch_function_offset, delta)?;
-        shift_signed(&mut fixup.reference_function_offset, delta)?;
-    }
-    if let Some(fixup) = row
-        .normalized_foreign_call_fixup
-        .as_mut()
-        .map(std::sync::Arc::make_mut)
-    {
-        shift_signed(&mut fixup.opcode_function_offset, delta)?;
-        shift_signed(&mut fixup.patch_function_offset, delta)?;
-        shift_signed(&mut fixup.reference_function_offset, delta)?;
-        for callback in &mut fixup.callbacks {
-            shift_signed(&mut callback.code_function_offset, delta)?;
-            match &mut callback.encoding {
-                machine_code::FunctionFragmentCallbackMaterializationEncoding::X86_64Relative32 {
-                    patch_function_offset,
-                } => shift_signed(patch_function_offset, delta)?,
-                machine_code::FunctionFragmentCallbackMaterializationEncoding::Aarch64PageAddress {
-                    page_patch_function_offset,
-                    page_offset_patch_function_offset,
-                } => {
-                    shift_signed(page_patch_function_offset, delta)?;
-                    shift_signed(page_offset_patch_function_offset, delta)?;
-                }
-            }
-        }
-    }
-    if let Some(fixup) = row
-        .image_address_fixup
-        .as_mut()
-        .map(std::sync::Arc::make_mut)
-    {
-        match &mut fixup.fields {
-            machine_code::ImageAddressFields::X86_64Relative32 { patch_offset } => {
-                shift_signed(patch_offset, delta)?;
-            }
-            machine_code::ImageAddressFields::Aarch64PageAddress {
-                page_patch_offset,
-                page_offset_patch_offset,
-            } => {
-                shift_signed(page_patch_offset, delta)?;
-                shift_signed(page_offset_patch_offset, delta)?;
-            }
-        }
-    }
     Ok(())
 }
 

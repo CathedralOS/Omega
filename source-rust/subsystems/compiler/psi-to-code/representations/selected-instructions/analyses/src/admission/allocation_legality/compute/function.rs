@@ -782,7 +782,8 @@ mod tests {
                 source_block: BlockId::new(1).unwrap(),
                 start: LiveRangePoint(0),
                 end: LiveRangePoint(6),
-            }],
+            }]
+            .into(),
             virtual_registers: vec![VirtualLiveRange {
                 virtual_register: VirtualRegisterId(0),
                 class: class_id,
@@ -1012,7 +1013,8 @@ mod tests {
                         start: LiveRangePoint(b1_start),
                         end: LiveRangePoint(b1_end),
                     },
-                ],
+                ]
+                .into(),
                 virtual_registers: vec![
                     VirtualLiveRange {
                         virtual_register: VirtualRegisterId(0),

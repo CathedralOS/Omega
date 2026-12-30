@@ -301,8 +301,9 @@ pub fn scalar_call_result_producer(
     }
     let Some(producer) = function
         .blocks
-        .iter()
-        .find_map(|block| block.instruction(producer))
+        .instruction_positions()
+        .position(producer)
+        .map(|(block, position)| &function.blocks[block].instructions[position])
     else {
         return false;
     };

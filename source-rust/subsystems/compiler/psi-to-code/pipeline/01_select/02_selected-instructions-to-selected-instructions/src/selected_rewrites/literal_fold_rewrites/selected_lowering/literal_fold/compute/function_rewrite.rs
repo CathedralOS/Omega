@@ -28,28 +28,27 @@ pub(crate) fn apply_actions(
         .iter()
         .map(|action| rewritten_consumer(function_index, function, action, rows))
         .collect::<Result<Vec<_>, _>>()?;
+    let indexes = function.blocks.instruction_positions().clone();
     for (action, record) in actions.iter().zip(rewritten) {
-        let consumer = function
-            .blocks
-            .iter_mut()
-            .filter(|block| block.id == action.block)
-            .flat_map(|block| block.instructions.iter_mut())
-            .find(|instruction| instruction.id == action.consumer_instruction)
-            .ok_or(LiteralFoldError::DecisionMismatch {
-                function: function_index,
-            })?;
-        *consumer = record;
+        let mismatch = || LiteralFoldError::DecisionMismatch {
+            function: function_index,
+        };
+        let block = function.block_index(action.block).ok_or_else(mismatch)?;
+        let position = indexes
+            .in_block(block, action.consumer_instruction)
+            .ok_or_else(mismatch)?;
+        function.blocks[block].instructions[position] = record;
     }
     let mut removed_instructions = Vec::with_capacity(actions.len());
     let mut settlement_shifts = Vec::new();
-    for block in &mut function.blocks {
+    for (block_index, block) in function.blocks.iter_mut().enumerate() {
         let mut positions = Vec::new();
         for action in actions.iter().filter(|action| action.block == block.id) {
-            let position = block.instruction_index(action.literal_instruction).ok_or(
-                LiteralFoldError::DecisionMismatch {
+            let position = indexes
+                .in_block(block_index, action.literal_instruction)
+                .ok_or(LiteralFoldError::DecisionMismatch {
                     function: function_index,
-                },
-            )?;
+                })?;
             removed_instructions.push(action.literal_instruction);
             positions.push(u32::try_from(position).map_err(|_| LiteralFoldError::WorkOverflow)?);
         }
@@ -122,19 +121,14 @@ pub(crate) fn rewritten_consumer(
     action: &LiteralFoldAction,
     rows: &AdmittedPairs<'_>,
 ) -> Result<SelectedInstruction, LiteralFoldError> {
-    let block = function
-        .block(action.block)
+    let literal = function
+        .instruction_in_block(action.block, action.literal_instruction)
         .ok_or(LiteralFoldError::DecisionMismatch {
             function: function_index,
         })?;
-    let literal = block.instruction(action.literal_instruction).ok_or(
-        LiteralFoldError::DecisionMismatch {
-            function: function_index,
-        },
-    )?;
     let literal_provenance = literal.provenance.clone();
-    let mut consumer = block
-        .instruction(action.consumer_instruction)
+    let mut consumer = function
+        .instruction_in_block(action.block, action.consumer_instruction)
         .ok_or(LiteralFoldError::DecisionMismatch {
             function: function_index,
         })?

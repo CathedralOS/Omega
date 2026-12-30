@@ -15,7 +15,47 @@ use std::ops::{Index, IndexMut};
 use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, Default)]
-pub struct SelectedBlocks(Vec<Arc<BlockEntry>>, OnceLock<crate::FunctionOptFlags>);
+pub struct SelectedBlocks(
+    Vec<Arc<BlockEntry>>,
+    OnceLock<crate::FunctionOptFlags>,
+    OnceLock<InstructionPositions>,
+);
+
+/// Positions exclude terminators. A rewrite can retain a snapshot while changing
+/// operands, up to the first insertion, deletion or reordering of instructions.
+#[derive(Debug, Clone)]
+pub struct InstructionPositions(Arc<[(SelectedInstructionId, usize, usize)]>);
+
+impl InstructionPositions {
+    pub(crate) fn build<'a>(blocks: impl Iterator<Item = &'a SelectedBlock>) -> Self {
+        let mut rows: Vec<_> = blocks
+            .enumerate()
+            .flat_map(|(block_index, block)| {
+                block
+                    .instructions
+                    .iter()
+                    .enumerate()
+                    .map(move |(position, instruction)| (instruction.id, block_index, position))
+            })
+            .collect();
+        rows.sort_unstable();
+        Self(rows.into())
+    }
+
+    pub fn position(&self, instruction: SelectedInstructionId) -> Option<(usize, usize)> {
+        let index = self.0.partition_point(|row| row.0 < instruction);
+        let &(id, block, position) = self.0.get(index)?;
+        (id == instruction).then_some((block, position))
+    }
+
+    pub fn in_block(&self, block: usize, instruction: SelectedInstructionId) -> Option<usize> {
+        let index = self
+            .0
+            .partition_point(|row| (row.0, row.1) < (instruction, block));
+        let &(id, owner, position) = self.0.get(index)?;
+        (id == instruction && owner == block).then_some(position)
+    }
+}
 
 impl PartialEq for SelectedBlocks {
     fn eq(&self, other: &Self) -> bool {
@@ -430,8 +470,6 @@ struct BlockLookup {
     has_high_views: bool,
     lists: OnceLock<UnitLists>,
     unit_writer_indices: Vec<usize>,
-    instruction_bits: SparseBitSet,
-    instruction_ids: Vec<u32>,
     referenced_register_bits: SparseBitSet,
     upward_virtual_uses_bits: SparseBitSet,
     virtual_kills_bits: SparseBitSet,
@@ -577,8 +615,6 @@ impl BlockEntry {
             let mut scratch = LookupScratch::new();
             let mut materialize_definition_bits = BitSetBuilder::default();
             let mut unit_writer_indices = Vec::new();
-            let mut instruction_bits = BitSetBuilder::default();
-            let mut instruction_ids = Vec::with_capacity(self.block.instructions.len());
             let mut copy_affinities = Vec::new();
             let mut has_malformed_copy = false;
             let terminator = crate::terminator_instruction(&self.block.terminator);
@@ -600,8 +636,6 @@ impl BlockEntry {
                 maximum = maximum.max(instruction.id);
                 operand_count =
                     operand_count.and_then(|total| total.checked_add(instruction.operands.len()));
-                instruction_bits.set(instruction.id.0);
-                instruction_ids.push(instruction.id.0);
                 if !instruction.clobbers.is_empty() || !instruction.implicit_defs.is_empty() {
                     unit_writer_indices.push(index);
                 }
@@ -1015,8 +1049,6 @@ impl BlockEntry {
                 has_high_views,
                 lists,
                 unit_writer_indices,
-                instruction_bits: instruction_bits.finish(),
-                instruction_ids,
                 referenced_register_bits: scratch.referenced_register_bits.finish(),
                 upward_virtual_uses_bits: scratch.upward_virtual_uses_bits.finish(),
                 virtual_kills_bits: scratch.virtual_kills_bits.finish(),
@@ -1340,7 +1372,7 @@ impl SelectedBlocks {
         instructions: Vec<SelectedInstruction>,
         terminator: SelectedTerminator,
     ) {
-        self.1.take();
+        self.invalidate_indexes();
         let entry = &self.0[index];
         let id = entry.block.id;
         let origin = entry.block.origin;
@@ -1365,7 +1397,7 @@ impl SelectedBlocks {
         Vec<SelectedInstruction>,
         SelectedTerminator,
     ) {
-        self.1.take();
+        self.invalidate_indexes();
         if let Some(entry) = Arc::get_mut(&mut self.0[index]) {
             entry.lookup.take();
             entry.slot_summary.take();
@@ -1384,28 +1416,20 @@ impl SelectedBlocks {
         }
     }
 
-    pub fn instruction_block(&self, instruction: SelectedInstructionId) -> Option<usize> {
-        self.0
-            .iter()
-            .position(|entry| entry.lookup().instruction_bits.test(instruction.0))
+    fn invalidate_indexes(&mut self) {
+        self.1.take();
+        self.2.take();
     }
 
-    /// Same as `instruction_block`, looking in block `likely` first. Registers
-    /// mostly follow the order of their definitions, so a caller walking them
-    /// passes the block it found last instead of searching from the entry.
-    pub fn instruction_block_near(
-        &self,
-        likely: usize,
-        instruction: SelectedInstructionId,
-    ) -> Option<usize> {
-        if self
-            .0
-            .get(likely)
-            .is_some_and(|entry| entry.lookup().instruction_bits.test(instruction.0))
-        {
-            return Some(likely);
-        }
-        self.instruction_block(instruction)
+    pub fn instruction_positions(&self) -> &InstructionPositions {
+        self.2
+            .get_or_init(|| InstructionPositions::build(self.iter()))
+    }
+
+    pub fn instruction_block(&self, instruction: SelectedInstructionId) -> Option<usize> {
+        self.instruction_positions()
+            .position(instruction)
+            .map(|(block, _)| block)
     }
 
     pub fn instruction_index_in_block(
@@ -1413,14 +1437,17 @@ impl SelectedBlocks {
         block_index: usize,
         instruction: SelectedInstructionId,
     ) -> Option<usize> {
-        let lookup = self.0.get(block_index)?.lookup();
-        if !lookup.instruction_bits.test(instruction.0) {
-            return None;
-        }
-        lookup
-            .instruction_ids
-            .iter()
-            .position(|&id| id == instruction.0)
+        self.instruction_positions()
+            .in_block(block_index, instruction)
+    }
+
+    pub fn instruction_in_block(
+        &self,
+        block_index: usize,
+        instruction: SelectedInstructionId,
+    ) -> Option<&SelectedInstruction> {
+        let position = self.instruction_index_in_block(block_index, instruction)?;
+        self[block_index].instructions.get(position)
     }
 
     pub fn block_implicit_units_and_fixed_views(
@@ -1581,7 +1608,7 @@ impl SelectedBlocks {
     }
 
     pub fn get_mut(&mut self, index: usize) -> Option<&mut SelectedBlock> {
-        self.1.take();
+        self.invalidate_indexes();
         self.0.get_mut(index).map(detach)
     }
 
@@ -1600,28 +1627,28 @@ impl SelectedBlocks {
     pub fn iter_mut(
         &mut self,
     ) -> impl ExactSizeIterator<Item = &mut SelectedBlock> + DoubleEndedIterator {
-        self.1.take();
+        self.invalidate_indexes();
         self.0.iter_mut().map(detach)
     }
 
     pub fn push(&mut self, block: SelectedBlock) {
-        self.1.take();
+        self.invalidate_indexes();
         self.0.push(BlockEntry::new(block));
     }
 
     pub fn extend(&mut self, blocks: impl IntoIterator<Item = SelectedBlock>) {
-        self.1.take();
+        self.invalidate_indexes();
         self.0.extend(blocks.into_iter().map(BlockEntry::new));
     }
 
     pub fn truncate(&mut self, length: usize) {
-        self.1.take();
+        self.invalidate_indexes();
         self.0.truncate(length);
     }
 
     pub fn retain_indexed<F: FnMut(usize, &SelectedBlock) -> bool>(&mut self, mut keep: F) {
         let mut block_index = 0usize;
-        self.1.take();
+        self.invalidate_indexes();
         self.0.retain(|entry| {
             let keep_entry = keep(block_index, &entry.block);
             block_index += 1;
@@ -1649,6 +1676,7 @@ impl FromIterator<SelectedBlock> for SelectedBlocks {
         Self(
             blocks.into_iter().map(BlockEntry::new).collect(),
             OnceLock::new(),
+            OnceLock::new(),
         )
     }
 }
@@ -1663,7 +1691,7 @@ impl Index<usize> for SelectedBlocks {
 
 impl IndexMut<usize> for SelectedBlocks {
     fn index_mut(&mut self, index: usize) -> &mut Self::Output {
-        self.1.take();
+        self.invalidate_indexes();
         detach(&mut self.0[index])
     }
 }
@@ -1688,7 +1716,7 @@ impl<'storage> IntoIterator for &'storage mut SelectedBlocks {
     >;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.1.take();
+        self.invalidate_indexes();
         self.0.iter_mut().map(detach)
     }
 }
@@ -1755,6 +1783,34 @@ mod span_tests {
             instruction: mk_inst(id, SelectedInstructionKind::ReturnUnit, vec![]),
             psi_return_edge: EdgeId::new(1).unwrap(),
         }
+    }
+
+    #[test]
+    fn positions_follow_rewrites_without_changing_shared_blocks() {
+        let instruction = |id| mk_inst(id, SelectedInstructionKind::CopyI64, vec![]);
+        let original = mk_single_block(
+            vec![instruction(u32::MAX), instruction(3)],
+            mk_return_unit(4),
+        );
+        let high = SelectedInstructionId(u32::MAX);
+        assert_eq!(original.instruction_index_in_block(0, high), Some(0));
+        assert_eq!(original.instruction_index_in_block(1, high), None);
+        assert_eq!(original.instruction_block(SelectedInstructionId(4)), None);
+        let mut rewritten = original.clone();
+        rewritten[0].instructions.reverse();
+        assert_eq!(rewritten.instruction_index_in_block(0, high), Some(1));
+        assert_eq!(original.instruction_index_in_block(0, high), Some(0));
+        rewritten.get_mut(0).unwrap().instructions.pop();
+        assert_eq!(rewritten.instruction_block(high), None);
+        rewritten.replace_block_contents(0, vec![instruction(8)], mk_return_unit(9));
+        assert_eq!(
+            rewritten
+                .instruction_positions()
+                .position(SelectedInstructionId(8)),
+            Some((0, 0))
+        );
+        rewritten.take_block_contents(0);
+        assert_eq!(rewritten.instruction_block(SelectedInstructionId(8)), None);
     }
 
     fn has_word_bit(words: &[(u32, u64)], virtual_register_id: VirtualRegisterId) -> bool {

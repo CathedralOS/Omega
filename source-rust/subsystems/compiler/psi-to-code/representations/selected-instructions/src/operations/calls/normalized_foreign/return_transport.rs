@@ -696,6 +696,7 @@ pub fn save_position(
     {
         return None;
     }
+    let positions = std::cell::OnceCell::new();
     for (index, instruction) in block.instructions[position + 1..call_position]
         .iter()
         .enumerate()
@@ -704,7 +705,14 @@ pub fn save_position(
             .provenance
             .operations_slice()
             .contains(&operation)
-            && !private_transport(function, block, position + 1 + index, instruction, rows)
+            && !private_transport(
+                function,
+                block,
+                position + 1 + index,
+                instruction,
+                rows,
+                &positions,
+            )
         {
             return None;
         }
@@ -728,8 +736,14 @@ pub fn reloads_argument(
     if !matches!(
         instruction.kind,
         SelectedInstructionKind::Load64Frame { .. }
-    ) || !private_transport(function, block, position, instruction, rows)
-    {
+    ) || !private_transport(
+        function,
+        block,
+        position,
+        instruction,
+        rows,
+        &std::cell::OnceCell::new(),
+    ) {
         return false;
     }
     function
@@ -751,6 +765,7 @@ fn private_transport(
     position: usize,
     instruction: &SelectedInstruction,
     rows: SpillRows<'_>,
+    positions: &std::cell::OnceCell<crate::InstructionPositions>,
 ) -> bool {
     let provenance = &instruction.provenance;
     if !provenance.operations_slice().is_empty()
@@ -892,7 +907,10 @@ fn private_transport(
             else {
                 return false;
             };
-            let Some(address_position) = block.instruction_index(address_instruction) else {
+            let Some(address_position) = positions
+                .get_or_init(|| crate::InstructionPositions::build(std::iter::once(block)))
+                .in_block(0, address_instruction)
+            else {
                 return false;
             };
             provenance.values_slice().is_empty()
@@ -912,6 +930,7 @@ fn private_transport(
                     address_position,
                     &block.instructions[address_position],
                     rows,
+                    positions,
                 )
         }
         _ => false,
@@ -943,11 +962,17 @@ fn spill_source<'function>(
         (float, &store.kind),
         (false, SelectedInstructionKind::Store64 { .. })
             | (true, SelectedInstructionKind::StoreFloat64Frame { .. })
-    ) || !private_transport(function, block, index, store, rows)
-        || function
-            .memory_accesses
-            .iter()
-            .any(|access| access.instruction == store.id)
+    ) || !private_transport(
+        function,
+        block,
+        index,
+        store,
+        rows,
+        &std::cell::OnceCell::new(),
+    ) || function
+        .memory_accesses
+        .iter()
+        .any(|access| access.instruction == store.id)
     {
         return None;
     }

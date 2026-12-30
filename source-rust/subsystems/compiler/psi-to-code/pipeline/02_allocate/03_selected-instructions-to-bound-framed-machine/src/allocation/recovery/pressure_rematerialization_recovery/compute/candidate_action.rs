@@ -80,11 +80,11 @@ pub(crate) fn derive(
             function: function_index,
         },
     )?;
-    let original = block.instruction(*defining_instruction).ok_or(
-        PressureRematerializationError::MaterializeMismatch {
+    let original = function
+        .instruction_in_block(candidate.block, *defining_instruction)
+        .ok_or(PressureRematerializationError::MaterializeMismatch {
             function: function_index,
-        },
-    )?;
+        })?;
     if original.kind
         != (selected_instructions::SelectedInstructionKind::MaterializeI64 { value: *value })
         || original.constraint != row.key
@@ -122,7 +122,12 @@ pub(crate) fn derive(
         });
     }
     for future in future_uses {
-        let future_instruction = selected_structure::find_instruction(block, future.instruction)
+        let future_instruction = function
+            .instruction_in_block(candidate.block, future.instruction)
+            .or_else(|| {
+                let terminator = selected_instructions::terminator_instruction(&block.terminator);
+                (terminator.id == future.instruction).then_some(terminator)
+            })
             .ok_or(PressureRematerializationError::FutureUseMismatch {
                 function: function_index,
             })?;

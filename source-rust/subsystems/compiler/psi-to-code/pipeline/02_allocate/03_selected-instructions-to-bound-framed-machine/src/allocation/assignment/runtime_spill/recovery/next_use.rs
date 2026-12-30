@@ -417,7 +417,7 @@ mod tests {
         };
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
-            block_domains: vec![domain],
+            block_domains: vec![domain].into(),
             virtual_occurrences: Box::new([]),
             virtual_fixed_constraints: Box::new([]),
             virtual_fragments: Box::new([]),
@@ -541,7 +541,7 @@ mod tests {
         ];
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
-            block_domains: domains.clone(),
+            block_domains: domains.clone().into(),
             virtual_occurrences: Box::new([]),
             virtual_fixed_constraints: Box::new([]),
             virtual_fragments: Box::new([]),
@@ -690,7 +690,7 @@ mod tests {
             .collect();
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
-            block_domains: domains.clone(),
+            block_domains: domains.clone().into(),
             virtual_occurrences: Box::new([]),
             virtual_fixed_constraints: Box::new([]),
             virtual_fragments: Box::new([]),
