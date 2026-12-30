@@ -22,23 +22,18 @@ wire_enum! {
     }
 }
 
-// A dense arena without freed slots places each handle at `ordinal == arena_index - 1`, so we
-// check that index in O(1) before falling back to a linear scan over already-emitted nodes.
-// Because `references` only holds preceding nodes, forward or cyclic edges fail immediately.
+// A slot may have been recycled. Only the exact live handle becomes visible,
+// and only after its node has been emitted in arena iteration order.
 fn coordinate(
-    references: &[Handle<ScalarPredicateNode>],
+    emitted: &[(u32, u32)],
     reference: Handle<ScalarPredicateNode>,
 ) -> Result<u32, CodecError> {
-    let hint = reference.arena_index().saturating_sub(1) as usize;
-    if references.get(hint) == Some(&reference) {
-        return u32::try_from(hint).map_err(|_| {
-            CodecError::MalformedStructuralFoundation("scalar predicate lost a preceding child")
-        });
-    }
-    references
-        .iter()
-        .position(|candidate| *candidate == reference)
-        .and_then(|ordinal| u32::try_from(ordinal).ok())
+    reference
+        .arena_index()
+        .checked_sub(1)
+        .and_then(|slot| emitted.get(slot as usize))
+        .filter(|(generation, _)| *generation != 0 && *generation == reference.generation())
+        .map(|(_, ordinal)| *ordinal)
         .ok_or(CodecError::MalformedStructuralFoundation(
             "scalar predicate lost a preceding child",
         ))
@@ -60,8 +55,8 @@ pub(crate) fn encode(writer: &mut Writer, conditions: &ScalarConditions) -> Resu
         Role::write(writer, &condition.role)?;
         writer.string("scalar predicate description", &condition.description)?;
         writer.len("scalar predicate nodes", condition.nodes().len())?;
-        let mut references = Vec::with_capacity(condition.nodes().len());
-        for (handle, node) in condition.nodes().iter() {
+        let mut emitted = vec![(0, 0); condition.nodes().storage_slice().len()];
+        for (ordinal, (handle, node)) in condition.nodes().iter().enumerate() {
             match &node.0 {
                 PredicateNode::Missing | PredicateNode::Value(ScalarValue::Unknown) => {
                     return Err(CodecError::MalformedStructuralFoundation(
@@ -86,7 +81,7 @@ pub(crate) fn encode(writer: &mut Writer, conditions: &ScalarConditions) -> Resu
                     } else {
                         5
                     });
-                    writer.u32(coordinate(&references, *child)?);
+                    writer.u32(coordinate(&emitted, *child)?);
                 }
                 PredicateNode::Binary {
                     operator,
@@ -95,13 +90,17 @@ pub(crate) fn encode(writer: &mut Writer, conditions: &ScalarConditions) -> Resu
                 } => {
                     writer.u8(6);
                     Operator::write(writer, operator)?;
-                    writer.u32(coordinate(&references, *left)?);
-                    writer.u32(coordinate(&references, *right)?);
+                    writer.u32(coordinate(&emitted, *left)?);
+                    writer.u32(coordinate(&emitted, *right)?);
                 }
             }
-            references.push(handle);
+            emitted[handle.arena_index() as usize - 1] = (
+                handle.generation(),
+                u32::try_from(ordinal)
+                    .map_err(|_| CodecError::CollectionTooLong("scalar predicate nodes"))?,
+            );
         }
-        writer.u32(coordinate(&references, condition.root())?);
+        writer.u32(coordinate(&emitted, condition.root())?);
     }
     Ok(())
 }
@@ -147,6 +146,40 @@ mod tests {
     use bignum::BigInt;
     use semantic_vocabulary::{ScalarApplicationId, ScalarConditionRole};
     use terminal_psi::{ScalarConditionSubject, ScalarRangeObservation};
+
+    #[test]
+    fn sparse_predicate_uses_live_ordinals_and_exact_generations() {
+        fn bytes(sparse: bool) -> Vec<u8> {
+            let mut nodes = Arena::new();
+            let gap = sparse.then(|| nodes.insert(ScalarPredicateNode::default()));
+            let child = nodes.insert(ScalarPredicateNode(PredicateNode::Value(
+                ScalarValue::Boolean(true),
+            )));
+            let root = nodes.insert(ScalarPredicateNode(PredicateNode::Not(child)));
+            if let Some(gap) = gap {
+                assert!(nodes.free(gap));
+            }
+            let mut conditions = ScalarConditions::default();
+            conditions
+                .retain_predicate(
+                    ScalarConditionSubject::Module,
+                    ScalarConditionRole::Result,
+                    "negation".into(),
+                    nodes,
+                    root,
+                )
+                .unwrap();
+            let mut writer = Writer::default();
+            encode(&mut writer, &conditions).unwrap();
+            writer.finish()
+        }
+        assert_eq!(bytes(true), bytes(false));
+        let emitted = [(0, 0), (2, 0)];
+        assert_eq!(coordinate(&emitted, Handle::from_parts(2, 2)).unwrap(), 0);
+        assert!(coordinate(&emitted, Handle::from_parts(2, 1)).is_err());
+        assert!(coordinate(&emitted, Handle::from_arena_index(1)).is_err());
+        assert!(coordinate(&emitted, Handle::invalid()).is_err());
+    }
 
     #[test]
     fn scalar_predicate_round_trip_retains_both_equality_operands_and_short_circuiting() {

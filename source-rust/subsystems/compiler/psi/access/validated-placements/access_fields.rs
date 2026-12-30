@@ -649,41 +649,28 @@ impl ValidatedAccessFields {
             .filter(|entry| entry.key == key)
     }
 
-    // Checks endpoints and direct `key.slot` indexing before binary-searching the interior,
-    // falling back to a linear scan if descriptor slots are non-dense.
+    // Validation walks the canonical plan once in increasing slot order. Each
+    // output is a unique, possibly sparse slot index. Record reads reconstruct
+    // both through the same validation before exposing them to callers.
+    fn by_slot<'fields, Row>(
+        &self,
+        key: AccessFieldKey,
+        rows: &'fields [Row],
+        row_key: impl Fn(&Row) -> AccessFieldKey,
+    ) -> Option<&'fields Row> {
+        self.field(key)?;
+        let position = if rows.len() == self.plan.entries.len() {
+            key.slot as usize
+        } else {
+            rows.binary_search_by_key(&key.slot, |row| row_key(row).slot)
+                .ok()?
+        };
+        let row = &rows[position];
+        (row_key(row) == key).then_some(row)
+    }
+
     pub fn field_descriptor(&self, key: AccessFieldKey) -> Option<&FieldAccessDescriptor> {
-        if key.layout_report_fingerprint != self.layout_report_fingerprint
-            || key.layout_commitment != self.layout_commitment
-        {
-            return None;
-        }
-        let first = self.fields.first()?;
-        if first.key == key {
-            return Some(first);
-        }
-        if self.fields.len() == 1 {
-            return None;
-        }
-        let last_index = self.fields.len() - 1;
-        let last = &self.fields[last_index];
-        if last.key == key {
-            return Some(last);
-        }
-        if last_index <= 1 {
-            return None;
-        }
-        if let Some(entry) = self.fields.get(key.slot as usize)
-            && entry.key == key
-        {
-            return Some(entry);
-        }
-        let interior = &self.fields[1..last_index];
-        interior
-            .binary_search_by_key(&key.slot, |entry| entry.key.slot)
-            .ok()
-            .map(|index| &interior[index])
-            .filter(|entry| entry.key == key)
-            .or_else(|| interior.iter().find(|entry| entry.key == key))
+        self.by_slot(key, &self.fields, |descriptor| descriptor.key)
     }
 
     pub fn field_descriptors(&self) -> &[FieldAccessDescriptor] {
@@ -691,34 +678,7 @@ impl ValidatedAccessFields {
     }
 
     pub fn field_region(&self, key: AccessFieldKey) -> Option<&FieldRegion> {
-        self.field(key)?;
-        let first = self.field_regions.first()?;
-        if first.key == key {
-            return Some(first);
-        }
-        if self.field_regions.len() == 1 {
-            return None;
-        }
-        let last_index = self.field_regions.len() - 1;
-        let last = &self.field_regions[last_index];
-        if last.key == key {
-            return Some(last);
-        }
-        if last_index <= 1 {
-            return None;
-        }
-        if let Some(region) = self.field_regions.get(key.slot as usize)
-            && region.key == key
-        {
-            return Some(region);
-        }
-        let interior = &self.field_regions[1..last_index];
-        interior
-            .binary_search_by_key(&key.slot, |region| region.key.slot)
-            .ok()
-            .map(|index| &interior[index])
-            .filter(|region| region.key == key)
-            .or_else(|| interior.iter().find(|region| region.key == key))
+        self.by_slot(key, &self.field_regions, |region| region.key)
     }
 
     pub fn field_regions(&self) -> &[FieldRegion] {
@@ -783,5 +743,39 @@ impl ValidatedAccessFields {
             exposure: region.exposure,
         };
         Ok(descriptor)
+    }
+}
+
+#[test]
+fn sparse_slot_indexes_require_the_entire_layout_key() {
+    use crate::test_support::{uart_access_source, uart_layout};
+    let layout = uart_layout();
+    let mut plan = uart_access_source(&layout);
+    let region = plan.key_at(1).unwrap();
+    plan.set(
+        region,
+        FieldAccess::Region {
+            byte_length: 4,
+            byte_alignment: 4,
+            transfer_width_bits: 32,
+            observation: ObservationModel::External,
+            permissions: AccessPermissions {
+                read: true,
+                ..Default::default()
+            },
+            exposure: AccessExposure::Exported,
+        },
+    )
+    .unwrap();
+    let fields = crate::validate_access_fields(plan, &layout).unwrap();
+    let descriptor = fields.plan().key_at(2).unwrap();
+    assert_eq!(fields.field_descriptor(descriptor).unwrap().key, descriptor);
+    assert_eq!(fields.field_region(region).unwrap().key, region);
+    assert!(fields.field_descriptor(region).is_none());
+    assert!(fields.field_region(descriptor).is_none());
+    for mut key in [region, descriptor] {
+        key.layout_commitment.0[0] ^= 1;
+        assert!(fields.field_descriptor(key).is_none());
+        assert!(fields.field_region(key).is_none());
     }
 }
