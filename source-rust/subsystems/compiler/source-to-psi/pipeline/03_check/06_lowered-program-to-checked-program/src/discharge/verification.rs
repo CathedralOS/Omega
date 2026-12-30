@@ -4781,16 +4781,8 @@ pub(super) fn prepare_pending_batch_proof(
     let assumption_rows: Box<[KnowledgeId]> = hypotheses.assumption_rows.into_boxed_slice();
     let axiom_rows: Box<[KnowledgeId]> = hypotheses.axiom_rows.into_boxed_slice();
     let full_axioms = extended_axioms.as_deref().unwrap_or(&axioms);
-    let (tier, mut node_count) =
+    let (tier, node_count) =
         classify_and_count_batch_item(&goal, &assumptions, full_axioms, &proof_evidence.proof);
-    if node_count > 128 {
-        with_tls_chunk_interner(|interner| {
-            intern_proof_node(&mut proof_evidence.proof, interner);
-        });
-        let (_, interned_nodes) =
-            classify_and_count_batch_item(&goal, &assumptions, full_axioms, &proof_evidence.proof);
-        node_count = interned_nodes;
-    }
     PendingBatchProof {
         obligation,
         point,
@@ -4818,7 +4810,7 @@ pub(super) fn prepare_pending_certificate_proof(
     axiom_rows: Vec<KnowledgeId>,
     assumptions: Vec<Proposition>,
     axioms: Vec<Proposition>,
-    mut proof_evidence: ProofEvidenceEnvelope,
+    proof_evidence: ProofEvidenceEnvelope,
     existing_seal: Option<terminal_codec::ObligationEvidenceSeal>,
     from_certificate: bool,
     speculative_graft: bool,
@@ -4840,16 +4832,8 @@ pub(super) fn prepare_pending_certificate_proof(
         Some(combined.into_boxed_slice())
     };
     let full_axioms = extended_axioms.as_deref().unwrap_or(&axioms);
-    let (tier, mut node_count) =
+    let (tier, node_count) =
         classify_and_count_batch_item(&goal, &assumptions, full_axioms, &proof_evidence.proof);
-    if node_count > 128 {
-        with_tls_chunk_interner(|interner| {
-            intern_proof_node(&mut proof_evidence.proof, interner);
-        });
-        let (_, interned_nodes) =
-            classify_and_count_batch_item(&goal, &assumptions, full_axioms, &proof_evidence.proof);
-        node_count = interned_nodes;
-    }
     PendingBatchProof {
         obligation,
         point,
@@ -6150,9 +6134,23 @@ fn remap_proof_ref_into_union(
     }))
 }
 
-fn with_tls_chunk_interner<R>(f: impl FnOnce(&mut ChunkProofInterner) -> R) -> R {
-    let mut interner = ChunkProofInterner::new();
-    f(&mut interner)
+// Pending items are borrowed. Only large proofs need an owned root while
+// interning their children. Keep the post-interning count for chunk limits.
+struct InternedItem {
+    index: usize,
+    evidence: ProofEvidenceEnvelope,
+    node_count: usize,
+}
+
+fn batch_evidence<'a>(
+    items: &'a [InternedItem],
+    index: usize,
+    item: &'a PendingBatchProof,
+) -> (&'a ProofEvidenceEnvelope, usize) {
+    match items.binary_search_by_key(&index, |entry| entry.index) {
+        Ok(position) => (&items[position].evidence, items[position].node_count),
+        Err(_) => (&item.proof_evidence, item.node_count),
+    }
 }
 
 /// Verifies a batch of compacted proofs in `pending` by grouping compatible
@@ -6168,8 +6166,33 @@ pub(crate) fn verify_pending_batch(
     scratch: &mut BatchVerifyScratch,
 ) -> Vec<Checked<proof_admission::AcceptedFactRoute>> {
     scratch.clear_for_batch();
+    let mut interned = Vec::new();
+    for (index, item) in pending.iter().enumerate() {
+        if item.node_count > 128 {
+            scratch.chunk_interner.clear();
+            let mut evidence = item.proof_evidence.clone();
+            intern_proof_node(&mut evidence.proof, &mut scratch.chunk_interner);
+            let (_, node_count) = classify_and_count_batch_item(
+                &item.goal,
+                &item.assumptions,
+                item.full_axioms(),
+                &evidence.proof,
+            );
+            interned.push(InternedItem {
+                index,
+                evidence,
+                node_count,
+            });
+        }
+    }
+    scratch.chunk_interner.clear();
     if let [item] = pending {
-        return vec![verify_single_pending_item(context, id, item)];
+        return vec![verify_single_pending_item(
+            context,
+            id,
+            item,
+            batch_evidence(&interned, 0, item).0,
+        )];
     }
     let mut results: Vec<Option<Checked<proof_admission::AcceptedFactRoute>>> =
         (0..pending.len()).map(|_| None).collect();
@@ -6209,6 +6232,7 @@ pub(crate) fn verify_pending_batch(
             bucket_idx,
             bucket,
             |index| &pending[index],
+            &interned,
             &mut results,
             scratch,
         );
@@ -6348,17 +6372,17 @@ fn verify_single_pending_item(
     context: &PropositionContext,
     id: MachineId,
     item: &PendingBatchProof,
+    evidence: &ProofEvidenceEnvelope,
 ) -> Checked<proof_admission::AcceptedFactRoute> {
     let item_full_axioms = item.full_axioms();
     artifacts::compile_timings::counters::record_kernel_verification();
     #[cfg(feature = "publication-profile")]
     let _sample =
         crate::reports::profile::VERIFY.start(item.assumptions.len() + item_full_axioms.len());
-    let outcome = if let proof_admission::ProofRule::Primitive(judgment) =
-        item.proof_evidence.proof.rule
+    let outcome = if let proof_admission::ProofRule::Primitive(judgment) = evidence.proof.rule
         && item.assumptions.is_empty()
         && item_full_axioms.is_empty()
-        && item.proof_evidence.proof.conclusion == item.goal
+        && evidence.proof.conclusion == item.goal
     {
         let obligation_record = Obligation {
             id: item.obligation,
@@ -6379,7 +6403,7 @@ fn verify_single_pending_item(
             &item.goal,
             &item.assumptions,
             item_full_axioms,
-            item.proof_evidence.as_ref(),
+            evidence.as_ref(),
         )
     };
     outcome.map_err(|error| {
@@ -6418,6 +6442,7 @@ fn verify_machine_bucket_into<'a>(
     bucket_idx: usize,
     bucket: &[usize],
     item_at: impl Fn(usize) -> &'a PendingBatchProof,
+    interned: &[InternedItem],
     results: &mut [Option<Checked<proof_admission::AcceptedFactRoute>>],
     scratch: &mut BatchVerifyScratch,
 ) {
@@ -6464,7 +6489,12 @@ fn verify_machine_bucket_into<'a>(
         }
     };
     let verify_single = |item_idx: usize| -> Checked<proof_admission::AcceptedFactRoute> {
-        verify_single_pending_item(context, id, item_at(item_idx))
+        verify_single_pending_item(
+            context,
+            id,
+            item_at(item_idx),
+            batch_evidence(interned, item_idx, item_at(item_idx)).0,
+        )
     };
     let fan_out_route = fan_out_batch_route;
 
@@ -6629,7 +6659,7 @@ fn verify_machine_bucket_into<'a>(
             .len()
             .saturating_add(first_item.full_axioms().len())
             > max_premises
-            || first_item.node_count > max_nodes
+            || batch_evidence(interned, unique_items[cursor], first_item).1 > max_nodes
         {
             let item_idx = unique_items[cursor];
             results[item_idx] = Some(verify_single(item_idx));
@@ -6661,10 +6691,11 @@ fn verify_machine_bucket_into<'a>(
         let mut chunk_nodes = 1usize;
         while cursor < unique_items.len() && cursor - chunk_start < max_items {
             let item = item_at(unique_items[cursor]);
+            let (_, node_count) = batch_evidence(interned, unique_items[cursor], item);
             let item_full_axioms = item.full_axioms();
             if cursor > chunk_start
                 && (union_assumptions.len() + union_axioms.len() >= max_premises
-                    || chunk_nodes.saturating_add(item.node_count) > max_nodes)
+                    || chunk_nodes.saturating_add(node_count) > max_nodes)
             {
                 break;
             }
@@ -6674,7 +6705,7 @@ fn verify_machine_bucket_into<'a>(
                     .len()
                     .saturating_add(item_full_axioms.len())
                     > max_premises
-                    || item.node_count > max_nodes)
+                    || node_count > max_nodes)
             {
                 break;
             }
@@ -6700,7 +6731,7 @@ fn verify_machine_bucket_into<'a>(
                 ));
             }
             axiom_map_offsets.push(axiom_map_data.len());
-            chunk_nodes = chunk_nodes.saturating_add(item.node_count);
+            chunk_nodes = chunk_nodes.saturating_add(node_count);
             cursor += 1;
             if union_assumptions.len() + union_axioms.len() >= max_premises
                 || chunk_nodes >= max_nodes
@@ -6760,7 +6791,7 @@ fn verify_machine_bucket_into<'a>(
             let item = item_at(item_idx);
             remapped_refs.clear();
             let Some(interned) = remap_proof_ref_into_union(
-                &item.proof_evidence.proof,
+                &batch_evidence(interned, item_idx, item).0.proof,
                 item.assumptions.len(),
                 item.full_axioms().len(),
                 new_ambient,
@@ -6827,10 +6858,11 @@ fn verify_machine_bucket_into<'a>(
             seen_leaf_proofs.clear();
             let mut direct_remap_ok = true;
             for &local_pos in &direct_positions {
-                let item = item_at(chunk[local_pos]);
+                let item_idx = chunk[local_pos];
+                let item = item_at(item_idx);
                 remapped_refs.clear();
                 let Some(interned) = remap_proof_ref_into_union(
-                    &item.proof_evidence.proof,
+                    &batch_evidence(interned, item_idx, item).0.proof,
                     item.assumptions.len(),
                     item.full_axioms().len(),
                     new_ambient,

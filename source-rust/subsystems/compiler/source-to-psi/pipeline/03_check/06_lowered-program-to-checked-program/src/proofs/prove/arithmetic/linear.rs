@@ -851,30 +851,109 @@ fn literal_term(value: i128) -> Option<IntegerMathTerm> {
         .map(IntegerMathTerm::IntegerLiteral)
 }
 
-/// Each row keeps the equation it represents as a combination of the input
-/// equations. Cross multiplication eliminates a pivot without fractions.
-struct Row {
-    form: Form,
-    uses: Vec<i128>, // Integer multiplier for each input equation in `CachedLinearSystem::equations`.
+// Splitting saves and restores both caches whenever equality premises change.
+#[derive(Default)]
+pub(in crate::proofs::prove) struct LinearCache {
+    system: std::cell::OnceCell<Option<Arc<CachedLinearSystem>>>,
+    product: std::cell::OnceCell<Option<Arc<ProductInputs>>>,
 }
 
-impl Row {
+struct ProductInputs {
+    values: Box<[usize]>,
+    checked: Option<OwnedCheckedValueEquations>,
+    equations: std::sync::OnceLock<Box<[Equation]>>,
+}
+
+/// Each row keeps the equation it represents as a combination of the input
+/// equations. Cross multiplication eliminates a pivot without fractions.
+struct Row<Uses> {
+    form: Form,
+    uses: Uses,
+}
+
+type Multipliers = (u16, i128);
+
+struct Basis {
+    rows: Box<[(AtomId, Row<std::ops::Range<usize>>)]>,
+    entries: Box<[Multipliers]>,
+}
+
+// Merge two sorted lists, checking the same products and subtraction as
+// dense elimination. A cancellation removes the entry immediately.
+fn combine(
+    uses: &mut Vec<Multipliers>,
+    scale: i128,
+    other: &[Multipliers],
+    subtract: i128,
+    scratch: &mut Vec<Multipliers>,
+) -> Option<()> {
+    scratch.clear();
+    let mut left = uses.iter().copied().peekable();
+    let mut right = other.iter().copied().peekable();
+    while let Some(index) = left
+        .peek()
+        .into_iter()
+        .chain(right.peek())
+        .map(|pair| pair.0)
+        .min()
+    {
+        let current = left
+            .next_if(|pair| pair.0 == index)
+            .map_or(0, |pair| pair.1);
+        let previous = right
+            .next_if(|pair| pair.0 == index)
+            .map_or(0, |pair| pair.1);
+        let count = current
+            .checked_mul(scale)?
+            .checked_sub(previous.checked_mul(subtract)?)?;
+        if count != 0 {
+            scratch.push((index, count));
+        }
+    }
+    std::mem::swap(uses, scratch);
+    Some(())
+}
+
+impl Row<Vec<Multipliers>> {
     /// Eliminate `pivot` from `self` against `previous` by unimodular
     /// Euclidean steps so `previous` keeps `gcd(leading, value)` on `pivot`
     /// without introducing spurious scaling factors into the basis.
-    fn reduce_with(&mut self, previous: &mut Row, pivot: AtomId) -> Option<()> {
+    fn reduce_with(
+        &mut self,
+        previous: &mut Row<std::ops::Range<usize>>,
+        entries: &mut Vec<Multipliers>,
+        pivot: AtomId,
+        scratch: &mut Vec<Multipliers>,
+    ) -> Option<()> {
         while let Some(value) = self.form.get(pivot) {
             let leading = previous.form.get(pivot)?;
             if value.unsigned_abs() < leading.unsigned_abs() {
-                std::mem::swap(self, previous);
+                // A Euclidean swap is the only time a stored row changes.
+                // Keep the displaced multipliers in the reusable work buffer.
+                std::mem::swap(&mut self.form, &mut previous.form);
+                scratch.clear();
+                scratch.extend_from_slice(&entries[previous.uses.clone()]);
+                if self.uses.len() <= previous.uses.len() {
+                    previous.uses.end = previous.uses.start + self.uses.len();
+                    entries[previous.uses.clone()].copy_from_slice(&self.uses);
+                } else {
+                    let start = entries.len();
+                    entries.extend_from_slice(&self.uses);
+                    previous.uses = start..entries.len();
+                }
+                std::mem::swap(&mut self.uses, scratch);
                 continue;
             }
             let quotient = value.checked_div(leading)?;
             self.form
                 .add_scaled_in_place(&previous.form, quotient.checked_neg()?)?;
-            for (count, other) in self.uses.iter_mut().zip(&previous.uses) {
-                *count = count.checked_sub(other.checked_mul(quotient)?)?;
-            }
+            combine(
+                &mut self.uses,
+                1,
+                &entries[previous.uses.clone()],
+                quotient,
+                scratch,
+            )?;
         }
         Some(())
     }
@@ -1001,7 +1080,7 @@ pub(in crate::proofs::prove) struct CachedLinearSystem {
     equality_value_ids: Vec<ValueId>,
     equations: Vec<Equation>,
     interner: AtomInterner,
-    basis: Vec<(AtomId, Row)>,
+    basis: Basis,
 }
 
 pub(in crate::proofs::prove) struct CachedLinearOrderPremises {
@@ -1069,8 +1148,8 @@ impl CachedLinearSystem {
             .ok()
     }
 
-    fn reduce_target(&self, target: Form) -> Option<(Vec<i128>, i128)> {
-        reduce_target_with_basis(&self.basis, self.equations.len(), target)
+    fn reduce_target(&self, target: Form) -> Option<(Vec<Multipliers>, i128)> {
+        reduce_target_with_basis(&self.basis, target)
     }
 
     /// When the full greedy basis expands through unrelated deep sub-equations
@@ -1148,25 +1227,21 @@ impl CachedLinearSystem {
             }
             if let Some(basis) = build_basis(local_forms.clone())
                 && let Some((coefficients, residual)) =
-                    reduce_target_with_basis(&basis, local_forms.len(), target.clone())
+                    reduce_target_with_basis(&basis, target.clone())
                 && accepts(residual)
+                && (1..=MAX_CHAIN_EQUATIONS).contains(&coefficients.len())
             {
-                let used = coefficients
-                    .iter()
-                    .filter(|&&coefficient| coefficient != 0)
-                    .count();
-                if (1..=MAX_CHAIN_EQUATIONS).contains(&used) {
-                    return Some(
-                        local_indices
-                            .iter()
-                            .zip(coefficients)
-                            .filter(|(_, coefficient)| *coefficient != 0)
-                            .map(|(&equation_index, coefficient)| {
-                                (self.equations[equation_index].clone(), coefficient)
-                            })
-                            .collect(),
-                    );
-                }
+                return Some(
+                    coefficients
+                        .into_iter()
+                        .map(|(index, coefficient)| {
+                            (
+                                self.equations[local_indices[usize::from(index)]].clone(),
+                                coefficient,
+                            )
+                        })
+                        .collect(),
+                );
             }
             for &equation_index in &frontier_batch {
                 if let Some(form) = &forms[equation_index] {
@@ -1277,20 +1352,16 @@ impl CachedLinearSystem {
         Some((transported, left, right, selected, self.values.clone()))
     }
 
-    fn selected_equations(&self, coefficients: Vec<i128>) -> Option<Vec<(Equation, i128)>> {
-        let used = coefficients
-            .iter()
-            .filter(|&&coefficient| coefficient != 0)
-            .count();
-        if !(1..=MAX_CHAIN_EQUATIONS).contains(&used) {
+    fn selected_equations(&self, coefficients: Vec<Multipliers>) -> Option<Vec<(Equation, i128)>> {
+        if !(1..=MAX_CHAIN_EQUATIONS).contains(&coefficients.len()) {
             return None;
         }
         Some(
-            self.equations
-                .iter()
-                .zip(coefficients)
-                .filter(|(_, coefficient)| *coefficient != 0)
-                .map(|(equation, coefficient)| (equation.clone(), coefficient))
+            coefficients
+                .into_iter()
+                .map(|(index, coefficient)| {
+                    (self.equations[usize::from(index)].clone(), coefficient)
+                })
                 .collect(),
         )
     }
@@ -1371,17 +1442,15 @@ impl CachedLinearSystem {
     }
 }
 
-fn reduce_target_with_basis(
-    basis: &[(AtomId, Row)],
-    equation_count: usize,
-    target: Form,
-) -> Option<(Vec<i128>, i128)> {
+fn reduce_target_with_basis(basis: &Basis, target: Form) -> Option<(Vec<Multipliers>, i128)> {
     let mut row = Row {
         form: target,
-        uses: vec![0; equation_count],
+        uses: Vec::new(),
     };
     let mut target_scale: i128 = 1;
-    for &(pivot, ref previous) in basis {
+    let mut scratch = Vec::new();
+    for (pivot, previous) in &basis.rows {
+        let pivot = *pivot;
         let Some(value) = row.form.get(pivot) else {
             continue;
         };
@@ -1397,11 +1466,13 @@ fn reduce_target_with_basis(
         row.form
             .add_scaled_in_place(&previous.form, subtract.checked_neg()?)?;
         target_scale = target_scale.checked_mul(scale)?;
-        for (count, other) in row.uses.iter_mut().zip(&previous.uses) {
-            *count = count
-                .checked_mul(scale)?
-                .checked_sub(other.checked_mul(subtract)?)?;
-        }
+        combine(
+            &mut row.uses,
+            scale,
+            &basis.entries[previous.uses.clone()],
+            subtract,
+            &mut scratch,
+        )?;
     }
     if !row.form.atoms.is_empty() {
         return None;
@@ -1411,39 +1482,47 @@ fn reduce_target_with_basis(
     }
     let residual = row.form.constant.checked_div(target_scale)?;
     let divisor = target_scale.checked_neg()?;
-    let coefficients = row
-        .uses
-        .into_iter()
-        .map(|count| {
-            if count.checked_rem(divisor)? == 0 {
-                count.checked_div(divisor)
-            } else {
-                None
-            }
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some((coefficients, residual))
+    for (_, count) in &mut row.uses {
+        if count.checked_rem(divisor)? != 0 {
+            return None;
+        }
+        *count = count.checked_div(divisor)?;
+    }
+    Some((row.uses, residual))
 }
 
 /// Build the upper-triangular row-echelon basis of `equations` once so every
 /// subsequent target query only reduces one row against `basis`.
-fn build_basis(equations: Vec<Form>) -> Option<Vec<(AtomId, Row)>> {
-    let total = equations.len();
-    let mut basis: Vec<(AtomId, Row)> = Vec::new();
+fn build_basis(equations: Vec<Form>) -> Option<Basis> {
+    let mut scratch = Vec::new();
+    let mut entries = Vec::with_capacity(equations.len());
+    let mut rows = Vec::with_capacity(equations.len());
+    let mut uses = Vec::new();
     for (index, form) in equations.into_iter().enumerate() {
-        let mut row = Row {
-            form,
-            uses: vec![0; total],
-        };
-        row.uses[index] = 1;
-        for &mut (pivot, ref mut previous) in &mut basis {
-            row.reduce_with(previous, pivot)?;
+        uses.clear();
+        uses.push((u16::try_from(index).ok()?, 1));
+        let mut row = Row { form, uses };
+        for &mut (pivot, ref mut previous) in &mut rows {
+            row.reduce_with(previous, &mut entries, pivot, &mut scratch)?;
         }
+        uses = row.uses;
         if let Some(&(pivot, _)) = row.form.atoms.first() {
-            basis.push((pivot, row));
+            let start = entries.len();
+            entries.extend_from_slice(&uses);
+            rows.push((
+                pivot,
+                Row {
+                    form: row.form,
+                    uses: start..entries.len(),
+                },
+            ));
         }
     }
-    Some(basis)
+    let rows = rows.into_boxed_slice();
+    Some(Basis {
+        rows,
+        entries: entries.into_boxed_slice(),
+    })
 }
 
 #[cfg(test)]
@@ -1470,7 +1549,11 @@ fn combination(interner: AtomInterner, target: Form, equations: Vec<Form>) -> Op
         basis,
     };
     let (coefficients, residual) = system.reduce_target(target)?;
-    (residual == 0).then_some(coefficients)
+    let mut dense = vec![0; count];
+    for (index, count) in coefficients {
+        dense[usize::from(index)] = count;
+    }
+    (residual == 0).then_some(dense)
 }
 
 /// One mathematical equation and the fact that supplies its proof.
@@ -1498,32 +1581,53 @@ impl Prover<'_> {
         {
             return None;
         }
-        if self
-            .facts
-            .iter()
-            .filter(|fact| {
-                matches!(
-                    fact.proposition(),
-                    Proposition::IntegerMathEqual(..) | Proposition::Equal(..)
-                )
+        let inputs = self
+            .linear_system
+            .product
+            .get_or_init(|| {
+                if self
+                    .facts
+                    .iter()
+                    .filter(|fact| {
+                        matches!(
+                            fact.proposition(),
+                            Proposition::IntegerMathEqual(..) | Proposition::Equal(..)
+                        )
+                    })
+                    .nth(MAX_EQUATIONS * 4)
+                    .is_some()
+                {
+                    return None;
+                }
+                let values = self.acyclic_value_equalities(false);
+                let checked = if values.is_empty() {
+                    None
+                } else {
+                    Some(
+                        OwnedCheckedValueEquations::check(
+                            self.context,
+                            values
+                                .iter()
+                                .map(|&index| self.facts[index].proposition().clone())
+                                .collect(),
+                        )
+                        .ok()?,
+                    )
+                };
+                Some(Arc::new(ProductInputs {
+                    values: values.into_boxed_slice(),
+                    checked,
+                    equations: Default::default(),
+                }))
             })
-            .nth(MAX_EQUATIONS * 4)
-            .is_some()
-        {
-            return None;
-        }
-        let values = self.acyclic_value_equalities(false);
-        let equalities: Vec<Proposition> = values
-            .iter()
-            .map(|&index| self.facts[index].proposition().clone())
-            .collect();
-        let checked = (!equalities.is_empty())
-            .then(|| CheckedValueEquations::check(self.context, equalities.iter()).ok());
-        let denoted = |_context: &PropositionContext, proposition: &Proposition| match &checked {
-            None => Some(proposition.clone()),
-            Some(Some(checked)) => checked.denotation(proposition).ok(),
-            Some(None) => None,
-        };
+            .as_ref()?
+            .clone();
+        let values = &inputs.values;
+        let denoted =
+            |context: &PropositionContext, proposition: &Proposition| match &inputs.checked {
+                Some(checked) => checked.denotation(context, proposition).ok(),
+                None => Some(proposition.clone()),
+            };
         let transported = denoted(self.context, goal)?;
         let wrap_transport = |this: &mut Self, proof: ProofNode| -> ProofNode {
             if values.is_empty() {
@@ -1547,7 +1651,9 @@ impl Prover<'_> {
         let Proposition::IntegerMathEqual(left, right) = &transported else {
             return None;
         };
-        let equations = self.linear_equations(&denoted, &values);
+        let equations = inputs
+            .equations
+            .get_or_init(|| self.linear_equations(&denoted, values).into_boxed_slice());
         if equations.len() > MAX_EQUATIONS {
             return None;
         }
@@ -1750,7 +1856,7 @@ impl Prover<'_> {
                     side,
                     equation,
                 } => {
-                    let equality = Arc::new(self.linear_premise(equation, &values)?);
+                    let equality = Arc::new(self.linear_premise(equation, values)?);
                     let substitute = |relation: ProofNode, reverse: usize| {
                         node(
                             order(&original, reverse),
@@ -1770,7 +1876,7 @@ impl Prover<'_> {
                     other,
                     equation,
                 } => {
-                    let equality = Arc::new(self.linear_premise(equation, &values)?);
+                    let equality = Arc::new(self.linear_premise(equation, values)?);
                     let neg =
                         IntegerMathTerm::Subtract(Box::new(zero_lit()), Box::new(other.clone()));
                     let rewrite_add = |relation: ProofNode, reverse: usize| -> Option<ProofNode> {
@@ -1903,6 +2009,7 @@ impl Prover<'_> {
 
     fn linear_system(&self) -> Option<&CachedLinearSystem> {
         self.linear_system
+            .system
             .get_or_init(|| {
                 self.build_linear_system_with(false)
                     .map(std::sync::Arc::new)
@@ -2099,7 +2206,7 @@ impl Prover<'_> {
             })
             .collect::<Option<_>>()?;
         let basis = build_basis(forms)?;
-        if basis.is_empty() {
+        if basis.rows.is_empty() {
             return None;
         }
         Some(CachedLinearSystem {
@@ -4367,4 +4474,31 @@ mod tests {
         unfunded.atoms.sort_unstable_by_key(|&(atom, _)| atom);
         assert!(!prover.can_prove_delta_nonneg(&[], &unfunded));
     }
+}
+
+#[test]
+fn sparse_reduction_cancels_shared_premises() {
+    let form = |first, second, constant| Form {
+        atoms: [(AtomId(0), first), (AtomId(1), second)]
+            .into_iter()
+            .filter(|pair| pair.1 != 0)
+            .collect(),
+        constant,
+    };
+    let basis = build_basis(vec![form(2, 0, 3), form(2, 4, 5), form(0, 8, 4)]).unwrap();
+    assert_eq!(
+        reduce_target_with_basis(&basis, form(0, 4, 2)),
+        Some((vec![(0, -1), (1, 1)], 0))
+    );
+    assert_eq!(
+        reduce_target_with_basis(&basis, form(2, 4, 7)),
+        Some((vec![(1, 1)], 2))
+    );
+    assert_eq!(reduce_target_with_basis(&basis, form(0, 2, 1)), None);
+    // The Euclidean swap replaces the first basis row with a combination.
+    let swapped = build_basis(vec![form(5, 0, 0), form(2, 0, 0)]).unwrap();
+    assert_eq!(
+        reduce_target_with_basis(&swapped, form(1, 0, 0)),
+        Some((vec![(0, 1), (1, -2)], 0))
+    );
 }

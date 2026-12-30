@@ -785,7 +785,8 @@ pub(crate) struct Prover<'a> {
     /// `scoped_depth == 0`.
     scoped_bounds: CandidateMap<(ValueId, u8, u32), Slot>,
     /// Each branch indexes its own facts lazily on first bound/order/disjunction query.
-    bound_facts: std::cell::OnceCell<BoundFacts>,
+    bound_facts: std::cell::OnceCell<Box<BoundFacts>>,
+    spare_bound_facts: std::cell::Cell<Option<Box<BoundFacts>>>,
     /// Active recursive depth inside `settle_bound_slot`, used to defer
     /// iterative chain prewarming until bound recursion actually gets deep.
     bound_search_depth: u16,
@@ -832,7 +833,7 @@ pub(crate) struct Prover<'a> {
     contradiction_result: Option<Option<Arc<ProofNode>>>,
     /// Pre-reduced row-echelon basis of this `Prover`'s fixed linear equations,
     /// built lazily once and shared across `linear_equality` and `linear_order`.
-    linear_system: std::cell::OnceCell<Option<Arc<arithmetic::linear::CachedLinearSystem>>>,
+    linear_system: arithmetic::linear::LinearCache,
     /// Exposed integer order facts and their distances (`end - start`), built
     /// lazily once per `Prover` so `translated_fact_order` does not re-denote
     /// every order fact on every subgoal.
@@ -1791,9 +1792,18 @@ pub(crate) const MAX_PROVER_SCRATCH_POOL_SLOTS: usize = 2;
 const MAX_RETAINED_PROVER_MAP_SLOTS: usize = 512;
 const MAX_RETAINED_PROVER_VEC_CAPACITY: usize = 1024;
 
+// Legacy unit fixtures reuse the borrowed activity after the prover’s
+// last use in the same scope. They exercise explicit recycling instead.
+#[cfg(not(test))]
+impl Drop for Prover<'_> {
+    fn drop(&mut self) {
+        self.return_buffers();
+    }
+}
+
 impl ProverScratchPool {
     pub(crate) fn clear_for_reuse(&mut self) {
-        if self.exact_facts.positions.capacity() > MAX_RETAINED_PROVER_VEC_CAPACITY {
+        if self.exact_facts.positions.capacity() > 16384 {
             self.exact_facts = ExactFacts::default();
         } else {
             self.exact_facts.clear();
@@ -1875,11 +1885,37 @@ impl<'a> Prover<'a> {
         }
     }
 
+    // Explicit release must end the borrow before callers edit their premises.
+    #[cfg(not(test))]
+    pub(crate) fn recycle_scratch(self) {
+        drop(self);
+    }
+
+    #[cfg(test)]
     pub(crate) fn recycle_scratch(&mut self) {
+        self.return_buffers();
+    }
+
+    fn return_buffers(&mut self) {
         if self.scratch_recycled {
             return;
         }
         self.scratch_recycled = true;
+        if let Some(mut table) = self
+            .bound_facts
+            .take()
+            .or_else(|| self.spare_bound_facts.take())
+        {
+            table.clear();
+            self.activity.scratch.worker().spare_bound_facts = Some(table);
+        }
+        self.activity.scratch.worker().known.recycle(
+            std::mem::take(&mut self.facts),
+            std::mem::take(&mut self.equations),
+            std::mem::take(&mut self.arrival_equations),
+            std::mem::take(&mut self.definitions),
+            std::mem::take(&mut self.transport),
+        );
         if let Some(mut bounds) = self.bounds.take() {
             bounds.rows.clear();
             bounds.extra.clear();
@@ -2008,11 +2044,7 @@ impl<'a> Prover<'a> {
             activity.exact_fact_work.prepared_fallback_facts = activity
                 .exact_fact_work
                 .prepared_fallback_facts
-                .saturating_add(
-                    exact_facts
-                        .positions
-                        .partition_point(|(key, _)| key.is_fallback()),
-                );
+                .saturating_add(exact_facts.broad_count);
         }
         let has_application_equations = equations.iter().any(|&fact_idx| {
             matches!(
@@ -2024,6 +2056,7 @@ impl<'a> Prover<'a> {
             .iter()
             .any(|fact| matches!(fact.proposition(), Proposition::Implication { .. }));
         let mode = activity.mode();
+        let spare_bound_facts = activity.scratch.worker().spare_bound_facts.take().into();
         Self {
             mode,
             activity,
@@ -2049,6 +2082,7 @@ impl<'a> Prover<'a> {
             bounds: None,
             scoped_bounds: scratch.scoped_bounds,
             bound_facts: std::cell::OnceCell::new(),
+            spare_bound_facts,
             bound_search_depth: 0,
             bound_hit_in_progress: false,
             prewarming_bounds: false,
@@ -2064,7 +2098,7 @@ impl<'a> Prover<'a> {
             arithmetic_image_table: scratch.arithmetic_image_table,
             order_graph: std::cell::OnceCell::new(),
             contradiction_result: None,
-            linear_system: std::cell::OnceCell::new(),
+            linear_system: Default::default(),
             translated_order_facts: None,
             linear_only_system: std::cell::OnceCell::new(),
             linear_only_equalities: std::cell::OnceCell::new(),
@@ -2129,8 +2163,13 @@ impl<'a> Prover<'a> {
 
     #[inline]
     pub(in crate::proofs::prove) fn bound_facts(&self) -> &BoundFacts {
-        self.bound_facts
-            .get_or_init(|| BoundFacts::new(&self.facts, &self.definitions))
+        self.bound_facts.get_or_init(|| {
+            BoundFacts::prepare(
+                self.spare_bound_facts.take().unwrap_or_default(),
+                &self.facts,
+                &self.definitions,
+            )
+        })
     }
 
     pub(crate) fn with_speculative_join_budget(mut self) -> Self {
@@ -3436,4 +3475,35 @@ fn dense_failure_removal_and_reset_are_mode_and_scope_local() {
         assert_eq!(table.get(first, mode), None);
         assert_eq!(table.get(second, mode), None);
     }
+}
+
+#[test]
+fn recycled_sibling_provers_isolate_facts_and_bounds() {
+    let mut activity = ProofSearchActivity::default();
+    let values: &[ScalarType] = &[];
+    let context = PropositionContext::from_value_types([]).unwrap();
+    let first = [Proposition::Falsehood, Proposition::Truth];
+    let second = [Proposition::Truth];
+    let (facts, slots, bounds) = {
+        let mut prover = Prover::new(&context, &first, &[], values, &mut activity);
+        assert_eq!(prover.exact_facts.falsehood_fact(), Some(0));
+        let pointers = (
+            prover.facts.as_ptr().cast::<()>(),
+            prover.exact_facts.positions.as_ptr(),
+            prover.bound_facts().non_axiom_facts().as_ptr(),
+        );
+        prover.recycle_scratch();
+        pointers
+    };
+    let prover = Prover::new(&context, &second, &[], values, &mut activity);
+    assert_eq!(prover.facts.as_ptr().cast::<()>(), facts);
+    assert_eq!(prover.exact_facts.positions.as_ptr(), slots);
+    assert_eq!(prover.bound_facts().non_axiom_facts().as_ptr(), bounds);
+    assert_eq!(prover.bound_facts().non_axiom_facts(), &[0]);
+    assert_eq!(prover.exact_facts.falsehood_fact(), None);
+    assert!(
+        !prover
+            .exact_facts
+            .contains_without_accounting(&prover.facts, &Proposition::Falsehood)
+    );
 }

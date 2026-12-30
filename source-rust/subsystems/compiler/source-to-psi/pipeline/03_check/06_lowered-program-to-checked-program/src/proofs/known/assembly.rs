@@ -9,7 +9,7 @@ use super::flattening::{
 };
 use super::{
     BranchPreparation, DefinitionSubject, Fact, FactHashIndex, FactProp, Known, KnownScratch,
-    Origin, ProofCell, ProofValues, TransportInputs, ValueFamily, ValueRows,
+    Origin, ProofCell, ProofValues, ValueFamily, ValueRows,
 };
 
 impl<'source> Known<'source> {
@@ -94,7 +94,8 @@ impl<'source> Known<'source> {
         let initial_capacity = branch
             .as_ref()
             .map_or(0, |scope| scope.parent_fact_count().saturating_add(8));
-        let mut facts = Vec::with_capacity(initial_capacity.max(premises));
+        let mut facts: Vec<Fact<'source>> = std::mem::take(&mut scratch.spare_facts);
+        facts.reserve(initial_capacity.max(premises));
         scratch.conjuncts.clear();
         for (index, assumption) in assumptions.enumerate() {
             flatten(
@@ -375,7 +376,8 @@ impl<'source> Known<'source> {
             });
         }
         scratch.deferred_storage_aliases.clear();
-        let mut equations = Vec::with_capacity(facts.len() / 2);
+        let mut equations = std::mem::take(&mut scratch.spare_equations);
+        equations.reserve(facts.len() / 2);
         // An application's equation is selected only after the value
         // definitions are known, so it cannot close a cycle through them.
         scratch.application_equations.clear();
@@ -498,9 +500,9 @@ impl<'source> Known<'source> {
             facts,
             equations,
             definitions: ValueRows::default(),
-            arrival_equations: Vec::new(),
+            arrival_equations: std::mem::take(&mut scratch.spare_arrivals),
             arrival_definitions: ValueRows::default(),
-            transport: TransportInputs::default(),
+            transport: std::mem::take(&mut scratch.spare_transport),
         };
         // Identify implications that are already discharged (their conclusions
         // are already flattened into `result.facts`) or whose simple boolean
@@ -578,6 +580,7 @@ impl<'source> Known<'source> {
             .as_deref()
             .and_then(BranchPreparation::parent_family)
             .cloned()
+            .or_else(|| ValueFamily::compact(values, &mut scratch.compact_family))
             .unwrap_or_else(|| {
                 ValueFamily::for_known_with_scratch(
                     values,
@@ -592,7 +595,7 @@ impl<'source> Known<'source> {
                     &mut scratch.family_members,
                 )
             })
-            .rows(None::<usize>);
+            .definitions(std::mem::take(&mut scratch.spare_definitions));
         for (index, &fact) in result.equations.iter().enumerate() {
             let fact = &result.facts[fact];
             let Proposition::Equal(ScalarTerm::Value { id, .. }, rhs) = fact.proposition() else {
