@@ -1009,6 +1009,43 @@ crashes? Trap crashes? Abort
 machine main() {}"#;
 
 #[test]
+fn a_boundary_call_resolves_named_selections_with_one_or_many_workers() {
+    let source = r#"public boundary trait Move {
+    machine pass(value: u64) -> u64
+    reaches none;
+}
+machine keep(value: u64) -> u64
+satisfies Move::pass
+reaches none { value }
+Keeper satisfies Move { Move::pass = keep; }
+machine forward(input: u64) -> u64 { Move::pass(input) }
+machine main() {}"#;
+    let unknown = source.replace("Move::pass = keep", "Move::absent = keep");
+    for (program_text, accepted) in [(source, true), (unknown.as_str(), false)] {
+        let scratch = program::project::stage("boundary-selection", &[("main.omg", program_text)]);
+        for workers in ["1", "3"] {
+            let output = program::project::omega_with_env(
+                scratch.path(),
+                &["--check", "main.omg"],
+                &[("OMEGA_WORKERS", workers)],
+            );
+            let report = program::project::combined_output(&output);
+            assert_eq!(
+                output.status.success(),
+                accepted,
+                "{workers} workers: {report}"
+            );
+            if !accepted {
+                assert!(
+                    report.contains("ContractMismatch"),
+                    "{workers} workers: {report}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_boundary_call_composes_the_declared_interval_law_at_its_normal_result() {
     use semantic_vocabulary::{ContentPlaceVersion, ContentTerm};
     use terminal_psi::{BoundaryContentGuarantee, OperationKind};
