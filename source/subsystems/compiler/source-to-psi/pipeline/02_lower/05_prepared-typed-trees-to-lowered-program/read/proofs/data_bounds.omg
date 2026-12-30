@@ -222,6 +222,27 @@ public machine result_projection(
     outcome
 }
 
+// A typed member names a symbol in the whole program. Contract paths store
+// positions in each containing record, including position zero.
+public machine write_field_offset(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    field: u32,
+    offsets: @mutable [u32],
+    depth: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        field == 0 || field > resolved.symbol_count || (field as u64) > resolved.symbol_kind.length || (field as u64) > prepared.sym_field_offset.length || depth >= offsets.length ->
+            false,
+        |resolved_syntax_side_table|::symbol_kind_get(resolved, (field - 1) as u64) != |resolved_syntax_side_table|::KIND_FIELD -> false,
+        _ -> {
+            offsets[depth] = |prepared_syntax_side_table|::get_sym_field_offset(prepared, field);
+            true
+        }
+    };
+    outcome
+}
+
 machine append(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
@@ -229,12 +250,9 @@ machine append(
     bound: @mutable |lowered_program|::FieldBound
 ) -> bool8 {
     let depth: u64 = bound.depth;
-    let outcome: bool8 = match {
-        field == 0 || field > resolved.symbol_count || (field as u64) > resolved.symbol_kind.length || (field as u64) > prepared.sym_field_offset.length || depth >= bound.offsets.length ->
-            false,
-        |resolved_syntax_side_table|::symbol_kind_get(resolved, (field - 1) as u64) != |resolved_syntax_side_table|::KIND_FIELD -> false,
-        _ -> {
-            bound.offsets[depth] = |prepared_syntax_side_table|::get_sym_field_offset(prepared, field);
+    let outcome: bool8 = match depth < bound.offsets.length && write_field_offset(resolved, prepared, field, @mutable bound.offsets[..], depth) {
+        false -> false,
+        true -> {
             bound.depth = depth + 1;
             true
         }
@@ -361,13 +379,9 @@ public machine param_projection(
         bound: @mutable |lowered_program|::ParameterFieldBound
     ) -> bool8 {
         let depth: u64 = bound.depth;
-        let field_slot: u64 = (field as u64) -| 1u64;
-        let outcome: bool8 = match {
-            field == 0u32 || field > resolved.symbol_count || field_slot >= resolved.symbol_kind.length || field_slot >= prepared.sym_field_offset.length || depth >= bound.offsets.length ->
-                false,
-            |resolved_syntax_side_table|::symbol_kind_get(resolved, field_slot) != |resolved_syntax_side_table|::KIND_FIELD -> false,
-            _ -> {
-                bound.offsets[depth] = |prepared_syntax_side_table|::get_sym_field_offset(prepared, field);
+        let outcome: bool8 = match depth < bound.offsets.length && write_field_offset(resolved, prepared, field, @mutable bound.offsets[..], depth) {
+            false -> false,
+            true -> {
                 bound.depth = depth + 1u64;
                 true
             }
