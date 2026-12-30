@@ -477,13 +477,21 @@ pub fn analyze_function_legality(
         abi,
         unit_filter,
     )?;
-    allocation_legality::compute::EvexVl::single(
-        function,
-        contracts,
-        reservations.target().architecture,
-        &mut scratch.evex_eligible,
-        &mut scratch.evex_scratch,
-    );
+    if reservations.target().architecture == target::Architecture::X86_64
+        && function
+            .opt_flags()
+            .contains(selected_instructions::FunctionOptFlags::HAS_PACKED)
+    {
+        allocation_legality::compute::EvexVl::single(
+            function,
+            contracts,
+            reservations.target().architecture,
+            &mut scratch.evex_eligible,
+            &mut scratch.evex_scratch,
+        );
+    } else {
+        scratch.evex_eligible.clear();
+    }
     match scratch
         .legality
         .compute_function(allocation_legality::compute::FunctionLegalityInputs {

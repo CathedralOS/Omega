@@ -31,12 +31,40 @@ pub(crate) struct TreeScan {
     entry_pending: Vec<usize>,
     fwd_copy_head: Vec<u32>,
     fwd_copy_edges: Vec<(u32, u32)>,
-    edge_offsets: Vec<u32>,
-    edge_targets: Vec<u32>,
+    edge_heads: Vec<u32>,
+    edge_words: Vec<ForwardWord>,
     copy_head: Vec<u32>,
     copy_edges: Vec<(u32, u32)>,
     domain_homes: Vec<Option<RegisterViewId>>,
     vreg_homes: Vec<Option<RegisterViewId>>,
+}
+
+// Targets arrive in register order for ordinary singleton domains. Fold
+// consecutive targets in the same word without sorting tied domains.
+// Revisiting a word is harmless because conflict propagation is idempotent.
+struct ForwardWord {
+    base: u32,
+    next: u32,
+    bits: u64,
+}
+
+fn forward_targets(words: &[ForwardWord], mut head: u32) -> impl Iterator<Item = usize> + '_ {
+    std::iter::from_fn(move || {
+        let word = words.get(head as usize)?;
+        head = word.next;
+        Some(word)
+    })
+    .flat_map(|word| {
+        let mut bits = word.bits;
+        std::iter::from_fn(move || {
+            if bits == 0 {
+                return None;
+            }
+            let target = word.base + bits.trailing_zeros();
+            bits &= bits - 1;
+            Some(target as usize)
+        })
+    })
 }
 
 #[derive(Default, Clone, Copy)]
@@ -65,8 +93,8 @@ impl TreeScan {
         self.entry_pending.clear();
         self.fwd_copy_head.clear();
         self.fwd_copy_edges.clear();
-        self.edge_offsets.clear();
-        self.edge_targets.clear();
+        self.edge_heads.clear();
+        self.edge_words.clear();
         self.copy_head.clear();
         self.copy_edges.clear();
         self.domain_homes.clear();
@@ -87,11 +115,11 @@ impl TreeScan {
                 + 2 * self.predecessors.capacity()
                 + self.entry_pending.capacity())
                 * size_of::<usize>()
+            + self.edge_words.capacity() * size_of::<ForwardWord>()
             + self.stack.capacity() * size_of::<(usize, bool)>()
             + self.uncolored_keys.capacity() * size_of::<(usize, u32, u32)>()
             + (self.rank_of.capacity()
-                + self.edge_offsets.capacity()
-                + self.edge_targets.capacity()
+                + self.edge_heads.capacity()
                 + self.copy_head.capacity()
                 + self.fwd_copy_head.capacity())
                 * size_of::<u32>()
@@ -324,12 +352,10 @@ impl TreeScan {
         //   - Uncolored vs uncolored: record ONE forward edge `earlier_rank -> later_rank`
         //     (duplicates are idempotent under bitmask AND, so zero sort/dedup needed).
         let has_uncolored = !self.uncolored_keys.is_empty();
-        self.edge_offsets.clear();
-        // Stage only uncolored edges in the scratch reused for copy hints below.
-        // Count by source, then scatter backwards using row ends as cursors.
-        self.copy_edges.clear();
+        self.edge_heads.clear();
+        self.edge_words.clear();
         if has_uncolored {
-            self.edge_offsets.resize(domain_count + 1, 0);
+            self.edge_heads.resize(domain_count, u32::MAX);
         }
         let mut constrain = |left: u32, right: u32| -> Option<()> {
             let left_index = left as usize;
@@ -352,9 +378,25 @@ impl TreeScan {
                     } else {
                         (right, left)
                     };
-                    let count = &mut self.edge_offsets[earlier as usize];
-                    *count = count.checked_add(1)?;
-                    self.copy_edges.push((earlier, later));
+                    let head = &mut self.edge_heads[earlier as usize];
+                    let base = later & !63;
+                    let bit = 1u64 << (later & 63);
+                    if let Some(word) = self.edge_words.get_mut(*head as usize)
+                        && word.base == base
+                    {
+                        word.bits |= bit;
+                    } else {
+                        let index = u32::try_from(self.edge_words.len()).ok()?;
+                        if index == u32::MAX {
+                            return None;
+                        }
+                        self.edge_words.push(ForwardWord {
+                            base,
+                            next: *head,
+                            bits: bit,
+                        });
+                        *head = index;
+                    }
                     return Some(());
                 }
             };
@@ -390,20 +432,8 @@ impl TreeScan {
                 constrain(definition, input)?;
             }
         }
-        let total_forward_edges = self.copy_edges.len();
-        if total_forward_edges > 0 {
-            let mut end = 0u32;
-            for offset in &mut self.edge_offsets {
-                end = end.checked_add(*offset)?;
-                *offset = end;
-            }
-            self.edge_targets.resize(total_forward_edges, 0);
-            for &(earlier, later) in &self.copy_edges {
-                let offset = &mut self.edge_offsets[earlier as usize];
-                *offset -= 1;
-                self.edge_targets[*offset as usize] = later;
-            }
-        }
+        let has_forward_edges = !self.edge_words.is_empty();
+        let targets = |domain: usize| forward_targets(&self.edge_words, self.edge_heads[domain]);
 
         // Step 3: Lightweight copy-affinity hints + incoming entry-argument
         // propagation (matching `PreparedAffinities::prefer_entry_arguments`
@@ -524,7 +554,7 @@ impl TreeScan {
                                     }
                                     (Some(_), Some(_)) => false,
                                     (None, None) => {
-                                        if total_forward_edges == 0 {
+                                        if !has_forward_edges {
                                             false
                                         } else {
                                             let (earlier, later) =
@@ -533,9 +563,7 @@ impl TreeScan {
                                                 } else {
                                                     (next, current as u32)
                                                 };
-                                            let start = self.edge_offsets[earlier] as usize;
-                                            let end = self.edge_offsets[earlier + 1] as usize;
-                                            self.edge_targets[start..end].contains(&later)
+                                            targets(earlier).any(|target| target == later as usize)
                                         }
                                     }
                                 };
@@ -546,12 +574,10 @@ impl TreeScan {
                         }
                     }
                 }
-                if !self.entry_masks.is_empty() && total_forward_edges > 0 {
+                if !self.entry_masks.is_empty() && has_forward_edges {
                     self.stolen_mask.resize(domain_count, RegisterMask::EMPTY);
                     for earlier in 0..domain_count {
-                        let start = self.edge_offsets[earlier] as usize;
-                        let end = self.edge_offsets[earlier + 1] as usize;
-                        if start == end {
+                        if self.edge_heads[earlier] == u32::MAX {
                             continue;
                         }
                         let earlier_entry = self.entry_masks[earlier];
@@ -560,8 +586,7 @@ impl TreeScan {
                                 earlier_entry.trailing_zeros() as u16,
                             ))
                         });
-                        for &later_u32 in &self.edge_targets[start..end] {
-                            let later = later_u32 as usize;
+                        for later in targets(earlier) {
                             if let Some(conflict) = earlier_conflict {
                                 self.stolen_mask[later] |= conflict;
                             }
@@ -631,16 +656,14 @@ impl TreeScan {
             self.domain_homes[domain_index] = Some(view);
             used_preserved_mask |= preference.aliases_of(view);
 
-            if total_forward_edges > 0 {
+            if has_forward_edges {
                 let conflict = cached_conflicts.interference_mask(view);
-                let start = self.edge_offsets[domain_index] as usize;
-                let end = self.edge_offsets[domain_index + 1] as usize;
-                for &later in &self.edge_targets[start..end] {
-                    let remaining = self.viable[later as usize] & !conflict;
+                for later in targets(domain_index) {
+                    let remaining = self.viable[later] & !conflict;
                     if remaining == RegisterMask::EMPTY {
                         return None;
                     }
-                    self.viable[later as usize] = remaining;
+                    self.viable[later] = remaining;
                 }
             }
             if has_hints {
@@ -676,6 +699,32 @@ mod tests {
     use selected_instructions::{
         SelectedBlockId, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
     };
+
+    #[test]
+    fn forward_words_preserve_sparse_targets_across_word_boundaries() {
+        let words = [
+            ForwardWord {
+                base: 0,
+                next: u32::MAX,
+                bits: 1 | (1 << 63),
+            },
+            ForwardWord {
+                base: 64,
+                next: 0,
+                bits: 1 | (1 << 62),
+            },
+            ForwardWord {
+                base: 1024,
+                next: 1,
+                bits: 1 << 63,
+            },
+        ];
+        assert_eq!(
+            forward_targets(&words, 2).collect::<Vec<_>>(),
+            [1087, 64, 126, 0, 63]
+        );
+        assert_eq!(forward_targets(&words, u32::MAX).next(), None);
+    }
 
     #[test]
     fn dominance_handles_a_diamond_with_backedge_and_rejects_unreachable_blocks() {

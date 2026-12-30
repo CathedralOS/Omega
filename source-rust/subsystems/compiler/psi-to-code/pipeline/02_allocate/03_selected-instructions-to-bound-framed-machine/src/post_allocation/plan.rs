@@ -362,11 +362,14 @@ pub(crate) struct LoweringScratch {
 
 /// Lower one allocated function into its single-function `MachineRows` and run
 /// declared post-allocation form rules immediately while effects are hot.
-pub(crate) fn lower_single_function_rows(
+pub(crate) fn lower_single_function_rows<'effects>(
     function_index: usize,
     function: &SelectedFunction,
     homes: &FunctionRegisterHomes,
-    effects: &selected_instruction_analyses::PreparedFunctionEffects<'_, '_>,
+    effects: &impl Fn() -> Result<
+        &'effects selected_instruction_analyses::PreparedFunctionEffects<'effects, 'effects>,
+        selected_instruction_analyses::MachineEffectError,
+    >,
     preverified: Option<&selected_instructions::PreparedMachineEffectCatalog>,
     physical: &ValidatedPhysicalRegisterModel,
     view_info: &[ViewInfo],
@@ -464,7 +467,7 @@ fn lower_functions(
                 lowering
                     .lower_function(
                         function_index,
-                        &prepared,
+                        &|| Ok(&prepared),
                         None,
                         function,
                         home_function,
@@ -509,8 +512,11 @@ struct LoweringContext<'a> {
 /// instructions. Calls still need record resolution. Delegate malformed stores
 /// and missing or ambiguous declarations to the original diagnostic path.
 #[inline]
-pub(crate) fn for_instruction_preverified<T>(
-    effects: &selected_instruction_analyses::PreparedFunctionEffects<'_, '_>,
+pub(crate) fn for_instruction_preverified<'effects, T>(
+    effects: &impl Fn() -> Result<
+        &'effects selected_instruction_analyses::PreparedFunctionEffects<'effects, 'effects>,
+        selected_instruction_analyses::MachineEffectError,
+    >,
     preverified: Option<&selected_instructions::PreparedMachineEffectCatalog>,
     instruction: &SelectedInstruction,
     consume: impl FnOnce(&Arc<[Arc<MachineAlternative>]>) -> T,
@@ -530,16 +536,19 @@ pub(crate) fn for_instruction_preverified<T>(
     {
         return Ok(consume(&declaration.alternatives));
     }
-    effects.for_instruction(instruction, consume)
+    effects()?.for_instruction(instruction, consume)
 }
 
 impl LoweringContext<'_> {
     /// Append one function's baseline rows and record which of them a selected
     /// rule may rewrite.
-    fn lower_function(
+    fn lower_function<'effects>(
         &self,
         function_index: usize,
-        prepared_effects: &selected_instruction_analyses::PreparedFunctionEffects<'_, '_>,
+        prepared_effects: &impl Fn() -> Result<
+            &'effects selected_instruction_analyses::PreparedFunctionEffects<'effects, 'effects>,
+            selected_instruction_analyses::MachineEffectError,
+        >,
         preverified: Option<&selected_instructions::PreparedMachineEffectCatalog>,
         function: &SelectedFunction,
         homes: &FunctionRegisterHomes,
