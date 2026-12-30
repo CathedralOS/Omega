@@ -83,7 +83,7 @@ pub fn bottom_up_slot_waves(
     slots: &[usize],
     max_wave: usize,
 ) -> Vec<Vec<usize>> {
-    slot_waves(module, slots, max_wave, None)
+    slot_waves(module, slots, max_wave, None, 1)
 }
 
 impl crate::module_analyses::ModuleSummaryTable {
@@ -104,7 +104,23 @@ impl crate::module_analyses::ModuleSummaryTable {
         slots: &[usize],
         max_wave: usize,
     ) -> Vec<Vec<usize>> {
-        slot_waves(module, slots, max_wave, self.get(0).map(|_| self))
+        slot_waves(module, slots, max_wave, self.get(0).map(|_| self), 1)
+    }
+
+    // Descriptor workers can resolve a missing callee on demand within a
+    // wave. Keep strict publication boundaries for small selections.
+    pub(crate) fn descriptor_waves(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        slots: &[usize],
+        max_wave: usize,
+    ) -> Vec<Vec<usize>> {
+        let min_wave = if slots.len() < 256 {
+            1
+        } else {
+            (worker_budget::current_workers() * 4).max(64).min(max_wave)
+        };
+        slot_waves(module, slots, max_wave, Some(self), min_wave)
     }
 }
 
@@ -113,6 +129,7 @@ fn slot_waves(
     slots: &[usize],
     max_wave: usize,
     tiles: Option<&crate::module_analyses::ModuleSummaryTable>,
+    min_wave: usize,
 ) -> Vec<Vec<usize>> {
     let max_wave = max_wave.max(1);
     if tiles.is_none() && slots.len() <= max_wave {
@@ -215,8 +232,21 @@ fn slot_waves(
         for (&slot, level) in slots.iter().zip(levels) {
             groups[level - 1].push(slot);
         }
-        let mut waves = Vec::new();
-        for group in groups.into_iter().rev() {
+        let mut waves = Vec::<Vec<usize>>::new();
+        let mut levels = groups.into_iter().rev().peekable();
+        while let Some(mut group) = levels.next() {
+            // Never pull a wide level into a sparse tail, even when there
+            // is room left in the current eviction batch.
+            while group.len() < min_wave
+                && let Some(next) = levels
+                    .next_if(|next| next.len() < min_wave && group.len() + next.len() <= max_wave)
+            {
+                group.extend(next);
+            }
+            if group.len() <= max_wave {
+                waves.push(group);
+                continue;
+            }
             // Balance the last batch too, so 513 siblings don't leave one alone.
             let width = group.len().div_ceil(group.len().div_ceil(max_wave));
             waves.extend(group.chunks(width).map(<[usize]>::to_vec));
@@ -414,11 +444,9 @@ fn derive_write_frames(
     checked_provider_count += stale_count;
     let keep_warm_module = module.machines.len() <= KEEP_WARM_WRITE_FRAME_MACHINES;
     let waves = if analyses.tiles().get(0).is_some() {
-        analyses.tiles().bottom_up_slot_waves_from_tiles(
-            module,
-            &included_slots,
-            WRITE_FRAME_WAVE_MACHINES,
-        )
+        analyses
+            .tiles()
+            .descriptor_waves(module, &included_slots, WRITE_FRAME_WAVE_MACHINES)
     } else {
         bottom_up_slot_waves(module, &included_slots, WRITE_FRAME_WAVE_MACHINES)
     };
@@ -431,39 +459,23 @@ fn derive_write_frames(
     // Stage 05 owns the tiled rows through frame publication. Independent
     // inference borrows its input rows and must release temporary callees.
     let keep_storage_rows = keep_warm_module && analyses.tiles().get(0).is_some();
+    if keep_storage_rows && checked_provider_count == 0 {
+        let rows = analyses.borrowed_storage_write_frame_rows_for(&included_slots, unreadable)?;
+        infer_shared_frames(analyses, &rows, waves, &mut frames)?;
+        return Ok(frames);
+    }
     let mut warm = (!keep_storage_rows && module.machines.len() > WRITE_FRAME_WAVE_MACHINES)
         .then(|| analyses.warm_borrowed_storage_slots());
     for wave_slots in waves {
         let rows = if checked_provider_count == 0 {
             let shared_rows =
                 analyses.borrowed_storage_write_frame_rows_for(&wave_slots, unreadable)?;
-            let new_analysis = || {
-                analyses.analysis(
-                    crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                    &shared_rows,
-                )
-            };
-            let infer = |worker: &mut Option<_>, slot: usize| {
-                let machine = &module.machines[slot];
-                if publish_scalar_leaf(
-                    machine,
-                    shared_rows.view(),
-                    analyses.borrowed_storage_summaries(),
-                ) {
-                    return Ok((machine.id, Some(Vec::new())));
-                }
-                let analysis = worker.get_or_insert_with(new_analysis);
-                let result = machine_write_frame(machine, analysis)
-                    .map_err(|detail| WriteFrameError::at(machine.id, detail));
-                analysis.release_storage_snapshots();
-                result.map(|frame| (machine.id, frame))
-            };
-            for result in crate::ordered_work::map_in_order(wave_slots.clone(), || None, infer) {
-                let (identity, frame) = result?;
-                *frames.get_mut(identity).ok_or_else(|| {
-                    WriteFrameError::at(identity, "write-frame owner disappeared")
-                })? = frame;
-            }
+            infer_shared_frames(
+                analyses,
+                &shared_rows,
+                std::iter::once(wave_slots.clone()),
+                &mut frames,
+            )?;
             shared_rows
         } else {
             let affected_summaries = affected_summaries
@@ -553,6 +565,55 @@ fn derive_write_frames(
     }
     drop(override_cache);
     Ok(frames)
+}
+
+fn infer_shared_frames(
+    analyses: &crate::ModuleAnalyses<'_>,
+    shared_rows: &crate::DescriptorRows<'_>,
+    waves: impl IntoIterator<Item = Vec<usize>>,
+    frames: &mut IdTable<MachineId, terminal_psi::PublishedWriteFrame>,
+) -> Result<(), WriteFrameError> {
+    let module = analyses.module();
+    let mut serial_worker = None;
+    let new_analysis = || {
+        analyses.analysis(
+            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+            shared_rows,
+        )
+    };
+    let infer = |worker: &mut Option<_>, slot: usize| {
+        let machine = &module.machines[slot];
+        if publish_scalar_leaf(
+            machine,
+            shared_rows.view(),
+            analyses.borrowed_storage_summaries(),
+        ) {
+            return Ok((machine.id, Some(Vec::new())));
+        }
+        let analysis = worker.get_or_insert_with(new_analysis);
+        let result = machine_write_frame(machine, analysis)
+            .map_err(|detail| WriteFrameError::at(machine.id, detail));
+        analysis.release_storage_snapshots();
+        result.map(|frame| (machine.id, frame))
+    };
+    for wave_slots in waves {
+        let results = if crate::ordered_work::workers_for(wave_slots.len()) == 1 {
+            wave_slots
+                .into_iter()
+                .map(|slot| infer(&mut serial_worker, slot))
+                .collect()
+        } else {
+            crate::ordered_work::map_in_order(wave_slots, || None, infer)
+        };
+        for result in results {
+            let (identity, frame) = result?;
+            *frames
+                .get_mut(identity)
+                .ok_or_else(|| WriteFrameError::at(identity, "write-frame owner disappeared"))? =
+                frame;
+        }
+    }
+    Ok(())
 }
 
 // Frame inference checked every machine ID against its table position before reading bodies.
@@ -1496,6 +1557,150 @@ mod tests {
         for machine in &module.machines {
             assert_eq!(serial.get(machine.id), Some(&Some(Vec::new())));
         }
+    }
+
+    #[test]
+    fn sparse_call_chain_keeps_wide_leaves_first_and_preserves_descriptor_results() {
+        use crate::module_analyses::tests::machine;
+        use semantic_vocabulary::{
+            BooleanWidth, OperationId, PlaceId, StructuralPlaceKind, StructuralTypeId,
+        };
+        use terminal_psi::{
+            BoundaryParameterKind, Operation, OperationKind, OperationResult, StructuralAccess,
+            StructuralArgument, StructuralMultiplicity, StructuralParameterDeclaration,
+            StructuralPlaceDeclaration, StructuralTypeDeclaration, StructuralTypeShape,
+            TerminalIdentityIndex,
+        };
+
+        let mut module = TerminalModule::declarations();
+        let scalar = StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(1).unwrap(),
+            identity: TerminalIdentityIndex(1),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                BooleanWidth::BYTE,
+            )),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let reference = StructuralTypeDeclaration {
+            id: StructuralTypeId::new(2).unwrap(),
+            identity: TerminalIdentityIndex(2),
+            shape: StructuralTypeShape::Reference {
+                referent: scalar.id,
+                access: StructuralAccess::SharedBorrow,
+            },
+            ..scalar.clone()
+        };
+        let structural_type = reference.id;
+        module.types.structural_types = vec![scalar, reference];
+        let place = PlaceId::new(1).unwrap();
+        let call = |ordinal, callee| {
+            Operation::unsuspended(
+                OperationId::new(ordinal).unwrap(),
+                OperationResult::Unit,
+                OperationKind::CallUnit {
+                    callee: MachineId::new(callee).unwrap(),
+                    arguments: Default::default(),
+                    structural_arguments: vec![StructuralArgument {
+                        place,
+                        path: Default::default(),
+                        access: StructuralAccess::Owned,
+                    }]
+                    .into(),
+                    erased_arguments: Default::default(),
+                    erased_proof_arguments: Default::default(),
+                    claim_transfers: Default::default(),
+                    requirement_obligations: Default::default(),
+                    crash_continuations: Default::default(),
+                },
+            )
+        };
+        for identity in 1..=330 {
+            let operations = if identity == 30 {
+                (31..=330).map(|callee| call(callee - 30, callee)).collect()
+            } else if identity < 30 {
+                vec![call(1, identity + 1), call(2, 31)]
+            } else {
+                Vec::new()
+            };
+            let mut body = machine(identity, operations);
+            body.structural_places = vec![StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }]
+            .into();
+            body.structural_parameters
+                .push(StructuralParameterDeclaration {
+                    place,
+                    position: 0,
+                    structural_type,
+                    access: StructuralAccess::Owned,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Default::default(),
+                    projected_qualifications: Default::default(),
+                    additional_input_qualifications: Default::default(),
+                });
+            body.parameter_order.push(BoundaryParameterKind::Structural);
+            module.machines.push(body);
+        }
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let parallel = workers > 1;
+                    let mut analyses =
+                        crate::ModuleAnalyses::new_for_storage(&module, parallel).unwrap();
+                    let slots = (0..330).collect::<Vec<_>>();
+                    for width in [WRITE_FRAME_WAVE_MACHINES, slots.len()] {
+                        let waves = analyses.tiles().descriptor_waves(&module, &slots, width);
+                        assert!(waves.len() <= 8);
+                        assert_eq!(waves[0], (30..330).collect::<Vec<_>>());
+                        assert_eq!(
+                            waves[1..].iter().flatten().copied().collect::<Vec<_>>(),
+                            (0..30).rev().collect::<Vec<_>>()
+                        );
+                    }
+                    let frames =
+                        derive_write_frames(&mut analyses, &|_| true, &|_| Ok(())).unwrap();
+                    let cold = crate::ModuleAnalyses::new_for_storage(&module, parallel).unwrap();
+                    let candidates = crate::reference_ends::CandidateWave::new(
+                        &cold,
+                        module.machines.iter().map(|machine| machine.id).collect(),
+                    )
+                    .unwrap_or_else(|error| panic!("{}", error.detail));
+                    let ends = candidates
+                        .map_nonempty(parallel, |slot, ends, _| {
+                            if parallel && slot < 30 {
+                                assert!(cold.holds_summary(module.machines[30].id));
+                            }
+                            let groups = ends
+                                .iter()
+                                .map(|(&position, releases)| {
+                                    (
+                                        position,
+                                        releases
+                                            .iter()
+                                            .map(|release| release.argument.clone())
+                                            .collect::<Vec<_>>(),
+                                    )
+                                })
+                                .collect::<Vec<_>>();
+                            (slot, groups)
+                        })
+                        .unwrap_or_else(|error| panic!("{}", error.detail));
+                    assert!(!ends.is_empty());
+                    (frames, ends)
+                })
+        };
+        assert_eq!(run(1), run(16));
     }
 
     #[test]
