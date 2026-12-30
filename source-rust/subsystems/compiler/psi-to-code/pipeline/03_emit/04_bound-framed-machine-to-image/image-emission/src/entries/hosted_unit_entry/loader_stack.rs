@@ -145,21 +145,13 @@ pub(super) fn validate(
         if *relocations != expected || linked[..bytes.len() - 4] != bytes[..bytes.len() - 4] {
             return Err(invalid("Windows exit relocation or call sequence changed"));
         }
-        let name = native_object::object_symbol_name(&expected_object, exit);
-        let mut thunks = output.executable_regions.regions.iter().filter(|region| {
-            region.origin == image::FinalExecutableRegionOrigin::ImportThunk
-                && region.symbol.as_ref() == name
-        });
-        let thunk = thunks
-            .next()
-            .filter(|_| thunks.next().is_none())
-            .ok_or_else(|| invalid("expected one ExitProcess thunk"))?;
+        let thunk_offset = super::exit_thunk_offset(&expected_object, exit, output)?;
         image::validate_relative_relocation_target(
             kind,
             &output.final_text_bytes,
             field,
             0,
-            thunk.section_offset as u64,
+            thunk_offset,
         )?;
     } else if *relocations != *artifact.relocations || linked != bytes {
         return Err(invalid("loader call or completion changed"));

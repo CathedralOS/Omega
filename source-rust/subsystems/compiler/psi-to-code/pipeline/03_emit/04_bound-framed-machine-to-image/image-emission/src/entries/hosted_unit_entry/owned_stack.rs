@@ -102,6 +102,21 @@ pub(super) fn validate(
         .text_address
         .checked_add(artifact.entry_function().text_offset as u64)
         .ok_or_else(invalid)?;
+    let exit_address = target_vocabulary::CompilerImport::process_exit_for_target(target)
+        .map(|import| {
+            let symbol =
+                native_object::object_symbol_handle_by_foreign_locator(object, import.locator());
+            if !object.layout.symbols.is_valid(symbol) {
+                return Err(invalid());
+            }
+            let offset = super::exit_thunk_offset(object, symbol, output)?;
+            output
+                .final_image_layout
+                .text_address
+                .checked_add(offset)
+                .ok_or_else(invalid)
+        })
+        .transpose()?;
     if target.architecture == target::Architecture::Aarch64 {
         crate::entries::hosted_receiver::validate_aarch64_entry(
             target,
@@ -111,6 +126,7 @@ pub(super) fn validate(
             output.final_image_layout.bss_address,
             partitions,
             &[],
+            exit_address,
         )
     } else {
         validate_x86_64(
@@ -120,6 +136,7 @@ pub(super) fn validate(
             entry,
             output.final_image_layout.bss_address,
             partitions,
+            exit_address,
         )
     }
 }
@@ -131,16 +148,23 @@ fn validate_x86_64(
     entry: u64,
     bss: u64,
     partitions: HostedEntryPartitions,
+    exit_address: Option<u64>,
 ) -> Result<(), Diagnostic> {
     let is_windows = target == target::NativeTarget::windows_x64();
-    let tail: &[u8] = if target == target::NativeTarget::linux_x64() {
+    if is_windows != exit_address.is_some() {
+        return Err(invalid());
+    }
+    let tail: &[u8] = if is_windows {
+        // Aligned call frame on the original loader stack, then zero ECX.
+        &[0x48, 0x83, 0xec, 40, 0x31, 0xc9]
+    } else if target == target::NativeTarget::linux_x64() {
         crate::hosted_loader::LINUX_X64_EXIT_ZERO
     } else {
         &[0x31, 0xc0, 0xc3]
     };
     // 7B save rsp + 7B load stack_top + optional 4B `sub rsp, 0x20` (Windows shadow space)
     // + 5B `call entry` + 7B restore rsp = 26 (+ 4 on Windows) bytes before the exit tail.
-    let expected_len = 26 + usize::from(is_windows) * 4 + tail.len();
+    let expected_len = 26 + usize::from(is_windows) * 4 + tail.len() + usize::from(is_windows) * 5;
     if bytes.len() != expected_len {
         return Err(invalid());
     }
@@ -172,6 +196,9 @@ fn validate_x86_64(
         continuation,
     )?;
     read_exact(bytes, &mut cursor, tail)?;
+    if let Some(exit) = exit_address {
+        read_pointer(bytes, address, &mut cursor, &[0xe8], exit)?;
+    }
     debug_assert_eq!(cursor, bytes.len());
     Ok(())
 }

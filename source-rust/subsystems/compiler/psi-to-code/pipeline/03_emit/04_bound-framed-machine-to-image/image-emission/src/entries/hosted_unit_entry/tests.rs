@@ -1,7 +1,9 @@
 // Unit tests for `hosted_unit_entry`: verifies loader-stack and AArch64 owned-stack shim
 // validation plus PE32+, ELF64, and Mach-O `LC_MAIN` header entry-point checks.
 
-fn placed_hosted_code(
+pub(super) const EXIT_THUNK: u64 = 0x9000;
+
+pub(super) fn placed_hosted_code(
     target: target::NativeTarget,
     mode: machine_code::hosted_entry::HostedEntryMode,
     address: u64,
@@ -10,7 +12,7 @@ fn placed_hosted_code(
     stack_top: u64,
 ) -> Vec<u8> {
     use entry_planning::test_support::hosted_entry::plan_hosted_entry;
-    use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol};
+    use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol, HostedEntryMode};
     use placement::encoding::test_support::encode_hosted_entry;
     let code = encode_hosted_entry(plan_hosted_entry(target, mode, &[]).unwrap()).unwrap();
     let mut bytes = code.bytes;
@@ -25,6 +27,7 @@ fn placed_hosted_code(
             {
                 continue;
             }
+            EntrySymbol::Import(0) if mode == HostedEntryMode::OwnedStack => EXIT_THUNK,
             EntrySymbol::PrivateRam(_)
             | EntrySymbol::ObservationHeader(_)
             | EntrySymbol::Import(_) => panic!("unexpected unit entry address"),
@@ -132,6 +135,7 @@ fn planned_aarch64_owned_entries_pass_independent_byte_and_address_checks() {
                     bss,
                     partitions,
                     &[],
+                    (target == target::NativeTarget::windows_arm64()).then_some(EXIT_THUNK),
                 )
             };
             validate(&bytes, entry).unwrap();

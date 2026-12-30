@@ -294,6 +294,26 @@ fn unique_region_in_slice<R>(
         == 1
 }
 
+// The loader and private-stack checkers must resolve the very same import.
+fn exit_thunk_offset(
+    object: &ObjectPlan,
+    exit: ObjectSymbolHandle,
+    output: &image::EmittedImageOutput,
+) -> Result<u64, Diagnostic> {
+    let name = native_object::object_symbol_name(object, exit);
+    let [offset] = super::hosted_receiver::instructions::resolve_import_thunk_addresses(
+        &output.executable_regions.regions,
+        0,
+        &[name.to_owned()],
+        &|| {
+            Diagnostic::error("expected one ExitProcess thunk")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+        },
+        |region| (region.origin, region.symbol.as_ref(), region.section_offset),
+    )?;
+    Ok(offset)
+}
+
 pub(crate) fn validate_unit_shim(
     shim: &EntryShim,
     artifact: &crate::ObjectArtifact,

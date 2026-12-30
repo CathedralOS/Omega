@@ -5,8 +5,8 @@
 // `LoaderStack` invokes the body on the selected process stack (and exits via
 // `ExitProcess` on Windows so lingering worker threads cannot keep the process
 // alive); `LinuxArguments` prepends Linux initial-stack argv/envp extraction;
-// `OwnedStack` switches to a private BSS stack and restores the loader stack on
-// return; and `Receiver` initializes per-parameter private RAM buffers, permutes
+// `OwnedStack` switches to a private BSS stack and restores the loader stack
+// before terminating; and `Receiver` initializes per-parameter private RAM buffers, permutes
 // their addresses into ABI argument registers according to `runtime_position`,
 // invokes the body, and streams each buffer plus its observation header to stdout
 // (via raw syscalls on Linux/Darwin or imported Win32 file APIs on Windows).
@@ -119,13 +119,22 @@ pub(super) fn plan_with_stack(
                 EntrySymbol::Scratch,
                 0,
             );
-            operations.push(Operation::X86Fixed(
-                if target == NativeTarget::linux_x64() {
-                    X86Template::LinuxUnitExitZero
-                } else {
-                    X86Template::ReturnZero
-                },
-            ));
+            if let Some(exit) = target_vocabulary::CompilerImport::process_exit_for_target(target) {
+                // The restored loader stack needs its own aligned Win64 call frame.
+                operations.push(Operation::X86Stack {
+                    bytes: 40,
+                    release: false,
+                });
+                plan_windows_exit(target, exit, &mut operations, &mut imports);
+            } else {
+                operations.push(Operation::X86Fixed(
+                    if target == NativeTarget::linux_x64() {
+                        X86Template::LinuxUnitExitZero
+                    } else {
+                        X86Template::ReturnZero
+                    },
+                ));
+            }
         }
         HostedEntryMode::Receiver if target == NativeTarget::windows_arm64() => {
             plan_windows_aarch64(storage, &mut operations, &mut imports)?
@@ -133,7 +142,7 @@ pub(super) fn plan_with_stack(
         HostedEntryMode::OwnedStack | HostedEntryMode::Receiver
             if target.architecture == Architecture::Aarch64 =>
         {
-            plan_aarch64(target, storage, &mut operations)?
+            plan_aarch64(target, storage, &mut operations, &mut imports)?
         }
         HostedEntryMode::Receiver if target == NativeTarget::windows_x64() => {
             plan_windows(storage, &mut operations, &mut imports)?
@@ -235,32 +244,18 @@ fn plan_loader(
     operations: &mut Vec<Operation>,
     imports: &mut Vec<target::NormalizedForeignLocator>,
 ) -> Result<(), &'static str> {
-    // A foreign call can leave Windows worker threads running. Returning from
-    // the raw PE entry ends only this thread. Exit after the body has cleaned up.
     if let Some(exit) = target_vocabulary::CompilerImport::process_exit_for_target(target) {
-        let (frame, status) = if target.architecture == Architecture::X86_64 {
-            // Reuse the aligned call frame and shadow space for both calls.
-            (
-                Operation::X86Stack {
-                    bytes: 40,
-                    release: false,
-                },
-                Operation::X86Fixed(X86Template::WindowsExitStatusZero),
-            )
+        // Reuse the aligned call frame for the body and process exit.
+        operations.push(if target.architecture == Architecture::X86_64 {
+            Operation::X86Stack {
+                bytes: 40,
+                release: false,
+            }
         } else {
-            (
-                Operation::A64Fixed(A64Template::SaveLoaderFrame),
-                Operation::A64Fixed(A64Template::WindowsExitStatusZero),
-            )
-        };
-        let destination = EntrySymbol::Import(imports.len());
-        imports.push(exit.locator().clone());
-        operations.extend([
-            frame,
-            Operation::Call(EntrySymbol::Body),
-            status,
-            Operation::Call(destination),
-        ]);
+            Operation::A64Fixed(A64Template::SaveLoaderFrame)
+        });
+        operations.push(Operation::Call(EntrySymbol::Body));
+        plan_windows_exit(target, exit, operations, imports);
         return Ok(());
     }
     if target.architecture == Architecture::Aarch64 {
@@ -305,10 +300,29 @@ fn plan_loader(
     Ok(())
 }
 
+// A raw PE entry returns from just the primary thread. Even an independent
+// component import can leave loader workers alive after the body returns.
+fn plan_windows_exit(
+    target: NativeTarget,
+    exit: target_vocabulary::CompilerImport,
+    operations: &mut Vec<Operation>,
+    imports: &mut Vec<target::NormalizedForeignLocator>,
+) {
+    let destination = EntrySymbol::Import(imports.len());
+    imports.push(exit.locator().clone());
+    operations.push(if target.architecture == Architecture::X86_64 {
+        Operation::X86Fixed(X86Template::WindowsExitStatusZero)
+    } else {
+        Operation::A64Fixed(A64Template::WindowsExitStatusZero)
+    });
+    operations.push(Operation::Call(destination));
+}
+
 fn plan_aarch64(
     target: NativeTarget,
     storage: &[ReceiverStorage],
     operations: &mut Vec<Operation>,
+    imports: &mut Vec<target::NormalizedForeignLocator>,
 ) -> Result<(), &'static str> {
     let darwin = target == NativeTarget::macos_arm64();
     if !darwin && target != NativeTarget::linux_arm64() && !storage.is_empty() {
@@ -381,11 +395,19 @@ fn plan_aarch64(
         register: 9,
         destination: EntrySymbol::Scratch,
     });
-    operations.push(Operation::A64Fixed(if returns_to_loader(target) {
-        A64Template::DarwinComplete
+    if let Some(exit) = target_vocabulary::CompilerImport::process_exit_for_target(target) {
+        // SaveStackLink stores the original SP in the first scratch word.
+        operations.push(Operation::A64Fixed(
+            A64Template::WindowsRestoreObserverStack,
+        ));
+        plan_windows_exit(target, exit, operations, imports);
     } else {
-        A64Template::LinuxComplete
-    }));
+        operations.push(Operation::A64Fixed(if returns_to_loader(target) {
+            A64Template::DarwinComplete
+        } else {
+            A64Template::LinuxComplete
+        }));
+    }
     Ok(())
 }
 

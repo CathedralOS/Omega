@@ -94,7 +94,7 @@ fn windows_arm64_receiver_uses_windows_imports_and_preserves_teb_and_callee_save
 }
 
 #[test]
-fn windows_loader_entries_exit_the_process_after_the_body() {
+fn windows_unit_entries_exit_the_process_after_the_body() {
     for (target, exit) in [
         (
             NativeTarget::windows_x64(),
@@ -105,19 +105,37 @@ fn windows_loader_entries_exit_the_process_after_the_body() {
             target_vocabulary::CompilerImport::WindowsArm64ProcessExit,
         ),
     ] {
-        let loader = plan_hosted_entry(target, HostedEntryMode::LoaderStack, &[]).unwrap();
-        assert_eq!(loader.imports(), std::slice::from_ref(exit.locator()));
-        assert!(matches!(
-            loader.into_parts().1.as_slice(),
-            [
-                _,
-                Operation::Call(EntrySymbol::Body),
-                _,
-                Operation::Call(EntrySymbol::Import(0))
-            ]
-        ));
-        let owned = plan_hosted_entry(target, HostedEntryMode::OwnedStack, &[]).unwrap();
-        assert!(owned.imports().is_empty());
+        for mode in [HostedEntryMode::LoaderStack, HostedEntryMode::OwnedStack] {
+            let plan = plan_hosted_entry(target, mode, &[]).unwrap();
+            assert_eq!(plan.imports(), std::slice::from_ref(exit.locator()));
+            let operations = plan.into_parts().1;
+            let (before_exit, tail) = operations.split_at(operations.len() - 2);
+            let body = Operation::Call(EntrySymbol::Body);
+            match mode {
+                HostedEntryMode::LoaderStack => {
+                    assert!(matches!(before_exit, [_, call] if *call == body))
+                }
+                HostedEntryMode::OwnedStack => {
+                    assert!(matches!(before_exit, [.., call, _, _] if *call == body));
+                    assert!(matches!(
+                        before_exit.last(),
+                        Some(
+                            Operation::X86Stack {
+                                bytes: 40,
+                                release: false
+                            } | Operation::A64Fixed(A64Template::WindowsRestoreObserverStack)
+                        )
+                    ));
+                }
+                HostedEntryMode::Receiver | HostedEntryMode::LinuxArguments => unreachable!(),
+            }
+            let zero = if target == NativeTarget::windows_x64() {
+                Operation::X86Fixed(X86Template::WindowsExitStatusZero)
+            } else {
+                Operation::A64Fixed(A64Template::WindowsExitStatusZero)
+            };
+            assert_eq!(tail, [zero, Operation::Call(EntrySymbol::Import(0))]);
+        }
     }
 }
 
