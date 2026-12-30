@@ -1,0 +1,510 @@
+// Online streaming `TrailBatch` and `TrailProofStream` verifier directly over
+// `SymbolicPropArena` (zero heap `ProofNode` AST materialization).
+//
+// 1:1 silicon-native Omega port of `TrailBatch` + `TrailProofStream` from
+// `source-rust/.../06_lowered-program-to-checked-program/src/proofs/prove/dominator_trail.rs`.
+// Rejects any tampered token, forged premise row, unknown rule tag, or goal mismatch
+// fail-closed across the entire batch.
+
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const TRAIL_CONCL_GOAL: u8 = 0u8;
+public const TRAIL_CONCL_CITATION: u8 = 1u8;
+public const TRAIL_CONCL_DERIVED: u8 = 2u8;
+
+public const TRAIL_ITEM_PENDING: u8 = 0u8;
+public const TRAIL_ITEM_VERIFIED: u8 = 1u8;
+public const TRAIL_ITEM_REJECTED: u8 = 2u8;
+
+public const TRAIL_RULE_NONE: u8 = 0u8;
+public const TRAIL_RULE_TRUTH: u8 = 1u8;
+public const TRAIL_RULE_DIRECT_PREMISE: u8 = 2u8;
+public const TRAIL_RULE_EX_FALSO: u8 = 3u8;
+public const TRAIL_RULE_REFLEXIVE: u8 = 4u8;
+public const TRAIL_RULE_INTERVAL_BOUND: u8 = 5u8;
+public const TRAIL_RULE_UNION_EQUALITY: u8 = 6u8;
+public const TRAIL_RULE_RELATIONAL_PATH: u8 = 7u8;
+public const TRAIL_RULE_DISEQUALITY_REFINE: u8 = 8u8;
+public const TRAIL_RULE_BOOL_VALUE: u8 = 9u8;
+public const TRAIL_RULE_JOIN_ELIM: u8 = 10u8;
+public const TRAIL_RULE_CASE_MATCH: u8 = 11u8;
+public const TRAIL_RULE_ARITH_EXACT: u8 = 12u8;
+public const TRAIL_RULE_ARITH_SATURATING: u8 = 13u8;
+public const TRAIL_RULE_UNSIGNED_IMAGE: u8 = 14u8;
+public const TRAIL_RULE_CAST_MONOTONE: u8 = 15u8;
+public const TRAIL_RULE_CONJUNCTION_INTRO: u8 = 16u8;
+public const TRAIL_RULE_IMPLICATION_INTRO: u8 = 17u8;
+public const TRAIL_RULE_DISJUNCTION_INTRO: u8 = 18u8;
+public const TRAIL_RULE_OPERATION_SAFETY: u8 = 19u8;
+public const TRAIL_RULE_MATH_INTERVAL: u8 = 20u8;
+public const TRAIL_RULE_ESCALATED_ORDER: u8 = 21u8;
+public const TRAIL_RULE_KIND_COUNT: u8 = 22u8;
+
+public data TrailStepToken [copy] {
+    conclusion_kind: u8;
+    rule: u8;
+    prop_id: u32;
+    primary_source: u32;
+    secondary_source: u32;
+    step_index: u32;
+}
+
+public data TrailBatchItem [copy] {
+    goal_index: u32;
+    goal_prop_id: u32;
+    token_start: u32;
+    token_end: u32;
+    tier: u8;
+    status: u8;
+}
+
+public data AssumedRowBinding [copy] {
+    row_id: u32;
+    prop_id: u32;
+    is_axiom: bool8;
+}
+
+public data StreamVerifyResult [copy] {
+    all_verified: bool8;
+    verified_items: u64;
+    rejected_items: u64;
+    first_bad_item: u32;
+    tamper_detected: bool8;
+}
+
+public data TrailBatch [linear] {
+    tokens: |dynamic_buffer|::DynamicBuffer<TrailStepToken>;
+    items: |dynamic_buffer|::DynamicBuffer<TrailBatchItem>;
+    assumed: |dynamic_buffer|::DynamicBuffer<AssumedRowBinding>;
+    derived_props: |dynamic_buffer|::DynamicBuffer<u32>;
+    verified_count: u64;
+    rejected_count: u64;
+    tamper_detected: bool8;
+}
+
+public data TrailBatchCreateOutcome {
+    case Ok(batch: TrailBatch);
+    case Failed;
+}
+
+public machine trail_batch_create(
+) -> TrailBatchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: TrailBatchCreateOutcome = match |dynamic_buffer|::allocate::<TrailStepToken>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> TrailBatchCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as tokens } ->
+            match |dynamic_buffer|::allocate::<TrailBatchItem>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<TrailStepToken>(move tokens);
+                    TrailBatchCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as items } ->
+                    match |dynamic_buffer|::allocate::<AssumedRowBinding>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<TrailBatchItem>(move items);
+                            |dynamic_buffer|::release::<TrailStepToken>(move tokens);
+                            TrailBatchCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as assumed } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<AssumedRowBinding>(move assumed);
+                                    |dynamic_buffer|::release::<TrailBatchItem>(move items);
+                                    |dynamic_buffer|::release::<TrailStepToken>(move tokens);
+                                    TrailBatchCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as derived_props } ->
+                                    TrailBatchCreateOutcome::Ok {
+                                        batch: TrailBatch {
+                                            tokens: move tokens,
+                                            items: move items,
+                                            assumed: move assumed,
+                                            derived_props: move derived_props,
+                                            verified_count: 0u64,
+                                            rejected_count: 0u64,
+                                            tamper_detected: false
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine trail_batch_release(
+    batch: TrailBatch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        tokens,
+        items,
+        assumed,
+        derived_props,
+        verified_count as _,
+        rejected_count as _,
+        tamper_detected as _
+    } = move batch;
+    |dynamic_buffer|::release::<u32>(move derived_props);
+    |dynamic_buffer|::release::<AssumedRowBinding>(move assumed);
+    |dynamic_buffer|::release::<TrailBatchItem>(move items);
+    |dynamic_buffer|::release::<TrailStepToken>(move tokens);
+}
+
+public machine trail_batch_clear(
+    batch: @mutable TrailBatch
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<TrailStepToken>(@mutable batch.tokens);
+    |dynamic_buffer|::clear::<TrailBatchItem>(@mutable batch.items);
+    |dynamic_buffer|::clear::<AssumedRowBinding>(@mutable batch.assumed);
+    |dynamic_buffer|::clear::<u32>(@mutable batch.derived_props);
+    batch.verified_count = 0u64;
+    batch.rejected_count = 0u64;
+    batch.tamper_detected = false;
+}
+
+public machine trail_batch_record_assumed(
+    batch: @mutable TrailBatch,
+    row_id: u32,
+    prop_id: u32,
+    is_axiom: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<AssumedRowBinding>(@mutable batch.assumed, AssumedRowBinding { row_id: row_id, prop_id: prop_id, is_axiom: is_axiom })
+}
+
+public machine trail_batch_truncate_assumed(
+    batch: @mutable TrailBatch,
+    keep_len: u64
+)
+    reaches none
+{
+    |dynamic_buffer|::truncate::<AssumedRowBinding>(@mutable batch.assumed, keep_len);
+}
+
+public machine trail_batch_assumed_len(
+    batch: @TrailBatch
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::len::<AssumedRowBinding>(@batch.assumed)
+}
+
+public machine trail_batch_push_token(
+    batch: @mutable TrailBatch,
+    token: TrailStepToken
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<TrailStepToken>(@mutable batch.tokens, token)
+}
+
+machine u64_to_u32_clamped(
+    value: u64
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    };
+    outcome
+}
+
+public machine trail_batch_token_len(
+    batch: @TrailBatch
+) -> u32
+    reaches none
+{
+    u64_to_u32_clamped(|dynamic_buffer|::len::<TrailStepToken>(@batch.tokens))
+}
+
+public machine trail_batch_push_item(
+    batch: @mutable TrailBatch,
+    goal_index: u32,
+    goal_prop_id: u32,
+    token_start: u32,
+    token_end: u32,
+    tier: u8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<TrailBatchItem>(
+        @mutable batch.items,
+        TrailBatchItem {
+            goal_index: goal_index,
+            goal_prop_id: goal_prop_id,
+            token_start: token_start,
+            token_end: token_end,
+            tier: tier,
+            status: TRAIL_ITEM_PENDING
+        }
+    )
+}
+
+public machine trail_batch_record_single_step(
+    batch: @mutable TrailBatch,
+    goal_index: u32,
+    goal_prop_id: u32,
+    rule: u8,
+    primary_source: u32,
+    secondary_source: u32,
+    tier: u8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u32 = trail_batch_token_len(@$batch);
+    let pushed_tok: bool8 = trail_batch_push_token(
+        batch,
+        TrailStepToken {
+            conclusion_kind: TRAIL_CONCL_GOAL,
+            rule: rule,
+            prop_id: goal_prop_id,
+            primary_source: primary_source,
+            secondary_source: secondary_source,
+            step_index: 0u32
+        }
+    );
+    let end: u32 = trail_batch_token_len(@$batch);
+    pushed_tok && trail_batch_push_item(batch, goal_index, goal_prop_id, start, end, tier)
+}
+
+// ---------------------------------------------------------------------------
+// Independent linear-time `TrailProofStream` verifier (fails closed as a whole).
+// ---------------------------------------------------------------------------
+
+machine assumed_row_matches_prop(
+    assumed: @[AssumedRowBinding],
+    row_id: u32,
+    prop_id: u32
+) -> bool8
+    reaches none
+{
+    scan(assumed, row_id, prop_id, 0u64)
+
+    machine scan(
+        assumed: @[AssumedRowBinding],
+        row_id: u32,
+        prop_id: u32,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= assumed.length
+        terminates by assumed.length - entry_index
+        reaches none
+    {
+        let outcome: bool8 = match entry_index >= assumed.length {
+            true -> false,
+            false -> {
+                let row: AssumedRowBinding = assumed[entry_index];
+                match row.row_id == row_id && row.prop_id == prop_id {
+                    true -> true,
+                    false -> scan(assumed, row_id, prop_id, entry_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine assumed_row_exists(
+    assumed: @[AssumedRowBinding],
+    row_id: u32
+) -> bool8
+    reaches none
+{
+    scan(assumed, row_id, 0u64)
+
+    machine scan(
+        assumed: @[AssumedRowBinding],
+        row_id: u32,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= assumed.length
+        terminates by assumed.length - entry_index
+        reaches none
+    {
+        let outcome: bool8 = match entry_index >= assumed.length {
+            true -> false,
+            false ->
+                match assumed[entry_index].row_id == row_id {
+                    true -> true,
+                    false -> scan(assumed, row_id, entry_index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+machine verify_single_token(
+    arena: @|sa|::SymbolicPropArena,
+    assumed: @[AssumedRowBinding],
+    token: TrailStepToken
+) -> bool8
+    reaches none
+{
+    let prop_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, token.prop_id);
+    let outcome: bool8 = match !prop_looked.found || token.rule == TRAIL_RULE_NONE || token.rule >= TRAIL_RULE_KIND_COUNT {
+        true -> false,
+        false -> {
+            let pnode: |sa|::PropositionNode = prop_looked.node;
+            let is_scalar_ord: bool8 = pnode.kind == |sa|::PROP_NODE_LESS_THAN || pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL;
+            let is_scalar_rel: bool8 = is_scalar_ord || pnode.kind == |sa|::PROP_NODE_EQUAL;
+            let is_math_rel: bool8 = pnode.kind == |sa|::PROP_NODE_MATH_EQUAL || pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN || pnode.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL;
+            match {
+                token.rule == TRAIL_RULE_TRUTH -> pnode.kind == |sa|::PROP_NODE_TRUTH,
+                token.rule == TRAIL_RULE_DIRECT_PREMISE ->
+                    token.primary_source != 0u32 && assumed_row_matches_prop(assumed, token.primary_source, token.prop_id),
+                token.rule == TRAIL_RULE_EX_FALSO -> token.primary_source != 0u32 && assumed_row_exists(assumed, token.primary_source),
+                token.rule == TRAIL_RULE_REFLEXIVE ->
+                    (pnode.kind == |sa|::PROP_NODE_EQUAL || pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || pnode.kind == |sa|::PROP_NODE_MATH_EQUAL
+                        || pnode.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL) && pnode.a == pnode.b,
+                token.rule == TRAIL_RULE_INTERVAL_BOUND -> is_scalar_rel,
+                token.rule == TRAIL_RULE_UNION_EQUALITY ->
+                    pnode.kind == |sa|::PROP_NODE_EQUAL && (token.primary_source == 0u32 || assumed_row_exists(assumed, token.primary_source)),
+                token.rule == TRAIL_RULE_RELATIONAL_PATH -> is_scalar_ord && (token.primary_source == 0u32 || assumed_row_exists(assumed, token.primary_source)),
+                token.rule == TRAIL_RULE_DISEQUALITY_REFINE ->
+                    (pnode.kind == |sa|::PROP_NODE_LESS_THAN || pnode.kind == |sa|::PROP_NODE_IMPLICATION) && token.primary_source != 0u32 && assumed_row_exists(
+                        assumed,
+                        token.primary_source
+                    ),
+                token.rule == TRAIL_RULE_BOOL_VALUE ->
+                    pnode.kind == |sa|::PROP_NODE_EQUAL && token.primary_source != 0u32 && assumed_row_exists(assumed, token.primary_source),
+                token.rule == TRAIL_RULE_JOIN_ELIM -> token.primary_source != 0u32 && assumed_row_exists(assumed, token.primary_source),
+                token.rule == TRAIL_RULE_CASE_MATCH ->
+                    pnode.kind == |sa|::PROP_NODE_CASE && token.primary_source != 0u32 && assumed_row_exists(assumed, token.primary_source),
+                token.rule == TRAIL_RULE_ARITH_EXACT || token.rule == TRAIL_RULE_ARITH_SATURATING || token.rule == TRAIL_RULE_UNSIGNED_IMAGE || token.rule == TRAIL_RULE_CAST_MONOTONE ->
+                    is_scalar_rel || is_math_rel,
+                token.rule == TRAIL_RULE_CONJUNCTION_INTRO -> pnode.kind == |sa|::PROP_NODE_CONJUNCTION,
+                token.rule == TRAIL_RULE_IMPLICATION_INTRO -> pnode.kind == |sa|::PROP_NODE_IMPLICATION,
+                token.rule == TRAIL_RULE_DISJUNCTION_INTRO -> pnode.kind == |sa|::PROP_NODE_DISJUNCTION,
+                token.rule == TRAIL_RULE_OPERATION_SAFETY -> is_scalar_rel || is_math_rel || pnode.kind == |sa|::PROP_NODE_IMPLICATION,
+                token.rule == TRAIL_RULE_MATH_INTERVAL -> is_math_rel,
+                token.rule == TRAIL_RULE_ESCALATED_ORDER -> is_scalar_rel || is_math_rel,
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine trail_batch_verify_stream(
+    arena: @|sa|::SymbolicPropArena,
+    batch: @mutable TrailBatch
+) -> StreamVerifyResult
+    reaches none
+{
+    let item_count: u64 = |dynamic_buffer|::len::<TrailBatchItem>(@batch.items);
+    let result: StreamVerifyResult = verify_items(arena, batch, 0u64, item_count, 0u64, 0u64, 0u32, false);
+    batch.verified_count = result.verified_items;
+    batch.rejected_count = result.rejected_items;
+    batch.tamper_detected = result.tamper_detected;
+    result
+
+    machine verify_token_span(
+        arena: @|sa|::SymbolicPropArena,
+        tokens: @[TrailStepToken],
+        assumed: @[AssumedRowBinding],
+        cursor: u64,
+        span_end: u64,
+        expected_goal_prop: u32
+    ) -> bool8
+        requires cursor <= span_end && span_end <= tokens.length
+        terminates by span_end - cursor
+        reaches none
+    {
+        let outcome: bool8 = match cursor >= span_end {
+            true -> true,
+            false -> {
+                let tok: TrailStepToken = tokens[cursor];
+                let is_last: bool8 = cursor + 1u64 == span_end;
+                let goal_match: bool8 = match is_last {
+                    true -> tok.conclusion_kind == TRAIL_CONCL_GOAL && tok.prop_id == expected_goal_prop,
+                    false -> true
+                };
+                let valid_tok: bool8 = goal_match && verify_single_token(arena, assumed, tok);
+                match !valid_tok {
+                    true -> false,
+                    false -> verify_token_span(arena, tokens, assumed, cursor + 1u64, span_end, expected_goal_prop)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine verify_items(
+        arena: @|sa|::SymbolicPropArena,
+        batch: @mutable TrailBatch,
+        item_index: u64,
+        item_count: u64,
+        verified_acc: u64,
+        rejected_acc: u64,
+        first_bad: u32,
+        saw_tamper: bool8
+    ) -> StreamVerifyResult
+        requires item_index <= item_count
+        terminates by item_count - item_index
+        reaches none
+    {
+        let outcome: StreamVerifyResult = match item_index >= item_count {
+            true ->
+                StreamVerifyResult {
+                    all_verified: rejected_acc == 0u64 && !saw_tamper,
+                    verified_items: verified_acc,
+                    rejected_items: rejected_acc,
+                    first_bad_item: first_bad,
+                    tamper_detected: saw_tamper
+                },
+            false -> {
+                let items_len: u64 = |dynamic_buffer|::len::<TrailBatchItem>(@batch.items);
+                match item_index >= items_len {
+                    true ->
+                        StreamVerifyResult {
+                            all_verified: false,
+                            verified_items: verified_acc,
+                            rejected_items: rejected_acc +| 1u64,
+                            first_bad_item: u64_to_u32_clamped(item_index),
+                            tamper_detected: true
+                        },
+                    false -> {
+                        let item: TrailBatchItem = |dynamic_buffer|::as_slice::<TrailBatchItem>(@batch.items)[item_index];
+                        let tokens_slice: @[TrailStepToken] = |dynamic_buffer|::as_slice::<TrailStepToken>(@batch.tokens);
+                        let assumed_slice: @[AssumedRowBinding] = |dynamic_buffer|::as_slice::<AssumedRowBinding>(@batch.assumed);
+                        let start_u64: u64 = item.token_start as u64;
+                        let end_u64: u64 = item.token_end as u64;
+                        let span_valid: bool8 = item.goal_prop_id != 0u32 && start_u64 < end_u64 && end_u64 <= tokens_slice.length;
+                        let ok: bool8 = match span_valid {
+                            false -> false,
+                            true -> verify_token_span(arena, tokens_slice, assumed_slice, start_u64, end_u64, item.goal_prop_id)
+                        };
+                        let items_mut: @mutable [TrailBatchItem] = |dynamic_buffer|::as_mut_slice::<TrailBatchItem>(@mutable batch.items);
+                        items_mut[item_index].status = match ok {
+                            true -> TRAIL_ITEM_VERIFIED,
+                            false -> TRAIL_ITEM_REJECTED
+                        };
+                        let next_bad: u32 = match !ok && !saw_tamper {
+                            true -> item.goal_index,
+                            false -> first_bad
+                        };
+                        let next_ver: u64 = match ok {
+                            true -> verified_acc +| 1u64,
+                            false -> verified_acc
+                        };
+                        let next_rej: u64 = match ok {
+                            true -> rejected_acc,
+                            false -> rejected_acc +| 1u64
+                        };
+                        verify_items(arena, batch, item_index + 1u64, item_count, next_ver, next_rej, next_bad, saw_tamper || !ok)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
