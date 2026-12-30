@@ -1169,15 +1169,24 @@ public machine test_nowrap_plus_strict_ordered_branch_address_add_twins()
 //    `boundary_call_static_args` + sound `@mutable` record standing invariants
 //    (`MappedEnvBuffer<T>` / `PageBuffer<T>` `borrow_slice` & `borrow_slice_mut`).
 // ============================================================================
+data SliceCase [copy] {
+    case Shared;
+    case MappedEnv;
+    case PageBuffer;
+    case DirectStride;
+    case MissingAlignment;
+    case WrongCount;
+    case WrongStride;
+    case WriteCount;
+    case Reassign;
+    case MutatingCall;
+    case BorrowStride;
+    case WrapReference;
+}
+
 machine build_boundary_borrow_slice_program(
     program: @mutable |lpir|::LoweredProgram,
-    use_mut_ref: bool8,
-    include_align_inv: bool8,
-    mismatch_count: bool8,
-    wrong_stride_const: bool8,
-    mutate_base_field: bool8,
-    borrow_non_erased_mut: bool8,
-    escape_via_struct_init: bool8
+    scenario: SliceCase
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -1185,9 +1194,22 @@ machine build_boundary_borrow_slice_program(
     |lpir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
 
+    let use_mut_ref: bool8 = !(scenario in SliceCase::Shared || scenario in SliceCase::MissingAlignment || scenario in SliceCase::WrongCount || scenario in SliceCase::WrongStride);
+    let include_align_inv: bool8 = !(scenario in SliceCase::MissingAlignment);
+    let mismatch_count: bool8 = scenario in SliceCase::WrongCount;
+    let wrong_stride_const: bool8 = scenario in SliceCase::WrongStride;
+
     // Record 1: `Buf<T>` with fields (0: base address, 1: count u64, 2: stride u64, 3: live [erased] LiveToken).
     // Record 2: `LiveToken` (erased data symbol = 2).
-    let live_token_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 2u32, 0u32, 0u32);
+    let live_token_ty: u32 = match scenario in SliceCase::PageBuffer {
+        true -> {
+            _ = |lowered_types|::set_data_parameters(@mutable program.types, 1u64, |lowered_types|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+            let live_args: u32 = program.types.pool.args_count;
+            _ = |fixture_types|::append_type_arg(@mutable program.types.pool, |lowered_types|::TYPE_U64);
+            |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_INSTANCE, 2u32, live_args, 1u32)
+        },
+        false -> |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 2u32, 0u32, 0u32)
+    };
     _ = |lowered_types|::push_erased_data(@mutable program.types, 2u32);
     _ = |lowered_types|::set_data_parameters(@mutable program.types, 0u64, |lowered_types|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
     let buf_arg_start: u32 = program.types.pool.args_count;
@@ -1490,15 +1512,52 @@ machine build_boundary_borrow_slice_program(
     );
 
     // Caller machine 1 (spec 950): (buf: @/mut Buf<u64>, alt_count: u64) -> u64
-    let buf_local: u32 = |lpir|::append_local(program, 1u32, buf_ref_ty, true, false);
-    let alt_count_local: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    let buf_local: u32 = |lpir|::append_local(program, 1u32, buf_ref_ty, true, use_mut_ref);
+    let alternate_type: u32 = match scenario in SliceCase::Reassign {
+        true -> buf_ref_ty,
+        false -> |lowered_types|::TYPE_U64
+    };
+    let alternate: u32 = |lpir|::append_local(program, 2u32, alternate_type, true, scenario in SliceCase::Reassign);
     let base_local: u32 = |lpir|::append_local(program, 3u32, |lowered_types|::TYPE_ADDRESS, false, false);
     let count_local: u32 = |lpir|::append_local(program, 4u32, |lowered_types|::TYPE_U64, false, false);
     let stride_local: u32 = |lpir|::append_local(program, 5u32, |lowered_types|::TYPE_U64, false, false);
     let entry_block: u32 = |lpir|::append_block(program);
     |lpir|::begin_block_insts(program, entry_block);
     let buf_param: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_PARAM, buf_ref_ty, buf_local, 0u32, 0u64);
-    let alt_param: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, alt_count_local, 0u32, 0u64);
+    let alt_param: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_PARAM, alternate_type, alternate, 0u32, 0u64);
+    // Change storage before observing any field or checking the boundary.
+    match scenario {
+        SliceCase::WriteCount -> {
+            let new_count: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 3u64);
+            let buf_write_recv: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_LOAD_LOCAL, buf_ref_ty, buf_local, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, buf_write_recv, new_count, 1u64);
+        },
+        SliceCase::Reassign -> {
+            _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_STORE_LOCAL, buf_ref_ty, buf_local, alt_param, 0u64);
+        },
+        SliceCase::MutatingCall -> {
+            let arguments: u32 = program.arg_count;
+            _ = |lpir|::append_arg(program, buf_param);
+            _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_CALL, |lowered_types|::TYPE_UNIT, 959u32, arguments, 1u64);
+        },
+        SliceCase::BorrowStride -> {
+            let buf_borrow_recv: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_LOAD_LOCAL, buf_ref_ty, buf_local, 0u32, 0u64);
+            let stride_for_mut: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, buf_borrow_recv, 2u32, 0u64);
+            _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_BORROW, stride_mut_ref_ty, stride_for_mut, |lowered_types|::REF_ACCESS_MUTABLE, 0u64);
+        },
+        SliceCase::WrapReference -> {
+            let wrap_arg_start: u32 = program.arg_count;
+            _ = |lpir|::append_arg(program, buf_param);
+            _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_STRUCT_INIT, wrap_ty, wrap_arg_start, 1u32, 0u64);
+        },
+        SliceCase::Shared -> {},
+        SliceCase::MappedEnv -> {},
+        SliceCase::PageBuffer -> {},
+        SliceCase::DirectStride -> {},
+        SliceCase::MissingAlignment -> {},
+        SliceCase::WrongCount -> {},
+        SliceCase::WrongStride -> {}
+    };
     let buf_load: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_LOAD_LOCAL, buf_ref_ty, buf_local, 0u32, 0u64);
     let base_read: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_ADDRESS, buf_load, 0u32, 0u64);
     let count_read: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, buf_load, 1u32, 0u64);
@@ -1555,9 +1614,18 @@ machine build_boundary_borrow_slice_program(
                 |lpir|::BoundaryCallStaticArg {
                     inst_id: bcall,
                     tp_offset: 2u32,
-                    kind: |lpir|::BOUNDARY_STATIC_ARG_LOCAL,
-                    local_id: stride_local,
-                    field_offset: 0u32,
+                    kind: match scenario in SliceCase::DirectStride {
+                        true -> |lpir|::BOUNDARY_STATIC_ARG_LOCAL_FIELD,
+                        false -> |lpir|::BOUNDARY_STATIC_ARG_LOCAL
+                    },
+                    local_id: match scenario in SliceCase::DirectStride {
+                        true -> buf_local,
+                        false -> stride_local
+                    },
+                    field_offset: match scenario in SliceCase::DirectStride {
+                        true -> 3u32,
+                        false -> 0u32
+                    },
                     const_value: 0i128
                 }
             );
@@ -1574,35 +1642,27 @@ machine build_boundary_borrow_slice_program(
             const_value: 0i128
         }
     );
-    match mutate_base_field {
-        true -> {
-            let new_count: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 3u64);
-            let buf_write_recv: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_LOAD_LOCAL, buf_ref_ty, buf_local, 0u32, 0u64);
-            _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, buf_write_recv, new_count, 1u64);
-        },
-        false -> {}
-    };
-    match borrow_non_erased_mut {
-        true -> {
-            let buf_borrow_recv: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_LOAD_LOCAL, buf_ref_ty, buf_local, 0u32, 0u64);
-            let stride_for_mut: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, buf_borrow_recv, 2u32, 0u64);
-            _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_BORROW, stride_mut_ref_ty, stride_for_mut, |lowered_types|::REF_ACCESS_MUTABLE, 0u64);
-        },
-        false -> {}
-    };
-    match escape_via_struct_init {
-        true -> {
-            let wrap_arg_start: u32 = program.arg_count;
-            _ = |lpir|::append_arg(program, buf_param);
-            _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_STRUCT_INIT, wrap_ty, wrap_arg_start, 1u32, 0u64);
-        },
-        false -> {}
-    };
     |lpir|::set_block_terminator(program, entry_block, |lpir|::TERM_RETURN, bcall, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
         program,
         |fixture|::row(950u32, |lowered_types|::TYPE_U64, |fixture|::frame(0u32, 2u32, 5u32), |fixture|::block_range(0u32, entry_block, 1u32))
     );
+    match scenario in SliceCase::MutatingCall {
+        true -> {
+            let target: u32 = |lpir|::append_local(program, 6u32, buf_ref_ty, true, true);
+            let body: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, body);
+            let receiver: u32 = |lpir|::append_inst(program, body, |lpir|::OP_PARAM, buf_ref_ty, target, 0u32, 0u64);
+            let zero: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, receiver, zero, 1u64);
+            |lpir|::set_block_terminator(program, body, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            _ = |lpir|::append_machine(
+                program,
+                |fixture|::row(959u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(5u32, 1u32), |fixture|::block_range(1u32, body, 1u32))
+            );
+        },
+        false -> {}
+    };
 }
 
 public machine test_boundary_borrow_slice_and_mut_ref_twins()
@@ -1611,37 +1671,33 @@ public machine test_boundary_borrow_slice_and_mut_ref_twins()
     crashes? Trap
 {
     mutable program: |lpir|::LoweredProgram = make_program();
-
-    // Positive 1: `@Buf<u64>` (`REF_ACCESS_SHARED`) discharges all 4 resident::borrow_slice equations.
-    build_boundary_borrow_slice_program(@mutable program, false, true, false, false, false, false, false);
+    build_boundary_borrow_slice_program(@mutable program, SliceCase::Shared);
     expect_admitted(@program);
 
-    // Positive 2: `@mutable Buf<u64>` with untouched non-erased fields and erased `@mutable buf.live` borrow discharges all 4 equations.
-    build_boundary_borrow_slice_program(@mutable program, true, true, false, false, false, false, false);
+    // Both mapped_env_as_mut_slice and pages::as_mut_slice snapshot the three
+    // scalar fields and pass only the erased sibling to borrow_slice_mut.
+    build_boundary_borrow_slice_program(@mutable program, SliceCase::MappedEnv);
+    expect_admitted(@program);
+    build_boundary_borrow_slice_program(@mutable program, SliceCase::PageBuffer);
+    expect_admitted(@program);
+    build_boundary_borrow_slice_program(@mutable program, SliceCase::DirectStride);
     expect_admitted(@program);
 
-    // Negative 1 (bad_align): missing `base % align_of::<T>() == 0` standing invariant refuses PRECONDITION.
-    build_boundary_borrow_slice_program(@mutable program, false, false, false, false, false, false, false);
+    build_boundary_borrow_slice_program(@mutable program, SliceCase::MissingAlignment);
     expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
-
-    // Negative 2 (bad_count): mismatched `runtime_count != count` refuses PRECONDITION.
-    build_boundary_borrow_slice_program(@mutable program, false, true, true, false, false, false, false);
+    build_boundary_borrow_slice_program(@mutable program, SliceCase::WrongCount);
     expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
-
-    // Negative 3 (bad_stride): static stride `4 != size_of::<u64>() (8)` refuses PRECONDITION.
-    build_boundary_borrow_slice_program(@mutable program, false, true, false, true, false, false, false);
+    build_boundary_borrow_slice_program(@mutable program, SliceCase::WrongStride);
     expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
-
-    // Negative 4 (mutated_field): writing `buf.base` invalidates `@mutable` record standing invariants -> refuses PRECONDITION.
-    build_boundary_borrow_slice_program(@mutable program, true, true, false, false, true, false, false);
+    build_boundary_borrow_slice_program(@mutable program, SliceCase::WriteCount);
     expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
-
-    // Negative 5 (non_erased_mut_borrow): mutably borrowing non-erased `buf.stride` fails closed -> refuses PRECONDITION.
-    build_boundary_borrow_slice_program(@mutable program, true, true, false, false, false, true, false);
+    build_boundary_borrow_slice_program(@mutable program, SliceCase::Reassign);
     expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
-
-    // Negative 6 (struct_init_escape): packing `@mutable Buf` into `OP_STRUCT_INIT` fails closed -> refuses PRECONDITION.
-    build_boundary_borrow_slice_program(@mutable program, true, true, false, false, false, false, true);
+    build_boundary_borrow_slice_program(@mutable program, SliceCase::MutatingCall);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    build_boundary_borrow_slice_program(@mutable program, SliceCase::BorrowStride);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    build_boundary_borrow_slice_program(@mutable program, SliceCase::WrapReference);
     expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
 
     |lpir|::lowered_program_release(move program);
