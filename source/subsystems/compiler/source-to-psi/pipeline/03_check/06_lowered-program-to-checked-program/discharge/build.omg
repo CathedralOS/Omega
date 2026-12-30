@@ -7,6 +7,7 @@ use verification_test.omg as verification;
 use ledger_test.omg as ledger_tests;
 use assembly_obligations_test.omg as asm_obl_tests;
 use substitution_test.omg as substitution_tests;
+use machine_test.omg as machine_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -19,7 +20,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/lowered-program" }), @vm_services[..]);
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../proofs/search" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/checked-program" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/search" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/ordering" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/prove" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/arithmetic" }), @vm_services[..]);
@@ -28,6 +30,18 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/equality" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/laws" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/reuse_and_oracle" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../obligations" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../control_flow" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../control_flow/joins" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../effects/effects_check" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/loans" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/lifecycle" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/omission" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/reaching" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../storage/places/views" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../verdict" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../verdict/verdict_checks" }), @vm_services[..]);
     _ = builder.tests.group::<|verification|::VerificationTests::run>();
     _ = builder.tests.group::<|verification|::SymbolicVerificationTests::run>();
     _ = builder.tests.group::<|goals_tests|::SymbolicGoalsTests::run>();
@@ -38,4 +52,5 @@ machine build(
     _ = builder.tests.group::<|ledger_tests|::SymbolicLedgerTests::run>();
     _ = builder.tests.group::<|asm_obl_tests|::AssemblyObligationsTests::run>();
     _ = builder.tests.group::<|substitution_tests|::SubstitutionTests::run>();
+    _ = builder.tests.group::<|machine_tests|::SymbolicMachineCoordinatorTests::run>();
 }

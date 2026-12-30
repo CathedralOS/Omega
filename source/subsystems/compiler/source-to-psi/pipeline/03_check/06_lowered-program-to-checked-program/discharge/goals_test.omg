@@ -3,7 +3,6 @@
 
 use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu_feat;
-use {compiler_foundation}/numerics/integer_carrier.omg as int_carrier;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
@@ -144,7 +143,7 @@ machine test_all_21_builders()
                                         |sa|::ScalarTypeRow {
                                             kind: |scalars|::SCALAR_TYPE_INTEGER,
                                             int_carrier: |scalars|::INT_CARRIER_FIXED,
-                                            int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                            int_sign: 0u8,
                                             float_format: 0u8,
                                             int_bits: 64u16,
                                             callable_contract_id: 0u64
@@ -154,7 +153,7 @@ machine test_all_21_builders()
                                         @mutable tables.body_props,
                                         |sa|::IntTypeRow {
                                             carrier: |scalars|::INT_CARRIER_FIXED,
-                                            sign: |int_carrier|::SIGN_UNSIGNED,
+                                            sign: 0u8,
                                             bits: 64u16
                                         }
                                     );
@@ -182,7 +181,7 @@ machine test_all_21_builders()
                                         |sa|::ScalarTypeRow {
                                             kind: |scalars|::SCALAR_TYPE_INTEGER,
                                             int_carrier: |scalars|::INT_CARRIER_FIXED,
-                                            int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                            int_sign: 0u8,
                                             float_format: 0u8,
                                             int_bits: 64u16,
                                             callable_contract_id: 0u64
@@ -192,7 +191,7 @@ machine test_all_21_builders()
                                         @mutable catalog.contract_props,
                                         |sa|::IntTypeRow {
                                             carrier: |scalars|::INT_CARRIER_FIXED,
-                                            sign: |int_carrier|::SIGN_UNSIGNED,
+                                            sign: 0u8,
                                             bits: 64u16
                                         }
                                     );
@@ -616,7 +615,7 @@ machine test_contract_covers_and_oracles()
                                 |sa|::ScalarTypeRow {
                                     kind: |scalars|::SCALAR_TYPE_INTEGER,
                                     int_carrier: |scalars|::INT_CARRIER_FIXED,
-                                    int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                    int_sign: 0u8,
                                     float_format: 0u8,
                                     int_bits: 64u16,
                                     callable_contract_id: 0u64
@@ -626,7 +625,7 @@ machine test_contract_covers_and_oracles()
                                 @mutable tables.body_props,
                                 |sa|::IntTypeRow {
                                     carrier: |scalars|::INT_CARRIER_FIXED,
-                                    sign: |int_carrier|::SIGN_UNSIGNED,
+                                    sign: 0u8,
                                     bits: 64u16
                                 }
                             );
@@ -811,7 +810,7 @@ machine test_unified_discharge_and_tamper()
                                                                         |sa|::ScalarTypeRow {
                                                                             kind: |scalars|::SCALAR_TYPE_INTEGER,
                                                                             int_carrier: |scalars|::INT_CARRIER_FIXED,
-                                                                            int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                                                            int_sign: 0u8,
                                                                             float_format: 0u8,
                                                                             int_bits: 64u16,
                                                                             callable_contract_id: 0u64
@@ -1342,7 +1341,7 @@ machine test_batched_discharge_twins()
                                                                                         |sa|::ScalarTypeRow {
                                                                                             kind: |scalars|::SCALAR_TYPE_INTEGER,
                                                                                             int_carrier: |scalars|::INT_CARRIER_FIXED,
-                                                                                            int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                                                                            int_sign: 0u8,
                                                                                             float_format: 0u8,
                                                                                             int_bits: 64u16,
                                                                                             callable_contract_id: 0u64
@@ -1352,7 +1351,7 @@ machine test_batched_discharge_twins()
                                                                                         @mutable tables.body_props,
                                                                                         |sa|::IntTypeRow {
                                                                                             carrier: |scalars|::INT_CARRIER_FIXED,
-                                                                                            sign: |int_carrier|::SIGN_UNSIGNED,
+                                                                                            sign: 0u8,
                                                                                             bits: 64u16
                                                                                         }
                                                                                     );
@@ -1512,7 +1511,7 @@ machine test_asm_symbolic_cpu_guard_twins()
                         |sa|::ScalarTypeRow {
                             kind: |scalars|::SCALAR_TYPE_INTEGER,
                             int_carrier: |scalars|::INT_CARRIER_FIXED,
-                            int_sign: |int_carrier|::SIGN_UNSIGNED,
+                            int_sign: 0u8,
                             float_format: 0u8,
                             int_bits: 64u16,
                             callable_contract_id: 0u64
@@ -1522,7 +1521,7 @@ machine test_asm_symbolic_cpu_guard_twins()
                         @mutable tables.body_props,
                         |sa|::IntTypeRow {
                             carrier: |scalars|::INT_CARRIER_FIXED,
-                            sign: |int_carrier|::SIGN_UNSIGNED,
+                            sign: 0u8,
                             bits: 64u16
                         }
                     );
@@ -1617,7 +1616,7 @@ machine test_each_custody_symbolic_twins()
                                 |sa|::ScalarTypeRow {
                                     kind: |scalars|::SCALAR_TYPE_INTEGER,
                                     int_carrier: |scalars|::INT_CARRIER_FIXED,
-                                    int_sign: |int_carrier|::SIGN_UNSIGNED,
+                                    int_sign: 0u8,
                                     float_format: 0u8,
                                     int_bits: 64u16,
                                     callable_contract_id: 0u64
@@ -1627,7 +1626,7 @@ machine test_each_custody_symbolic_twins()
                                 @mutable tables.body_props,
                                 |sa|::IntTypeRow {
                                     carrier: |scalars|::INT_CARRIER_FIXED,
-                                    sign: |int_carrier|::SIGN_UNSIGNED,
+                                    sign: 0u8,
                                     bits: 64u16
                                 }
                             );

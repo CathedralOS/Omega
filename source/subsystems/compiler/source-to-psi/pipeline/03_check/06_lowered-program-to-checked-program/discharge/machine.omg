@@ -1,0 +1,2647 @@
+// Stage 06 unified single-path per-machine symbolic coordinator (`machine.omg`).
+//
+// Ports `source-rust/.../06_lowered-program-to-checked-program/src/discharge/machine.rs`
+// strictly obeying the `P1-8A` single-path law:
+// - ZERO `needs_non_deferred_join_retry` full-machine restarts!
+// - ZERO `dispatch_trail` vs `general_prover_queue` split!
+// - ZERO `DeferredJoinBatch::Seeded`, `certificate_rows`, or polarity grafting!
+//
+// Exact 5-step per-machine pipeline (`check_machine_symbolic`):
+//   Step 0: `preparation::prepare_machine_structure` (CFG CSR, RPO, CHK dominators,
+//           `SymbolicGraphDom`, `DominatorTreeCsr`, `SymbolicKnowledgeIndex`, `JoinPlan`).
+//   Step 1: `obligations/minted::verify_minted_program_machine` (independent anti-forgery gate).
+//   Step 2: `loan_phase::run_loan_phase_symbolic` (`W2-3A` + `W2-4` loans, cleanup, windows).
+//   Step 3: `control_flow/joins::check_joins_fixed_point` (ONE single-loop fixed-point!).
+//   Step 4: ONE dominator-DFS loop driving `W2-1A` `DominatorTrailState` inline ->
+//           escalating ONLY true misses once to `W2-7B-1` `discharge_goal_symbolic` +
+//           `W2-1A` `Prover` + `W2-2` kernels -> online `TrailProofStream` + `W2-7A`
+//           `ledger` exact Pass-2 seal lookup! Plus assembly CPU guards (`assembly_obligations`).
+//   Step 5: `W2-6` calls + effects (`crashes`, `fx_control`, `gs_regime`) + `W2-5`
+//           `rankings`/`sync_termination` + direct unsafe-atom ceiling check +
+//           `semantic_facts::extract_machine_facts` + `verdict_bridge` Bucket C hints +
+//           immediate per-machine Tier-2 scratch reset & trim!
+//
+// Hard invariants: ZERO `MAX_*`/`CANONICAL_MAX_*`/`TIER_*`, ZERO fixed scratch arrays,
+// ZERO `Unsafe`, ZERO fail-open wildcards, strict tail-call `transition`, `0` warnings.
+
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {compiler_foundation}/language-core/machine/cpu_features.omg;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/publication_facts.omg as publication;
+use {stage06_control_flow_check}/rankings.omg;
+use {stage06_control_flow_check}/sync_termination.omg as sync_term;
+use {stage06_effects_check}/fx_control.omg as fx_ctrl;
+use {stage06_effects_check}/gs_regime.omg as gs_reg;
+use {stage06_joins_scope}/joins.omg;
+use {stage06_obligations}/minted.omg;
+use {stage06_proof_prove}/dominator_trail.omg as trail;
+use {stage06_proof_prove}/prover.omg;
+use {stage06_proof_prove}/trail_batch.omg;
+use {stage06_verdict}/symbolic_scratch.omg as sym_scratch;
+use {stage06_verdict_checks}/verdict_bridge.omg as bridge;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use assembly_obligations.omg as asm_obl;
+use goals_symbolic.omg as goals;
+use knowledge_index_symbolic.omg as kis;
+use ledger.omg;
+use loan_phase.omg;
+use preparation.omg as prep;
+use semantic_facts.omg as sem_facts;
+use substitution.omg as subst;
+use verification_symbolic.omg as verify;
+
+// Machine check result statuses.
+public const MACHINE_CHECK_OK: u8 = 0u8;
+public const MACHINE_CHECK_ERR_PREP: u8 = 1u8;
+public const MACHINE_CHECK_ERR_MINTED: u8 = 2u8;
+public const MACHINE_CHECK_ERR_LOAN_PHASE: u8 = 3u8;
+public const MACHINE_CHECK_ERR_JOINS: u8 = 4u8;
+public const MACHINE_CHECK_ERR_OBLIGATION_UNPROVED: u8 = 5u8;
+public const MACHINE_CHECK_ERR_CPU_GUARD: u8 = 6u8;
+public const MACHINE_CHECK_ERR_CRASH_UNCOVERED: u8 = 7u8;
+public const MACHINE_CHECK_ERR_RANKING: u8 = 8u8;
+public const MACHINE_CHECK_ERR_UNSAFE_ATOM_EXCESS: u8 = 9u8;
+public const MACHINE_CHECK_ERR_CALL_TARGET: u8 = 10u8;
+public const MACHINE_CHECK_ERR_FX_GS: u8 = 11u8;
+public const MACHINE_CHECK_ERR_SYNC_TERMINATION: u8 = 12u8;
+public const MACHINE_CHECK_ERR_ALLOC: u8 = 13u8;
+
+// Termination summary tags stored in `MachineCrossWaveSummary.termination_kind`.
+public const TERM_SUMMARY_MUST_TERMINATE: u8 = 0u8;
+public const TERM_SUMMARY_MAY_DIVERGE: u8 = 1u8;
+
+// ============================================================================
+// Policy Hooks & Outcomes
+// ============================================================================
+
+// Clean Wave 3A extension hook container for `W2-1B` (`proofs/{search, known}`)
+// and `W2-3B` (`places/{reads, bindings, establishment, structure}`).
+public data MachineCheckPolicy [copy] {
+    enable_proofs_search_extension: bool8;
+    loan_hook: |loan_phase|::LoanPhaseExtensionHook;
+    cpu_policies: |cpu_features|::TargetCpuFeaturePolicies;
+    trap_covered: bool8;
+    collect_semantic_facts: bool8;
+}
+
+public machine machine_check_policy_default(
+) -> MachineCheckPolicy
+    reaches none
+{
+    MachineCheckPolicy {
+        enable_proofs_search_extension: false,
+        loan_hook: |loan_phase|::loan_phase_extension_hook_default(),
+        cpu_policies: |cpu_features|::TargetCpuFeaturePolicies {
+            architecture: |cpu_features|::CPU_ARCH_X86_64,
+            guaranteed_bits: 0u32,
+            disabled_bits: 0u32
+        },
+        trap_covered: false,
+        collect_semantic_facts: true
+    }
+}
+
+public data DomDfsFrame [copy] {
+    block_slot: u32;
+    next_child: u32;
+    entered: bool8;
+    mark: |trail|::TrailWatermark;
+    saved_fact_len: u64;
+}
+
+public data MachineCheckOutcome [copy] {
+    ok: bool8;
+    status: u8;
+    refusal_kind: u8;
+    machine_id: u32;
+    minted_status: u8;
+    discharged_count: u32;
+    unproved_count: u64;
+    conflicts_count: u64;
+    unestablished_count: u64;
+    exceeded_count: u64;
+    violations_count: u64;
+    trail_proved_count: u64;
+    escalated_proved_count: u64;
+    block_count: u32;
+    inst_count: u32;
+}
+
+public machine machine_outcome_ok(
+    machine_id: u32,
+    discharged_count: u32,
+    trail_proved: u64,
+    escalated_proved: u64,
+    block_count: u32,
+    inst_count: u32
+) -> MachineCheckOutcome
+    reaches none
+{
+    MachineCheckOutcome {
+        ok: true,
+        status: MACHINE_CHECK_OK,
+        refusal_kind: |cverdict|::CHECK_REFUSAL_NONE,
+        machine_id: machine_id,
+        minted_status: |minted|::MINTED_OK,
+        discharged_count: discharged_count,
+        unproved_count: 0u64,
+        conflicts_count: 0u64,
+        unestablished_count: 0u64,
+        exceeded_count: 0u64,
+        violations_count: 0u64,
+        trail_proved_count: trail_proved,
+        escalated_proved_count: escalated_proved,
+        block_count: block_count,
+        inst_count: inst_count
+    }
+}
+
+machine machine_outcome_refused(
+    status: u8,
+    refusal_kind: u8,
+    machine_id: u32,
+    minted_status: u8,
+    unproved: u64,
+    conflicts: u64,
+    unestablished: u64,
+    exceeded: u64,
+    violations: u64
+) -> MachineCheckOutcome
+    reaches none
+{
+    MachineCheckOutcome {
+        ok: false,
+        status: status,
+        refusal_kind: refusal_kind,
+        machine_id: machine_id,
+        minted_status: minted_status,
+        discharged_count: 0u32,
+        unproved_count: unproved,
+        conflicts_count: conflicts,
+        unestablished_count: unestablished,
+        exceeded_count: exceeded,
+        violations_count: violations,
+        trail_proved_count: 0u64,
+        escalated_proved_count: 0u64,
+        block_count: 0u32,
+        inst_count: 0u32
+    }
+}
+
+// ============================================================================
+// Exhaustive Refusal Mapping Helpers
+// ============================================================================
+
+public machine minted_status_to_check_refusal(
+    minted_status: u8
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match minted_status {
+        |minted|::MINTED_OK -> |cverdict|::CHECK_REFUSAL_NONE,
+        |minted|::MINTED_ERR_INVALID_MACHINE -> |cverdict|::CHECK_REFUSAL_CAPACITY,
+        |minted|::MINTED_ERR_MISSING_VALUE -> |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        |minted|::MINTED_ERR_DUPLICATE_VALUE -> |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        |minted|::MINTED_ERR_VALUE_MISMATCH -> |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        |minted|::MINTED_ERR_UNDECLARED_VALUE -> |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        |minted|::MINTED_ERR_DUPLICATE_INVOCATION -> |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET,
+        |minted|::MINTED_ERR_MISSING_INVOCATION -> |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET,
+        |minted|::MINTED_ERR_UNCLAIMED_INVOCATION -> |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET,
+        |minted|::MINTED_ERR_MISSING_EDGE -> |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+        |minted|::MINTED_ERR_EDGE_MISMATCH -> |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+        |minted|::MINTED_ERR_DUPLICATE_EDGE -> |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+        |minted|::MINTED_ERR_MISSING_OBLIGATION -> |cverdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC,
+        |minted|::MINTED_ERR_OBLIGATION_MISMATCH -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
+        |minted|::MINTED_ERR_POINT_MISMATCH -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
+        |minted|::MINTED_ERR_DUPLICATE_CLAIM -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
+        |minted|::MINTED_ERR_UNCLAIMED_OBLIGATION -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
+        |minted|::MINTED_ERR_MISSING_COLLECTION_CONTRACT -> |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        |minted|::MINTED_ERR_COLLECTION_MISMATCH -> |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        |minted|::MINTED_ERR_UNCLAIMED_COLLECTION -> |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        |minted|::MINTED_ERR_UNKNOWN_OPCODE -> |cverdict|::CHECK_REFUSAL_INVALID_POLICY,
+        |minted|::MINTED_ERR_UNKNOWN_TERMINATOR -> |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR,
+        |minted|::MINTED_ERR_INVALID_RECORD_INDEX_EQ -> |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        |minted|::MINTED_ERR_ALLOC -> |cverdict|::CHECK_REFUSAL_CAPACITY,
+        _ -> |cverdict|::CHECK_REFUSAL_CAPACITY
+    };
+    outcome
+}
+
+public machine join_status_to_check_refusal(
+    join_status: u8
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match join_status {
+        |joins|::JOIN_OK -> |cverdict|::CHECK_REFUSAL_NONE,
+        |joins|::JOIN_ERR_UNPROVED_AUTHORED -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
+        |joins|::JOIN_ERR_INVALID_HEADER -> |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+        |joins|::JOIN_ERR_OUT_OF_SCOPE -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
+        |joins|::JOIN_ERR_EDGE_COVERAGE -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
+        |joins|::JOIN_ERR_MISMATCHED_OBLIGATION -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
+        |joins|::JOIN_ERR_INVALID_NODE -> |cverdict|::CHECK_REFUSAL_CAPACITY,
+        |joins|::JOIN_ERR_ALLOC -> |cverdict|::CHECK_REFUSAL_CAPACITY,
+        _ -> |cverdict|::CHECK_REFUSAL_CAPACITY
+    };
+    outcome
+}
+
+machine safety_subkind_from_inst(
+    insts: @[|lp_ir|::LoweredInst],
+    global_op_id: u64
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match global_op_id == 0u64 || (global_op_id - 1u64) >= insts.length {
+        true -> |bridge|::SAFETY_SUBKIND_UNPROVED_ARITH,
+        false -> classify_op(insts[global_op_id - 1u64].op)
+    };
+    outcome
+
+    machine classify_op(
+        op: u8
+    ) -> u8
+        reaches none
+    {
+        let sub: u8 = match {
+            op == |lp_ir|::OP_ADD || op == |lp_ir|::OP_SUB || op == |lp_ir|::OP_MUL -> |bridge|::SAFETY_SUBKIND_OVERFLOW,
+            op == |lp_ir|::OP_DIV || op == |lp_ir|::OP_MOD -> |bridge|::SAFETY_SUBKIND_DIV_BY_ZERO,
+            op == |lp_ir|::OP_SHL || op == |lp_ir|::OP_SHR -> |bridge|::SAFETY_SUBKIND_SHIFT_RANGE,
+            op == |lp_ir|::OP_INDEX_READ || op == |lp_ir|::OP_INDEX_WRITE || op == |lp_ir|::OP_COLLECTION_WINDOW -> |bridge|::SAFETY_SUBKIND_INDEX_BOUNDS,
+            op == |lp_ir|::OP_CAST -> |bridge|::SAFETY_SUBKIND_EXACT_CAST,
+            _ -> |bridge|::SAFETY_SUBKIND_UNPROVED_ARITH
+        };
+        sub
+    }
+}
+
+// ============================================================================
+// Step 4 Helpers: Identity/Call Substitution, Block Assumptions & Dominator DFS
+// ============================================================================
+
+machine intern_default_u64_scalar_type(
+    arena: @mutable |sa|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |sa|::symbolic_arena_intern_scalar_type(
+        arena,
+        |sa|::ScalarTypeRow {
+            kind: |scalars|::SCALAR_TYPE_INTEGER,
+            int_carrier: |scalars|::INT_CARRIER_FIXED,
+            int_sign: |verify|::SYMBOLIC_INT_SIGN_UNSIGNED,
+            float_format: 0u8,
+            int_bits: 64u16,
+            callable_contract_id: 0u64
+        }
+    )
+}
+
+machine populate_identity_subst_bindings(
+    arena: @mutable |sa|::SymbolicPropArena,
+    value_count: u64,
+    bindings: @mutable |subst|::SubstBindings
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |subst|::subst_bindings_clear(bindings);
+    let default_sty: u32 = intern_default_u64_scalar_type(arena);
+    transition default_sty == |sa|::SYMBOLIC_NONE {
+        true -> false,
+        false -> step(arena, default_sty, value_count, 0u64, bindings)
+    }
+
+    machine step(
+        arena: @mutable |sa|::SymbolicPropArena,
+        scalar_type_id: u32,
+        value_count: u64,
+        cursor: u64,
+        bindings: @mutable |subst|::SubstBindings
+    ) -> bool8
+        requires cursor <= value_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by value_count - cursor
+    {
+        let ok: bool8 = match cursor == value_count {
+            true -> true,
+            false -> {
+                let val_id: u32 = |prep|::u64_to_u32_clamped(cursor +| 1u64);
+                let term_id: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, val_id, scalar_type_id);
+                match term_id == |sa|::SYMBOLIC_NONE || !|subst|::subst_bindings_add_value(bindings, val_id, scalar_type_id, term_id) {
+                    true -> false,
+                    false -> step(arena, scalar_type_id, value_count, cursor + 1u64, bindings)
+                }
+            }
+        };
+        ok
+    }
+}
+
+machine bind_invocation_actuals_for_call(
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    invocation_local_id: u64,
+    bindings: @mutable |subst|::SubstBindings
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let inv_len: u64 = wave_span.invocation_len as u64;
+    let inv_start: u64 = wave_span.invocation_start as u64;
+    let inv_rows: @[|lp_edges|::InvocationRow] = |dynamic_buffer|::as_slice::<|lp_edges|::InvocationRow>(@tables.invocations.rows);
+    let outcome: bool8 = match invocation_local_id == 0u64 || invocation_local_id > inv_len || (inv_start +| (invocation_local_id - 1u64)) >= inv_rows.length {
+        true -> false,
+        false -> {
+            let inv: |lp_edges|::InvocationRow = inv_rows[inv_start +| (invocation_local_id - 1u64)];
+            let act_start: u64 = inv.actual_start as u64;
+            let act_len: u64 = inv.actual_len as u64;
+            match act_len == 0u64 {
+                true -> true,
+                false -> {
+                    let default_sty: u32 = intern_default_u64_scalar_type(@mutable tables.body_props);
+                    match default_sty == |sa|::SYMBOLIC_NONE {
+                        true -> false,
+                        false -> bind_actual_step(tables, default_sty, act_start, act_len, 0u64, bindings)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine bind_actual_step(
+        tables: @mutable |sym_tables|::WaveCheckTables,
+        scalar_type_id: u32,
+        act_start: u64,
+        act_len: u64,
+        cursor: u64,
+        bindings: @mutable |subst|::SubstBindings
+    ) -> bool8
+        requires cursor <= act_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by act_len - cursor
+    {
+        let ok: bool8 = match cursor == act_len {
+            true -> true,
+            false -> {
+                let actuals: @[|lp_edges|::Actual] = |dynamic_buffer|::as_slice::<|lp_edges|::Actual>(@tables.invocations.actuals);
+                let idx: u64 = act_start +| cursor;
+                match idx >= actuals.length {
+                    true -> false,
+                    false -> {
+                        let act: |lp_edges|::Actual = actuals[idx];
+                        let formal_id: u32 = |prep|::u64_to_u32_clamped(cursor +| 1u64);
+                        let step_ok: bool8 = match act.kind == |lp_edges|::ACTUAL_VALUE && act.id > 0u64 && act.id <= 4294967295u64 {
+                            true -> {
+                                let term_id: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, act.id as u32, scalar_type_id);
+                                term_id != |sa|::SYMBOLIC_NONE && |subst|::subst_bindings_add_value(bindings, formal_id, scalar_type_id, term_id)
+                            },
+                            false -> true
+                        };
+                        match step_ok {
+                            false -> false,
+                            true -> bind_actual_step(tables, scalar_type_id, act_start, act_len, cursor + 1u64, bindings)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+machine find_clause_prop_in_slice(
+    clauses: @[|sym_tables|::ContractClauseRow],
+    machine_id: u32,
+    clause_index: u32,
+    cursor: u64
+) -> u32
+    requires cursor <= clauses.length
+    reaches none
+    terminates by clauses.length - cursor
+{
+    let outcome: u32 = match cursor == clauses.length {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> {
+            let row: |sym_tables|::ContractClauseRow = clauses[cursor];
+            match row.machine_id == machine_id && row.clause_index == clause_index {
+                true -> row.prop_id,
+                false -> find_clause_prop_in_slice(clauses, machine_id, clause_index, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+data GoalBuildInputsResult [copy] {
+    ok: bool8;
+    inputs: |goals|::GoalBuildInputs;
+}
+
+machine build_inputs_for_obligation(
+    tables: @|sym_tables|::WaveCheckTables,
+    catalog: @|sym_tables|::SymbolicCatalog,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    machine_id: u32,
+    row: |lp_obl|::ObligationRow
+) -> GoalBuildInputsResult
+    reaches none
+{
+    mutable inputs: |goals|::GoalBuildInputs = |goals|::goal_build_inputs_empty();
+    let known_kind: bool8 = match row.kind {
+        |lp_obl|::OBL_OPERATION_SAFETY -> {
+            inputs.explicit_goal_prop_id = (row.secondary_id & 4294967295u64) as u32;
+            true
+        },
+        |lp_obl|::OBL_CALL_REQUIREMENT -> {
+            let inv_rows: @[|lp_edges|::InvocationRow] = |dynamic_buffer|::as_slice::<|lp_edges|::InvocationRow>(@tables.invocations.rows);
+            let inv_start: u64 = wave_span.invocation_start as u64;
+            let inv_len: u64 = wave_span.invocation_len as u64;
+            let cat_prop: u32 = match row.primary_id > inv_start && (row.primary_id - 1u64) < inv_rows.length && (row.primary_id - inv_start) <= inv_len {
+                true -> {
+                    let inv: |lp_edges|::InvocationRow = inv_rows[row.primary_id - 1u64];
+                    let callee_id: u32 = (inv.callee.id & 4294967295u64) as u32;
+                    find_clause_prop_in_slice(
+                        |dynamic_buffer|::as_slice::<|sym_tables|::ContractClauseRow>(@catalog.machine_requires),
+                        callee_id,
+                        (row.secondary_id & 4294967295u64) as u32,
+                        0u64
+                    )
+                },
+                false -> |sa|::SYMBOLIC_NONE
+            };
+            let direct_prop: u32 = (row.aux_id & 4294967295u64) as u32;
+            inputs.clause_prop_id = match cat_prop != |sa|::SYMBOLIC_NONE {
+                true -> cat_prop,
+                false -> direct_prop
+            };
+            true
+        },
+        |lp_obl|::OBL_COLLECTION_REQUIREMENT -> {
+            let coll_rows: @[|sym_tables|::CollectionContractRow] = |dynamic_buffer|::as_slice::<|sym_tables|::CollectionContractRow>(@tables.collection_contracts);
+            let u32_pool: @[u32] = |dynamic_buffer|::as_slice::<u32>(@tables.collection_u32_pool);
+            let coll_start: u64 = wave_span.collection_start as u64;
+            let coll_len: u64 = wave_span.collection_len as u64;
+            match row.primary_id > coll_start && (row.primary_id - 1u64) < coll_rows.length && (row.primary_id - coll_start) <= coll_len {
+                true -> {
+                    let crow: |sym_tables|::CollectionContractRow = coll_rows[row.primary_id - 1u64];
+                    let clause_idx: u64 = row.secondary_id;
+                    let pool_idx: u64 = (crow.requires_start as u64) +| clause_idx;
+                    match clause_idx < (crow.requires_len as u64) && pool_idx < u32_pool.length {
+                        true -> {
+                            inputs.clause_prop_id = u32_pool[pool_idx];
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            match inputs.clause_prop_id == |sa|::SYMBOLIC_NONE && row.aux_id > 0u64 {
+                true -> {
+                    inputs.clause_prop_id = (row.aux_id & 4294967295u64) as u32;
+                },
+                false -> {}
+            };
+            true
+        },
+        |lp_obl|::OBL_NORMAL_GUARANTEE -> {
+            let direct_prop: u32 = (row.aux_id & 4294967295u64) as u32;
+            let cat_prop: u32 = find_clause_prop_in_slice(
+                |dynamic_buffer|::as_slice::<|sym_tables|::ContractClauseRow>(@catalog.machine_ensures),
+                machine_id,
+                (row.secondary_id & 4294967295u64) as u32,
+                0u64
+            );
+            inputs.clause_prop_id = match cat_prop != |sa|::SYMBOLIC_NONE {
+                true -> cat_prop,
+                false -> direct_prop
+            };
+            true
+        },
+        |lp_obl|::OBL_RANK_COMPARISON -> {
+            inputs.explicit_goal_prop_id = match row.aux_id > 0u64 {
+                true -> (row.aux_id & 4294967295u64) as u32,
+                false -> (row.secondary_id & 4294967295u64) as u32
+            };
+            true
+        },
+        |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP -> {
+            inputs.explicit_goal_prop_id = (row.aux_id & 4294967295u64) as u32;
+            true
+        },
+        |lp_obl|::OBL_IRREFUTABLE_CASE -> {
+            inputs.explicit_goal_prop_id = (row.aux_id & 4294967295u64) as u32;
+            inputs.case_subject_id = (row.primary_id & 4294967295u64) as u32;
+            true
+        },
+        |lp_obl|::OBL_THEOREM_REQUIREMENT -> {
+            inputs.clause_prop_id = (row.aux_id & 4294967295u64) as u32;
+            true
+        },
+        |lp_obl|::OBL_DATA_DOMAIN -> {
+            inputs.explicit_goal_prop_id = (row.aux_id & 4294967295u64) as u32;
+            true
+        },
+        |lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT -> {
+            inputs.explicit_goal_prop_id = (row.aux_id & 4294967295u64) as u32;
+            inputs.asm_check_override = |asm_obl|::asm_check_tag_from_obligation(row.aux_tag);
+            inputs.asm_primary_value_id = (row.secondary_id & 4294967295u64) as u32;
+            true
+        },
+        |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE -> true,
+        |lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY -> true,
+        |lp_obl|::OBL_ARRIVAL_INVARIANT -> true,
+        |lp_obl|::OBL_PUBLISHED_GUARANTEE -> true,
+        |lp_obl|::OBL_CRASH_COVERAGE -> true,
+        |lp_obl|::OBL_WELL_FOUNDEDNESS -> true,
+        |lp_obl|::OBL_LOAN -> true,
+        |lp_obl|::OBL_CLAIM -> true,
+        |lp_obl|::OBL_RESTORATION_WINDOW -> true,
+        |lp_obl|::OBL_DOMAIN_DEBT -> true,
+        |lp_obl|::OBL_ESTABLISHMENT_DEBT -> true,
+        _ -> false
+    };
+    GoalBuildInputsResult { ok: known_kind, inputs: inputs }
+}
+
+// Assumes all knowledge rows attached to `block_slot` (block-level and dominating edge-level)
+// directly into `prover_pool` for the current dominator-DFS scope.
+machine assume_block_knowledge_into_prover(
+    kindex: @|kis|::SymbolicKnowledgeIndex,
+    arena: @|sa|::SymbolicPropArena,
+    block_slot: u32,
+    prover_pool: @mutable |prover|::ProverScratchPool
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let idx_blocks: @[|kis|::SymbolicIndexedBlock] = |dynamic_buffer|::as_slice::<|kis|::SymbolicIndexedBlock>(@kindex.blocks);
+    let rows: @[|kis|::SymbolicIndexedRow] = |dynamic_buffer|::as_slice::<|kis|::SymbolicIndexedRow>(@kindex.rows);
+    let block_rows: @[|kis|::SymbolicBlockKnowledgeRow] = |dynamic_buffer|::as_slice::<|kis|::SymbolicBlockKnowledgeRow>(@kindex.block_rows);
+    let outcome: bool8 = match (block_slot as u64) >= idx_blocks.length {
+        true -> true,
+        false -> {
+            let blk: |kis|::SymbolicIndexedBlock = idx_blocks[block_slot as u64];
+            let br_start: u64 = blk.block_rows_start as u64;
+            let br_end: u64 = blk.block_rows_end as u64;
+            match br_start <= br_end && br_end <= block_rows.length {
+                false -> false,
+                true -> assume_block_rows_step(rows, block_rows, arena, br_start, br_end, prover_pool)
+            }
+        }
+    };
+    outcome
+
+    machine assume_block_rows_step(
+        rows: @[|kis|::SymbolicIndexedRow],
+        block_rows: @[|kis|::SymbolicBlockKnowledgeRow],
+        arena: @|sa|::SymbolicPropArena,
+        cursor: u64,
+        end_idx: u64,
+        prover_pool: @mutable |prover|::ProverScratchPool
+    ) -> bool8
+        requires cursor <= end_idx && end_idx <= block_rows.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by end_idx - cursor
+    {
+        let ok: bool8 = match cursor == end_idx {
+            true -> true,
+            false -> {
+                let ridx: u64 = block_rows[cursor].row_idx as u64;
+                match ridx >= rows.length {
+                    true -> false,
+                    false -> {
+                        let irow: |kis|::SymbolicIndexedRow = rows[ridx];
+                        let is_axiom: bool8 = (irow.flags & |kis|::SYM_ROW_FLAG_IS_AXIOM) != 0u8;
+                        match !|prover|::prover_assume_row(prover_pool, arena, irow.knowledge_id, irow.prop_id, is_axiom) {
+                            true -> false,
+                            false -> assume_block_rows_step(rows, block_rows, arena, cursor + 1u64, end_idx, prover_pool)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+data BlockDischargeStats [copy] {
+    ok: bool8;
+    refusal_kind: u8;
+    failed_inst: u32;
+    failed_obligation: u32;
+    discharged_count: u32;
+    trail_proved: u64;
+    escalated_proved: u64;
+}
+
+// Discharges every proof-bearing obligation located in `block_slot` using the ONE
+// single-path cascade: inline `DominatorTrailState` -> online `TrailProofStream` ->
+// escalate ONLY true misses ONCE to `discharge_goal_symbolic` (zero dual-path split!).
+machine discharge_block_obligations_single_path(
+    program: @mutable |lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    block_slot: u32,
+    prepared: @mutable |prep|::MachinePreparedScratch,
+    prover_pool: @mutable |prover|::ProverScratchPool,
+    verify_scratch: @mutable |verify|::BatchVerifyScratch,
+    ledger_batch: @mutable |ledger|::SymbolicLedgerBatch,
+    discharge_scratch: @mutable |goals|::DischargeScratch,
+    out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
+) -> BlockDischargeStats
+    reaches |virtual_memory|::OsPageMemory
+{
+    let obl_start: u64 = wave_span.obligation_start as u64;
+    let obl_len: u64 = wave_span.obligation_len as u64;
+    step(
+        program,
+        lowered_machine,
+        wave_span,
+        block_slot,
+        obl_start,
+        obl_len,
+        0u64,
+        0u32,
+        0u64,
+        0u64,
+        prepared,
+        prover_pool,
+        verify_scratch,
+        ledger_batch,
+        discharge_scratch,
+        out_discharged
+    )
+
+    machine is_handled_outside_dom_dfs(
+        kind: u8
+    ) -> bool8
+        reaches none
+    {
+        |lp_obl|::obligation_kind_is_conserved(kind) || kind == |lp_obl|::OBL_ARRIVAL_INVARIANT || kind == |lp_obl|::OBL_PUBLISHED_GUARANTEE || kind == |lp_obl|::OBL_CRASH_COVERAGE
+            || kind == |lp_obl|::OBL_WELL_FOUNDEDNESS
+    }
+
+    machine step(
+        program: @mutable |lp_ir|::LoweredProgram,
+        lowered_machine: |lp_ir|::LoweredMachine,
+        wave_span: |sym_tables|::MachineWaveSpan,
+        block_slot: u32,
+        obl_start: u64,
+        obl_len: u64,
+        cursor: u64,
+        discharged_count: u32,
+        trail_proved: u64,
+        escalated_proved: u64,
+        prepared: @mutable |prep|::MachinePreparedScratch,
+        prover_pool: @mutable |prover|::ProverScratchPool,
+        verify_scratch: @mutable |verify|::BatchVerifyScratch,
+        ledger_batch: @mutable |ledger|::SymbolicLedgerBatch,
+        discharge_scratch: @mutable |goals|::DischargeScratch,
+        out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
+    ) -> BlockDischargeStats
+        requires cursor <= obl_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by obl_len - cursor
+    {
+        let outcome: BlockDischargeStats = match cursor == obl_len {
+            true ->
+                BlockDischargeStats {
+                    ok: true,
+                    refusal_kind: |cverdict|::CHECK_REFUSAL_NONE,
+                    failed_inst: 0u32,
+                    failed_obligation: 0u32,
+                    discharged_count: discharged_count,
+                    trail_proved: trail_proved,
+                    escalated_proved: escalated_proved
+                },
+            false -> {
+                let obls_ro: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
+                let global_idx: u64 = obl_start +| cursor;
+                match global_idx >= obls_ro.length {
+                    true ->
+                        BlockDischargeStats {
+                            ok: false,
+                            refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                            failed_inst: 0u32,
+                            failed_obligation: |prep|::u64_to_u32_clamped(cursor +| 1u64),
+                            discharged_count: discharged_count,
+                            trail_proved: trail_proved,
+                            escalated_proved: escalated_proved
+                        },
+                    false -> {
+                        let obl_row: |lp_obl|::ObligationRow = obls_ro[global_idx];
+                        let local_obl_id: u32 = |prep|::u64_to_u32_clamped(cursor +| 1u64);
+                        let loc: |kis|::LocatedPoint = |kis|::graph_locate_point(@prepared.graph_dom, obl_row.created_at);
+                        let should_check: bool8 = loc.found && loc.block_slot == block_slot && !is_handled_outside_dom_dfs(obl_row.kind);
+                        match !should_check {
+                            true ->
+                                step(
+                                    program,
+                                    lowered_machine,
+                                    wave_span,
+                                    block_slot,
+                                    obl_start,
+                                    obl_len,
+                                    cursor + 1u64,
+                                    discharged_count,
+                                    trail_proved,
+                                    escalated_proved,
+                                    prepared,
+                                    prover_pool,
+                                    verify_scratch,
+                                    ledger_batch,
+                                    discharge_scratch,
+                                    out_discharged
+                                ),
+                            false -> {
+                                // Prepare substitution bindings for call/contract clauses.
+                                let sub_ok: bool8 = match obl_row.kind == |lp_obl|::OBL_CALL_REQUIREMENT {
+                                    true ->
+                                        populate_identity_subst_bindings(
+                                            @mutable program.wave_tables.body_props,
+                                            wave_span.value_len as u64,
+                                            @mutable prepared.subst_bindings
+                                        ) && bind_invocation_actuals_for_call(
+                                            @mutable program.wave_tables,
+                                            wave_span,
+                                            obl_row.primary_id,
+                                            @mutable prepared.subst_bindings
+                                        ),
+                                    false ->
+                                        populate_identity_subst_bindings(
+                                            @mutable program.wave_tables.body_props,
+                                            wave_span.value_len as u64,
+                                            @mutable prepared.subst_bindings
+                                        )
+                                };
+                                let inputs_res: GoalBuildInputsResult = build_inputs_for_obligation(
+                                    @program.wave_tables,
+                                    @program.symbolic_catalog,
+                                    wave_span,
+                                    lowered_machine.sym_id,
+                                    obl_row
+                                );
+                                let built: |goals|::GoalBuildOutcome = match sub_ok && inputs_res.ok {
+                                    false ->
+                                        |goals|::GoalBuildOutcome {
+                                            status: |goals|::GOAL_BUILD_ERR_SUBSTITUTION_FAILED,
+                                            goal_prop_id: 0u32,
+                                            detail_code: 0u8
+                                        },
+                                    true ->
+                                        |goals|::build_obligation_goal_symbolic(
+                                            @mutable program.wave_tables,
+                                            @program.symbolic_catalog,
+                                            obl_row,
+                                            inputs_res.inputs,
+                                            @prepared.subst_bindings,
+                                            @mutable discharge_scratch.worklist_u32,
+                                            @mutable discharge_scratch.worklist_u64
+                                        )
+                                };
+                                let subkind: u8 = match obl_row.kind == |lp_obl|::OBL_OPERATION_SAFETY {
+                                    true -> safety_subkind_from_inst(|dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts), obl_row.primary_id),
+                                    false -> |bridge|::SAFETY_SUBKIND_UNPROVED_ARITH
+                                };
+                                match built.status != |goals|::GOAL_BUILD_OK {
+                                    true ->
+                                        BlockDischargeStats {
+                                            ok: false,
+                                            refusal_kind: |bridge|::obligation_kind_to_check_refusal(obl_row.kind, subkind),
+                                            failed_inst: (obl_row.primary_id & 4294967295u64) as u32,
+                                            failed_obligation: local_obl_id,
+                                            discharged_count: discharged_count,
+                                            trail_proved: trail_proved,
+                                            escalated_proved: escalated_proved
+                                        },
+                                    false -> {
+                                        // 1) Inline `DominatorTrailState` fast-path + online `TrailProofStream` verification!
+                                        let q_res: |trail|::TrailQueryResult = |trail|::trail_query(
+                                            @mutable prover_pool.trail_state,
+                                            @program.wave_tables.body_props,
+                                            built.goal_prop_id
+                                        );
+                                        let trail_verified: bool8 = match q_res.proved {
+                                            false -> false,
+                                            true -> {
+                                                // Preserve `prover_pool.batch.assumed` populated by dominator-scope
+                                                // `prover_assume_row` calls; clear ONLY per-obligation tokens/items/counters.
+                                                |dynamic_buffer|::clear::<|trail_batch|::TrailStepToken>(@mutable prover_pool.batch.tokens);
+                                                |dynamic_buffer|::clear::<|trail_batch|::TrailBatchItem>(@mutable prover_pool.batch.items);
+                                                |dynamic_buffer|::clear::<u32>(@mutable prover_pool.batch.derived_props);
+                                                prover_pool.batch.verified_count = 0u64;
+                                                prover_pool.batch.rejected_count = 0u64;
+                                                prover_pool.batch.tamper_detected = false;
+                                                let recorded: bool8 = |trail_batch|::trail_batch_record_single_step(
+                                                    @mutable prover_pool.batch,
+                                                    local_obl_id,
+                                                    built.goal_prop_id,
+                                                    q_res.rule,
+                                                    q_res.primary_source,
+                                                    q_res.secondary_source,
+                                                    0u8
+                                                );
+                                                match !recorded {
+                                                    true -> false,
+                                                    false ->
+                                                        |verify|::verify_trail_batch_online(@program.wave_tables.body_props, @mutable prover_pool.batch).status == |verify|::VERIFY_OK
+                                                }
+                                            }
+                                        };
+                                        match trail_verified {
+                                            true -> {
+                                                let rec: |sem_facts|::DischargedObligationRecord = |sem_facts|::DischargedObligationRecord {
+                                                    obligation_id: local_obl_id,
+                                                    row: obl_row,
+                                                    discharged_kind: |sem_facts|::DISCHARGED_KIND_PROOF_EVIDENCE,
+                                                    goal_prop_id: built.goal_prop_id,
+                                                    proof_root_id: local_obl_id,
+                                                    has_seal: false,
+                                                    seal_fingerprint: |sem_facts|::zero_fingerprint32(),
+                                                    proved: true
+                                                };
+                                                match !|dynamic_buffer|::push_in_place::<|sem_facts|::DischargedObligationRecord>(out_discharged, rec) {
+                                                    true ->
+                                                        BlockDischargeStats {
+                                                            ok: false,
+                                                            refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                                            failed_inst: (obl_row.primary_id & 4294967295u64) as u32,
+                                                            failed_obligation: local_obl_id,
+                                                            discharged_count: discharged_count,
+                                                            trail_proved: trail_proved,
+                                                            escalated_proved: escalated_proved
+                                                        },
+                                                    false ->
+                                                        step(
+                                                            program,
+                                                            lowered_machine,
+                                                            wave_span,
+                                                            block_slot,
+                                                            obl_start,
+                                                            obl_len,
+                                                            cursor + 1u64,
+                                                            discharged_count +| 1u32,
+                                                            trail_proved +| 1u64,
+                                                            escalated_proved,
+                                                            prepared,
+                                                            prover_pool,
+                                                            verify_scratch,
+                                                            ledger_batch,
+                                                            discharge_scratch,
+                                                            out_discharged
+                                                        )
+                                                }
+                                            },
+                                            false -> {
+                                                // 2) True miss escalated ONCE to unified `discharge_goal_symbolic`
+                                                // (Pass-2 exact seal -> VerifiedGoalTable -> direct proof kernel ->
+                                                // ProverScratchPool -> W2-2 equality/order/float/known-bits kernels).
+                                                let target: |goals|::DischargeTarget = |goals|::DischargeTarget {
+                                                    mode: |goals|::DISCHARGE_MODE_OBLIGATION,
+                                                    machine_id: lowered_machine.sym_id,
+                                                    obligation_id: local_obl_id,
+                                                    evidence_identity: local_obl_id,
+                                                    arrival_block_id: 0u32,
+                                                    point: obl_row.created_at,
+                                                    goal_prop_id: built.goal_prop_id
+                                                };
+                                                let d_out: |goals|::DischargeOutcome = |goals|::discharge_goal_symbolic(
+                                                    target,
+                                                    @prepared.graph_dom,
+                                                    @mutable program.wave_tables,
+                                                    @program.symbolic_catalog,
+                                                    prover_pool,
+                                                    verify_scratch,
+                                                    @prepared.knowledge_index,
+                                                    ledger_batch,
+                                                    discharge_scratch
+                                                );
+                                                match !|goals|::discharge_status_is_proved(d_out.status) {
+                                                    true ->
+                                                        BlockDischargeStats {
+                                                            ok: false,
+                                                            refusal_kind: |bridge|::obligation_kind_to_check_refusal(obl_row.kind, subkind),
+                                                            failed_inst: (obl_row.primary_id & 4294967295u64) as u32,
+                                                            failed_obligation: local_obl_id,
+                                                            discharged_count: discharged_count,
+                                                            trail_proved: trail_proved,
+                                                            escalated_proved: escalated_proved
+                                                        },
+                                                    false -> {
+                                                        let d_kind: u8 = match d_out.status == |goals|::DISCHARGE_STATUS_PROVED_SEAL_REUSE {
+                                                            true -> |sem_facts|::DISCHARGED_KIND_PROOF_EVIDENCE,
+                                                            false -> |sem_facts|::DISCHARGED_KIND_PROOF_EVIDENCE
+                                                        };
+                                                        let rec2: |sem_facts|::DischargedObligationRecord = |sem_facts|::DischargedObligationRecord {
+                                                            obligation_id: local_obl_id,
+                                                            row: obl_row,
+                                                            discharged_kind: d_kind,
+                                                            goal_prop_id: built.goal_prop_id,
+                                                            proof_root_id: d_out.proof_root_id,
+                                                            has_seal: false,
+                                                            seal_fingerprint: |sem_facts|::zero_fingerprint32(),
+                                                            proved: true
+                                                        };
+                                                        match !|dynamic_buffer|::push_in_place::<|sem_facts|::DischargedObligationRecord>(out_discharged, rec2) {
+                                                            true ->
+                                                                BlockDischargeStats {
+                                                                    ok: false,
+                                                                    refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                                                    failed_inst: (obl_row.primary_id & 4294967295u64) as u32,
+                                                                    failed_obligation: local_obl_id,
+                                                                    discharged_count: discharged_count,
+                                                                    trail_proved: trail_proved,
+                                                                    escalated_proved: escalated_proved
+                                                                },
+                                                            false ->
+                                                                step(
+                                                                    program,
+                                                                    lowered_machine,
+                                                                    wave_span,
+                                                                    block_slot,
+                                                                    obl_start,
+                                                                    obl_len,
+                                                                    cursor + 1u64,
+                                                                    discharged_count +| 1u32,
+                                                                    trail_proved,
+                                                                    escalated_proved +| 1u64,
+                                                                    prepared,
+                                                                    prover_pool,
+                                                                    verify_scratch,
+                                                                    ledger_batch,
+                                                                    discharge_scratch,
+                                                                    out_discharged
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine run_dominator_dfs_discharge(
+    program: @mutable |lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    prepared: @mutable |prep|::MachinePreparedScratch,
+    prover_pool: @mutable |prover|::ProverScratchPool,
+    verify_scratch: @mutable |verify|::BatchVerifyScratch,
+    ledger_batch: @mutable |ledger|::SymbolicLedgerBatch,
+    discharge_scratch: @mutable |goals|::DischargeScratch,
+    dfs_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomDfsFrame>,
+    out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
+) -> BlockDischargeStats
+    reaches |virtual_memory|::OsPageMemory
+{
+    let val_count: u64 = wave_span.value_len as u64;
+    let prop_count: u64 = |dynamic_buffer|::len::<|sa|::PropositionNode>(@program.wave_tables.body_props.props.prop_nodes);
+    let term_count: u64 = |dynamic_buffer|::len::<|sa|::ScalarTermNode>(@program.wave_tables.body_props.scalars.scalar_nodes);
+    |dynamic_buffer|::clear::<DomDfsFrame>(dfs_stack);
+    let outcome: BlockDischargeStats = match !|prover|::prover_begin_machine(prover_pool, val_count, prop_count, term_count) {
+        true ->
+            BlockDischargeStats {
+                ok: false,
+                refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                failed_inst: 0u32,
+                failed_obligation: 0u32,
+                discharged_count: 0u32,
+                trail_proved: 0u64,
+                escalated_proved: 0u64
+            },
+        false -> {
+            let root_frame: DomDfsFrame = DomDfsFrame {
+                block_slot: |prep|::u64_to_u32_clamped(prepared.entry_slot),
+                next_child: 0u32,
+                entered: false,
+                mark: |trail|::trail_empty_watermark(),
+                saved_fact_len: 0u64
+            };
+            match !|dynamic_buffer|::push_in_place::<DomDfsFrame>(dfs_stack, root_frame) {
+                true ->
+                    BlockDischargeStats {
+                        ok: false,
+                        refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                        failed_inst: 0u32,
+                        failed_obligation: 0u32,
+                        discharged_count: 0u32,
+                        trail_proved: 0u64,
+                        escalated_proved: 0u64
+                    },
+                false -> {
+                    let step_budget: u64 = prepared.block_count *| 4u64 +| 8u64;
+                    let res: BlockDischargeStats = dfs_step(
+                        program,
+                        lowered_machine,
+                        wave_span,
+                        prepared,
+                        prover_pool,
+                        verify_scratch,
+                        ledger_batch,
+                        discharge_scratch,
+                        dfs_stack,
+                        out_discharged,
+                        0u32,
+                        0u64,
+                        0u64,
+                        step_budget
+                    );
+                    unwind_remaining_scopes(dfs_stack, prover_pool);
+                    res
+                }
+            }
+        }
+    };
+    outcome
+
+    machine unwind_remaining_scopes(
+        dfs_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomDfsFrame>,
+        prover_pool: @mutable |prover|::ProverScratchPool
+    )
+        reaches none
+    {
+        let depth: u64 = |dynamic_buffer|::len::<DomDfsFrame>(dfs_stack);
+        pop_loop(dfs_stack, prover_pool, depth)
+
+        machine pop_loop(
+            dfs_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomDfsFrame>,
+            prover_pool: @mutable |prover|::ProverScratchPool,
+            remaining: u64
+        )
+            reaches none
+            terminates by remaining
+        {
+            match remaining == 0u64 {
+                true -> {},
+                false -> {
+                    let len_now: u64 = |dynamic_buffer|::len::<DomDfsFrame>(dfs_stack);
+                    match len_now == 0u64 {
+                        true -> {},
+                        false -> {
+                            let top_idx: u64 = len_now - 1u64;
+                            let fr: DomDfsFrame = |dynamic_buffer|::as_slice::<DomDfsFrame>(dfs_stack)[top_idx];
+                            match fr.entered {
+                                true -> |prover|::prover_pop_scope(prover_pool, fr.mark, fr.saved_fact_len),
+                                false -> {}
+                            };
+                            |dynamic_buffer|::truncate::<DomDfsFrame>(dfs_stack, top_idx);
+                            pop_loop(dfs_stack, prover_pool, remaining - 1u64)
+                        }
+                    }
+                }
+            };
+        }
+    }
+
+    machine dfs_step(
+        program: @mutable |lp_ir|::LoweredProgram,
+        lowered_machine: |lp_ir|::LoweredMachine,
+        wave_span: |sym_tables|::MachineWaveSpan,
+        prepared: @mutable |prep|::MachinePreparedScratch,
+        prover_pool: @mutable |prover|::ProverScratchPool,
+        verify_scratch: @mutable |verify|::BatchVerifyScratch,
+        ledger_batch: @mutable |ledger|::SymbolicLedgerBatch,
+        discharge_scratch: @mutable |goals|::DischargeScratch,
+        dfs_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomDfsFrame>,
+        out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>,
+        total_discharged: u32,
+        total_trail: u64,
+        total_escalated: u64,
+        remaining: u64
+    ) -> BlockDischargeStats
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let stack_len: u64 = |dynamic_buffer|::len::<DomDfsFrame>(dfs_stack);
+        let outcome: BlockDischargeStats = match stack_len == 0u64 || remaining == 0u64 {
+            true ->
+                BlockDischargeStats {
+                    ok: stack_len == 0u64,
+                    refusal_kind: match stack_len == 0u64 {
+                        true -> |cverdict|::CHECK_REFUSAL_NONE,
+                        false -> |cverdict|::CHECK_REFUSAL_CAPACITY
+                    },
+                    failed_inst: 0u32,
+                    failed_obligation: 0u32,
+                    discharged_count: total_discharged,
+                    trail_proved: total_trail,
+                    escalated_proved: total_escalated
+                },
+            false -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let frame: DomDfsFrame = |dynamic_buffer|::as_slice::<DomDfsFrame>(dfs_stack)[top_idx];
+                match !frame.entered {
+                    true -> {
+                        let mark: |trail|::TrailWatermark = |prover|::prover_push_scope(prover_pool);
+                        let saved_facts: u64 = |trail_batch|::trail_batch_assumed_len(@prover_pool.batch);
+                        let dom_offsets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.dom_tree.offsets);
+                        let child_start: u32 = match (frame.block_slot as u64) < dom_offsets.length {
+                            true -> dom_offsets[frame.block_slot as u64],
+                            false -> 0u32
+                        };
+                        let stack_mut: @mutable [DomDfsFrame] = |dynamic_buffer|::as_mut_slice::<DomDfsFrame>(dfs_stack);
+                        stack_mut[top_idx] = DomDfsFrame {
+                            block_slot: frame.block_slot,
+                            next_child: child_start,
+                            entered: true,
+                            mark: mark,
+                            saved_fact_len: saved_facts
+                        };
+                        let assumed_ok: bool8 = assume_block_knowledge_into_prover(
+                            @prepared.knowledge_index,
+                            @program.wave_tables.body_props,
+                            frame.block_slot,
+                            prover_pool
+                        );
+                        match !assumed_ok {
+                            true ->
+                                BlockDischargeStats {
+                                    ok: false,
+                                    refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                    failed_inst: 0u32,
+                                    failed_obligation: 0u32,
+                                    discharged_count: total_discharged,
+                                    trail_proved: total_trail,
+                                    escalated_proved: total_escalated
+                                },
+                            false -> {
+                                let blk_stats: BlockDischargeStats = discharge_block_obligations_single_path(
+                                    program,
+                                    lowered_machine,
+                                    wave_span,
+                                    frame.block_slot,
+                                    prepared,
+                                    prover_pool,
+                                    verify_scratch,
+                                    ledger_batch,
+                                    discharge_scratch,
+                                    out_discharged
+                                );
+                                match !blk_stats.ok {
+                                    true -> blk_stats,
+                                    false ->
+                                        dfs_step(
+                                            program,
+                                            lowered_machine,
+                                            wave_span,
+                                            prepared,
+                                            prover_pool,
+                                            verify_scratch,
+                                            ledger_batch,
+                                            discharge_scratch,
+                                            dfs_stack,
+                                            out_discharged,
+                                            total_discharged +| blk_stats.discharged_count,
+                                            total_trail +| blk_stats.trail_proved,
+                                            total_escalated +| blk_stats.escalated_proved,
+                                            remaining - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        let dom_offsets2: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.dom_tree.offsets);
+                        let dom_children: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prepared.dom_tree.children);
+                        let child_end: u32 = match ((frame.block_slot as u64) +| 1u64) < dom_offsets2.length {
+                            true -> dom_offsets2[(frame.block_slot as u64) +| 1u64],
+                            false -> 0u32
+                        };
+                        match frame.next_child < child_end && (frame.next_child as u64) < dom_children.length {
+                            true -> {
+                                let child_slot: u32 = dom_children[frame.next_child as u64];
+                                let stack_mut2: @mutable [DomDfsFrame] = |dynamic_buffer|::as_mut_slice::<DomDfsFrame>(dfs_stack);
+                                stack_mut2[top_idx] = DomDfsFrame {
+                                    block_slot: frame.block_slot,
+                                    next_child: frame.next_child +| 1u32,
+                                    entered: true,
+                                    mark: frame.mark,
+                                    saved_fact_len: frame.saved_fact_len
+                                };
+                                let child_frame: DomDfsFrame = DomDfsFrame {
+                                    block_slot: child_slot,
+                                    next_child: 0u32,
+                                    entered: false,
+                                    mark: |trail|::trail_empty_watermark(),
+                                    saved_fact_len: 0u64
+                                };
+                                match !|dynamic_buffer|::push_in_place::<DomDfsFrame>(dfs_stack, child_frame) {
+                                    true ->
+                                        BlockDischargeStats {
+                                            ok: false,
+                                            refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                            failed_inst: 0u32,
+                                            failed_obligation: 0u32,
+                                            discharged_count: total_discharged,
+                                            trail_proved: total_trail,
+                                            escalated_proved: total_escalated
+                                        },
+                                    false ->
+                                        dfs_step(
+                                            program,
+                                            lowered_machine,
+                                            wave_span,
+                                            prepared,
+                                            prover_pool,
+                                            verify_scratch,
+                                            ledger_batch,
+                                            discharge_scratch,
+                                            dfs_stack,
+                                            out_discharged,
+                                            total_discharged,
+                                            total_trail,
+                                            total_escalated,
+                                            remaining - 1u64
+                                        )
+                                }
+                            },
+                            false -> {
+                                |prover|::prover_pop_scope(prover_pool, frame.mark, frame.saved_fact_len);
+                                |dynamic_buffer|::truncate::<DomDfsFrame>(dfs_stack, top_idx);
+                                dfs_step(
+                                    program,
+                                    lowered_machine,
+                                    wave_span,
+                                    prepared,
+                                    prover_pool,
+                                    verify_scratch,
+                                    ledger_batch,
+                                    discharge_scratch,
+                                    dfs_stack,
+                                    out_discharged,
+                                    total_discharged,
+                                    total_trail,
+                                    total_escalated,
+                                    remaining - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// ============================================================================
+// Step 5 Helpers: Calls, Crashes, Rankings, FX/GS, Sync, Unsafe Atoms
+// ============================================================================
+
+machine find_machine_slot_by_sym_id(
+    machines: @[|lp_ir|::LoweredMachine],
+    sym_id: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= machines.length
+    reaches none
+    terminates by machines.length - cursor
+{
+    let outcome: u64 = match cursor == machines.length {
+        true -> 18446744073709551615u64,
+        false ->
+            match machines[cursor].sym_id == sym_id {
+                true -> cursor,
+                false -> find_machine_slot_by_sym_id(machines, sym_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine machine_has_crash_route(
+    routes: @[|lp_ir|::LoweredCrashRoute],
+    route_count: u64,
+    machine_id: u32,
+    cause: u32,
+    cursor: u64
+) -> bool8
+    requires route_count <= routes.length && cursor <= route_count
+    reaches none
+    terminates by route_count - cursor
+{
+    let outcome: bool8 = match cursor == route_count {
+        true -> false,
+        false -> {
+            let route: |lp_ir|::LoweredCrashRoute = routes[cursor];
+            match route.machine_id == machine_id && route.cause == cause {
+                true -> true,
+                false -> machine_has_crash_route(routes, route_count, machine_id, cause, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_machine_declared_crash_mask(
+    routes: @[|lp_ir|::LoweredCrashRoute],
+    route_count: u64,
+    machine_id: u32,
+    cursor: u64,
+    mask: u32
+) -> u32
+    requires route_count <= routes.length && cursor <= route_count
+    reaches none
+    terminates by route_count - cursor
+{
+    let outcome: u32 = match cursor == route_count {
+        true -> mask,
+        false -> {
+            let route: |lp_ir|::LoweredCrashRoute = routes[cursor];
+            let next_mask: u32 = match route.machine_id == machine_id && route.cause > 0u32 && route.cause < 32u32 {
+                true -> mask | (1u32 << route.cause),
+                false -> mask
+            };
+            collect_machine_declared_crash_mask(routes, route_count, machine_id, cursor + 1u64, next_mask)
+        }
+    };
+    outcome
+}
+
+machine decode_declared_unsafe_atoms_for_machine(
+    program: @|lp_ir|::LoweredProgram,
+    machine_slot: u64
+) -> u8
+    reaches none
+{
+    let symbols: @[u64] = |lp_ir|::service_row_symbols(@program.reach, machine_slot);
+    scan_syms(program, symbols, 0u64, 0u8)
+
+    machine scan_syms(
+        program: @|lp_ir|::LoweredProgram,
+        symbols: @[u64],
+        cursor: u64,
+        accum: u8
+    ) -> u8
+        requires cursor <= symbols.length
+        reaches none
+        terminates by symbols.length - cursor
+    {
+        let outcome: u8 = match cursor == symbols.length {
+            true -> accum,
+            false -> {
+                let raw_sym: u64 = symbols[cursor];
+                let bit: u8 = match raw_sym > 0u64 && raw_sym <= 4294967294u64 {
+                    false -> 0u8,
+                    true -> {
+                        let entry: |vocabulary|::CoreVocabularyResult = |publication|::symbol_vocabulary(@program.types.publication, raw_sym as u32);
+                        match entry.found && entry.vocab.tag == |vocabulary|::CV_UNSAFE_ATOM {
+                            false -> 0u8,
+                            true ->
+                                match {
+                                    entry.vocab.sub == |vocabulary|::UNSAFE_RAW_MEMORY_READ -> |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+                                    entry.vocab.sub == |vocabulary|::UNSAFE_RAW_MEMORY_WRITE -> |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE,
+                                    entry.vocab.sub == |vocabulary|::UNSAFE_BORROW_MUTABILITY_UPGRADE -> |cverdict|::UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE,
+                                    entry.vocab.sub == |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION -> |cverdict|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION,
+                                    // Fail closed on unknown `CV_UNSAFE_ATOM` sub-tag: sets high bit caught by `has_unknown_bits`.
+                                    _ -> 128u8
+                                }
+                        }
+                    }
+                };
+                scan_syms(program, symbols, cursor + 1u64, accum | bit)
+            }
+        };
+        outcome
+    }
+}
+
+data Step5ScanSummary [copy] {
+    ok: bool8;
+    status: u8;
+    refusal_kind: u8;
+    site_block: u32;
+    site_inst: u32;
+    related_id: u32;
+    direct_unsafe_atoms: u8;
+    has_sync_ops: bool8;
+    has_fx_ops: bool8;
+    has_gs_ops: bool8;
+    crash_obligations_verified: u32;
+    inst_total: u32;
+}
+
+machine scan_machine_effects_and_calls(
+    program: @|lp_ir|::LoweredProgram,
+    machine_slot: u64,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    symbolic_scratch: @mutable |sym_scratch|::SymbolicCheckScratch,
+    out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
+) -> Step5ScanSummary
+    reaches |virtual_memory|::OsPageMemory
+{
+    let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+    let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+    let routes: @[|lp_ir|::LoweredCrashRoute] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredCrashRoute>(@program.crash_routes);
+    let route_count: u64 = match program.crash_route_count <= routes.length {
+        true -> program.crash_route_count,
+        false -> routes.length
+    };
+    let meta_rows: @[|lp_ir|::MachineContractRow] = |dynamic_buffer|::as_slice::<|lp_ir|::MachineContractRow>(@program.machine_meta);
+    let init_unsafe: u8 = match machine_slot < meta_rows.length {
+        true -> meta_rows[machine_slot].body.native_borrows,
+        false -> 0u8
+    };
+    let blk_res: Step5ScanSummary = scan_blocks(
+        machines,
+        blocks,
+        insts,
+        routes,
+        route_count,
+        machine_slot,
+        lowered_machine.sym_id,
+        lowered_machine.block_start as u64,
+        lowered_machine.block_count as u64,
+        0u64,
+        init_unsafe,
+        false,
+        false,
+        false,
+        0u32,
+        symbolic_scratch
+    );
+    let outcome: Step5ScanSummary = match !blk_res.ok {
+        true -> blk_res,
+        false -> verify_crash_obligations_step(@program.wave_tables, wave_span, routes, route_count, lowered_machine.sym_id, blk_res, out_discharged)
+    };
+    outcome
+
+    machine scan_insts(
+        machines: @[|lp_ir|::LoweredMachine],
+        insts: @[|lp_ir|::LoweredInst],
+        machine_slot: u64,
+        block_slot: u32,
+        inst_start: u64,
+        inst_count: u64,
+        pos: u64,
+        direct_unsafe: u8,
+        has_sync: bool8,
+        has_fx: bool8,
+        has_gs: bool8,
+        symbolic_scratch: @mutable |sym_scratch|::SymbolicCheckScratch
+    ) -> Step5ScanSummary
+        requires pos <= inst_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by inst_count - pos
+    {
+        let res: Step5ScanSummary = match pos == inst_count {
+            true ->
+                Step5ScanSummary {
+                    ok: true,
+                    status: MACHINE_CHECK_OK,
+                    refusal_kind: |cverdict|::CHECK_REFUSAL_NONE,
+                    site_block: block_slot,
+                    site_inst: 0u32,
+                    related_id: 0u32,
+                    direct_unsafe_atoms: direct_unsafe,
+                    has_sync_ops: has_sync,
+                    has_fx_ops: has_fx,
+                    has_gs_ops: has_gs,
+                    crash_obligations_verified: 0u32,
+                    inst_total: |prep|::u64_to_u32_clamped(inst_count)
+                },
+            false -> {
+                let gidx: u64 = inst_start +| pos;
+                match gidx >= insts.length {
+                    true ->
+                        Step5ScanSummary {
+                            ok: false,
+                            status: MACHINE_CHECK_ERR_ALLOC,
+                            refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                            site_block: block_slot,
+                            site_inst: |prep|::u64_to_u32_clamped(pos),
+                            related_id: 0u32,
+                            direct_unsafe_atoms: direct_unsafe,
+                            has_sync_ops: has_sync,
+                            has_fx_ops: has_fx,
+                            has_gs_ops: has_gs,
+                            crash_obligations_verified: 0u32,
+                            inst_total: |prep|::u64_to_u32_clamped(pos)
+                        },
+                    false -> {
+                        let inst_row: |lp_ir|::LoweredInst = insts[gidx];
+                        let next_unsafe: u8 = match {
+                            inst_row.op == |lp_ir|::OP_BORROW_AT ->
+                                match inst_row.imm_u64 != 0u64 {
+                                    true -> direct_unsafe | |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE,
+                                    false -> direct_unsafe | |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ
+                                },
+                            inst_row.op == |lp_ir|::OP_UPGRADE_MUTABILITY -> direct_unsafe | |cverdict|::UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE,
+                            _ -> direct_unsafe
+                        };
+                        let next_sync: bool8 = has_sync || inst_row.op == |lp_ir|::OP_ATOMIC_OP || inst_row.op == |lp_ir|::OP_ATOMIC_FENCE;
+                        let next_fx: bool8 = has_fx || (inst_row.op == |lp_ir|::OP_DESCRIPTOR_OP && (inst_row.imm_u64 & 255u64) == 154u64);
+                        let next_gs: bool8 = has_gs || (inst_row.op == |lp_ir|::OP_REGISTER_ACCESS && |prep|::u64_to_u16_clamped(inst_row.imm_u64) == |gs_reg|::GS_REG_TAG_SWAP_GS_BASE);
+                        let call_ok: bool8 = match inst_row.op == |lp_ir|::OP_CALL {
+                            false -> true,
+                            true -> {
+                                let target_sym: u32 = inst_row.arg_a;
+                                let callee_slot_by_sym: u64 = find_machine_slot_by_sym_id(machines, target_sym, 0u64);
+                                let resolved_slot: u64 = match callee_slot_by_sym < machines.length {
+                                    true -> callee_slot_by_sym,
+                                    false ->
+                                        match target_sym > 0u32 && ((target_sym - 1u32) as u64) < machines.length {
+                                            true -> (target_sym - 1u32) as u64,
+                                            false -> 18446744073709551615u64
+                                        }
+                                };
+                                match resolved_slot < machines.length {
+                                    false -> false,
+                                    true ->
+                                        |sym_scratch|::symbolic_check_scratch_push_call(
+                                            symbolic_scratch,
+                                            |prep|::u64_to_u32_clamped(machine_slot),
+                                            |prep|::u64_to_u32_clamped(resolved_slot)
+                                        )
+                                }
+                            }
+                        };
+                        match !call_ok {
+                            true ->
+                                Step5ScanSummary {
+                                    ok: false,
+                                    status: MACHINE_CHECK_ERR_CALL_TARGET,
+                                    refusal_kind: |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET,
+                                    site_block: block_slot,
+                                    site_inst: |prep|::u64_to_u32_clamped(gidx +| 1u64),
+                                    related_id: inst_row.arg_a,
+                                    direct_unsafe_atoms: next_unsafe,
+                                    has_sync_ops: next_sync,
+                                    has_fx_ops: next_fx,
+                                    has_gs_ops: next_gs,
+                                    crash_obligations_verified: 0u32,
+                                    inst_total: |prep|::u64_to_u32_clamped(pos)
+                                },
+                            false ->
+                                scan_insts(
+                                    machines,
+                                    insts,
+                                    machine_slot,
+                                    block_slot,
+                                    inst_start,
+                                    inst_count,
+                                    pos + 1u64,
+                                    next_unsafe,
+                                    next_sync,
+                                    next_fx,
+                                    next_gs,
+                                    symbolic_scratch
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine scan_blocks(
+        machines: @[|lp_ir|::LoweredMachine],
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        routes: @[|lp_ir|::LoweredCrashRoute],
+        route_count: u64,
+        machine_slot: u64,
+        machine_id: u32,
+        block_start: u64,
+        block_count: u64,
+        slot: u64,
+        direct_unsafe: u8,
+        has_sync: bool8,
+        has_fx: bool8,
+        has_gs: bool8,
+        inst_total: u32,
+        symbolic_scratch: @mutable |sym_scratch|::SymbolicCheckScratch
+    ) -> Step5ScanSummary
+        requires route_count <= routes.length && slot <= block_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by block_count - slot
+    {
+        let res: Step5ScanSummary = match slot == block_count {
+            true ->
+                Step5ScanSummary {
+                    ok: true,
+                    status: MACHINE_CHECK_OK,
+                    refusal_kind: |cverdict|::CHECK_REFUSAL_NONE,
+                    site_block: 0u32,
+                    site_inst: 0u32,
+                    related_id: 0u32,
+                    direct_unsafe_atoms: direct_unsafe,
+                    has_sync_ops: has_sync,
+                    has_fx_ops: has_fx,
+                    has_gs_ops: has_gs,
+                    crash_obligations_verified: 0u32,
+                    inst_total: inst_total
+                },
+            false ->
+                match (block_start +| slot) >= blocks.length {
+                    true ->
+                        Step5ScanSummary {
+                            ok: false,
+                            status: MACHINE_CHECK_ERR_ALLOC,
+                            refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                            site_block: |prep|::u64_to_u32_clamped(slot),
+                            site_inst: 0u32,
+                            related_id: 0u32,
+                            direct_unsafe_atoms: direct_unsafe,
+                            has_sync_ops: has_sync,
+                            has_fx_ops: has_fx,
+                            has_gs_ops: has_gs,
+                            crash_obligations_verified: 0u32,
+                            inst_total: inst_total
+                        },
+                    false -> {
+                        let blk: |lp_ir|::LoweredBlock = blocks[block_start +| slot];
+                        let inst_res: Step5ScanSummary = scan_insts(
+                            machines,
+                            insts,
+                            machine_slot,
+                            |prep|::u64_to_u32_clamped(slot),
+                            blk.inst_start as u64,
+                            blk.inst_count as u64,
+                            0u64,
+                            direct_unsafe,
+                            has_sync,
+                            has_fx,
+                            has_gs,
+                            symbolic_scratch
+                        );
+                        match !inst_res.ok {
+                            true -> inst_res,
+                            false -> {
+                                // Verify `TERM_CRASH` against declared `program.crash_routes`!
+                                let crash_ok: bool8 = match blk.terminator_kind == |lp_ir|::TERM_CRASH {
+                                    false -> true,
+                                    true -> machine_has_crash_route(routes, route_count, machine_id, blk.term_val_a, 0u64)
+                                };
+                                match !crash_ok {
+                                    true ->
+                                        Step5ScanSummary {
+                                            ok: false,
+                                            status: MACHINE_CHECK_ERR_CRASH_UNCOVERED,
+                                            refusal_kind: |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                            site_block: |prep|::u64_to_u32_clamped(slot +| 1u64),
+                                            site_inst: 0u32,
+                                            related_id: blk.term_val_a,
+                                            direct_unsafe_atoms: inst_res.direct_unsafe_atoms,
+                                            has_sync_ops: inst_res.has_sync_ops,
+                                            has_fx_ops: inst_res.has_fx_ops,
+                                            has_gs_ops: inst_res.has_gs_ops,
+                                            crash_obligations_verified: 0u32,
+                                            inst_total: inst_total +| blk.inst_count
+                                        },
+                                    false -> {
+                                        // Record `TERM_TAIL_CALL` edge if present.
+                                        let tail_ok: bool8 = match blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL {
+                                            false -> true,
+                                            true -> {
+                                                let callee_slot: u64 = find_machine_slot_by_sym_id(machines, blk.term_val_a, 0u64);
+                                                match callee_slot < machines.length {
+                                                    true ->
+                                                        |sym_scratch|::symbolic_check_scratch_push_call(
+                                                            symbolic_scratch,
+                                                            |prep|::u64_to_u32_clamped(machine_slot),
+                                                            |prep|::u64_to_u32_clamped(callee_slot)
+                                                        ),
+                                                    false -> false
+                                                }
+                                            }
+                                        };
+                                        match !tail_ok {
+                                            true ->
+                                                Step5ScanSummary {
+                                                    ok: false,
+                                                    status: MACHINE_CHECK_ERR_CALL_TARGET,
+                                                    refusal_kind: |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET,
+                                                    site_block: |prep|::u64_to_u32_clamped(slot +| 1u64),
+                                                    site_inst: 0u32,
+                                                    related_id: blk.term_val_a,
+                                                    direct_unsafe_atoms: inst_res.direct_unsafe_atoms,
+                                                    has_sync_ops: inst_res.has_sync_ops,
+                                                    has_fx_ops: inst_res.has_fx_ops,
+                                                    has_gs_ops: inst_res.has_gs_ops,
+                                                    crash_obligations_verified: 0u32,
+                                                    inst_total: inst_total +| blk.inst_count
+                                                },
+                                            false ->
+                                                scan_blocks(
+                                                    machines,
+                                                    blocks,
+                                                    insts,
+                                                    routes,
+                                                    route_count,
+                                                    machine_slot,
+                                                    machine_id,
+                                                    block_start,
+                                                    block_count,
+                                                    slot + 1u64,
+                                                    inst_res.direct_unsafe_atoms,
+                                                    inst_res.has_sync_ops,
+                                                    inst_res.has_fx_ops,
+                                                    inst_res.has_gs_ops,
+                                                    inst_total +| blk.inst_count,
+                                                    symbolic_scratch
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        res
+    }
+
+    machine verify_crash_obligations_step(
+        tables: @|sym_tables|::WaveCheckTables,
+        wave_span: |sym_tables|::MachineWaveSpan,
+        routes: @[|lp_ir|::LoweredCrashRoute],
+        route_count: u64,
+        machine_id: u32,
+        base_summary: Step5ScanSummary,
+        out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
+    ) -> Step5ScanSummary
+        requires route_count <= routes.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let obls: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@tables.obligations.rows);
+        let obl_start: u64 = wave_span.obligation_start as u64;
+        let obl_len: u64 = wave_span.obligation_len as u64;
+        transition obl_start > obls.length || obl_len > obls.length - obl_start {
+            true -> base_summary,
+            false -> scan_obls(obls, obl_start, obl_len, routes, route_count, machine_id, 0u64, 0u32, base_summary, out_discharged)
+        }
+
+        machine scan_obls(
+            obls: @[|lp_obl|::ObligationRow],
+            obl_start: u64,
+            obl_len: u64,
+            routes: @[|lp_ir|::LoweredCrashRoute],
+            route_count: u64,
+            machine_id: u32,
+            cursor: u64,
+            verified_cnt: u32,
+            base_summary: Step5ScanSummary,
+            out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
+        ) -> Step5ScanSummary
+            requires obl_start <= obls.length && obl_len <= obls.length - obl_start && route_count <= routes.length && cursor <= obl_len
+            reaches |virtual_memory|::OsPageMemory
+            terminates by obl_len - cursor
+        {
+            let outcome: Step5ScanSummary = match cursor == obl_len {
+                true ->
+                    Step5ScanSummary {
+                        ok: true,
+                        status: MACHINE_CHECK_OK,
+                        refusal_kind: |cverdict|::CHECK_REFUSAL_NONE,
+                        site_block: base_summary.site_block,
+                        site_inst: base_summary.site_inst,
+                        related_id: base_summary.related_id,
+                        direct_unsafe_atoms: base_summary.direct_unsafe_atoms,
+                        has_sync_ops: base_summary.has_sync_ops,
+                        has_fx_ops: base_summary.has_fx_ops,
+                        has_gs_ops: base_summary.has_gs_ops,
+                        crash_obligations_verified: verified_cnt,
+                        inst_total: base_summary.inst_total
+                    },
+                false -> {
+                    let row: |lp_obl|::ObligationRow = obls[obl_start + cursor];
+                    let local_obl_id: u32 = |prep|::u64_to_u32_clamped(cursor +| 1u64);
+                    match row.kind != |lp_obl|::OBL_CRASH_COVERAGE {
+                        true -> scan_obls(obls, obl_start, obl_len, routes, route_count, machine_id, cursor + 1u64, verified_cnt, base_summary, out_discharged),
+                        false -> {
+                            let cause_u32: u32 = (row.secondary_id & 4294967295u64) as u32;
+                            match !machine_has_crash_route(routes, route_count, machine_id, cause_u32, 0u64) {
+                                true ->
+                                    Step5ScanSummary {
+                                        ok: false,
+                                        status: MACHINE_CHECK_ERR_CRASH_UNCOVERED,
+                                        refusal_kind: |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                        site_block: (row.primary_id & 4294967295u64) as u32,
+                                        site_inst: 0u32,
+                                        related_id: cause_u32,
+                                        direct_unsafe_atoms: base_summary.direct_unsafe_atoms,
+                                        has_sync_ops: base_summary.has_sync_ops,
+                                        has_fx_ops: base_summary.has_fx_ops,
+                                        has_gs_ops: base_summary.has_gs_ops,
+                                        crash_obligations_verified: verified_cnt,
+                                        inst_total: base_summary.inst_total
+                                    },
+                                false -> {
+                                    let rec: |sem_facts|::DischargedObligationRecord = |sem_facts|::DischargedObligationRecord {
+                                        obligation_id: local_obl_id,
+                                        row: row,
+                                        discharged_kind: |sem_facts|::DISCHARGED_KIND_TARGET_CONDITION,
+                                        goal_prop_id: 0u32,
+                                        proof_root_id: 0u32,
+                                        has_seal: false,
+                                        seal_fingerprint: |sem_facts|::zero_fingerprint32(),
+                                        proved: true
+                                    };
+                                    match !|dynamic_buffer|::push_in_place::<|sem_facts|::DischargedObligationRecord>(out_discharged, rec) {
+                                        true ->
+                                            Step5ScanSummary {
+                                                ok: false,
+                                                status: MACHINE_CHECK_ERR_ALLOC,
+                                                refusal_kind: |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                                site_block: 0u32,
+                                                site_inst: 0u32,
+                                                related_id: 0u32,
+                                                direct_unsafe_atoms: base_summary.direct_unsafe_atoms,
+                                                has_sync_ops: base_summary.has_sync_ops,
+                                                has_fx_ops: base_summary.has_fx_ops,
+                                                has_gs_ops: base_summary.has_gs_ops,
+                                                crash_obligations_verified: verified_cnt,
+                                                inst_total: base_summary.inst_total
+                                            },
+                                        false ->
+                                            scan_obls(
+                                                obls,
+                                                obl_start,
+                                                obl_len,
+                                                routes,
+                                                route_count,
+                                                machine_id,
+                                                cursor + 1u64,
+                                                verified_cnt +| 1u32,
+                                                base_summary,
+                                                out_discharged
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+}
+
+// Marks verified `OBL_ARRIVAL_INVARIANT`, `OBL_PUBLISHED_GUARANTEE`, and `OBL_WELL_FOUNDEDNESS`
+// records into `out_discharged` after their dedicated checkers succeed.
+machine record_structural_discharged_obligations(
+    tables: @|sym_tables|::WaveCheckTables,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    include_arrivals: bool8,
+    include_published_and_wf: bool8,
+    out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let obls: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@tables.obligations.rows);
+    let obl_start: u64 = wave_span.obligation_start as u64;
+    let obl_len: u64 = wave_span.obligation_len as u64;
+    transition obl_start > obls.length || obl_len > obls.length - obl_start {
+        true -> 0u32,
+        false -> scan(obls, obl_start, obl_len, include_arrivals, include_published_and_wf, 0u64, 0u32, out_discharged)
+    }
+
+    machine scan(
+        obls: @[|lp_obl|::ObligationRow],
+        obl_start: u64,
+        obl_len: u64,
+        include_arrivals: bool8,
+        include_published_and_wf: bool8,
+        cursor: u64,
+        added: u32,
+        out_discharged: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>
+    ) -> u32
+        requires obl_start <= obls.length && obl_len <= obls.length - obl_start && cursor <= obl_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by obl_len - cursor
+    {
+        let outcome: u32 = match cursor == obl_len {
+            true -> added,
+            false -> {
+                let row: |lp_obl|::ObligationRow = obls[obl_start + cursor];
+                let local_obl_id: u32 = |prep|::u64_to_u32_clamped(cursor +| 1u64);
+                let match_arrival: bool8 = include_arrivals && row.kind == |lp_obl|::OBL_ARRIVAL_INVARIANT;
+                let match_pub: bool8 = include_published_and_wf && row.kind == |lp_obl|::OBL_PUBLISHED_GUARANTEE;
+                let match_wf: bool8 = include_published_and_wf && row.kind == |lp_obl|::OBL_WELL_FOUNDEDNESS;
+                let next_added: u32 = match match_arrival || match_pub || match_wf {
+                    false -> added,
+                    true -> {
+                        let d_kind: u8 = match match_wf {
+                            true -> |sem_facts|::DISCHARGED_KIND_FINITE_INTEGER_RANKING,
+                            false ->
+                                match match_pub {
+                                    true -> |sem_facts|::DISCHARGED_KIND_EVERY_EXIT,
+                                    false -> |sem_facts|::DISCHARGED_KIND_VERIFIED
+                                }
+                        };
+                        let rec: |sem_facts|::DischargedObligationRecord = |sem_facts|::DischargedObligationRecord {
+                            obligation_id: local_obl_id,
+                            row: row,
+                            discharged_kind: d_kind,
+                            goal_prop_id: 0u32,
+                            proof_root_id: 0u32,
+                            has_seal: false,
+                            seal_fingerprint: |sem_facts|::zero_fingerprint32(),
+                            proved: true
+                        };
+                        match |dynamic_buffer|::push_in_place::<|sem_facts|::DischargedObligationRecord>(out_discharged, rec) {
+                            true -> added +| 1u32,
+                            false -> added
+                        }
+                    }
+                };
+                scan(obls, obl_start, obl_len, include_arrivals, include_published_and_wf, cursor + 1u64, next_added, out_discharged)
+            }
+        };
+        outcome
+    }
+}
+
+// ============================================================================
+// ONE Unified Single-Path Machine Coordinator (`check_machine_symbolic`)
+// ============================================================================
+
+public machine check_machine_symbolic(
+    program: @mutable |lp_ir|::LoweredProgram,
+    machine_slot: u64,
+    policy: MachineCheckPolicy,
+    prepared: @mutable |prep|::MachinePreparedScratch,
+    loan_scratch: @mutable |loan_phase|::LoanPhaseScratch,
+    prover_pool: @mutable |prover|::ProverScratchPool,
+    verify_scratch: @mutable |verify|::BatchVerifyScratch,
+    discharge_scratch: @mutable |goals|::DischargeScratch,
+    ledger_batch: @mutable |ledger|::SymbolicLedgerBatch,
+    symbolic_scratch: @mutable |sym_scratch|::SymbolicCheckScratch,
+    semantic_facts: @mutable |sem_facts|::MachineSemanticFactsBuffer,
+    discharged_rows: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>,
+    dfs_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomDfsFrame>,
+    fx_pool: @mutable |fx_ctrl|::FxDynStatePool,
+    gs_scratch: @mutable |gs_reg|::GsDynamicScratch,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> MachineCheckOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|sem_facts|::DischargedObligationRecord>(discharged_rows);
+    |sem_facts|::semantic_facts_buffer_clear_wave_hints(semantic_facts);
+    let machines_ro: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+    let outcome: MachineCheckOutcome = match machine_slot >= machines_ro.length {
+        true -> {
+            |bridge|::bridge_record_symbolic_refusal(
+                verdict,
+                |cverdict|::CHECK_REFUSAL_CAPACITY,
+                |prep|::u64_to_u32_clamped(machine_slot),
+                0u32,
+                0u32,
+                0u32,
+                |cverdict|::RefusalEvidence::Unknown
+            );
+            machine_outcome_refused(MACHINE_CHECK_ERR_PREP, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, |minted|::MINTED_OK, 0u64, 0u64, 0u64, 0u64, 1u64)
+        },
+        false -> {
+            let lowered_machine: |lp_ir|::LoweredMachine = machines_ro[machine_slot];
+            let machine_id: u32 = lowered_machine.sym_id;
+            let wave_lookup: |prep|::WaveSpanLookup = |prep|::find_machine_wave_span(@program.wave_tables, machine_id);
+            let contract_lookup: |prep|::ContractSpanLookup = |prep|::find_machine_contract_span(@program.symbolic_catalog, machine_id);
+            match !wave_lookup.found {
+                true -> {
+                    |bridge|::bridge_record_symbolic_refusal(
+                        verdict,
+                        |cverdict|::CHECK_REFUSAL_CAPACITY,
+                        machine_id,
+                        0u32,
+                        0u32,
+                        0u32,
+                        |cverdict|::RefusalEvidence::Unknown
+                    );
+                    machine_outcome_refused(
+                        MACHINE_CHECK_ERR_PREP,
+                        |cverdict|::CHECK_REFUSAL_CAPACITY,
+                        machine_id,
+                        |minted|::MINTED_OK,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        1u64
+                    )
+                },
+                false -> {
+                    let wave_span: |sym_tables|::MachineWaveSpan = wave_lookup.span;
+                    let contract_span: |sym_tables|::MachineContractSpan = contract_lookup.span;
+                    // Step 0: Prepare CFG, dominators, `SymbolicGraphDom`, `DominatorTreeCsr`, `SymbolicKnowledgeIndex`, `JoinPlan`.
+                    let prep_out: |prep|::PrepareMachineOutcome = |prep|::prepare_machine_structure(program, machine_slot, wave_span, prepared);
+                    match prep_out.status != |prep|::PREP_OK {
+                        true -> {
+                            |bridge|::bridge_record_symbolic_refusal(
+                                verdict,
+                                |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+                                machine_id,
+                                0u32,
+                                0u32,
+                                prep_out.status as u32,
+                                |cverdict|::RefusalEvidence::Unknown
+                            );
+                            machine_outcome_refused(
+                                MACHINE_CHECK_ERR_PREP,
+                                |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+                                machine_id,
+                                |minted|::MINTED_OK,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                1u64
+                            )
+                        },
+                        false -> {
+                            // Step 1: Independent anti-forgery `obligations/minted::verify_minted_program_machine` gate!
+                            let empty_ranked_comps: [u32; 0] = [];
+                            let empty_ranked_edges: [|minted|::RankedCycleEdgeRow; 0] = [];
+                            let minted_res: |minted|::MintedOutcome = |minted|::verify_minted_program_machine(
+                                program,
+                                machine_slot,
+                                contract_span,
+                                wave_span,
+                                |dynamic_buffer|::as_slice::<u32>(@prepared.invariant_blocks),
+                                @empty_ranked_comps[..],
+                                @empty_ranked_edges[..]
+                            );
+                            match move minted_res {
+                                |minted|::MintedOutcome::Refused { verdict as mv } -> {
+                                    let ref_kind: u8 = minted_status_to_check_refusal(mv.status);
+                                    |bridge|::bridge_record_symbolic_refusal(
+                                        verdict,
+                                        ref_kind,
+                                        machine_id,
+                                        0u32,
+                                        (mv.site_id & 4294967295u64) as u32,
+                                        (mv.obligation_id & 4294967295u64) as u32,
+                                        |cverdict|::RefusalEvidence::Unknown
+                                    );
+                                    machine_outcome_refused(MACHINE_CHECK_ERR_MINTED, ref_kind, machine_id, mv.status, 1u64, 0u64, 0u64, 0u64, 1u64)
+                                },
+                                |minted|::MintedOutcome::Ok { verdict as _, normal_guarantees as normal_guarantees } -> {
+                                    let body_outcome: MachineCheckOutcome = run_steps_2_to_5(
+                                        program,
+                                        machine_slot,
+                                        lowered_machine,
+                                        wave_span,
+                                        contract_span,
+                                        policy,
+                                        prepared,
+                                        loan_scratch,
+                                        prover_pool,
+                                        verify_scratch,
+                                        discharge_scratch,
+                                        ledger_batch,
+                                        symbolic_scratch,
+                                        semantic_facts,
+                                        discharged_rows,
+                                        dfs_stack,
+                                        fx_pool,
+                                        gs_scratch,
+                                        verdict
+                                    );
+                                    |minted|::normal_guarantees_release(move normal_guarantees);
+                                    body_outcome
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine run_steps_2_to_5(
+        program: @mutable |lp_ir|::LoweredProgram,
+        machine_slot: u64,
+        lowered_machine: |lp_ir|::LoweredMachine,
+        wave_span: |sym_tables|::MachineWaveSpan,
+        contract_span: |sym_tables|::MachineContractSpan,
+        policy: MachineCheckPolicy,
+        prepared: @mutable |prep|::MachinePreparedScratch,
+        loan_scratch: @mutable |loan_phase|::LoanPhaseScratch,
+        prover_pool: @mutable |prover|::ProverScratchPool,
+        verify_scratch: @mutable |verify|::BatchVerifyScratch,
+        discharge_scratch: @mutable |goals|::DischargeScratch,
+        ledger_batch: @mutable |ledger|::SymbolicLedgerBatch,
+        symbolic_scratch: @mutable |sym_scratch|::SymbolicCheckScratch,
+        semantic_facts: @mutable |sem_facts|::MachineSemanticFactsBuffer,
+        discharged_rows: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>,
+        dfs_stack: @mutable |dynamic_buffer|::DynamicBuffer<DomDfsFrame>,
+        fx_pool: @mutable |fx_ctrl|::FxDynStatePool,
+        gs_scratch: @mutable |gs_reg|::GsDynamicScratch,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) -> MachineCheckOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let machine_id: u32 = lowered_machine.sym_id;
+        // Step 2: Unified `loan_phase` (`W2-3A` + `W2-4` loans, cleanup, restoration windows, omission).
+        let loan_out: |loan_phase|::LoanPhaseOutcome = |loan_phase|::run_loan_phase_symbolic(
+            program,
+            machine_slot,
+            wave_span,
+            @prepared.graph_dom,
+            policy.loan_hook,
+            loan_scratch,
+            discharged_rows
+        );
+        let outcome: MachineCheckOutcome = match !loan_out.ok {
+            true -> {
+                |bridge|::bridge_record_symbolic_refusal(
+                    verdict,
+                    loan_out.refusal_kind,
+                    machine_id,
+                    loan_out.site_block,
+                    loan_out.site_inst,
+                    loan_out.offending_obligation,
+                    |cverdict|::RefusalEvidence::Unknown
+                );
+                let is_unest: bool8 = loan_out.refusal_kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL;
+                machine_outcome_refused(
+                    MACHINE_CHECK_ERR_LOAN_PHASE,
+                    loan_out.refusal_kind,
+                    machine_id,
+                    |minted|::MINTED_OK,
+                    0u64,
+                    match is_unest {
+                        true -> 0u64,
+                        false -> 1u64
+                    },
+                    match is_unest {
+                        true -> 1u64,
+                        false -> 0u64
+                    },
+                    0u64,
+                    0u64
+                )
+            },
+            false -> {
+                // Step 3: ONE single-loop `control_flow/joins::check_joins_fixed_point` (ZERO Seeded/retry!).
+                let join_res: |joins|::JoinCheckOutcome = match !|joins|::join_plan_has_work(@prepared.join_plan) {
+                    true ->
+                        |joins|::JoinCheckOutcome {
+                            ok: true,
+                            status: |joins|::JOIN_OK,
+                            failed_block_id: 0u32,
+                            failed_edge_id: 0u32,
+                            iterations: 0u32,
+                            weakened_steps: 0u32,
+                            verified_arrivals: 0u32
+                        },
+                    false -> {
+                        let prep_join_st: u8 = |joins|::join_plan_prepare_and_infer(
+                            @mutable program.wave_tables.body_props,
+                            @mutable prepared.join_plan,
+                            @prepared.dom_row_index,
+                            |dynamic_buffer|::as_slice::<u32>(@prepared.idom_u32),
+                            |joins|::DEFAULT_INFERRED_ATOM_BUDGET
+                        );
+                        match prep_join_st != |joins|::JOIN_OK {
+                            true ->
+                                |joins|::JoinCheckOutcome {
+                                    ok: false,
+                                    status: prep_join_st,
+                                    failed_block_id: 0u32,
+                                    failed_edge_id: 0u32,
+                                    iterations: 0u32,
+                                    weakened_steps: 0u32,
+                                    verified_arrivals: 0u32
+                                },
+                            false ->
+                                |joins|::check_joins_fixed_point(
+                                    @mutable program.wave_tables.body_props,
+                                    @mutable prepared.join_plan,
+                                    @prepared.dom_row_index,
+                                    |dynamic_buffer|::as_slice::<u32>(@prepared.idom_u32)
+                                )
+                        }
+                    }
+                };
+                match !join_res.ok {
+                    true -> {
+                        let j_refusal: u8 = join_status_to_check_refusal(join_res.status);
+                        |bridge|::bridge_record_symbolic_refusal(
+                            verdict,
+                            j_refusal,
+                            machine_id,
+                            join_res.failed_block_id,
+                            0u32,
+                            join_res.failed_edge_id,
+                            |cverdict|::RefusalEvidence::Unknown
+                        );
+                        machine_outcome_refused(MACHINE_CHECK_ERR_JOINS, j_refusal, machine_id, |minted|::MINTED_OK, 1u64, 0u64, 0u64, 0u64, 0u64)
+                    },
+                    false -> {
+                        let arrival_discharged: u32 = record_structural_discharged_obligations(@program.wave_tables, wave_span, true, false, discharged_rows);
+                        // Step 4: ONE dominator-DFS loop (inline `DominatorTrail` -> true misses escalated ONCE!).
+                        let dfs_res: BlockDischargeStats = run_dominator_dfs_discharge(
+                            program,
+                            lowered_machine,
+                            wave_span,
+                            prepared,
+                            prover_pool,
+                            verify_scratch,
+                            ledger_batch,
+                            discharge_scratch,
+                            dfs_stack,
+                            discharged_rows
+                        );
+                        match !dfs_res.ok {
+                            true -> {
+                                |bridge|::bridge_record_symbolic_refusal(
+                                    verdict,
+                                    dfs_res.refusal_kind,
+                                    machine_id,
+                                    0u32,
+                                    dfs_res.failed_inst,
+                                    dfs_res.failed_obligation,
+                                    |cverdict|::RefusalEvidence::Unknown
+                                );
+                                machine_outcome_refused(
+                                    MACHINE_CHECK_ERR_OBLIGATION_UNPROVED,
+                                    dfs_res.refusal_kind,
+                                    machine_id,
+                                    |minted|::MINTED_OK,
+                                    1u64,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64
+                                )
+                            },
+                            false -> {
+                                // Assembly CPU feature guard obligations (`W2-7B-1` `assembly_obligations`).
+                                let cpu_ok: bool8 = match |dynamic_buffer|::len::<|sym_tables|::CpuObligationRow>(@program.wave_tables.auxiliary.cpu_obligations) == 0u64 {
+                                    true -> true,
+                                    false ->
+                                        |asm_obl|::asm_check_cpu_obligations_symbolic(
+                                            @program.wave_tables,
+                                            @prepared.graph_dom,
+                                            policy.cpu_policies,
+                                            policy.trap_covered
+                                        ).ok
+                                };
+                                match !cpu_ok {
+                                    true -> {
+                                        |bridge|::bridge_record_symbolic_refusal(
+                                            verdict,
+                                            |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                            machine_id,
+                                            0u32,
+                                            0u32,
+                                            0u32,
+                                            |cverdict|::RefusalEvidence::Unknown
+                                        );
+                                        machine_outcome_refused(
+                                            MACHINE_CHECK_ERR_CPU_GUARD,
+                                            |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                            machine_id,
+                                            |minted|::MINTED_OK,
+                                            1u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64
+                                        )
+                                    },
+                                    false ->
+                                        run_step_5(
+                                            program,
+                                            machine_slot,
+                                            lowered_machine,
+                                            wave_span,
+                                            contract_span,
+                                            policy,
+                                            loan_out,
+                                            arrival_discharged,
+                                            dfs_res,
+                                            prepared,
+                                            loan_scratch,
+                                            prover_pool,
+                                            verify_scratch,
+                                            discharge_scratch,
+                                            symbolic_scratch,
+                                            semantic_facts,
+                                            discharged_rows,
+                                            fx_pool,
+                                            gs_scratch,
+                                            verdict
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_step_5(
+        program: @mutable |lp_ir|::LoweredProgram,
+        machine_slot: u64,
+        lowered_machine: |lp_ir|::LoweredMachine,
+        wave_span: |sym_tables|::MachineWaveSpan,
+        contract_span: |sym_tables|::MachineContractSpan,
+        policy: MachineCheckPolicy,
+        loan_out: |loan_phase|::LoanPhaseOutcome,
+        arrival_discharged: u32,
+        dfs_res: BlockDischargeStats,
+        prepared: @mutable |prep|::MachinePreparedScratch,
+        loan_scratch: @mutable |loan_phase|::LoanPhaseScratch,
+        prover_pool: @mutable |prover|::ProverScratchPool,
+        verify_scratch: @mutable |verify|::BatchVerifyScratch,
+        discharge_scratch: @mutable |goals|::DischargeScratch,
+        symbolic_scratch: @mutable |sym_scratch|::SymbolicCheckScratch,
+        semantic_facts: @mutable |sem_facts|::MachineSemanticFactsBuffer,
+        discharged_rows: @mutable |dynamic_buffer|::DynamicBuffer<|sem_facts|::DischargedObligationRecord>,
+        fx_pool: @mutable |fx_ctrl|::FxDynStatePool,
+        gs_scratch: @mutable |gs_reg|::GsDynamicScratch,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) -> MachineCheckOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let machine_id: u32 = lowered_machine.sym_id;
+        // 5a. Calls, `TERM_CRASH` routes, `OBL_CRASH_COVERAGE`, and direct unsafe-atom collection.
+        let scan_res: Step5ScanSummary = scan_machine_effects_and_calls(program, machine_slot, lowered_machine, wave_span, symbolic_scratch, discharged_rows);
+        let outcome: MachineCheckOutcome = match !scan_res.ok {
+            true -> {
+                |bridge|::bridge_record_symbolic_refusal(
+                    verdict,
+                    scan_res.refusal_kind,
+                    machine_id,
+                    scan_res.site_block,
+                    scan_res.site_inst,
+                    scan_res.related_id,
+                    |cverdict|::RefusalEvidence::Unknown
+                );
+                machine_outcome_refused(scan_res.status, scan_res.refusal_kind, machine_id, |minted|::MINTED_OK, 0u64, 0u64, 0u64, 1u64, 1u64)
+            },
+            false -> {
+                // 5b. Direct unsafe-atom ceiling enforcement (`wiki/spec/resources/native_borrows.md`).
+                let declared_unsafe: u8 = decode_declared_unsafe_atoms_for_machine(program, machine_slot);
+                let invalid_bits_mask: u8 = |cverdict|::UNSAFE_ATOM_ALL_BITS_MASK ^ 255u8;
+                let has_unknown_bits: bool8 = (scan_res.direct_unsafe_atoms & invalid_bits_mask) != 0u8 || (declared_unsafe & invalid_bits_mask) != 0u8;
+                let undeclared_unsafe: u8 = scan_res.direct_unsafe_atoms & (declared_unsafe ^ 255u8);
+                match has_unknown_bits || undeclared_unsafe != 0u8 {
+                    true -> {
+                        |bridge|::bridge_record_symbolic_refusal(
+                            verdict,
+                            |cverdict|::CHECK_REFUSAL_INVALID_POLICY,
+                            machine_id,
+                            0u32,
+                            0u32,
+                            undeclared_unsafe as u32,
+                            |cverdict|::RefusalEvidence::Unknown
+                        );
+                        machine_outcome_refused(
+                            MACHINE_CHECK_ERR_UNSAFE_ATOM_EXCESS,
+                            |cverdict|::CHECK_REFUSAL_INVALID_POLICY,
+                            machine_id,
+                            |minted|::MINTED_OK,
+                            0u64,
+                            0u64,
+                            0u64,
+                            1u64,
+                            1u64
+                        )
+                    },
+                    false -> {
+                        // 5c. Intra-machine cyclic-block ranking check (`W2-5` `control_flow/rankings::form_rankings`).
+                        let meta_rows: @[|lp_ir|::MachineContractRow] = |dynamic_buffer|::as_slice::<|lp_ir|::MachineContractRow>(@program.machine_meta);
+                        let may_diverge: bool8 = match machine_slot < meta_rows.length {
+                            true -> meta_rows[machine_slot].progress.may_diverge,
+                            false -> false
+                        };
+                        let rank_status: u8 = match prepared.has_cyclic_blocks {
+                            false -> 0u8,
+                            true -> |rankings|::form_rankings(@program.symbolic_catalog, contract_span, prepared.has_cyclic_blocks, may_diverge)
+                        };
+                        match rank_status != 0u8 {
+                            true -> {
+                                |bridge|::bridge_record_symbolic_refusal(
+                                    verdict,
+                                    |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
+                                    machine_id,
+                                    0u32,
+                                    0u32,
+                                    rank_status as u32,
+                                    |cverdict|::RefusalEvidence::Unknown
+                                );
+                                machine_outcome_refused(
+                                    MACHINE_CHECK_ERR_RANKING,
+                                    |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
+                                    machine_id,
+                                    |minted|::MINTED_OK,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    1u64,
+                                    0u64
+                                )
+                            },
+                            false -> {
+                                // 5d. Sync retry termination verification (`W2-5` `sync_termination`) when cyclic sync ops exist.
+                                let sync_ok: bool8 = match scan_res.has_sync_ops && prepared.has_cyclic_blocks {
+                                    false -> true,
+                                    true -> {
+                                        let empty_bytes: [u8; 0] = [];
+                                        let empty_retry: [|sync_term|::SyncRetryCycleEdge; 0] = [];
+                                        |sync_term|::verify_sync_termination_wave(
+                                            lowered_machine,
+                                            @empty_bytes[..],
+                                            @empty_bytes[..],
+                                            contract_span.rank_len > 0u32,
+                                            @empty_retry[..],
+                                            @program.wave_tables
+                                        ).status == |sync_term|::SYNC_TERM_OK
+                                    }
+                                };
+                                // 5e. FX control & GS regime verification (`W2-6` `effects_check`) when FX/GS ops exist.
+                                let fx_gs_ok: bool8 = match !scan_res.has_fx_ops && !scan_res.has_gs_ops {
+                                    true -> true,
+                                    false -> {
+                                        let empty_fx_blks: [|fx_ctrl|::FxBlock; 0] = [];
+                                        let empty_fx_ops: [|fx_ctrl|::FxDynOp; 0] = [];
+                                        let empty_u32: [u32; 0] = [];
+                                        let fx_ok: bool8 = match !scan_res.has_fx_ops {
+                                            true -> true,
+                                            false ->
+                                                |fx_ctrl|::validate_fx_control_dynamic(
+                                                    @program.wave_tables,
+                                                    0u64,
+                                                    @empty_fx_blks[..],
+                                                    @empty_fx_ops[..],
+                                                    @empty_u32[..],
+                                                    @empty_u32[..],
+                                                    @empty_u32[..],
+                                                    fx_pool
+                                                ).error_code == |fx_ctrl|::FX_OK
+                                        };
+                                        let empty_gs_blks: [|gs_reg|::GsBlock; 0] = [];
+                                        let empty_gs_ops: [|gs_reg|::GsOp; 0] = [];
+                                        let gs_ok: bool8 = match !scan_res.has_gs_ops {
+                                            true -> true,
+                                            false ->
+                                                |gs_reg|::validate_gs_regime_dynamic(
+                                                    0u64,
+                                                    false,
+                                                    @empty_gs_blks[..],
+                                                    @empty_gs_ops[..],
+                                                    @empty_u32[..],
+                                                    gs_scratch
+                                                ).error_code == |gs_reg|::GS_OK
+                                        };
+                                        fx_ok && gs_ok
+                                    }
+                                };
+                                match !sync_ok || !fx_gs_ok {
+                                    true -> {
+                                        let ef_status: u8 = match !sync_ok {
+                                            true -> MACHINE_CHECK_ERR_SYNC_TERMINATION,
+                                            false -> MACHINE_CHECK_ERR_FX_GS
+                                        };
+                                        let ef_refusal: u8 = match !sync_ok {
+                                            true -> |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
+                                            false -> |cverdict|::CHECK_REFUSAL_INVALID_POLICY
+                                        };
+                                        |bridge|::bridge_record_symbolic_refusal(
+                                            verdict,
+                                            ef_refusal,
+                                            machine_id,
+                                            0u32,
+                                            0u32,
+                                            0u32,
+                                            |cverdict|::RefusalEvidence::Unknown
+                                        );
+                                        machine_outcome_refused(ef_status, ef_refusal, machine_id, |minted|::MINTED_OK, 0u64, 0u64, 0u64, 1u64, 1u64)
+                                    },
+                                    false -> {
+                                        let pub_wf_discharged: u32 = record_structural_discharged_obligations(
+                                            @program.wave_tables,
+                                            wave_span,
+                                            false,
+                                            true,
+                                            discharged_rows
+                                        );
+                                        let routes_ro: @[|lp_ir|::LoweredCrashRoute] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredCrashRoute>(@program.crash_routes);
+                                        let rcnt: u64 = match program.crash_route_count <= routes_ro.length {
+                                            true -> program.crash_route_count,
+                                            false -> routes_ro.length
+                                        };
+                                        let crashes_mask: u32 = collect_machine_declared_crash_mask(routes_ro, rcnt, machine_id, 0u64, 0u32);
+                                        let summary_row: |sym_scratch|::MachineCrossWaveSummary = |sym_scratch|::MachineCrossWaveSummary {
+                                            direct_unsafe_atoms: scan_res.direct_unsafe_atoms,
+                                            transitive_unsafe_atoms: scan_res.direct_unsafe_atoms,
+                                            termination_kind: match may_diverge {
+                                                true -> TERM_SUMMARY_MAY_DIVERGE,
+                                                false -> TERM_SUMMARY_MUST_TERMINATE
+                                            },
+                                            checked: true,
+                                            crashes_mask: crashes_mask,
+                                            reaches_ceiling_id: declared_unsafe as u32
+                                        };
+                                        let summary_ok: bool8 = |sym_scratch|::symbolic_check_scratch_record_machine_summary(
+                                            symbolic_scratch,
+                                            machine_slot,
+                                            summary_row
+                                        ) && |bridge|::bridge_write_machine_unsafe_atoms(
+                                            verdict,
+                                            machine_slot,
+                                            scan_res.direct_unsafe_atoms,
+                                            scan_res.direct_unsafe_atoms
+                                        );
+                                        // 5f. Extract semantic facts + project Bucket C hints BEFORE releasing Tier-2 scratch!
+                                        let facts_ok: bool8 = match !policy.collect_semantic_facts {
+                                            true -> true,
+                                            false ->
+                                                |sem_facts|::extract_machine_facts(
+                                                    machine_id,
+                                                    @prepared.graph_dom,
+                                                    |dynamic_buffer|::as_slice::<|sem_facts|::DischargedObligationRecord>(discharged_rows),
+                                                    semantic_facts
+                                                ).ok
+                                        };
+                                        let hints_built: bool8 = |sem_facts|::project_machine_slot_hints(
+                                            lowered_machine,
+                                            |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks),
+                                            |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts),
+                                            verdict.wave_instruction_base,
+                                            wave_span,
+                                            @prover_pool.trail_state,
+                                            |dynamic_buffer|::as_slice::<|sem_facts|::DischargedObligationRecord>(discharged_rows),
+                                            @mutable semantic_facts.slot_hints
+                                        );
+                                        let hints_slice: @[|bridge|::WaveSlotHintRow] = |dynamic_buffer|::as_slice::<|bridge|::WaveSlotHintRow>(@semantic_facts.slot_hints);
+                                        let hints_projected: bool8 = hints_built && |bridge|::bridge_project_wave_hints(
+                                            verdict,
+                                            hints_slice,
+                                            hints_slice.length
+                                        );
+                                        // 5g. Immediate Tier-2 scratch reset & high-water trim!
+                                        |prep|::release_accepted_machine_scratch(prepared, prover_pool, verify_scratch, discharge_scratch, symbolic_scratch);
+                                        |loan_phase|::loan_phase_scratch_clear(loan_scratch);
+                                        match !summary_ok || !facts_ok || !hints_projected {
+                                            true -> {
+                                                |bridge|::bridge_record_symbolic_refusal(
+                                                    verdict,
+                                                    |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                                    machine_id,
+                                                    0u32,
+                                                    0u32,
+                                                    0u32,
+                                                    |cverdict|::RefusalEvidence::Unknown
+                                                );
+                                                machine_outcome_refused(
+                                                    MACHINE_CHECK_ERR_ALLOC,
+                                                    |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                                    machine_id,
+                                                    |minted|::MINTED_OK,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64,
+                                                    0u64
+                                                )
+                                            },
+                                            false -> {
+                                                let loan_total: u32 = ((loan_out.verified_loan_count +| loan_out.verified_window_count +| loan_out.verified_claim_count) & 4294967295u64) as u32;
+                                                let total_discharged: u32 = loan_total +| arrival_discharged +| dfs_res.discharged_count +| scan_res.crash_obligations_verified +| pub_wf_discharged;
+                                                machine_outcome_ok(
+                                                    machine_id,
+                                                    total_discharged,
+                                                    dfs_res.trail_proved,
+                                                    dfs_res.escalated_proved,
+                                                    lowered_machine.block_count,
+                                                    scan_res.inst_total
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

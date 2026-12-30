@@ -5,7 +5,6 @@
 // Single-path port of `source-rust/.../06_lowered-program-to-checked-program/src/discharge/verification.rs`
 // (STRICTLY omitting Rust's `graft_polarity_transport` and 4-way Pass-2 reuse bloat).
 
-use {compiler_foundation}/numerics/integer_carrier.omg as int_carrier;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
@@ -29,6 +28,12 @@ public const BATCH_VERIFY_RETAINED_NODES_TRIM: u64 = 16384u64;
 public const BATCH_VERIFY_RETAINED_ITEMS_TRIM: u64 = 1024u64;
 
 // Verification outcome status codes.
+// Canonical `SymbolicPropArena` `ScalarTypeRow.int_sign` / `IntTypeRow.sign` tags
+// matching Stage 05 (`wave_obligations/builder.omg`, `symbolic_contracts/scope.omg`)
+// and `W2-1B` (`proofs/known`, `proofs/search`): 0 = unsigned, 1 = signed.
+public const SYMBOLIC_INT_SIGN_UNSIGNED: u8 = |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED;
+public const SYMBOLIC_INT_SIGN_SIGNED: u8 = |lp_val|::SYMBOLIC_INT_SIGN_SIGNED;
+
 public const VERIFY_OK: u8 = 0u8;
 public const VERIFY_ERR_FOREIGN_IDENTITY: u8 = 1u8;
 public const VERIFY_ERR_RIGID_VALUE: u8 = 2u8;
@@ -1533,12 +1538,12 @@ machine check_integer_carrier_bound_kernel(
                     let lit_ty: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(prop_arena, left.a);
                     match val_ty.found && lit_ty.found && val_ty.row.kind == |scalars|::SCALAR_TYPE_INTEGER && val_ty.row.int_carrier == |scalars|::INT_CARRIER_FIXED
                             && lit_ty.row.carrier == |scalars|::INT_CARRIER_FIXED && val_ty.row.int_sign == lit_ty.row.sign && val_ty.row.int_bits == lit_ty.row.bits
-                            && lit_ty.row.bits > 0u16 && lit_ty.row.bits <= 64u16 {
+                            && lit_ty.row.sign <= SYMBOLIC_INT_SIGN_SIGNED && lit_ty.row.bits > 0u16 && lit_ty.row.bits <= 64u16 {
                         false -> false,
                         true -> {
                             let is_neg: bool8 = left.flags != 0u16;
                             let mag: u64 = ((left.aux as u64) << 32u64) | (left.b as u64);
-                            match lit_ty.row.sign == |int_carrier|::SIGN_UNSIGNED {
+                            match lit_ty.row.sign == SYMBOLIC_INT_SIGN_UNSIGNED {
                                 true -> !is_neg && mag == 0u64,
                                 false -> {
                                     let shift_amt: u64 = (lit_ty.row.bits - 1u16) as u64;
@@ -1557,12 +1562,12 @@ machine check_integer_carrier_bound_kernel(
                             let lit_ty: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(prop_arena, right.a);
                             match val_ty.found && lit_ty.found && val_ty.row.kind == |scalars|::SCALAR_TYPE_INTEGER && val_ty.row.int_carrier == |scalars|::INT_CARRIER_FIXED
                                     && lit_ty.row.carrier == |scalars|::INT_CARRIER_FIXED && val_ty.row.int_sign == lit_ty.row.sign && val_ty.row.int_bits == lit_ty.row.bits
-                                    && lit_ty.row.bits > 0u16 && lit_ty.row.bits <= 64u16 {
+                                    && lit_ty.row.sign <= SYMBOLIC_INT_SIGN_SIGNED && lit_ty.row.bits > 0u16 && lit_ty.row.bits <= 64u16 {
                                 false -> false,
                                 true -> {
                                     let is_neg: bool8 = right.flags != 0u16;
                                     let mag: u64 = ((right.aux as u64) << 32u64) | (right.b as u64);
-                                    match lit_ty.row.sign == |int_carrier|::SIGN_UNSIGNED {
+                                    match lit_ty.row.sign == SYMBOLIC_INT_SIGN_UNSIGNED {
                                         true -> {
                                             let max_u: u64 = match lit_ty.row.bits == 64u16 {
                                                 true -> 18446744073709551615u64,
