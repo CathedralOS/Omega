@@ -1,7 +1,9 @@
-// Unified package entrypoints for Stage 06 storage log interning/indexing and
-// call-identity/package transfers.
+// Unified package entrypoints for Stage 06 storage log interning/indexing,
+// full LoweredProgram store derivation, overlay validation, retained mutable
+// loan invalidations, and call-identity/package transfers.
 
 use interning_and_index.omg;
+use store_log.omg;
 use transfers_and_packages.omg;
 
 public machine log_sorted_contains_u64(
@@ -70,4 +72,13 @@ public machine log_result_preserves_borrowed_extent_descriptor(
         visited,
         stack
     )
+}
+
+public machine log_store_log_written_roots_contains(
+    store_log: @|store_log|::StoreLog,
+    root_place: u64
+) -> bool8
+    reaches none
+{
+    |store_log|::store_log_written_roots_contains(store_log, root_place)
 }

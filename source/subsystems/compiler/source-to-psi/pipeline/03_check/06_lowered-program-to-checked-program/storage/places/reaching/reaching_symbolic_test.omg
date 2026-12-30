@@ -1,0 +1,887 @@
+// Positive and fail-closed negative twin tests for Stage 06 reaching supply
+// & backward CFG walk (`supply.omg` + `walk.omg`) wired onto W1-1
+// `LoweredProgram`, `WaveCheckTables`, and `StoreLog`.
+
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/lowered_types.omg as lp_ty;
+use {lowered_program_names}/proofs/symbolic_tables.omg as st;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {stage06_storage_log}/store_log.omg as sl;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use lattice_and_solver.omg as lat;
+use supply.omg as sup;
+use walk.omg as wlk;
+
+public trait ReachingSymbolicTests {
+    machine run()
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+    reaches none
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_block(
+    inst_start: u32,
+    inst_count: u32,
+    term_kind: u8,
+    term_val_a: u32,
+    target_true: u32,
+    target_false: u32
+) -> |lp_ir|::LoweredBlock
+    reaches none
+{
+    |lp_ir|::LoweredBlock {
+        selector_id: 0u32,
+        first_edge: 0u64,
+        edge_count: 0u32,
+        opaque_call: false,
+        exit_origin: |lp_ir|::ExitOrigin { source_id: 0u32, start: 0u32, end: 0u32, statement: 0u32 },
+        inst_start: inst_start,
+        inst_count: inst_count,
+        terminator_kind: term_kind,
+        term_val_a: term_val_a,
+        term_val_b: 0u32,
+        term_target_true: target_true,
+        term_target_false: target_false
+    }
+}
+
+machine make_inst(
+    op: u8,
+    arg_a: u32,
+    arg_b: u32,
+    imm_u64: u64
+) -> |lp_ir|::LoweredInst
+    reaches none
+{
+    |lp_ir|::LoweredInst {
+        imm_u64: imm_u64,
+        selection: 0u32,
+        arg_a: arg_a,
+        arg_b: arg_b,
+        type_id: |lp_ty|::TYPE_BOOL,
+        op: op,
+        implicit_discard: false
+    }
+}
+
+machine make_row(
+    root_place: u64,
+    block_slot: u32,
+    position: u32,
+    operation_id: u32,
+    stored_kind: u8,
+    mutation_source: u8,
+    value_or_case: u64,
+    source_root: u64
+) -> |sl|::LoggedStore
+    reaches none
+{
+    let dest: |sl|::PlacePathSpan = |sl|::direct_place_path(root_place);
+    |sl|::LoggedStore {
+        destination: dest,
+        backing: |sl|::direct_backing(dest, false),
+        block_id: block_slot +| 1u32,
+        block_slot: block_slot,
+        position: position,
+        operation_id: operation_id,
+        stored_kind: stored_kind,
+        mutation_source: mutation_source,
+        mutation_block_id: 0u32,
+        mutation_position: 0u32,
+        value_or_case_or_erased: value_or_case,
+        source_path: |sl|::direct_place_path(source_root)
+    }
+}
+
+// 1. `ReachingCfg` dominance (`tin`/`tout`), `cuts_incoming_facts` (entry & loop
+// vs non-loop merge), and `window_handed_off` (positive jump handoff vs negative).
+public machine test_cfg_dominance_cycles_and_window_handoff()
+    satisfies ReachingSymbolicTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as initial_prog } -> {
+            mutable program: |lp_ir|::LoweredProgram = move initial_prog;
+            // CFG:
+            //   block 0 (entry): branch -> 1 (header), 3 (exit)
+            //   block 1 (loop header): branch -> 2 (body), 3 (exit)
+            //   block 2 (body): jump -> 1 (backedge to header)
+            //   block 3 (exit): return
+            let m_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredMachine>(
+                @mutable program.machines,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 1u32,
+                    spec_id: 1u32,
+                    param_start: 0u32,
+                    param_count: 0u32,
+                    return_type: |lp_ty|::TYPE_UNIT,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 4u32,
+                    local_start: 0u32,
+                    local_count: 0u32,
+                    assembly_verbatim: false
+                }
+            );
+            let b0: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                make_block(0u32, 0u32, |lp_ir|::TERM_BRANCH, 0u32, 2u32, 4u32)
+            );
+            let b1: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                make_block(0u32, 0u32, |lp_ir|::TERM_BRANCH, 0u32, 3u32, 4u32)
+            );
+            let b2: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                make_block(0u32, 1u32, |lp_ir|::TERM_JUMP, 0u32, 2u32, 0u32)
+            );
+            let b3: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                make_block(1u32, 0u32, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32)
+            );
+            let i0: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                @mutable program.insts,
+                make_inst(|lp_ir|::OP_STORE_LOCAL, 5u32, 1u32, 0u64)
+            );
+
+            let dummy_case_edges: [|sup|::StructuralCaseEdge; 1] = [|sup|::StructuralCaseEdge { from_block_slot: 0u32, target_block_slot: 0u32, case_id: 0u64, subject: |sl|::empty_place_path() }];
+            let dummy_segs: [|sl|::LoggedSegment; 1] = [|sl|::LoggedSegment { kind: 0u8, value: 0u64, extra: 0u64 }];
+            let inner_ok: bool8 = match |sup|::reaching_cfg_create() {
+                |sup|::ReachingCfgCreateOutcome::Failed -> false,
+                |sup|::ReachingCfgCreateOutcome::Ok { cfg as raw_cfg } -> {
+                    mutable cfg: |sup|::ReachingCfg = move raw_cfg;
+                    let built: bool8 = |sup|::reaching_cfg_build_from_lowered_machine(@program, 0u64, @dummy_case_edges[0u64..0u64], @mutable cfg);
+                    // Dominance: 0 dominates all; 1 dominates 2, does NOT dominate 3; 2 does NOT dominate 1.
+                    let dom_ok: bool8 = |sup|::reaching_cfg_dominates(@cfg, 0u64, 1u64) && |sup|::reaching_cfg_dominates(@cfg, 0u64, 2u64) && |sup|::reaching_cfg_dominates(
+                        @cfg,
+                        0u64,
+                        3u64
+                    ) && |sup|::reaching_cfg_dominates(@cfg, 1u64, 2u64) && !|sup|::reaching_cfg_dominates(@cfg, 1u64, 3u64) && !|sup|::reaching_cfg_dominates(
+                        @cfg,
+                        2u64,
+                        1u64
+                    );
+                    // Cycle & cuts_incoming_facts: 0 (entry) + 1 (header) + 2 (body) cut; 3 (exit) does NOT!
+                    let cuts_ok: bool8 = |sup|::reaching_cfg_cuts_incoming_facts(@cfg, 0u64) && |sup|::reaching_cfg_cuts_incoming_facts(@cfg, 1u64)
+                        && |sup|::reaching_cfg_cuts_incoming_facts(@cfg, 2u64) && !|sup|::reaching_cfg_cuts_incoming_facts(@cfg, 3u64);
+
+                    // `window_handed_off`: block param root=50 owned by block 2 (body), opened by op 1 in block 2.
+                    // Jump edge 2 -> 1 hands root=50 off -> handed off at block 3!
+                    // Negative twin: without the jump transfer, 2 -> 1 escapes block 2's dominance -> NOT handed off!
+                    let root_kinds: [|sup|::RootKindEntry; 1] = [|sup|::RootKindEntry { root_place: 50u64, kind: |sup|::ROOT_KIND_BLOCK_PARAMETER, owner_block_slot: 2u32, param_position: 0u32, producer_op: 0u32, is_write_only_borrow: false, is_borrowed_arrival: false }];
+                    let transfers: [|sup|::BlockParamTransferSpec; 1] = [|sup|::BlockParamTransferSpec { pred_block_slot: 2u32, target_block_slot: 1u32, param_root: 99u64, actual_path: |sl|::direct_place_path(50u64), is_jump: true }];
+                    let handed_pos: bool8 = |sup|::window_handed_off(
+                        @program,
+                        @cfg,
+                        @dummy_segs[0u64..0u64],
+                        @root_kinds[..],
+                        @transfers[..],
+                        |sl|::direct_place_path(50u64),
+                        1u32,
+                        3u32
+                    );
+                    let handed_neg_escape: bool8 = |sup|::window_handed_off(
+                        @program,
+                        @cfg,
+                        @dummy_segs[0u64..0u64],
+                        @root_kinds[..],
+                        @transfers[0u64..0u64],
+                        |sl|::direct_place_path(50u64),
+                        1u32,
+                        3u32
+                    );
+                    let handed_neg_dom: bool8 = |sup|::window_handed_off(
+                        @program,
+                        @cfg,
+                        @dummy_segs[0u64..0u64],
+                        @root_kinds[..],
+                        @transfers[..],
+                        |sl|::direct_place_path(50u64),
+                        1u32,
+                        2u32
+                    );
+                    |sup|::reaching_cfg_release(move cfg);
+                    built && dom_ok && cuts_ok && handed_pos && !handed_neg_escape && !handed_neg_dom
+                }
+            };
+            |lp_ir|::lowered_program_release(move program);
+            assert_true(m_ok && b0 && b1 && b2 && b3 && i0 && inner_ok);
+        }
+    };
+}
+
+// 2. `membership_test` + `case_on_edge`:
+//    - Multi-arm `StructuralCase` with case_id > 64 (unbounded growable bitset!)
+//    - `TERM_BRANCH` through `OP_LOG_NOT` + `OP_EQ(..., false)` -> `OP_CASE_TEST`
+//    - Fail-closed negative twin: intervening write in `StoreLog` retires branch case!
+public machine test_membership_test_and_case_on_edge()
+    satisfies ReachingSymbolicTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as initial_prog } -> {
+            mutable program: |lp_ir|::LoweredProgram = move initial_prog;
+            // Block 0:
+            //   op 1 (val 1): OP_CASE_TEST
+            //   op 2 (val 2): OP_CONST_BOOL (false)
+            //   op 3 (val 3): OP_EQ (val 1, val 2)  -> holds = !test
+            //   op 4 (val 4): OP_LOG_NOT (val 3)    -> holds = test
+            //   TERM_BRANCH on val 4 -> true: block 1 (id 2), false: block 2 (id 3)
+            let m_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredMachine>(
+                @mutable program.machines,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 1u32,
+                    spec_id: 1u32,
+                    param_start: 0u32,
+                    param_count: 0u32,
+                    return_type: |lp_ty|::TYPE_UNIT,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 3u32,
+                    local_start: 0u32,
+                    local_count: 0u32,
+                    assembly_verbatim: false
+                }
+            );
+            let b0: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                make_block(0u32, 4u32, |lp_ir|::TERM_BRANCH, 4u32, 2u32, 3u32)
+            );
+            let b1: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                make_block(4u32, 0u32, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32)
+            );
+            let b2: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                make_block(4u32, 0u32, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32)
+            );
+            let i1: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(@mutable program.insts, make_inst(|lp_ir|::OP_CASE_TEST, 0u32, 0u32, 7u64));
+            let i2: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(@mutable program.insts, make_inst(|lp_ir|::OP_CONST_BOOL, 0u32, 0u32, 0u64));
+            let i3: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(@mutable program.insts, make_inst(|lp_ir|::OP_EQ, 1u32, 2u32, 0u64));
+            let i4: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(@mutable program.insts, make_inst(|lp_ir|::OP_LOG_NOT, 3u32, 0u32, 0u64));
+
+            let v1: u32 = |st|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: 0u8,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_OPERATION,
+                        primary_id: 1u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+            let v2: u32 = |st|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: 0u8,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_OPERATION,
+                        primary_id: 2u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+            let v3: u32 = |st|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: 0u8,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_OPERATION,
+                        primary_id: 3u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+            let v4: u32 = |st|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: 0u8,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_OPERATION,
+                        primary_id: 4u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+
+            let inner_ok: bool8 = match |sup|::reaching_cfg_create() {
+                |sup|::ReachingCfgCreateOutcome::Failed -> false,
+                |sup|::ReachingCfgCreateOutcome::Ok { cfg as raw_cfg } -> {
+                    mutable cfg: |sup|::ReachingCfg = move raw_cfg;
+                    let case_edges: [|sup|::StructuralCaseEdge; 3] = [
+                        |sup|::StructuralCaseEdge {
+                            from_block_slot: 0u32,
+                            target_block_slot: 1u32,
+                            case_id: 75u64,
+                            subject: |sl|::direct_place_path(20u64)
+                        },
+                        |sup|::StructuralCaseEdge {
+                            from_block_slot: 0u32,
+                            target_block_slot: 2u32,
+                            case_id: 1u64,
+                            subject: |sl|::direct_place_path(20u64)
+                        },
+                        |sup|::StructuralCaseEdge {
+                            from_block_slot: 0u32,
+                            target_block_slot: 2u32,
+                            case_id: 75u64,
+                            subject: |sl|::direct_place_path(20u64)
+                        }
+                    ];
+                    let built: bool8 = |sup|::reaching_cfg_build_from_lowered_machine(@program, 0u64, @case_edges[0u64..0u64], @mutable cfg);
+                    let mem_true: |sup|::MembershipTestLookup = |sup|::membership_test(@program, @program.wave_tables, @cfg, v4, true, 0u32);
+                    let mem_false: |sup|::MembershipTestLookup = |sup|::membership_test(@program, @program.wave_tables, @cfg, v4, false, 0u32);
+                    // Cross-block refusal: asking in block 1 for op 4 (in block 0) must fail closed!
+                    let mem_wrong_blk: |sup|::MembershipTestLookup = |sup|::membership_test(@program, @program.wave_tables, @cfg, v4, true, 1u32);
+
+                    let log_ok: bool8 = match |sl|::store_log_create() {
+                        |sl|::StoreLogCreateOutcome::Failed -> false,
+                        |sl|::StoreLogCreateOutcome::Ok { store_log as raw_log } -> {
+                            mutable store_log: |sl|::StoreLog = move raw_log;
+                            let specs: [|sup|::CaseMembershipSpec; 1] = [|sup|::CaseMembershipSpec { operation_id: 1u32, block_slot: 0u32, position: 1u32, case_id: 7u64, subject: |sl|::direct_place_path(10u64) }];
+                            // 1) Multi-arm StructuralCase with case_id=75 (>64 spill!):
+                            let sc_single: |sup|::CaseOnEdgeLookup = |sup|::case_on_edge(
+                                @program,
+                                @program.wave_tables,
+                                @cfg,
+                                @store_log,
+                                @case_edges[..],
+                                @specs[..],
+                                |sl|::direct_backing(|sl|::direct_place_path(20u64), false),
+                                false,
+                                0u64,
+                                0u32,
+                                1u32
+                            );
+                            let sc_multi: |sup|::CaseOnEdgeLookup = |sup|::case_on_edge(
+                                @program,
+                                @program.wave_tables,
+                                @cfg,
+                                @store_log,
+                                @case_edges[..],
+                                @specs[..],
+                                |sl|::direct_backing(|sl|::direct_place_path(20u64), false),
+                                false,
+                                0u64,
+                                0u32,
+                                2u32
+                            );
+                            let sc_excl: |sup|::CaseOnEdgeLookup = |sup|::case_on_edge(
+                                @program,
+                                @program.wave_tables,
+                                @cfg,
+                                @store_log,
+                                @case_edges[..],
+                                @specs[..],
+                                |sl|::direct_backing(|sl|::direct_place_path(20u64), false),
+                                true,
+                                2u64,
+                                0u32,
+                                2u32
+                            );
+                            // 2) TERM_BRANCH on root=10: true -> Case(7), false (excl=7) -> ExcludedCase.
+                            let br_true: |sup|::CaseOnEdgeLookup = |sup|::case_on_edge(
+                                @program,
+                                @program.wave_tables,
+                                @cfg,
+                                @store_log,
+                                @case_edges[0u64..0u64],
+                                @specs[..],
+                                |sl|::direct_backing(|sl|::direct_place_path(10u64), false),
+                                false,
+                                0u64,
+                                0u32,
+                                1u32
+                            );
+                            let br_false_excl: |sup|::CaseOnEdgeLookup = |sup|::case_on_edge(
+                                @program,
+                                @program.wave_tables,
+                                @cfg,
+                                @store_log,
+                                @case_edges[0u64..0u64],
+                                @specs[..],
+                                |sl|::direct_backing(|sl|::direct_place_path(10u64), false),
+                                true,
+                                7u64,
+                                0u32,
+                                2u32
+                            );
+                            // 3) Negative twin: append intervening write to root=10 at pos 2 (> after=1) -> MUST retire branch case!
+                            let pushed_clobber: bool8 = |sl|::store_log_push_row(
+                                @mutable store_log,
+                                make_row(10u64, 0u32, 2u32, 2u32, |sl|::STORED_KIND_ESTABLISHED, |sl|::MUTATION_NONE, 0u64, 0u64)
+                            );
+                            let br_retired: |sup|::CaseOnEdgeLookup = |sup|::case_on_edge(
+                                @program,
+                                @program.wave_tables,
+                                @cfg,
+                                @store_log,
+                                @case_edges[0u64..0u64],
+                                @specs[..],
+                                |sl|::direct_backing(|sl|::direct_place_path(10u64), false),
+                                false,
+                                0u64,
+                                0u32,
+                                1u32
+                            );
+                            |sl|::store_log_release(move store_log);
+                            sc_single.found && sc_single.reached.kind == |lat|::REACHED_CASE && sc_single.reached.primary == 75u64 && sc_multi.found
+                                && sc_multi.reached.kind == |lat|::REACHED_UNKNOWN && sc_excl.found && sc_excl.reached.kind == |lat|::REACHED_EXCLUDED_CASE
+                                && br_true.found && br_true.reached.kind == |lat|::REACHED_CASE && br_true.reached.primary == 7u64 && br_false_excl.found
+                                && br_false_excl.reached.kind == |lat|::REACHED_EXCLUDED_CASE && pushed_clobber && !br_retired.found
+                        }
+                    };
+                    |sup|::reaching_cfg_release(move cfg);
+                    built && mem_true.found && mem_true.operation_id == 1u32 && mem_true.holds && mem_false.found && !mem_false.holds && !mem_wrong_blk.found
+                        && log_ok
+                }
+            };
+            |lp_ir|::lowered_program_release(move program);
+            assert_true(m_ok && b0 && b1 && b2 && i1 && i2 && i3 && i4 && v1 == 1u32 && v2 == 2u32 && v3 == 3u32 && v4 == 4u32 && inner_ok);
+        }
+    };
+}
+
+// 3. End-to-end `reaching_with_solved`:
+//    - Diamond CFG value merge (agreeing values -> Value; disagreeing -> Unknown)
+//    - Unestablished local at entry -> Unestablished (negative twin!)
+//    - Move chain (`root 2 -> root 3`) + `RetainedMutableLoan` weakening to Unknown
+//    - Unwritten parameter fast path + `SolvedInitTable` record & budget isolation!
+public machine test_reaching_walk_diamond_moves_and_solved_init()
+    satisfies ReachingSymbolicTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as initial_prog } -> {
+            mutable program: |lp_ir|::LoweredProgram = move initial_prog;
+            // Diamond CFG: 0 -> (1, 2) -> 3.
+            let m_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredMachine>(
+                @mutable program.machines,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 1u32,
+                    spec_id: 1u32,
+                    param_start: 0u32,
+                    param_count: 1u32,
+                    return_type: |lp_ty|::TYPE_UNIT,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 4u32,
+                    local_start: 0u32,
+                    local_count: 0u32,
+                    assembly_verbatim: false
+                }
+            );
+            let b0: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                make_block(0u32, 2u32, |lp_ir|::TERM_BRANCH, 0u32, 2u32, 3u32)
+            );
+            let b1: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                make_block(2u32, 2u32, |lp_ir|::TERM_JUMP, 0u32, 4u32, 0u32)
+            );
+            let b2: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                make_block(4u32, 2u32, |lp_ir|::TERM_JUMP, 0u32, 4u32, 0u32)
+            );
+            let b3: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                make_block(6u32, 3u32, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32)
+            );
+
+            let dummy_case_edges: [|sup|::StructuralCaseEdge; 1] = [|sup|::StructuralCaseEdge { from_block_slot: 0u32, target_block_slot: 0u32, case_id: 0u64, subject: |sl|::empty_place_path() }];
+            let dummy_m_specs: [|sup|::CaseMembershipSpec; 1] = [|sup|::CaseMembershipSpec { operation_id: 0u32, block_slot: 0u32, position: 0u32, case_id: 0u64, subject: |sl|::empty_place_path() }];
+            let dummy_xfers: [|sup|::BlockParamTransferSpec; 1] = [|sup|::BlockParamTransferSpec { pred_block_slot: 0u32, target_block_slot: 0u32, param_root: 0u64, actual_path: |sl|::empty_place_path(), is_jump: false }];
+            let dummy_e_bnds: [|sup|::EntryBoundaryEntry; 1] = [|sup|::EntryBoundaryEntry { place_id: 0u64, value_id: 0u64, has_case: false, case_id: 0u64 }];
+            let dummy_c_bnds: [|sup|::CallBoundaryEntry; 1] = [|sup|::CallBoundaryEntry { operation_id: 0u32, place_id: 0u64, value_id: 0u64, has_case: false, case_id: 0u64 }];
+            let dummy_obs: [|sup|::ObservationEntry; 1] = [|sup|::ObservationEntry { block_slot: 0u32, position: 0u32, place_id: 0u64, value_id: 0u64, is_entry_snapshot: false }];
+            let dummy_cleanups: [|sup|::CleanupWriteEntry; 1] = [|sup|::CleanupWriteEntry { block_slot: 0u32, from_pred_slot: 0u32, is_edge_arrival: false, path: |sl|::empty_place_path(), stored_kind: 0u8 }];
+            let dummy_pres: [|sup|::ExtentPreservationEntry; 1] = [|sup|::ExtentPreservationEntry { operation_id: 0u32, place: |sl|::empty_place_path(), preserves: false }];
+            let val_owners: [u64; 10] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+            // Root 1 = Parameter (unwritten!), Root 2 = local (written in both branches with same val 4),
+            // Root 3 = local (written by Moved from root 2 in blk 3, then MayChange at pos 2),
+            // Root 4 = local (written with disagreeing vals 4 vs 5 in blk 1 vs blk 2),
+            // Root 5 = local (never written -> Unestablished!).
+            let root_kinds: [|sup|::RootKindEntry; 5] = [
+                |sup|::RootKindEntry {
+                    root_place: 1u64,
+                    kind: |sup|::ROOT_KIND_PARAMETER,
+                    owner_block_slot: 0u32,
+                    param_position: 0u32,
+                    producer_op: 0u32,
+                    is_write_only_borrow: false,
+                    is_borrowed_arrival: false
+                },
+                |sup|::RootKindEntry {
+                    root_place: 2u64,
+                    kind: |sup|::ROOT_KIND_TRIVIAL_AFFINE_LOCAL,
+                    owner_block_slot: 0u32,
+                    param_position: 0u32,
+                    producer_op: 0u32,
+                    is_write_only_borrow: false,
+                    is_borrowed_arrival: false
+                },
+                |sup|::RootKindEntry {
+                    root_place: 3u64,
+                    kind: |sup|::ROOT_KIND_TRIVIAL_AFFINE_LOCAL,
+                    owner_block_slot: 0u32,
+                    param_position: 0u32,
+                    producer_op: 0u32,
+                    is_write_only_borrow: false,
+                    is_borrowed_arrival: false
+                },
+                |sup|::RootKindEntry {
+                    root_place: 4u64,
+                    kind: |sup|::ROOT_KIND_TRIVIAL_AFFINE_LOCAL,
+                    owner_block_slot: 0u32,
+                    param_position: 0u32,
+                    producer_op: 0u32,
+                    is_write_only_borrow: false,
+                    is_borrowed_arrival: false
+                },
+                |sup|::RootKindEntry {
+                    root_place: 5u64,
+                    kind: |sup|::ROOT_KIND_TRIVIAL_AFFINE_LOCAL,
+                    owner_block_slot: 0u32,
+                    param_position: 0u32,
+                    producer_op: 0u32,
+                    is_write_only_borrow: false,
+                    is_borrowed_arrival: false
+                }
+            ];
+
+            let inner_ok: bool8 = match |sup|::reaching_cfg_create() {
+                |sup|::ReachingCfgCreateOutcome::Failed -> false,
+                |sup|::ReachingCfgCreateOutcome::Ok { cfg as raw_cfg } -> {
+                    mutable cfg: |sup|::ReachingCfg = move raw_cfg;
+                    let built: bool8 = |sup|::reaching_cfg_build_from_lowered_machine(@program, 0u64, @dummy_case_edges[0u64..0u64], @mutable cfg);
+                    let run_ok: bool8 = match |sl|::store_log_create() {
+                        |sl|::StoreLogCreateOutcome::Failed -> false,
+                        |sl|::StoreLogCreateOutcome::Ok { store_log as raw_log } -> {
+                            mutable store_log: |sl|::StoreLog = move raw_log;
+                            let r1: bool8 = |sl|::store_log_push_row(
+                                @mutable store_log,
+                                make_row(2u64, 1u32, 1u32, 1u32, |sl|::STORED_KIND_VALUE, |sl|::MUTATION_NONE, 4u64, 0u64)
+                            );
+                            let r2: bool8 = |sl|::store_log_push_row(
+                                @mutable store_log,
+                                make_row(4u64, 1u32, 2u32, 2u32, |sl|::STORED_KIND_VALUE, |sl|::MUTATION_NONE, 4u64, 0u64)
+                            );
+                            let r3: bool8 = |sl|::store_log_push_row(
+                                @mutable store_log,
+                                make_row(2u64, 2u32, 1u32, 3u32, |sl|::STORED_KIND_VALUE, |sl|::MUTATION_NONE, 4u64, 0u64)
+                            );
+                            let r4: bool8 = |sl|::store_log_push_row(
+                                @mutable store_log,
+                                make_row(4u64, 2u32, 2u32, 4u32, |sl|::STORED_KIND_VALUE, |sl|::MUTATION_NONE, 5u64, 0u64)
+                            );
+                            let r5: bool8 = |sl|::store_log_push_row(
+                                @mutable store_log,
+                                make_row(3u64, 3u32, 1u32, 5u32, |sl|::STORED_KIND_MOVED, |sl|::MUTATION_NONE, 0u64, 2u64)
+                            );
+                            let r6: bool8 = |sl|::store_log_push_row(
+                                @mutable store_log,
+                                make_row(3u64, 3u32, 2u32, 6u32, |sl|::STORED_KIND_MAY_CHANGE, |sl|::MUTATION_RETAINED_MUTABLE_LOAN, 0u64, 0u64)
+                            );
+                            let idx_ok: bool8 = |sl|::store_log_index_reaching_writes(@mutable store_log, 4u64);
+
+                            let ws_ok: bool8 = match |wlk|::reaching_workspace_create() {
+                                |wlk|::ReachingWorkspaceCreateOutcome::Failed -> false,
+                                |wlk|::ReachingWorkspaceCreateOutcome::Ok { workspace as raw_ws } -> {
+                                    mutable ws: |wlk|::ReachingWorkspace = move raw_ws;
+                                    let tbl_ok: bool8 = match |wlk|::solved_init_table_create() {
+                                        |wlk|::SolvedInitTableCreateOutcome::Failed -> false,
+                                        |wlk|::SolvedInitTableCreateOutcome::Ok { table as raw_tbl } -> {
+                                            mutable solved_tbl: |wlk|::SolvedInitTable = move raw_tbl;
+                                            let ask_contents: |lat|::AskedQuery = |lat|::AskedQuery {
+                                                kind: |lat|::ASKED_CONTENTS,
+                                                has_excluded_case: false,
+                                                excluded_case_id: 0u64,
+                                                window_by_op: 0u64
+                                            };
+                                            let cfg_all: |wlk|::ReachingQueryConfig = |wlk|::default_reaching_config(3u32);
+                                            let cfg_init: |wlk|::ReachingQueryConfig = |wlk|::init_reaching_config(|lat|::INIT_LEAF, 3u32);
+
+                                            // A. Root 2 at blk 3 pos 0 -> diamond merge of Value(4) & Value(4) == Value(4)!
+                                            let q_agree: |wlk|::ReachingOutcome = |wlk|::reaching_with_solved(
+                                                @program,
+                                                @program.wave_tables,
+                                                @cfg,
+                                                @store_log,
+                                                @mutable ws,
+                                                @mutable solved_tbl,
+                                                false,
+                                                ask_contents,
+                                                |sl|::direct_backing(|sl|::direct_place_path(2u64), false),
+                                                3u32,
+                                                0u64,
+                                                cfg_all,
+                                                @dummy_case_edges[0u64..0u64],
+                                                @dummy_m_specs[0u64..0u64],
+                                                @dummy_xfers[0u64..0u64],
+                                                @dummy_e_bnds[0u64..0u64],
+                                                @dummy_c_bnds[0u64..0u64],
+                                                @dummy_obs[0u64..0u64],
+                                                @dummy_cleanups[0u64..0u64],
+                                                @root_kinds[..],
+                                                @dummy_pres[0u64..0u64],
+                                                @val_owners[..],
+                                                @val_owners[..]
+                                            );
+                                            // B. Root 4 at blk 3 pos 0 -> diamond merge of Value(4) & Value(5) == Unknown!
+                                            let q_disagree: |wlk|::ReachingOutcome = |wlk|::reaching_with_solved(
+                                                @program,
+                                                @program.wave_tables,
+                                                @cfg,
+                                                @store_log,
+                                                @mutable ws,
+                                                @mutable solved_tbl,
+                                                false,
+                                                ask_contents,
+                                                |sl|::direct_backing(|sl|::direct_place_path(4u64), false),
+                                                3u32,
+                                                0u64,
+                                                cfg_all,
+                                                @dummy_case_edges[0u64..0u64],
+                                                @dummy_m_specs[0u64..0u64],
+                                                @dummy_xfers[0u64..0u64],
+                                                @dummy_e_bnds[0u64..0u64],
+                                                @dummy_c_bnds[0u64..0u64],
+                                                @dummy_obs[0u64..0u64],
+                                                @dummy_cleanups[0u64..0u64],
+                                                @root_kinds[..],
+                                                @dummy_pres[0u64..0u64],
+                                                @val_owners[..],
+                                                @val_owners[..]
+                                            );
+                                            // C. Root 3 at blk 3 pos 1 (Moved from root 2) -> Value(4)!
+                                            let q_moved: |wlk|::ReachingOutcome = |wlk|::reaching_with_solved(
+                                                @program,
+                                                @program.wave_tables,
+                                                @cfg,
+                                                @store_log,
+                                                @mutable ws,
+                                                @mutable solved_tbl,
+                                                false,
+                                                ask_contents,
+                                                |sl|::direct_backing(|sl|::direct_place_path(3u64), false),
+                                                3u32,
+                                                1u64,
+                                                cfg_all,
+                                                @dummy_case_edges[0u64..0u64],
+                                                @dummy_m_specs[0u64..0u64],
+                                                @dummy_xfers[0u64..0u64],
+                                                @dummy_e_bnds[0u64..0u64],
+                                                @dummy_c_bnds[0u64..0u64],
+                                                @dummy_obs[0u64..0u64],
+                                                @dummy_cleanups[0u64..0u64],
+                                                @root_kinds[..],
+                                                @dummy_pres[0u64..0u64],
+                                                @val_owners[..],
+                                                @val_owners[..]
+                                            );
+                                            // D. Root 3 at blk 3 pos 2 (RetainedMutableLoan MayChange) -> Unknown (identity stripped)!
+                                            let q_loan: |wlk|::ReachingOutcome = |wlk|::reaching_with_solved(
+                                                @program,
+                                                @program.wave_tables,
+                                                @cfg,
+                                                @store_log,
+                                                @mutable ws,
+                                                @mutable solved_tbl,
+                                                false,
+                                                ask_contents,
+                                                |sl|::direct_backing(|sl|::direct_place_path(3u64), false),
+                                                3u32,
+                                                2u64,
+                                                cfg_all,
+                                                @dummy_case_edges[0u64..0u64],
+                                                @dummy_m_specs[0u64..0u64],
+                                                @dummy_xfers[0u64..0u64],
+                                                @dummy_e_bnds[0u64..0u64],
+                                                @dummy_c_bnds[0u64..0u64],
+                                                @dummy_obs[0u64..0u64],
+                                                @dummy_cleanups[0u64..0u64],
+                                                @root_kinds[..],
+                                                @dummy_pres[0u64..0u64],
+                                                @val_owners[..],
+                                                @val_owners[..]
+                                            );
+                                            // E. Fail-closed negative twin: Root 5 (unwritten local) -> Unestablished!
+                                            let q_uninit: |wlk|::ReachingOutcome = |wlk|::reaching_with_solved(
+                                                @program,
+                                                @program.wave_tables,
+                                                @cfg,
+                                                @store_log,
+                                                @mutable ws,
+                                                @mutable solved_tbl,
+                                                true,
+                                                ask_contents,
+                                                |sl|::direct_backing(|sl|::direct_place_path(5u64), false),
+                                                3u32,
+                                                0u64,
+                                                cfg_init,
+                                                @dummy_case_edges[0u64..0u64],
+                                                @dummy_m_specs[0u64..0u64],
+                                                @dummy_xfers[0u64..0u64],
+                                                @dummy_e_bnds[0u64..0u64],
+                                                @dummy_c_bnds[0u64..0u64],
+                                                @dummy_obs[0u64..0u64],
+                                                @dummy_cleanups[0u64..0u64],
+                                                @root_kinds[..],
+                                                @dummy_pres[0u64..0u64],
+                                                @val_owners[..],
+                                                @val_owners[..]
+                                            );
+                                            // F. Unwritten parameter Root 1 under INIT_LEAF -> fast path initialized (not Unestablished),
+                                            //    and under INIT_NOT_ASKED + OBS_NONE -> Established(0)!
+                                            let q_param_init: |wlk|::ReachingOutcome = |wlk|::reaching_with_solved(
+                                                @program,
+                                                @program.wave_tables,
+                                                @cfg,
+                                                @store_log,
+                                                @mutable ws,
+                                                @mutable solved_tbl,
+                                                true,
+                                                ask_contents,
+                                                |sl|::direct_backing(|sl|::direct_place_path(1u64), false),
+                                                3u32,
+                                                0u64,
+                                                cfg_init,
+                                                @dummy_case_edges[0u64..0u64],
+                                                @dummy_m_specs[0u64..0u64],
+                                                @dummy_xfers[0u64..0u64],
+                                                @dummy_e_bnds[0u64..0u64],
+                                                @dummy_c_bnds[0u64..0u64],
+                                                @dummy_obs[0u64..0u64],
+                                                @dummy_cleanups[0u64..0u64],
+                                                @root_kinds[..],
+                                                @dummy_pres[0u64..0u64],
+                                                @val_owners[..],
+                                                @val_owners[..]
+                                            );
+                                            let cfg_obs_none: |wlk|::ReachingQueryConfig = |wlk|::ReachingQueryConfig {
+                                                initialization: |lat|::INIT_NOT_ASKED,
+                                                observations: |lat|::OBS_NONE,
+                                                use_case_edges: true,
+                                                used_block_slot: 3u32,
+                                                used_is_before_cleanup: false,
+                                                budget_limit: 64u64
+                                            };
+                                            let q_param_est: |wlk|::ReachingOutcome = |wlk|::reaching_with_solved(
+                                                @program,
+                                                @program.wave_tables,
+                                                @cfg,
+                                                @store_log,
+                                                @mutable ws,
+                                                @mutable solved_tbl,
+                                                false,
+                                                ask_contents,
+                                                |sl|::direct_backing(|sl|::direct_place_path(1u64), false),
+                                                3u32,
+                                                0u64,
+                                                cfg_obs_none,
+                                                @dummy_case_edges[0u64..0u64],
+                                                @dummy_m_specs[0u64..0u64],
+                                                @dummy_xfers[0u64..0u64],
+                                                @dummy_e_bnds[0u64..0u64],
+                                                @dummy_c_bnds[0u64..0u64],
+                                                @dummy_obs[0u64..0u64],
+                                                @dummy_cleanups[0u64..0u64],
+                                                @root_kinds[..],
+                                                @dummy_pres[0u64..0u64],
+                                                @val_owners[..],
+                                                @val_owners[..]
+                                            );
+                                            // G. SolvedInitTable populated by E & reused on repeat query of Root 5!
+                                            let recorded_entries: u64 = solved_tbl.entry_count;
+                                            let q_uninit_cached: |wlk|::ReachingOutcome = |wlk|::reaching_with_solved(
+                                                @program,
+                                                @program.wave_tables,
+                                                @cfg,
+                                                @store_log,
+                                                @mutable ws,
+                                                @mutable solved_tbl,
+                                                true,
+                                                ask_contents,
+                                                |sl|::direct_backing(|sl|::direct_place_path(5u64), false),
+                                                3u32,
+                                                0u64,
+                                                cfg_init,
+                                                @dummy_case_edges[0u64..0u64],
+                                                @dummy_m_specs[0u64..0u64],
+                                                @dummy_xfers[0u64..0u64],
+                                                @dummy_e_bnds[0u64..0u64],
+                                                @dummy_c_bnds[0u64..0u64],
+                                                @dummy_obs[0u64..0u64],
+                                                @dummy_cleanups[0u64..0u64],
+                                                @root_kinds[..],
+                                                @dummy_pres[0u64..0u64],
+                                                @val_owners[..],
+                                                @val_owners[..]
+                                            );
+
+                                            |wlk|::solved_init_table_release(move solved_tbl);
+                                            q_agree.ok && q_agree.reached.kind == |lat|::REACHED_VALUE && q_agree.reached.primary == 4u64 && q_disagree.ok
+                                                && q_disagree.reached.kind == |lat|::REACHED_UNKNOWN && q_moved.ok && q_moved.reached.kind == |lat|::REACHED_VALUE
+                                                && q_moved.reached.primary == 4u64 && q_loan.ok && q_loan.reached.kind == |lat|::REACHED_UNKNOWN
+                                                && q_uninit.ok && q_uninit.reached.kind == |lat|::REACHED_UNESTABLISHED && q_param_init.ok && q_param_init.reached.kind == |lat|::REACHED_UNKNOWN
+                                                && q_param_est.ok && q_param_est.reached.kind == |lat|::REACHED_ESTABLISHED && recorded_entries >= 1u64
+                                                && q_uninit_cached.ok && q_uninit_cached.reached.kind == |lat|::REACHED_UNESTABLISHED
+                                        }
+                                    };
+                                    |wlk|::reaching_workspace_release(move ws);
+                                    tbl_ok
+                                }
+                            };
+                            |sl|::store_log_release(move store_log);
+                            r1 && r2 && r3 && r4 && r5 && r6 && idx_ok && ws_ok
+                        }
+                    };
+                    |sup|::reaching_cfg_release(move cfg);
+                    built && run_ok
+                }
+            };
+            |lp_ir|::lowered_program_release(move program);
+            assert_true(m_ok && b0 && b1 && b2 && b3 && inner_ok);
+        }
+    };
+}

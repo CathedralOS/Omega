@@ -1,0 +1,3694 @@
+// Stage 06 reaching supply evaluator wired directly onto W1-1 `LoweredProgram`,
+// `WaveCheckTables`, `SymbolicCatalog`, and `StoreLog`.
+//
+// Evaluates:
+// - `ReachingCfg`: growable predecessor/successor CSR, dominance intervals
+//   (`tin`/`tout`), and cycle membership (`cuts_incoming_facts`) built from
+//   `LoweredProgram` blocks via explicit `DynamicBuffer` worklists (zero fixed
+//   caps, zero stack arrays, zero non-tail recursion).
+// - `membership_test`: traces Boolean branch conditions backward through
+//   `OP_LOG_NOT` and `OP_EQ` against `OP_CONST_BOOL` to `OP_CASE_TEST`.
+// - `case_on_edge`: evaluates multi-arm `StructuralCase` edges (with unbounded
+//   growable variant bitset) and `TERM_BRANCH` membership edges (verifying no
+//   intervening `StoreLog` write retired the tested sum).
+// - `call_preserves_extent` & `window_handed_off`: forward CFG worklist check.
+// - `supplied_row_step`: iterative 1:1 port of `reaching/supply.rs::supplied`.
+
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/proofs/symbolic_tables.omg as st;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {stage06_storage_log}/store_log.omg as sl;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use lattice_and_solver.omg as lat;
+
+public const REACH_HANDLE_LIMIT: u64 = 2147483646u64;
+public const NO_BLOCK_SLOT: u32 = 4294967295u32;
+
+// Structural root kinds mirroring `StructuralPlaceKind`.
+public const ROOT_KIND_PARAMETER: u8 = 0u8;
+public const ROOT_KIND_BLOCK_PARAMETER: u8 = 1u8;
+public const ROOT_KIND_RESULT: u8 = 2u8;
+public const ROOT_KIND_OPERATION_RESULT: u8 = 3u8;
+public const ROOT_KIND_BYTE_SEQUENCE_LITERAL: u8 = 4u8;
+public const ROOT_KIND_PROVIDER_ATTACHMENT: u8 = 5u8;
+public const ROOT_KIND_TRIVIAL_AFFINE_LOCAL: u8 = 6u8;
+
+// Extra observation mode for byte predicates (extends `lat::OBS_*`).
+public const OBS_BOUNDARY: u8 = 3u8;
+public const OBS_BYTE_PREDICATE: u8 = 4u8;
+
+// Byte predicate kinds matching `ByteSequencePredicate`.
+public const BYTE_PRED_ASCII_ONLY: u8 = 0u8;
+public const BYTE_PRED_VALID_UTF8: u8 = 1u8;
+public const BYTE_PRED_NO_NUL: u8 = 2u8;
+public const BYTE_PRED_NON_EMPTY: u8 = 3u8;
+
+// Follow-up directive kinds emitted by `supplied_row_step`.
+public const STEP_OUTCOME_DIRECT: u8 = 0u8;
+public const STEP_OUTCOME_BOUNDARY: u8 = 1u8;
+public const STEP_OUTCOME_FOLLOW_BACKING: u8 = 2u8;
+public const STEP_OUTCOME_FOLLOW_PLACE: u8 = 3u8;
+public const STEP_OUTCOME_REFUSED: u8 = 4u8;
+
+public data StructuralCaseEdge [copy] {
+    from_block_slot: u32;
+    target_block_slot: u32;
+    case_id: u64;
+    subject: |sl|::PlacePathSpan;
+}
+
+public data CaseMembershipSpec [copy] {
+    operation_id: u32;
+    block_slot: u32;
+    position: u32;
+    case_id: u64;
+    subject: |sl|::PlacePathSpan;
+}
+
+public data BlockParamTransferSpec [copy] {
+    pred_block_slot: u32;
+    target_block_slot: u32;
+    param_root: u64;
+    actual_path: |sl|::PlacePathSpan;
+    is_jump: bool8;
+}
+
+public data CallBoundaryEntry [copy] {
+    operation_id: u32;
+    place_id: u64;
+    value_id: u64;
+    has_case: bool8;
+    case_id: u64;
+}
+
+public data EntryBoundaryEntry [copy] {
+    place_id: u64;
+    value_id: u64;
+    has_case: bool8;
+    case_id: u64;
+}
+
+public data ObservationEntry [copy] {
+    block_slot: u32;
+    position: u32;
+    place_id: u64;
+    value_id: u64;
+    is_entry_snapshot: bool8;
+}
+
+public data CleanupWriteEntry [copy] {
+    block_slot: u32;
+    from_pred_slot: u32;
+    is_edge_arrival: bool8;
+    path: |sl|::PlacePathSpan;
+    stored_kind: u8;
+}
+
+public data RootKindEntry [copy] {
+    root_place: u64;
+    kind: u8;
+    owner_block_slot: u32;
+    param_position: u32;
+    producer_op: u32;
+    is_write_only_borrow: bool8;
+    is_borrowed_arrival: bool8;
+}
+
+public data ExtentPreservationEntry [copy] {
+    operation_id: u32;
+    place: |sl|::PlacePathSpan;
+    preserves: bool8;
+}
+
+public data OperationPointLookup [copy] {
+    found: bool8;
+    block_slot: u32;
+    after_position: u32;
+}
+
+public data MembershipTestLookup [copy] {
+    found: bool8;
+    operation_id: u32;
+    after_position: u32;
+    holds: bool8;
+}
+
+public data CaseOnEdgeLookup [copy] {
+    found: bool8;
+    reached: |lat|::Reached;
+}
+
+public data RelativeSuffixLookup [copy] {
+    matched: bool8;
+    suffix_start: u32;
+    suffix_len: u32;
+}
+
+public data SuppliedStepOutcome [copy] {
+    kind: u8;
+    reached: |lat|::Reached;
+    boundary_value_id: u64;
+    boundary_depth: u64;
+    follow_block_slot: u32;
+    follow_position: u32;
+    follow_source_base: |sl|::PlacePathSpan;
+    follow_suffix_start: u32;
+    follow_suffix_len: u32;
+    clamp_depth: u64;
+    loses_identity: bool8;
+    retained_loan_established: bool8;
+    retained_loan_depth: u64;
+    refusal_op: u32;
+}
+
+public data SlotRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Growable bitset helpers over `DynamicBuffer<u64>` (zero fixed caps).
+// ---------------------------------------------------------------------------
+
+machine pop_u32_buf(
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> u32
+    reaches none
+{
+    let slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(buf);
+    let len: u64 = slice.length;
+    let outcome: u32 = match len == 0u64 {
+        true -> 0u32,
+        false -> {
+            let value: u32 = slice[len - 1u64];
+            |dynamic_buffer|::truncate::<u32>(buf, len - 1u64);
+            value
+        }
+    };
+    outcome
+}
+
+public machine bitset_words_contains(
+    words: @[u64],
+    bit_index: u64
+) -> bool8
+    reaches none
+{
+    let word_index: u64 = bit_index >> 6u64;
+    let bit_offset: u64 = bit_index & 63u64;
+    transition word_index < words.length {
+        false -> false,
+        true -> (words[word_index] & (1u64 << bit_offset)) != 0u64
+    }
+}
+
+public machine bitset_words_insert(
+    words: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    bit_index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let word_index: u64 = bit_index >> 6u64;
+    let bit_offset: u64 = bit_index & 63u64;
+    let grew: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(words, word_index + 1u64);
+    let outcome: bool8 = match grew {
+        false -> false,
+        true -> {
+            let slice_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(words);
+            match word_index < slice_mut.length {
+                false -> false,
+                true -> {
+                    slice_mut[word_index] = slice_mut[word_index] | (1u64 << bit_offset);
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine bitset_words_clear_all(
+    words: @mutable [u64]
+)
+    reaches none
+{
+    zero_loop(words, 0u64);
+
+    machine zero_loop(
+        slice: @mutable [u64],
+        entry_index: u64
+    )
+        requires entry_index <= slice.length
+        reaches none
+        terminates by slice.length - entry_index
+    {
+        match entry_index == slice.length {
+            true -> {},
+            false -> {
+                slice[entry_index] = 0u64;
+                zero_loop(slice, entry_index + 1u64)
+            }
+        };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. `ReachingCfg` — predecessor/successor CSR, dominance Euler intervals,
+// and cycle membership for one `LoweredMachine`.
+// ---------------------------------------------------------------------------
+
+data RawCfgEdge [copy] {
+    from_slot: u32;
+    to_slot: u32;
+}
+
+data CfgBuffersA [linear] {
+    pred_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    pred_blocks: |dynamic_buffer|::DynamicBuffer<u32>;
+    succ_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    succ_blocks: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data CfgBuffersAOutcome {
+    case Ok(buffers: CfgBuffersA);
+    case Failed;
+}
+
+machine alloc_cfg_buffers_a(
+) -> CfgBuffersAOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CfgBuffersAOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> CfgBuffersAOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as pred_offsets } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move pred_offsets);
+                    CfgBuffersAOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as pred_blocks } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move pred_blocks);
+                            |dynamic_buffer|::release::<u32>(move pred_offsets);
+                            CfgBuffersAOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as succ_offsets } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move succ_offsets);
+                                    |dynamic_buffer|::release::<u32>(move pred_blocks);
+                                    |dynamic_buffer|::release::<u32>(move pred_offsets);
+                                    CfgBuffersAOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as succ_blocks } ->
+                                    CfgBuffersAOutcome::Ok {
+                                        buffers: CfgBuffersA {
+                                            pred_offsets: move pred_offsets,
+                                            pred_blocks: move pred_blocks,
+                                            succ_offsets: move succ_offsets,
+                                            succ_blocks: move succ_blocks
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_cfg_buffers_a(
+    buffers: CfgBuffersA
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { pred_offsets, pred_blocks, succ_offsets, succ_blocks } = move buffers;
+    |dynamic_buffer|::release::<u32>(move succ_blocks);
+    |dynamic_buffer|::release::<u32>(move succ_offsets);
+    |dynamic_buffer|::release::<u32>(move pred_blocks);
+    |dynamic_buffer|::release::<u32>(move pred_offsets);
+}
+
+public data ReachingCfg [linear] {
+    machine_index: u64;
+    block_start: u64;
+    block_count: u64;
+    entry_slot: u64;
+    pred_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    pred_blocks: |dynamic_buffer|::DynamicBuffer<u32>;
+    succ_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    succ_blocks: |dynamic_buffer|::DynamicBuffer<u32>;
+    in_cycle_words: |dynamic_buffer|::DynamicBuffer<u64>;
+    idom: |dynamic_buffer|::DynamicBuffer<u32>;
+    dom_tin: |dynamic_buffer|::DynamicBuffer<u32>;
+    dom_tout: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public data ReachingCfgCreateOutcome {
+    case Ok(cfg: ReachingCfg);
+    case Failed;
+}
+
+public machine reaching_cfg_create(
+) -> ReachingCfgCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ReachingCfgCreateOutcome = match alloc_cfg_buffers_a() {
+        CfgBuffersAOutcome::Failed -> ReachingCfgCreateOutcome::Failed,
+        CfgBuffersAOutcome::Ok { buffers as part_a } ->
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    release_cfg_buffers_a(move part_a);
+                    ReachingCfgCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as in_cycle_words } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move in_cycle_words);
+                            release_cfg_buffers_a(move part_a);
+                            ReachingCfgCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as idom } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move idom);
+                                    |dynamic_buffer|::release::<u64>(move in_cycle_words);
+                                    release_cfg_buffers_a(move part_a);
+                                    ReachingCfgCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as dom_tin } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move dom_tin);
+                                            |dynamic_buffer|::release::<u32>(move idom);
+                                            |dynamic_buffer|::release::<u64>(move in_cycle_words);
+                                            release_cfg_buffers_a(move part_a);
+                                            ReachingCfgCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as dom_tout } -> {
+                                            let { pred_offsets, pred_blocks, succ_offsets, succ_blocks } = move part_a;
+                                            ReachingCfgCreateOutcome::Ok {
+                                                cfg: ReachingCfg {
+                                                    machine_index: 0u64,
+                                                    block_start: 0u64,
+                                                    block_count: 0u64,
+                                                    entry_slot: 0u64,
+                                                    pred_offsets: move pred_offsets,
+                                                    pred_blocks: move pred_blocks,
+                                                    succ_offsets: move succ_offsets,
+                                                    succ_blocks: move succ_blocks,
+                                                    in_cycle_words: move in_cycle_words,
+                                                    idom: move idom,
+                                                    dom_tin: move dom_tin,
+                                                    dom_tout: move dom_tout
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine reaching_cfg_release(
+    cfg: ReachingCfg
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        machine_index as _,
+        block_start as _,
+        block_count as _,
+        entry_slot as _,
+        pred_offsets,
+        pred_blocks,
+        succ_offsets,
+        succ_blocks,
+        in_cycle_words,
+        idom,
+        dom_tin,
+        dom_tout
+    } = move cfg;
+    |dynamic_buffer|::release::<u32>(move dom_tout);
+    |dynamic_buffer|::release::<u32>(move dom_tin);
+    |dynamic_buffer|::release::<u32>(move idom);
+    |dynamic_buffer|::release::<u64>(move in_cycle_words);
+    |dynamic_buffer|::release::<u32>(move succ_blocks);
+    |dynamic_buffer|::release::<u32>(move succ_offsets);
+    |dynamic_buffer|::release::<u32>(move pred_blocks);
+    |dynamic_buffer|::release::<u32>(move pred_offsets);
+}
+
+public machine reaching_cfg_predecessors_range(
+    cfg: @ReachingCfg,
+    block_slot: u64
+) -> SlotRange
+    reaches none
+{
+    let offsets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@cfg.pred_offsets);
+    let outcome: SlotRange = match block_slot < cfg.block_count && block_slot + 1u64 < offsets.length {
+        false -> SlotRange { start: 0u64, end: 0u64 },
+        true -> {
+            let start: u64 = offsets[block_slot] as u64;
+            let end: u64 = offsets[block_slot + 1u64] as u64;
+            match start <= end && end <= cfg.pred_blocks.length {
+                true -> SlotRange { start: start, end: end },
+                false -> SlotRange { start: 0u64, end: 0u64 }
+            }
+        }
+    };
+    outcome
+}
+
+public machine reaching_cfg_successors_range(
+    cfg: @ReachingCfg,
+    block_slot: u64
+) -> SlotRange
+    reaches none
+{
+    let offsets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@cfg.succ_offsets);
+    let outcome: SlotRange = match block_slot < cfg.block_count && block_slot + 1u64 < offsets.length {
+        false -> SlotRange { start: 0u64, end: 0u64 },
+        true -> {
+            let start: u64 = offsets[block_slot] as u64;
+            let end: u64 = offsets[block_slot + 1u64] as u64;
+            match start <= end && end <= cfg.succ_blocks.length {
+                true -> SlotRange { start: start, end: end },
+                false -> SlotRange { start: 0u64, end: 0u64 }
+            }
+        }
+    };
+    outcome
+}
+
+public machine reaching_cfg_entry_has_predecessors(
+    cfg: @ReachingCfg
+) -> bool8
+    reaches none
+{
+    let range: SlotRange = reaching_cfg_predecessors_range(cfg, cfg.entry_slot);
+    range.end > range.start
+}
+
+public machine reaching_cfg_in_cycle(
+    cfg: @ReachingCfg,
+    block_slot: u64
+) -> bool8
+    reaches none
+{
+    let words: @[u64] = |dynamic_buffer|::as_slice::<u64>(@cfg.in_cycle_words);
+    bitset_words_contains(words, block_slot)
+}
+
+public machine reaching_cfg_cuts_incoming_facts(
+    cfg: @ReachingCfg,
+    block_slot: u64
+) -> bool8
+    reaches none
+{
+    block_slot == cfg.entry_slot || reaching_cfg_in_cycle(cfg, block_slot)
+}
+
+public machine reaching_cfg_dominates(
+    cfg: @ReachingCfg,
+    dominator_slot: u64,
+    target_slot: u64
+) -> bool8
+    reaches none
+{
+    let tins: @[u32] = |dynamic_buffer|::as_slice::<u32>(@cfg.dom_tin);
+    let touts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@cfg.dom_tout);
+    let outcome: bool8 = match dominator_slot < tins.length && dominator_slot < touts.length && target_slot < tins.length && target_slot < touts.length {
+        false -> false,
+        true -> {
+            let dom_in: u32 = tins[dominator_slot];
+            let dom_out: u32 = touts[dominator_slot];
+            let tgt_in: u32 = tins[target_slot];
+            let tgt_out: u32 = touts[target_slot];
+            dom_in > 0u32 && tgt_in > 0u32 && dom_in <= tgt_in && tgt_out <= dom_out
+        }
+    };
+    outcome
+}
+
+public machine reaching_cfg_dominated_by_entry(
+    cfg: @ReachingCfg,
+    block_slot: u64
+) -> bool8
+    reaches none
+{
+    reaching_cfg_dominates(cfg, cfg.entry_slot, block_slot)
+}
+
+public machine reaching_cfg_locate_operation(
+    program: @|lp_ir|::LoweredProgram,
+    cfg: @ReachingCfg,
+    operation_id: u32
+) -> OperationPointLookup
+    reaches none
+{
+    let invalid: OperationPointLookup = OperationPointLookup { found: false, block_slot: 0u32, after_position: 0u32 };
+    let outcome: OperationPointLookup = match operation_id == 0u32 || cfg.block_start > program.blocks.length || cfg.block_count > program.blocks.length - cfg.block_start
+            || cfg.block_count > REACH_HANDLE_LIMIT {
+        true -> invalid,
+        false -> scan_blocks(program, cfg.block_start, cfg.block_count, (operation_id - 1u32) as u64, 0u64)
+    };
+    outcome
+
+    machine scan_blocks(
+        prog: @|lp_ir|::LoweredProgram,
+        block_start: u64,
+        block_count: u64,
+        target_inst_idx: u64,
+        block_offset: u64
+    ) -> OperationPointLookup
+        requires block_start <= prog.
+        blocks.length && block_count <= prog.
+        blocks.length - block_start
+        requires block_count <= REACH_HANDLE_LIMIT && block_offset <= block_count
+        reaches none
+        terminates by block_count - block_offset
+    {
+        let found: OperationPointLookup = match block_offset == block_count {
+            true -> OperationPointLookup { found: false, block_slot: 0u32, after_position: 0u32 },
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = |lp_ir|::blocks_at(prog, block_start + block_offset);
+                let inst_start: u64 = blk.inst_start as u64;
+                let inst_count: u64 = blk.inst_count as u64;
+                match target_inst_idx >= inst_start && target_inst_idx - inst_start < inst_count && target_inst_idx - inst_start < REACH_HANDLE_LIMIT {
+                    true ->
+                        OperationPointLookup {
+                            found: true,
+                            block_slot: block_offset as u32,
+                            after_position: ((target_inst_idx - inst_start) + 1u64) as u32
+                        },
+                    false -> scan_blocks(prog, block_start, block_count, target_inst_idx, block_offset + 1u64)
+                }
+            }
+        };
+        found
+    }
+}
+
+// Helper: builds a CSR (`offsets` of length `node_count + 1`, `targets` of
+// length `edge_count`) from `edges`, choosing either forward (`from -> to`)
+// or reverse (`to -> from`) direction.
+machine build_u32_csr(
+    edges: @[RawCfgEdge],
+    node_count: u64,
+    reverse_dir: bool8,
+    offsets: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    targets: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u32>(offsets);
+    |dynamic_buffer|::clear::<u32>(targets);
+    let sized_off: bool8 = node_count <= REACH_HANDLE_LIMIT && edges.length <= REACH_HANDLE_LIMIT;
+    let res_off: bool8 = match sized_off {
+        false -> false,
+        true -> |dynamic_buffer|::resize_fill_in_place::<u32>(offsets, node_count + 1u64, 0u32)
+    };
+    let res_tgt: bool8 = match res_off {
+        false -> false,
+        true -> |dynamic_buffer|::resize_fill_in_place::<u32>(targets, edges.length, 0u32)
+    };
+    let outcome: bool8 = match res_tgt {
+        false -> false,
+        true -> {
+            let off_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(offsets);
+            match node_count < off_mut.length {
+                false -> false,
+                true -> {
+                    let counted: bool8 = count_degrees(edges, node_count, reverse_dir, off_mut, 0u64);
+                    match counted {
+                        false -> false,
+                        true -> {
+                            let prefix_ok: bool8 = prefix_sum_u32(off_mut, node_count, 0u64);
+                            match prefix_ok {
+                                false -> false,
+                                true ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as cursor_buf } -> {
+                                            mutable cursors: |dynamic_buffer|::DynamicBuffer<u32> = move cursor_buf;
+                                            let scattered: bool8 = copy_and_scatter_csr(
+                                                edges,
+                                                node_count,
+                                                reverse_dir,
+                                                |dynamic_buffer|::as_slice::<u32>(offsets),
+                                                |dynamic_buffer|::as_mut_slice::<u32>(targets),
+                                                @mutable cursors
+                                            );
+                                            |dynamic_buffer|::release::<u32>(move cursors);
+                                            scattered
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine copy_and_scatter_csr(
+        edge_slice: @[RawCfgEdge],
+        nodes: u64,
+        rev: bool8,
+        off_slice: @[u32],
+        tgt_mut: @mutable [u32],
+        cursors: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let copied: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<u32>(cursors, off_slice);
+        let outcome: bool8 = match copied {
+            false -> false,
+            true -> {
+                let cur_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(cursors);
+                match nodes <= cur_mut.length {
+                    false -> false,
+                    true -> scatter_edges(edge_slice, nodes, rev, cur_mut, tgt_mut, 0u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine count_degrees(
+        edge_slice: @[RawCfgEdge],
+        nodes: u64,
+        rev: bool8,
+        deg_offsets: @mutable [u32],
+        edge_index: u64
+    ) -> bool8
+        requires nodes < deg_offsets.length && edge_index <= edge_slice.length
+        reaches none
+        terminates by edge_slice.length - edge_index
+    {
+        let ok: bool8 = match edge_index == edge_slice.length {
+            true -> true,
+            false -> {
+                let edge: RawCfgEdge = edge_slice[edge_index];
+                let src: u64 = match rev {
+                    true -> edge.to_slot as u64,
+                    false -> edge.from_slot as u64
+                };
+                match src < nodes {
+                    false -> false,
+                    true -> {
+                        let next_slot: u64 = src + 1u64;
+                        match (deg_offsets[next_slot] as u64) < REACH_HANDLE_LIMIT {
+                            false -> false,
+                            true -> {
+                                deg_offsets[next_slot] = deg_offsets[next_slot] + 1u32;
+                                count_degrees(edge_slice, nodes, rev, deg_offsets, edge_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine prefix_sum_u32(
+        deg_offsets: @mutable [u32],
+        nodes: u64,
+        node_index: u64
+    ) -> bool8
+        requires nodes < deg_offsets.length && node_index <= nodes
+        reaches none
+        terminates by nodes - node_index
+    {
+        let ok: bool8 = match node_index == nodes {
+            true -> true,
+            false -> {
+                let prev: u64 = deg_offsets[node_index] as u64;
+                let curr: u64 = deg_offsets[node_index + 1u64] as u64;
+                match curr <= REACH_HANDLE_LIMIT && prev <= REACH_HANDLE_LIMIT - curr {
+                    false -> false,
+                    true -> {
+                        deg_offsets[node_index + 1u64] = (prev + curr) as u32;
+                        prefix_sum_u32(deg_offsets, nodes, node_index + 1u64)
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine scatter_edges(
+        edge_slice: @[RawCfgEdge],
+        nodes: u64,
+        rev: bool8,
+        cursors: @mutable [u32],
+        out_targets: @mutable [u32],
+        edge_index: u64
+    ) -> bool8
+        requires nodes <= cursors.length && edge_index <= edge_slice.length
+        reaches none
+        terminates by edge_slice.length - edge_index
+    {
+        let ok: bool8 = match edge_index == edge_slice.length {
+            true -> true,
+            false -> {
+                let edge: RawCfgEdge = edge_slice[edge_index];
+                let src: u64 = match rev {
+                    true -> edge.to_slot as u64,
+                    false -> edge.from_slot as u64
+                };
+                let dst: u32 = match rev {
+                    true -> edge.from_slot,
+                    false -> edge.to_slot
+                };
+                match src < nodes {
+                    false -> false,
+                    true -> {
+                        let pos: u64 = cursors[src] as u64;
+                        match pos < out_targets.length && pos < REACH_HANDLE_LIMIT {
+                            false -> false,
+                            true -> {
+                                out_targets[pos] = dst;
+                                cursors[src] = (pos + 1u64) as u32;
+                                scatter_edges(edge_slice, nodes, rev, cursors, out_targets, edge_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// Marks every block `u` that can reach itself along >= 1 CFG edge using an
+// explicit worklist + growable visited bitset (zero recursion, zero fixed caps).
+machine compute_cycle_membership(
+    cfg: @mutable ReachingCfg
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u64>(@mutable cfg.in_cycle_words);
+    let block_count: u64 = cfg.block_count;
+    let outcome: bool8 = match block_count == 0u64 || block_count > REACH_HANDLE_LIMIT {
+        true -> block_count == 0u64,
+        false -> {
+            let word_count: u64 = (block_count +| 63u64) >> 6u64;
+            let init_cycle: bool8 = |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable cfg.in_cycle_words, word_count, 0u64);
+            match init_cycle {
+                false -> false,
+                true ->
+                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as vis_buf } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move vis_buf);
+                                    false
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_buf } -> {
+                                    mutable visited: |dynamic_buffer|::DynamicBuffer<u64> = move vis_buf;
+                                    mutable worklist: |dynamic_buffer|::DynamicBuffer<u32> = move stack_buf;
+                                    let run_ok: bool8 = run_cycle_check(cfg, block_count, word_count, @mutable visited, @mutable worklist);
+                                    |dynamic_buffer|::release::<u32>(move worklist);
+                                    |dynamic_buffer|::release::<u64>(move visited);
+                                    run_ok
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine run_cycle_check(
+        cfg_mut: @mutable ReachingCfg,
+        block_count: u64,
+        word_count: u64,
+        visited: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        worklist: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires block_count <= REACH_HANDLE_LIMIT
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let sized_vis: bool8 = |dynamic_buffer|::resize_fill_in_place::<u64>(visited, word_count, 0u64);
+        let outcome: bool8 = match sized_vis {
+            false -> false,
+            true -> check_all_blocks(cfg_mut, block_count, visited, worklist, 0u64)
+        };
+        outcome
+    }
+
+    machine push_succs_step(
+        succ_blocks: @[u32],
+        edge_pos: u64,
+        edge_end: u64,
+        target_slot: u64,
+        visited: @mutable [u64],
+        worklist: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> u8
+        requires edge_end <= succ_blocks.length && edge_pos <= edge_end
+        reaches |virtual_memory|::OsPageMemory
+        terminates by edge_end - edge_pos
+    {
+        // Returns: 0 = continue, 1 = found cycle, 2 = allocation error.
+        let status: u8 = match edge_pos == edge_end {
+            true -> 0u8,
+            false -> {
+                let next_slot: u64 = succ_blocks[edge_pos] as u64;
+                match next_slot == target_slot {
+                    true -> 1u8,
+                    false -> {
+                        let word_idx: u64 = next_slot >> 6u64;
+                        let mask: u64 = 1u64 << (next_slot & 63u64);
+                        let already: bool8 = match word_idx < visited.length {
+                            true -> (visited[word_idx] & mask) != 0u64,
+                            false -> true
+                        };
+                        match already {
+                            true -> push_succs_step(succ_blocks, edge_pos + 1u64, edge_end, target_slot, visited, worklist),
+                            false -> {
+                                visited[word_idx] = visited[word_idx] | mask;
+                                let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(worklist, succ_blocks[edge_pos]);
+                                match pushed {
+                                    false -> 2u8,
+                                    true -> push_succs_step(succ_blocks, edge_pos + 1u64, edge_end, target_slot, visited, worklist)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        status
+    }
+
+    machine bfs_cycle_loop(
+        succ_offsets: @[u32],
+        succ_blocks: @[u32],
+        block_count: u64,
+        target_slot: u64,
+        visited: @mutable [u64],
+        worklist: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        steps_left: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by steps_left
+    {
+        let status: u8 = match worklist.length == 0u64 {
+            true -> 0u8,
+            false ->
+                match steps_left == 0u64 {
+                    true -> 0u8,
+                    false -> {
+                        let cur_slot: u64 = pop_u32_buf(worklist) as u64;
+                        match cur_slot < block_count && cur_slot + 1u64 < succ_offsets.length {
+                            false -> bfs_cycle_loop(succ_offsets, succ_blocks, block_count, target_slot, visited, worklist, steps_left - 1u64),
+                            true -> {
+                                let start: u64 = succ_offsets[cur_slot] as u64;
+                                let end: u64 = succ_offsets[cur_slot + 1u64] as u64;
+                                match start <= end && end <= succ_blocks.length {
+                                    false -> 2u8,
+                                    true -> {
+                                        let step: u8 = push_succs_step(succ_blocks, start, end, target_slot, visited, worklist);
+                                        match step == 0u8 {
+                                            false -> step,
+                                            true -> bfs_cycle_loop(succ_offsets, succ_blocks, block_count, target_slot, visited, worklist, steps_left - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        status
+    }
+
+    machine check_all_blocks(
+        cfg_mut: @mutable ReachingCfg,
+        block_count: u64,
+        visited: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        worklist: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        block_slot: u64
+    ) -> bool8
+        requires block_slot <= block_count && block_count <= REACH_HANDLE_LIMIT
+        reaches |virtual_memory|::OsPageMemory
+        terminates by block_count - block_slot
+    {
+        let ok: bool8 = match block_slot == block_count {
+            true -> true,
+            false -> {
+                let vis_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(visited);
+                bitset_words_clear_all(vis_mut);
+                |dynamic_buffer|::clear::<u32>(worklist);
+                let pushed_seed: bool8 = |dynamic_buffer|::push_in_place::<u32>(worklist, block_slot as u32);
+                match pushed_seed {
+                    false -> false,
+                    true -> {
+                        let succ_off: @[u32] = |dynamic_buffer|::as_slice::<u32>(@cfg_mut.succ_offsets);
+                        let succ_blk: @[u32] = |dynamic_buffer|::as_slice::<u32>(@cfg_mut.succ_blocks);
+                        let found_status: u8 = bfs_cycle_loop(succ_off, succ_blk, block_count, block_slot, vis_mut, worklist, block_count + 1u64);
+                        match found_status == 2u8 {
+                            true -> false,
+                            false -> {
+                                let marked: bool8 = match found_status == 1u8 {
+                                    true -> bitset_words_insert(@mutable cfg_mut.in_cycle_words, block_slot),
+                                    false -> true
+                                };
+                                match marked {
+                                    false -> false,
+                                    true -> check_all_blocks(cfg_mut, block_count, visited, worklist, block_slot + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// Computes exact dominators (`idom`) via Cooper-Harvey-Kennedy iterative RPO
+// algorithm and builds Euler tour `[dom_tin, dom_tout]` intervals using
+// explicit `DynamicBuffer` stacks (zero recursion, zero fixed caps).
+data DomScratch [linear] {
+    rpo_order: |dynamic_buffer|::DynamicBuffer<u32>;
+    rpo_rank: |dynamic_buffer|::DynamicBuffer<u32>;
+    dfs_node: |dynamic_buffer|::DynamicBuffer<u32>;
+    dfs_edge_cursor: |dynamic_buffer|::DynamicBuffer<u32>;
+    visited: |dynamic_buffer|::DynamicBuffer<u64>;
+    dom_child_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    dom_children: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data DomScratchOutcome {
+    case Ok(scratch: DomScratch);
+    case Failed;
+}
+
+machine dom_scratch_create(
+) -> DomScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: DomScratchOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DomScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as rpo_order } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move rpo_order);
+                    DomScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as rpo_rank } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move rpo_rank);
+                            |dynamic_buffer|::release::<u32>(move rpo_order);
+                            DomScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as dfs_node } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move dfs_node);
+                                    |dynamic_buffer|::release::<u32>(move rpo_rank);
+                                    |dynamic_buffer|::release::<u32>(move rpo_order);
+                                    DomScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as dfs_edge_cursor } ->
+                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move dfs_edge_cursor);
+                                            |dynamic_buffer|::release::<u32>(move dfs_node);
+                                            |dynamic_buffer|::release::<u32>(move rpo_rank);
+                                            |dynamic_buffer|::release::<u32>(move rpo_order);
+                                            DomScratchOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as visited } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move visited);
+                                                    |dynamic_buffer|::release::<u32>(move dfs_edge_cursor);
+                                                    |dynamic_buffer|::release::<u32>(move dfs_node);
+                                                    |dynamic_buffer|::release::<u32>(move rpo_rank);
+                                                    |dynamic_buffer|::release::<u32>(move rpo_order);
+                                                    DomScratchOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as dom_child_offsets } ->
+                                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u32>(move dom_child_offsets);
+                                                            |dynamic_buffer|::release::<u64>(move visited);
+                                                            |dynamic_buffer|::release::<u32>(move dfs_edge_cursor);
+                                                            |dynamic_buffer|::release::<u32>(move dfs_node);
+                                                            |dynamic_buffer|::release::<u32>(move rpo_rank);
+                                                            |dynamic_buffer|::release::<u32>(move rpo_order);
+                                                            DomScratchOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as dom_children } ->
+                                                            DomScratchOutcome::Ok {
+                                                                scratch: DomScratch {
+                                                                    rpo_order: move rpo_order,
+                                                                    rpo_rank: move rpo_rank,
+                                                                    dfs_node: move dfs_node,
+                                                                    dfs_edge_cursor: move dfs_edge_cursor,
+                                                                    visited: move visited,
+                                                                    dom_child_offsets: move dom_child_offsets,
+                                                                    dom_children: move dom_children
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine dom_scratch_release(
+    scratch: DomScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        rpo_order,
+        rpo_rank,
+        dfs_node,
+        dfs_edge_cursor,
+        visited,
+        dom_child_offsets,
+        dom_children
+    } = move scratch;
+    |dynamic_buffer|::release::<u32>(move dom_children);
+    |dynamic_buffer|::release::<u32>(move dom_child_offsets);
+    |dynamic_buffer|::release::<u64>(move visited);
+    |dynamic_buffer|::release::<u32>(move dfs_edge_cursor);
+    |dynamic_buffer|::release::<u32>(move dfs_node);
+    |dynamic_buffer|::release::<u32>(move rpo_rank);
+    |dynamic_buffer|::release::<u32>(move rpo_order);
+}
+
+machine compute_dominance_intervals(
+    cfg: @mutable ReachingCfg
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let block_count: u64 = cfg.block_count;
+    let entry_slot: u64 = cfg.entry_slot;
+    |dynamic_buffer|::clear::<u32>(@mutable cfg.idom);
+    |dynamic_buffer|::clear::<u32>(@mutable cfg.dom_tin);
+    |dynamic_buffer|::clear::<u32>(@mutable cfg.dom_tout);
+    let outcome: bool8 = match block_count == 0u64 || entry_slot >= block_count || block_count > REACH_HANDLE_LIMIT {
+        true -> block_count == 0u64,
+        false -> {
+            let r1: bool8 = |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable cfg.idom, block_count, NO_BLOCK_SLOT);
+            let r2: bool8 = match r1 {
+                false -> false,
+                true -> |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable cfg.dom_tin, block_count, 0u32)
+            };
+            let r3: bool8 = match r2 {
+                false -> false,
+                true -> |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable cfg.dom_tout, block_count, 0u32)
+            };
+            match r3 {
+                false -> false,
+                true ->
+                    match dom_scratch_create() {
+                        DomScratchOutcome::Failed -> false,
+                        DomScratchOutcome::Ok { scratch as raw_scratch } -> {
+                            mutable scratch: DomScratch = move raw_scratch;
+                            let word_count: u64 = (block_count +| 63u64) >> 6u64;
+                            let built: bool8 = init_and_run_dominance(cfg, @mutable scratch, block_count, entry_slot, word_count);
+                            dom_scratch_release(move scratch);
+                            built
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine init_and_run_dominance(
+        cfg_mut: @mutable ReachingCfg,
+        scratch: @mutable DomScratch,
+        block_count: u64,
+        entry_slot: u64,
+        word_count: u64
+    ) -> bool8
+        requires entry_slot < block_count && block_count <= REACH_HANDLE_LIMIT
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let s1: bool8 = |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable scratch.visited, word_count, 0u64);
+        let s2: bool8 = match s1 {
+            false -> false,
+            true -> |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable scratch.rpo_rank, block_count, NO_BLOCK_SLOT)
+        };
+        let outcome: bool8 = match s2 {
+            false -> false,
+            true -> run_dominance(cfg_mut, scratch, block_count, entry_slot)
+        };
+        outcome
+    }
+
+    machine run_dominance(
+        cfg_mut: @mutable ReachingCfg,
+        scratch: @mutable DomScratch,
+        block_count: u64,
+        entry_slot: u64
+    ) -> bool8
+        requires entry_slot < block_count && block_count <= REACH_HANDLE_LIMIT
+        reaches |virtual_memory|::OsPageMemory
+    {
+        // Step 1: Iterative postorder DFS from `entry_slot`, then reverse for RPO.
+        let marked_entry: bool8 = bitset_words_insert(@mutable scratch.visited, entry_slot);
+        let pushed_n: bool8 = match marked_entry {
+            false -> false,
+            true -> |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.dfs_node, entry_slot as u32)
+        };
+        let pushed_c: bool8 = match pushed_n {
+            false -> false,
+            true -> |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.dfs_edge_cursor, 0u32)
+        };
+        let step_budget: u64 = (block_count *| 2u64) +| cfg_mut.succ_blocks.length +| 4u64;
+        let dfs_ok: bool8 = match pushed_c {
+            false -> false,
+            true ->
+                postorder_dfs_loop(
+                    |dynamic_buffer|::as_slice::<u32>(@cfg_mut.succ_offsets),
+                    |dynamic_buffer|::as_slice::<u32>(@cfg_mut.succ_blocks),
+                    block_count,
+                    scratch,
+                    step_budget
+                )
+        };
+        let rpo_ok: bool8 = match dfs_ok {
+            false -> false,
+            true -> {
+                let rpo_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.rpo_order);
+                reverse_u32_slice(rpo_mut, 0u64, rpo_mut.length);
+                let rank_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.rpo_rank);
+                assign_rpo_ranks(rpo_mut, rank_mut, 0u64)
+            }
+        };
+        // Step 2: Cooper-Harvey-Kennedy iterative idom fixpoint.
+        let idom_ok: bool8 = match rpo_ok {
+            false -> false,
+            true -> {
+                let idom_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable cfg_mut.idom);
+                match entry_slot < idom_mut.length {
+                    false -> false,
+                    true -> {
+                        idom_mut[entry_slot] = entry_slot as u32;
+                        let rpo_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.rpo_order);
+                        let rank_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.rpo_rank);
+                        let pred_off: @[u32] = |dynamic_buffer|::as_slice::<u32>(@cfg_mut.pred_offsets);
+                        let pred_blk: @[u32] = |dynamic_buffer|::as_slice::<u32>(@cfg_mut.pred_blocks);
+                        chk_fixpoint_loop(rpo_slice, rank_slice, pred_off, pred_blk, idom_mut, entry_slot as u32, block_count + 2u64)
+                    }
+                }
+            }
+        };
+        // Step 3: Build dominator-tree child CSR & run Euler tour for `[tin, tout]`.
+        let outcome: bool8 = match idom_ok {
+            false -> false,
+            true -> build_dom_euler_tour(cfg_mut, scratch, block_count, entry_slot)
+        };
+        outcome
+    }
+
+    machine postorder_dfs_loop(
+        succ_offsets: @[u32],
+        succ_blocks: @[u32],
+        block_count: u64,
+        scratch: @mutable DomScratch,
+        steps_left: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by steps_left
+    {
+        let ok: bool8 = match scratch.dfs_node.length == 0u64 {
+            true -> true,
+            false ->
+                match steps_left == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top_idx: u64 = scratch.dfs_node.length - 1u64;
+                        let nodes_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.dfs_node);
+                        let curs_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.dfs_edge_cursor);
+                        match top_idx < nodes_slice.length && top_idx < curs_mut.length {
+                            false -> false,
+                            true -> {
+                                let node: u32 = nodes_slice[top_idx];
+                                let node_slot: u64 = node as u64;
+                                let edge_rel: u64 = curs_mut[top_idx] as u64;
+                                match node_slot < block_count && node_slot + 1u64 < succ_offsets.length {
+                                    false -> false,
+                                    true -> {
+                                        let start: u64 = succ_offsets[node_slot] as u64;
+                                        let end: u64 = succ_offsets[node_slot + 1u64] as u64;
+                                        match start <= end && end <= succ_blocks.length {
+                                            false -> false,
+                                            true -> {
+                                                let edge_idx: u64 = start +| edge_rel;
+                                                match edge_rel < end - start && edge_rel < REACH_HANDLE_LIMIT && edge_idx < succ_blocks.length {
+                                                    true -> {
+                                                        curs_mut[top_idx] = (edge_rel + 1u64) as u32;
+                                                        let child: u32 = succ_blocks[edge_idx];
+                                                        let child_slot: u64 = child as u64;
+                                                        let vis_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.visited);
+                                                        match bitset_words_contains(vis_slice, child_slot) {
+                                                            true -> postorder_dfs_loop(succ_offsets, succ_blocks, block_count, scratch, steps_left - 1u64),
+                                                            false -> {
+                                                                let m_ok: bool8 = bitset_words_insert(@mutable scratch.visited, child_slot);
+                                                                let p1: bool8 = match m_ok {
+                                                                    false -> false,
+                                                                    true -> |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.dfs_node, child)
+                                                                };
+                                                                let p2: bool8 = match p1 {
+                                                                    false -> false,
+                                                                    true -> |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.dfs_edge_cursor, 0u32)
+                                                                };
+                                                                match p2 {
+                                                                    false -> false,
+                                                                    true ->
+                                                                        postorder_dfs_loop(succ_offsets, succ_blocks, block_count, scratch, steps_left - 1u64)
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        _ = pop_u32_buf(@mutable scratch.dfs_node);
+                                                        _ = pop_u32_buf(@mutable scratch.dfs_edge_cursor);
+                                                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.rpo_order, node);
+                                                        match pushed {
+                                                            false -> false,
+                                                            true -> postorder_dfs_loop(succ_offsets, succ_blocks, block_count, scratch, steps_left - 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        ok
+    }
+
+    machine reverse_u32_slice(
+        items: @mutable [u32],
+        left_index: u64,
+        right_exclusive: u64
+    )
+        requires left_index <= right_exclusive && right_exclusive <= items.length
+        reaches none
+        terminates by right_exclusive - left_index
+    {
+        match right_exclusive - left_index <= 1u64 {
+            true -> {},
+            false -> {
+                let right_index: u64 = right_exclusive - 1u64;
+                let temp: u32 = items[left_index];
+                items[left_index] = items[right_index];
+                items[right_index] = temp;
+                reverse_u32_slice(items, left_index + 1u64, right_index)
+            }
+        };
+    }
+
+    machine assign_rpo_ranks(
+        rpo_order: @[u32],
+        rpo_rank: @mutable [u32],
+        rank_index: u64
+    ) -> bool8
+        requires rank_index <= rpo_order.length
+        reaches none
+        terminates by rpo_order.length - rank_index
+    {
+        let ok: bool8 = match rank_index == rpo_order.length {
+            true -> true,
+            false -> {
+                let block_slot: u64 = rpo_order[rank_index] as u64;
+                match block_slot < rpo_rank.length && rank_index <= REACH_HANDLE_LIMIT {
+                    false -> false,
+                    true -> {
+                        rpo_rank[block_slot] = rank_index as u32;
+                        assign_rpo_ranks(rpo_order, rpo_rank, rank_index + 1u64)
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine intersect_idom(
+        rpo_rank: @[u32],
+        idom: @[u32],
+        finger_a: u32,
+        finger_b: u32,
+        steps_left: u64
+    ) -> u32
+        reaches none
+        terminates by steps_left
+    {
+        let result: u32 = match finger_a == finger_b {
+            true -> finger_a,
+            false ->
+                match steps_left == 0u64 {
+                    true -> finger_a,
+                    false -> {
+                        let a_slot: u64 = finger_a as u64;
+                        let b_slot: u64 = finger_b as u64;
+                        match a_slot < rpo_rank.length && b_slot < rpo_rank.length && a_slot < idom.length && b_slot < idom.length {
+                            false -> NO_BLOCK_SLOT,
+                            true -> {
+                                let rank_a: u32 = rpo_rank[a_slot];
+                                let rank_b: u32 = rpo_rank[b_slot];
+                                match rank_a > rank_b {
+                                    true -> intersect_idom(rpo_rank, idom, idom[a_slot], finger_b, steps_left - 1u64),
+                                    false -> intersect_idom(rpo_rank, idom, finger_a, idom[b_slot], steps_left - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        result
+    }
+
+    machine scan_preds_for_idom(
+        rpo_rank: @[u32],
+        pred_blocks: @[u32],
+        idom: @[u32],
+        pred_pos: u64,
+        pred_end: u64,
+        current_idom: u32
+    ) -> u32
+        requires pred_end <= pred_blocks.length && pred_pos <= pred_end
+        reaches none
+        terminates by pred_end - pred_pos
+    {
+        let best: u32 = match pred_pos == pred_end {
+            true -> current_idom,
+            false -> {
+                let pred: u32 = pred_blocks[pred_pos];
+                let pred_slot: u64 = pred as u64;
+                let pred_defined: bool8 = pred_slot < idom.length && idom[pred_slot] != NO_BLOCK_SLOT;
+                match pred_defined {
+                    false -> scan_preds_for_idom(rpo_rank, pred_blocks, idom, pred_pos + 1u64, pred_end, current_idom),
+                    true -> {
+                        let next_idom: u32 = match current_idom == NO_BLOCK_SLOT {
+                            true -> pred,
+                            false -> intersect_idom(rpo_rank, idom, pred, current_idom, (idom.length *| 2u64) +| 2u64)
+                        };
+                        scan_preds_for_idom(rpo_rank, pred_blocks, idom, pred_pos + 1u64, pred_end, next_idom)
+                    }
+                }
+            }
+        };
+        best
+    }
+
+    machine chk_pass_rpo(
+        rpo_order: @[u32],
+        rpo_rank: @[u32],
+        pred_offsets: @[u32],
+        pred_blocks: @[u32],
+        idom: @mutable [u32],
+        entry_u32: u32,
+        rpo_index: u64,
+        changed_so_far: bool8
+    ) -> bool8
+        requires rpo_index <= rpo_order.length
+        reaches none
+        terminates by rpo_order.length - rpo_index
+    {
+        let changed: bool8 = match rpo_index == rpo_order.length {
+            true -> changed_so_far,
+            false -> {
+                let node: u32 = rpo_order[rpo_index];
+                let node_slot: u64 = node as u64;
+                match node == entry_u32 || node_slot >= idom.length || node_slot + 1u64 >= pred_offsets.length {
+                    true -> chk_pass_rpo(rpo_order, rpo_rank, pred_offsets, pred_blocks, idom, entry_u32, rpo_index + 1u64, changed_so_far),
+                    false -> {
+                        let start: u64 = pred_offsets[node_slot] as u64;
+                        let end: u64 = pred_offsets[node_slot + 1u64] as u64;
+                        match start <= end && end <= pred_blocks.length {
+                            false -> chk_pass_rpo(rpo_order, rpo_rank, pred_offsets, pred_blocks, idom, entry_u32, rpo_index + 1u64, changed_so_far),
+                            true -> {
+                                let new_idom: u32 = scan_preds_for_idom(rpo_rank, pred_blocks, idom, start, end, NO_BLOCK_SLOT);
+                                let did_change: bool8 = new_idom != NO_BLOCK_SLOT && new_idom != idom[node_slot];
+                                match did_change {
+                                    true -> {
+                                        idom[node_slot] = new_idom;
+                                        chk_pass_rpo(rpo_order, rpo_rank, pred_offsets, pred_blocks, idom, entry_u32, rpo_index + 1u64, true)
+                                    },
+                                    false -> chk_pass_rpo(rpo_order, rpo_rank, pred_offsets, pred_blocks, idom, entry_u32, rpo_index + 1u64, changed_so_far)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        changed
+    }
+
+    machine chk_fixpoint_loop(
+        rpo_order: @[u32],
+        rpo_rank: @[u32],
+        pred_offsets: @[u32],
+        pred_blocks: @[u32],
+        idom: @mutable [u32],
+        entry_u32: u32,
+        rounds_left: u64
+    ) -> bool8
+        reaches none
+        terminates by rounds_left
+    {
+        let converged: bool8 = match rounds_left == 0u64 {
+            true -> true,
+            false -> {
+                let changed: bool8 = chk_pass_rpo(rpo_order, rpo_rank, pred_offsets, pred_blocks, idom, entry_u32, 0u64, false);
+                match changed {
+                    false -> true,
+                    true -> chk_fixpoint_loop(rpo_order, rpo_rank, pred_offsets, pred_blocks, idom, entry_u32, rounds_left - 1u64)
+                }
+            }
+        };
+        converged
+    }
+
+    machine build_dom_euler_tour(
+        cfg_mut: @mutable ReachingCfg,
+        scratch: @mutable DomScratch,
+        block_count: u64,
+        entry_slot: u64
+    ) -> bool8
+        requires entry_slot < block_count && block_count <= REACH_HANDLE_LIMIT
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match |dynamic_buffer|::allocate::<RawCfgEdge>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as edge_buf } -> {
+                mutable dom_edges: |dynamic_buffer|::DynamicBuffer<RawCfgEdge> = move edge_buf;
+                let csr_ok: bool8 = collect_and_build_dom_csr(cfg_mut, scratch, block_count, entry_slot, @mutable dom_edges);
+                |dynamic_buffer|::release::<RawCfgEdge>(move dom_edges);
+                match csr_ok {
+                    false -> false,
+                    true -> {
+                        |dynamic_buffer|::clear::<u32>(@mutable scratch.dfs_node);
+                        |dynamic_buffer|::clear::<u32>(@mutable scratch.dfs_edge_cursor);
+                        let p1: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.dfs_node, entry_slot as u32);
+                        let p2: bool8 = match p1 {
+                            false -> false,
+                            true -> |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.dfs_edge_cursor, 0u32)
+                        };
+                        match p2 {
+                            false -> false,
+                            true -> {
+                                let tin_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable cfg_mut.dom_tin);
+                                let tout_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable cfg_mut.dom_tout);
+                                match entry_slot < tin_mut.length {
+                                    false -> false,
+                                    true -> {
+                                        tin_mut[entry_slot] = 1u32;
+                                        euler_dfs_loop(
+                                            |dynamic_buffer|::as_slice::<u32>(@scratch.dom_child_offsets),
+                                            |dynamic_buffer|::as_slice::<u32>(@scratch.dom_children),
+                                            block_count,
+                                            @mutable scratch.dfs_node,
+                                            @mutable scratch.dfs_edge_cursor,
+                                            tin_mut,
+                                            tout_mut,
+                                            1u32,
+                                            (block_count * 4u64) + 4u64
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_and_build_dom_csr(
+        cfg_mut: @mutable ReachingCfg,
+        scratch: @mutable DomScratch,
+        block_count: u64,
+        entry_slot: u64,
+        dom_edges: @mutable |dynamic_buffer|::DynamicBuffer<RawCfgEdge>
+    ) -> bool8
+        requires entry_slot < block_count && block_count <= REACH_HANDLE_LIMIT
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let idom_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@cfg_mut.idom);
+        let collected: bool8 = collect_dom_edges(idom_slice, block_count, entry_slot, dom_edges, 0u64);
+        let outcome: bool8 = match collected {
+            false -> false,
+            true ->
+                build_u32_csr(
+                    |dynamic_buffer|::as_slice::<RawCfgEdge>(dom_edges),
+                    block_count,
+                    false,
+                    @mutable scratch.dom_child_offsets,
+                    @mutable scratch.dom_children
+                )
+        };
+        outcome
+    }
+
+    machine collect_dom_edges(
+        idom: @[u32],
+        block_count: u64,
+        entry_slot: u64,
+        dom_edges: @mutable |dynamic_buffer|::DynamicBuffer<RawCfgEdge>,
+        block_slot: u64
+    ) -> bool8
+        requires block_slot <= block_count && block_count <= REACH_HANDLE_LIMIT
+        reaches |virtual_memory|::OsPageMemory
+        terminates by block_count - block_slot
+    {
+        let ok: bool8 = match block_slot == block_count {
+            true -> true,
+            false ->
+                match block_slot == entry_slot || block_slot >= idom.length {
+                    true -> collect_dom_edges(idom, block_count, entry_slot, dom_edges, block_slot + 1u64),
+                    false -> {
+                        let parent: u32 = idom[block_slot];
+                        match parent == NO_BLOCK_SLOT || (parent as u64) >= block_count {
+                            true -> collect_dom_edges(idom, block_count, entry_slot, dom_edges, block_slot + 1u64),
+                            false -> {
+                                let pushed: bool8 = |dynamic_buffer|::push_in_place::<RawCfgEdge>(
+                                    dom_edges,
+                                    RawCfgEdge { from_slot: parent, to_slot: block_slot as u32 }
+                                );
+                                match pushed {
+                                    false -> false,
+                                    true -> collect_dom_edges(idom, block_count, entry_slot, dom_edges, block_slot + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        ok
+    }
+
+    machine euler_dfs_loop(
+        child_offsets: @[u32],
+        children: @[u32],
+        block_count: u64,
+        dfs_node: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        dfs_cursor: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        dom_tin: @mutable [u32],
+        dom_tout: @mutable [u32],
+        timer: u32,
+        steps_left: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by steps_left
+    {
+        let ok: bool8 = match dfs_node.length == 0u64 {
+            true -> true,
+            false ->
+                match steps_left == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top_idx: u64 = dfs_node.length - 1u64;
+                        let nodes_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(dfs_node);
+                        let curs_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(dfs_cursor);
+                        match top_idx < nodes_slice.length && top_idx < curs_mut.length {
+                            false -> false,
+                            true -> {
+                                let node: u32 = nodes_slice[top_idx];
+                                let node_slot: u64 = node as u64;
+                                let edge_rel: u64 = curs_mut[top_idx] as u64;
+                                match node_slot < block_count && node_slot + 1u64 < child_offsets.length && node_slot < dom_tin.length && node_slot < dom_tout.length {
+                                    false -> false,
+                                    true -> {
+                                        let start: u64 = child_offsets[node_slot] as u64;
+                                        let end: u64 = child_offsets[node_slot + 1u64] as u64;
+                                        match start <= end && end <= children.length {
+                                            false -> false,
+                                            true -> {
+                                                let edge_idx: u64 = start +| edge_rel;
+                                                match edge_rel < end - start && edge_rel < REACH_HANDLE_LIMIT && edge_idx < children.length {
+                                                    true -> {
+                                                        curs_mut[top_idx] = (edge_rel + 1u64) as u32;
+                                                        let child: u32 = children[edge_idx];
+                                                        let child_slot: u64 = child as u64;
+                                                        match child_slot < dom_tin.length && (timer as u64) < REACH_HANDLE_LIMIT {
+                                                            false -> false,
+                                                            true -> {
+                                                                let next_timer: u32 = timer + 1u32;
+                                                                dom_tin[child_slot] = next_timer;
+                                                                let p1: bool8 = |dynamic_buffer|::push_in_place::<u32>(dfs_node, child);
+                                                                let p2: bool8 = match p1 {
+                                                                    false -> false,
+                                                                    true -> |dynamic_buffer|::push_in_place::<u32>(dfs_cursor, 0u32)
+                                                                };
+                                                                match p2 {
+                                                                    false -> false,
+                                                                    true ->
+                                                                        euler_dfs_loop(
+                                                                            child_offsets,
+                                                                            children,
+                                                                            block_count,
+                                                                            dfs_node,
+                                                                            dfs_cursor,
+                                                                            dom_tin,
+                                                                            dom_tout,
+                                                                            next_timer,
+                                                                            steps_left - 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        dom_tout[node_slot] = timer;
+                                                        _ = pop_u32_buf(dfs_node);
+                                                        _ = pop_u32_buf(dfs_cursor);
+                                                        euler_dfs_loop(
+                                                            child_offsets,
+                                                            children,
+                                                            block_count,
+                                                            dfs_node,
+                                                            dfs_cursor,
+                                                            dom_tin,
+                                                            dom_tout,
+                                                            timer,
+                                                            steps_left - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        ok
+    }
+}
+
+public machine reaching_cfg_build_from_lowered_machine(
+    program: @|lp_ir|::LoweredProgram,
+    machine_index: u64,
+    case_edges: @[StructuralCaseEdge],
+    cfg: @mutable ReachingCfg
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match machine_index < program.machines.length {
+        false -> false,
+        true -> {
+            let lowered_machine: |lp_ir|::LoweredMachine = |lp_ir|::machines_at(program, machine_index);
+            let block_start: u64 = lowered_machine.block_start as u64;
+            let block_count: u64 = lowered_machine.block_count as u64;
+            let entry_id: u64 = lowered_machine.entry_block as u64;
+            let entry_valid: bool8 = block_count == 0u64 || (entry_id > 0u64 && entry_id - 1u64 >= block_start && (entry_id - 1u64) - block_start < block_count);
+            match entry_valid && block_start <= program.blocks.length && block_count <= program.blocks.length - block_start && block_count <= REACH_HANDLE_LIMIT {
+                false -> false,
+                true -> {
+                    cfg.machine_index = machine_index;
+                    cfg.block_start = block_start;
+                    cfg.block_count = block_count;
+                    cfg.entry_slot = match block_count == 0u64 {
+                        true -> 0u64,
+                        false -> (entry_id - 1u64) - block_start
+                    };
+                    match |dynamic_buffer|::allocate::<RawCfgEdge>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as edge_buf } -> {
+                            mutable edges: |dynamic_buffer|::DynamicBuffer<RawCfgEdge> = move edge_buf;
+                            let pred_ok: bool8 = populate_cfg_csrs(program, block_start, block_count, case_edges, cfg, @mutable edges);
+                            |dynamic_buffer|::release::<RawCfgEdge>(move edges);
+                            let cycle_ok: bool8 = match pred_ok {
+                                false -> false,
+                                true -> compute_cycle_membership(cfg)
+                            };
+                            match cycle_ok {
+                                false -> false,
+                                true -> compute_dominance_intervals(cfg)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine populate_cfg_csrs(
+        prog: @|lp_ir|::LoweredProgram,
+        block_start: u64,
+        block_count: u64,
+        extra_edges: @[StructuralCaseEdge],
+        cfg_mut: @mutable ReachingCfg,
+        edges: @mutable |dynamic_buffer|::DynamicBuffer<RawCfgEdge>
+    ) -> bool8
+        requires block_start <= prog.
+        blocks.length && block_count <= prog.
+        blocks.length - block_start
+        requires block_count <= REACH_HANDLE_LIMIT
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let term_ok: bool8 = collect_block_edges(prog, block_start, block_count, edges, 0u64);
+        let case_ok: bool8 = match term_ok {
+            false -> false,
+            true -> collect_case_edges(extra_edges, block_count, edges, 0u64)
+        };
+        let succ_ok: bool8 = match case_ok {
+            false -> false,
+            true ->
+                build_u32_csr(|dynamic_buffer|::as_slice::<RawCfgEdge>(edges), block_count, false, @mutable cfg_mut.succ_offsets, @mutable cfg_mut.succ_blocks)
+        };
+        let outcome: bool8 = match succ_ok {
+            false -> false,
+            true ->
+                build_u32_csr(|dynamic_buffer|::as_slice::<RawCfgEdge>(edges), block_count, true, @mutable cfg_mut.pred_offsets, @mutable cfg_mut.pred_blocks)
+        };
+        outcome
+    }
+
+    machine maybe_push_target(
+        edges: @mutable |dynamic_buffer|::DynamicBuffer<RawCfgEdge>,
+        from_slot: u32,
+        target_id: u32,
+        block_start: u64,
+        block_count: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let target_u64: u64 = target_id as u64;
+        let outcome: bool8 = match target_u64 == 0u64 {
+            true -> true,
+            false ->
+                match target_u64 - 1u64 >= block_start && (target_u64 - 1u64) - block_start < block_count && (target_u64 - 1u64) - block_start <= REACH_HANDLE_LIMIT {
+                    false -> false,
+                    true ->
+                        |dynamic_buffer|::push_in_place::<RawCfgEdge>(
+                            edges,
+                            RawCfgEdge {
+                                from_slot: from_slot,
+                                to_slot: ((target_u64 - 1u64) - block_start) as u32
+                            }
+                        )
+                }
+        };
+        outcome
+    }
+
+    machine collect_block_edges(
+        prog: @|lp_ir|::LoweredProgram,
+        block_start: u64,
+        block_count: u64,
+        edges: @mutable |dynamic_buffer|::DynamicBuffer<RawCfgEdge>,
+        block_offset: u64
+    ) -> bool8
+        requires block_start <= prog.
+        blocks.length && block_count <= prog.
+        blocks.length - block_start
+        requires block_count <= REACH_HANDLE_LIMIT && block_offset <= block_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by block_count - block_offset
+    {
+        let ok: bool8 = match block_offset == block_count {
+            true -> true,
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = |lp_ir|::blocks_at(prog, block_start + block_offset);
+                let from_slot: u32 = block_offset as u32;
+                let step_ok: bool8 = match blk.terminator_kind {
+                    |lp_ir|::TERM_JUMP -> maybe_push_target(edges, from_slot, blk.term_target_true, block_start, block_count),
+                    |lp_ir|::TERM_BRANCH -> {
+                        let t_ok: bool8 = maybe_push_target(edges, from_slot, blk.term_target_true, block_start, block_count);
+                        match t_ok {
+                            false -> false,
+                            true -> maybe_push_target(edges, from_slot, blk.term_target_false, block_start, block_count)
+                        }
+                    },
+                    |lp_ir|::TERM_NONE -> true,
+                    |lp_ir|::TERM_RETURN -> true,
+                    |lp_ir|::TERM_TAIL_CALL -> true,
+                    |lp_ir|::TERM_CRASH -> true,
+                    _ -> false
+                };
+                match step_ok {
+                    false -> false,
+                    true -> collect_block_edges(prog, block_start, block_count, edges, block_offset + 1u64)
+                }
+            }
+        };
+        ok
+    }
+
+    machine collect_case_edges(
+        extra_edges: @[StructuralCaseEdge],
+        block_count: u64,
+        edges: @mutable |dynamic_buffer|::DynamicBuffer<RawCfgEdge>,
+        edge_index: u64
+    ) -> bool8
+        requires edge_index <= extra_edges.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by extra_edges.length - edge_index
+    {
+        let ok: bool8 = match edge_index == extra_edges.length {
+            true -> true,
+            false -> {
+                let case_edge: StructuralCaseEdge = extra_edges[edge_index];
+                match (case_edge.from_block_slot as u64) < block_count && (case_edge.target_block_slot as u64) < block_count {
+                    false -> false,
+                    true -> {
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<RawCfgEdge>(
+                            edges,
+                            RawCfgEdge {
+                                from_slot: case_edge.from_block_slot,
+                                to_slot: case_edge.target_block_slot
+                            }
+                        );
+                        match pushed {
+                            false -> false,
+                            true -> collect_case_edges(extra_edges, block_count, edges, edge_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Path & backing algebra over `store_log.segments` (prefix, overlap,
+// `relative_suffix`, `covers_whole_storage`, `ended_by_row`).
+// ---------------------------------------------------------------------------
+
+public machine logged_segment_eq(
+    left: |sl|::LoggedSegment,
+    right: |sl|::LoggedSegment
+) -> bool8
+    reaches none
+{
+    left.kind == right.kind && left.value == right.value && left.extra == right.extra
+}
+
+public machine path_spans_equal(
+    segments: @[|sl|::LoggedSegment],
+    left: |sl|::PlacePathSpan,
+    right: |sl|::PlacePathSpan
+) -> bool8
+    reaches none
+{
+    let left_start: u64 = left.seg_start as u64;
+    let left_len: u64 = left.seg_len as u64;
+    let right_start: u64 = right.seg_start as u64;
+    let right_len: u64 = right.seg_len as u64;
+    transition left.root_place == right.root_place && left_len == right_len && left_start <= segments.length && left_len <= segments.length - left_start
+            && right_start <= segments.length && left_len <= segments.length - right_start {
+        false -> false,
+        true -> cmp_loop(segments, left_start, right_start, left_len, 0u64)
+    }
+
+    machine cmp_loop(
+        segs: @[|sl|::LoggedSegment],
+        l_start: u64,
+        r_start: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires l_start <= segs.length && count <= segs.length - l_start
+        requires r_start <= segs.length && count <= segs.length - r_start
+        requires offset <= count
+        reaches none
+        terminates by count - offset
+    {
+        let eq: bool8 = match offset == count {
+            true -> true,
+            false ->
+                match logged_segment_eq(segs[l_start + offset], segs[r_start + offset]) {
+                    false -> false,
+                    true -> cmp_loop(segs, l_start, r_start, count, offset + 1u64)
+                }
+        };
+        eq
+    }
+}
+
+public machine path_has_segment_kind(
+    segments: @[|sl|::LoggedSegment],
+    path: |sl|::PlacePathSpan,
+    target_kind: u8
+) -> bool8
+    reaches none
+{
+    let start: u64 = path.seg_start as u64;
+    let count: u64 = path.seg_len as u64;
+    transition start <= segments.length && count <= segments.length - start {
+        false -> false,
+        true -> scan_loop(segments, start, count, target_kind, 0u64)
+    }
+
+    machine scan_loop(
+        segs: @[|sl|::LoggedSegment],
+        base: u64,
+        len: u64,
+        kind: u8,
+        offset: u64
+    ) -> bool8
+        requires base <= segs.length && len <= segs.length - base && offset <= len
+        reaches none
+        terminates by len - offset
+    {
+        let found: bool8 = match offset == len {
+            true -> false,
+            false ->
+                match segs[base + offset].kind == kind {
+                    true -> true,
+                    false -> scan_loop(segs, base, len, kind, offset + 1u64)
+                }
+        };
+        found
+    }
+}
+
+public machine path_is_prefix_of(
+    segments: @[|sl|::LoggedSegment],
+    prefix: |sl|::PlacePathSpan,
+    target: |sl|::PlacePathSpan
+) -> RelativeSuffixLookup
+    reaches none
+{
+    let pre_start: u64 = prefix.seg_start as u64;
+    let pre_len: u64 = prefix.seg_len as u64;
+    let tgt_start: u64 = target.seg_start as u64;
+    let tgt_len: u64 = target.seg_len as u64;
+    let no_match: RelativeSuffixLookup = RelativeSuffixLookup { matched: false, suffix_start: 0u32, suffix_len: 0u32 };
+    let outcome: RelativeSuffixLookup = match prefix.root_place == target.root_place && pre_len <= tgt_len && pre_start <= segments.length && pre_len <= segments.length - pre_start
+            && tgt_start <= segments.length && tgt_len <= segments.length - tgt_start && tgt_start + pre_len <= REACH_HANDLE_LIMIT && tgt_len - pre_len <= REACH_HANDLE_LIMIT {
+        false -> no_match,
+        true ->
+            match cmp_prefix(segments, pre_start, tgt_start, pre_len, 0u64) {
+                false -> no_match,
+                true -> RelativeSuffixLookup {
+                        matched: true,
+                        suffix_start: (tgt_start + pre_len) as u32,
+                        suffix_len: (tgt_len - pre_len) as u32
+                    }
+            }
+    };
+    outcome
+
+    machine cmp_prefix(
+        segs: @[|sl|::LoggedSegment],
+        l_start: u64,
+        r_start: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires l_start <= segs.length && count <= segs.length - l_start
+        requires r_start <= segs.length && count <= segs.length - r_start
+        requires offset <= count
+        reaches none
+        terminates by count - offset
+    {
+        let eq: bool8 = match offset == count {
+            true -> true,
+            false ->
+                match logged_segment_eq(segs[l_start + offset], segs[r_start + offset]) {
+                    false -> false,
+                    true -> cmp_prefix(segs, l_start, r_start, count, offset + 1u64)
+                }
+        };
+        eq
+    }
+}
+
+public machine paths_may_overlap(
+    segments: @[|sl|::LoggedSegment],
+    left: |sl|::PlacePathSpan,
+    right: |sl|::PlacePathSpan
+) -> bool8
+    reaches none
+{
+    let left_start: u64 = left.seg_start as u64;
+    let left_len: u64 = left.seg_len as u64;
+    let right_start: u64 = right.seg_start as u64;
+    let right_len: u64 = right.seg_len as u64;
+    let common: u64 = |lat|::min_u64(left_len, right_len);
+    transition left.root_place == right.root_place && left_start <= segments.length && common <= segments.length - left_start && right_start <= segments.length
+            && common <= segments.length - right_start {
+        false -> false,
+        true -> overlap_loop(segments, left_start, right_start, common, 0u64)
+    }
+
+    machine segments_may_overlap(
+        left_seg: |sl|::LoggedSegment,
+        right_seg: |sl|::LoggedSegment
+    ) -> bool8
+        reaches none
+    {
+        let outcome: bool8 = match logged_segment_eq(left_seg, right_seg) {
+            true -> true,
+            false -> {
+                let left_is_idx: bool8 = left_seg.kind == |sl|::LOG_SEG_FIXED_INDEX || left_seg.kind == |sl|::LOG_SEG_RUNTIME_INDEX || left_seg.kind == |sl|::LOG_SEG_ANY_ELEMENT;
+                let right_is_idx: bool8 = right_seg.kind == |sl|::LOG_SEG_FIXED_INDEX || right_seg.kind == |sl|::LOG_SEG_RUNTIME_INDEX || right_seg.kind == |sl|::LOG_SEG_ANY_ELEMENT;
+                match left_is_idx && right_is_idx {
+                    true -> left_seg.kind != |sl|::LOG_SEG_FIXED_INDEX || right_seg.kind != |sl|::LOG_SEG_FIXED_INDEX || left_seg.value == right_seg.value,
+                    false ->
+                        left_seg.kind == |sl|::LOG_SEG_UNKNOWN_CONTENTS || right_seg.kind == |sl|::LOG_SEG_UNKNOWN_CONTENTS || left_seg.kind == |sl|::LOG_SEG_REPR_VIEW
+                            || right_seg.kind == |sl|::LOG_SEG_REPR_VIEW
+                }
+            }
+        };
+        outcome
+    }
+
+    machine overlap_loop(
+        segs: @[|sl|::LoggedSegment],
+        l_start: u64,
+        r_start: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires l_start <= segs.length && count <= segs.length - l_start
+        requires r_start <= segs.length && count <= segs.length - r_start
+        requires offset <= count
+        reaches none
+        terminates by count - offset
+    {
+        let overlaps: bool8 = match offset == count {
+            true -> true,
+            false ->
+                match segments_may_overlap(segs[l_start + offset], segs[r_start + offset]) {
+                    false -> false,
+                    true -> overlap_loop(segs, l_start, r_start, count, offset + 1u64)
+                }
+        };
+        overlaps
+    }
+}
+
+public machine backing_overlaps(
+    segments: @[|sl|::LoggedSegment],
+    alt_paths: @[|sl|::PlacePathSpan],
+    left: |sl|::BackingSpan,
+    right: |sl|::BackingSpan
+) -> bool8
+    reaches none
+{
+    let direct_hit: bool8 = paths_may_overlap(segments, left.place, right.place);
+    let outcome: bool8 = match direct_hit {
+        true -> true,
+        false -> {
+            let left_alts_hit: bool8 = scan_left_alts(segments, alt_paths, left.alt_start as u64, left.alt_len as u64, right, 0u64);
+            match left_alts_hit {
+                true -> true,
+                false -> scan_right_alts(segments, alt_paths, left.place, right.alt_start as u64, right.alt_len as u64, 0u64)
+            }
+        }
+    };
+    outcome
+
+    machine scan_right_alts(
+        segs: @[|sl|::LoggedSegment],
+        alts: @[|sl|::PlacePathSpan],
+        probe: |sl|::PlacePathSpan,
+        r_start: u64,
+        r_len: u64,
+        offset: u64
+    ) -> bool8
+        reaches none
+        terminates by r_len -| offset
+    {
+        let hit: bool8 = match offset >= r_len || r_start > alts.length || r_len > alts.length - r_start {
+            true -> false,
+            false ->
+                match paths_may_overlap(segs, probe, alts[r_start + offset]) {
+                    true -> true,
+                    false -> scan_right_alts(segs, alts, probe, r_start, r_len, offset + 1u64)
+                }
+        };
+        hit
+    }
+
+    machine scan_left_alts(
+        segs: @[|sl|::LoggedSegment],
+        alts: @[|sl|::PlacePathSpan],
+        l_start: u64,
+        l_len: u64,
+        target: |sl|::BackingSpan,
+        offset: u64
+    ) -> bool8
+        reaches none
+        terminates by l_len -| offset
+    {
+        let hit: bool8 = match offset >= l_len || l_start > alts.length || l_len > alts.length - l_start {
+            true -> false,
+            false -> {
+                let candidate: |sl|::PlacePathSpan = alts[l_start + offset];
+                let hit_primary: bool8 = paths_may_overlap(segs, candidate, target.place);
+                match hit_primary {
+                    true -> true,
+                    false ->
+                        match scan_right_alts(segs, alts, candidate, target.alt_start as u64, target.alt_len as u64, 0u64) {
+                            true -> true,
+                            false -> scan_left_alts(segs, alts, l_start, l_len, target, offset + 1u64)
+                        }
+                }
+            }
+        };
+        hit
+    }
+}
+
+public machine backing_relative_suffix(
+    segments: @[|sl|::LoggedSegment],
+    row_backing: |sl|::BackingSpan,
+    watched: |sl|::BackingSpan
+) -> RelativeSuffixLookup
+    reaches none
+{
+    let no_match: RelativeSuffixLookup = RelativeSuffixLookup { matched: false, suffix_start: 0u32, suffix_len: 0u32 };
+    let outcome: RelativeSuffixLookup = match row_backing.alt_len == 0u32 && watched.alt_len == 0u32 && !row_backing.has_runtime_index {
+        false -> no_match,
+        true -> path_is_prefix_of(segments, row_backing.place, watched.place)
+    };
+    outcome
+}
+
+public machine backing_covers_whole_storage(
+    segments: @[|sl|::LoggedSegment],
+    row_backing: |sl|::BackingSpan,
+    watched: |sl|::BackingSpan
+) -> bool8
+    reaches none
+{
+    let suffix: RelativeSuffixLookup = backing_relative_suffix(segments, row_backing, watched);
+    suffix.matched
+}
+
+// Classifies whether a `LoggedStore` row ends the reaching path for `(asked, watched)`.
+public machine row_ended_by_asked(
+    segments: @[|sl|::LoggedSegment],
+    alt_paths: @[|sl|::PlacePathSpan],
+    asked: |lat|::AskedQuery,
+    watched: |sl|::BackingSpan,
+    row: |sl|::LoggedStore
+) -> bool8
+    reaches none
+{
+    let overlaps: bool8 = backing_overlaps(segments, alt_paths, row.backing, watched);
+    let row_prefix: RelativeSuffixLookup = backing_relative_suffix(segments, row.backing, watched);
+    let watched_prefix: RelativeSuffixLookup = backing_relative_suffix(segments, watched, row.backing);
+    let watched_strictly_contains_row: bool8 = watched_prefix.matched && watched_prefix.suffix_len > 0u32;
+    let mapped_stored_kind: u64 = match row.stored_kind {
+        |sl|::STORED_KIND_VIEW_PAYLOAD -> |lat|::STORED_VIEW_PAYLOAD,
+        |sl|::STORED_KIND_UNKNOWN_PAYLOAD_WRITE -> |lat|::STORED_UNKNOWN_PAYLOAD_WRITE,
+        |sl|::STORED_KIND_VACATED -> |lat|::STORED_VACATED,
+        |sl|::STORED_KIND_MOVED -> |lat|::STORED_MOVED,
+        _ -> |lat|::STORED_NORMAL
+    };
+    let view_payload_overlaps_indexed: bool8 = row.stored_kind == |sl|::STORED_KIND_VIEW_PAYLOAD && overlaps && watched_prefix.matched && watched_prefix.suffix_len == 0u32
+        || (row.stored_kind == |sl|::STORED_KIND_VIEW_PAYLOAD && overlaps && row_prefix.matched && row_prefix.suffix_len > 0u32);
+    let effect: |lat|::LoggedEffectContext = |lat|::LoggedEffectContext {
+        operation_id: row.operation_id as u64,
+        stored_kind: mapped_stored_kind,
+        overlaps_watched: overlaps,
+        view_payload_overlaps_indexed_watched: view_payload_overlaps_indexed,
+        receiving_contains_watched: false,
+        only_carrier_above_referent: false,
+        watched_strictly_contains_row: watched_strictly_contains_row,
+        row_contains_watched: row_prefix.matched,
+        watched_contains_row: watched_prefix.matched,
+        is_restored_op: row.stored_kind == |sl|::STORED_KIND_ESTABLISHED
+    };
+    |lat|::asked_ended_by(asked, effect)
+}
+
+// ---------------------------------------------------------------------------
+// 3. `membership_test` — follows a branch's Boolean value back to `OP_CASE_TEST`
+// in the same block through `OP_LOG_NOT` and `OP_EQ` against `OP_CONST_BOOL`.
+// ---------------------------------------------------------------------------
+
+machine value_producer_inst(
+    program: @|lp_ir|::LoweredProgram,
+    tables: @|st|::WaveCheckTables,
+    value_id: u32
+) -> u32
+    reaches none
+{
+    let values: @[|lp_val|::ValueRow] = |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values);
+    let outcome: u32 = match value_id == 0u32 {
+        true -> 0u32,
+        false -> {
+            let slot: u64 = (value_id - 1u32) as u64;
+            match slot < values.length {
+                false -> 0u32,
+                true -> {
+                    let row: |lp_val|::ValueRow = values[slot];
+                    match row.origin.kind == |lp_val|::ORIGIN_OPERATION && row.origin.primary_id > 0u64 && row.origin.primary_id <= program.insts.length
+                            && row.origin.primary_id <= REACH_HANDLE_LIMIT {
+                        true -> row.origin.primary_id as u32,
+                        false -> 0u32
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data BoolConstLookup [copy] {
+    found: bool8;
+    value: bool8;
+}
+
+machine value_bool_constant(
+    program: @|lp_ir|::LoweredProgram,
+    tables: @|st|::WaveCheckTables,
+    value_id: u32
+) -> BoolConstLookup
+    reaches none
+{
+    let op_id: u32 = value_producer_inst(program, tables, value_id);
+    let outcome: BoolConstLookup = match op_id == 0u32 {
+        true -> BoolConstLookup { found: false, value: false },
+        false -> {
+            let inst_idx: u64 = (op_id - 1u32) as u64;
+            match inst_idx < program.insts.length {
+                false -> BoolConstLookup { found: false, value: false },
+                true -> {
+                    let inst: |lp_ir|::LoweredInst = |lp_ir|::insts_at(program, inst_idx);
+                    match inst.op == |lp_ir|::OP_CONST_BOOL {
+                        true -> BoolConstLookup { found: true, value: inst.imm_u64 != 0u64 },
+                        false -> BoolConstLookup { found: false, value: false }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine membership_test(
+    program: @|lp_ir|::LoweredProgram,
+    tables: @|st|::WaveCheckTables,
+    cfg: @ReachingCfg,
+    condition_value_id: u32,
+    holds_initially: bool8,
+    block_slot: u32
+) -> MembershipTestLookup
+    reaches none
+{
+    let max_steps: u64 = match (block_slot as u64) < cfg.block_count && cfg.block_start <= program.blocks.length && (block_slot as u64) < program.blocks.length - cfg.block_start {
+        true -> (|lp_ir|::blocks_at(program, cfg.block_start + (block_slot as u64)).inst_count as u64) +| 1u64,
+        false -> 0u64
+    };
+    trace_loop(program, tables, cfg, condition_value_id, holds_initially, block_slot, NO_BLOCK_SLOT, max_steps)
+
+    machine trace_loop(
+        prog: @|lp_ir|::LoweredProgram,
+        wave: @|st|::WaveCheckTables,
+        cfg_ref: @ReachingCfg,
+        cur_val: u32,
+        cur_holds: bool8,
+        target_blk: u32,
+        before_pos: u32,
+        steps_left: u64
+    ) -> MembershipTestLookup
+        reaches none
+        terminates by steps_left
+    {
+        let none_res: MembershipTestLookup = MembershipTestLookup {
+            found: false,
+            operation_id: 0u32,
+            after_position: 0u32,
+            holds: false
+        };
+        let outcome: MembershipTestLookup = match steps_left == 0u64 {
+            true -> none_res,
+            false -> {
+                let op_id: u32 = value_producer_inst(prog, wave, cur_val);
+                match op_id == 0u32 {
+                    true -> none_res,
+                    false -> {
+                        let located: OperationPointLookup = reaching_cfg_locate_operation(prog, cfg_ref, op_id);
+                        let inst_idx: u64 = (op_id - 1u32) as u64;
+                        match !located.found || located.block_slot != target_blk || located.after_position >= before_pos || inst_idx >= prog.insts.length {
+                            true -> none_res,
+                            false -> {
+                                let inst: |lp_ir|::LoweredInst = |lp_ir|::insts_at(prog, inst_idx);
+                                match inst.op {
+                                    |lp_ir|::OP_CASE_TEST ->
+                                        MembershipTestLookup {
+                                            found: true,
+                                            operation_id: op_id,
+                                            after_position: located.after_position,
+                                            holds: cur_holds
+                                        },
+                                    |lp_ir|::OP_LOG_NOT ->
+                                        trace_loop(prog, wave, cfg_ref, inst.arg_a, !cur_holds, target_blk, located.after_position, steps_left - 1u64),
+                                    |lp_ir|::OP_EQ -> {
+                                        let left_lit: BoolConstLookup = value_bool_constant(prog, wave, inst.arg_a);
+                                        let right_lit: BoolConstLookup = value_bool_constant(prog, wave, inst.arg_b);
+                                        match left_lit.found && !right_lit.found {
+                                            true ->
+                                                trace_loop(
+                                                    prog,
+                                                    wave,
+                                                    cfg_ref,
+                                                    inst.arg_b,
+                                                    cur_holds == left_lit.value,
+                                                    target_blk,
+                                                    located.after_position,
+                                                    steps_left - 1u64
+                                                ),
+                                            false ->
+                                                match !left_lit.found && right_lit.found {
+                                                    true ->
+                                                        trace_loop(
+                                                            prog,
+                                                            wave,
+                                                            cfg_ref,
+                                                            inst.arg_a,
+                                                            cur_holds == right_lit.value,
+                                                            target_blk,
+                                                            located.after_position,
+                                                            steps_left - 1u64
+                                                        ),
+                                                    false -> none_res
+                                                }
+                                        }
+                                    },
+                                    _ -> none_res
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. `case_on_edge` — handles multi-arm `StructuralCase` edges (growable
+// variant bitset supporting >64 cases!) and `TERM_BRANCH` membership edges.
+// ---------------------------------------------------------------------------
+
+machine find_membership_spec(
+    specs: @[CaseMembershipSpec],
+    operation_id: u32,
+    entry_index: u64
+) -> u64
+    requires entry_index <= specs.length
+    reaches none
+    terminates by specs.length - entry_index
+{
+    let found: u64 = match entry_index == specs.length {
+        true -> |lat|::NO_ID,
+        false ->
+            match specs[entry_index].operation_id == operation_id {
+                true -> entry_index,
+                false -> find_membership_spec(specs, operation_id, entry_index + 1u64)
+            }
+    };
+    found
+}
+
+machine log_retires_case_after(
+    store_log: @|sl|::StoreLog,
+    from_slot: u32,
+    after_position: u32,
+    watched: |sl|::BackingSpan,
+    has_excluded: bool8,
+    excluded_case: u64
+) -> bool8
+    reaches none
+{
+    let rows: @[|sl|::LoggedStore] = |dynamic_buffer|::as_slice::<|sl|::LoggedStore>(@store_log.rows);
+    let segs: @[|sl|::LoggedSegment] = |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@store_log.segments);
+    let alts: @[|sl|::PlacePathSpan] = |dynamic_buffer|::as_slice::<|sl|::PlacePathSpan>(@store_log.alt_paths);
+    let asked_case: |lat|::AskedQuery = |lat|::AskedQuery {
+        kind: |lat|::ASKED_CASE,
+        has_excluded_case: has_excluded,
+        excluded_case_id: excluded_case,
+        window_by_op: 0u64
+    };
+    scan_rows(rows, segs, alts, from_slot, after_position, watched, asked_case, 0u64)
+
+    machine scan_rows(
+        all_rows: @[|sl|::LoggedStore],
+        all_segs: @[|sl|::LoggedSegment],
+        all_alts: @[|sl|::PlacePathSpan],
+        blk_slot: u32,
+        after_pos: u32,
+        target: |sl|::BackingSpan,
+        asked: |lat|::AskedQuery,
+        row_index: u64
+    ) -> bool8
+        requires row_index <= all_rows.length
+        reaches none
+        terminates by all_rows.length - row_index
+    {
+        let retired: bool8 = match row_index == all_rows.length {
+            true -> false,
+            false -> {
+                let row: |sl|::LoggedStore = all_rows[row_index];
+                match row.block_slot == blk_slot && row.position > after_pos && row_ended_by_asked(all_segs, all_alts, asked, target, row) {
+                    true -> true,
+                    false -> scan_rows(all_rows, all_segs, all_alts, blk_slot, after_pos, target, asked, row_index + 1u64)
+                }
+            }
+        };
+        retired
+    }
+}
+
+public machine case_on_edge(
+    program: @|lp_ir|::LoweredProgram,
+    tables: @|st|::WaveCheckTables,
+    cfg: @ReachingCfg,
+    store_log: @|sl|::StoreLog,
+    case_edges: @[StructuralCaseEdge],
+    memberships: @[CaseMembershipSpec],
+    watched: |sl|::BackingSpan,
+    has_excluded: bool8,
+    excluded_case: u64,
+    from_slot: u32,
+    into_slot: u32
+) -> CaseOnEdgeLookup
+    reaches |virtual_memory|::OsPageMemory
+{
+    let none_res: CaseOnEdgeLookup = CaseOnEdgeLookup { found: false, reached: |lat|::reached_unknown() };
+    let segs: @[|sl|::LoggedSegment] = |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@store_log.segments);
+    // 1. Check multi-arm `StructuralCase` edges first (unbounded growable bitset!).
+    let structural_res: CaseOnEdgeLookup = eval_structural_case_edges(segs, case_edges, watched.place, has_excluded, excluded_case, from_slot, into_slot);
+    let outcome: CaseOnEdgeLookup = match structural_res.found {
+        true -> structural_res,
+        false -> {
+            // 2. Otherwise inspect `TERM_BRANCH` on `from_slot`.
+            let from_u64: u64 = from_slot as u64;
+            let into_u64: u64 = into_slot as u64;
+            match from_u64 < cfg.block_count && into_u64 < cfg.block_count && cfg.block_start <= program.blocks.length && from_u64 < program.blocks.length - cfg.block_start {
+                false -> none_res,
+                true -> {
+                    let blk: |lp_ir|::LoweredBlock = |lp_ir|::blocks_at(program, cfg.block_start + from_u64);
+                    match blk.terminator_kind == |lp_ir|::TERM_BRANCH {
+                        false -> none_res,
+                        true -> {
+                            let target_global_id: u64 = cfg.block_start +| into_u64 +| 1u64;
+                            let is_true_edge: bool8 = (blk.term_target_true as u64) == target_global_id;
+                            let is_false_edge: bool8 = (blk.term_target_false as u64) == target_global_id;
+                            match is_true_edge == is_false_edge {
+                                true -> none_res,
+                                false -> {
+                                    let taken: bool8 = is_true_edge;
+                                    let test_hit: MembershipTestLookup = membership_test(program, tables, cfg, blk.term_val_a, taken, from_slot);
+                                    match !test_hit.found {
+                                        true -> none_res,
+                                        false -> {
+                                            let spec_idx: u64 = find_membership_spec(memberships, test_hit.operation_id, 0u64);
+                                            match spec_idx >= memberships.length {
+                                                true -> none_res,
+                                                false -> {
+                                                    let spec: CaseMembershipSpec = memberships[spec_idx];
+                                                    let observed_has_rt: bool8 = path_has_segment_kind(segs, spec.subject, |sl|::LOG_SEG_RUNTIME_INDEX);
+                                                    let watched_has_rt: bool8 = path_has_segment_kind(segs, watched.place, |sl|::LOG_SEG_RUNTIME_INDEX);
+                                                    let same_subject: bool8 = path_spans_equal(segs, spec.subject, watched.place);
+                                                    match observed_has_rt || watched_has_rt || !same_subject {
+                                                        true -> none_res,
+                                                        false -> {
+                                                            let fact_valid: bool8 = test_hit.holds || (has_excluded && excluded_case == spec.case_id);
+                                                            match !fact_valid {
+                                                                true -> none_res,
+                                                                false -> {
+                                                                    let retired: bool8 = log_retires_case_after(
+                                                                        store_log,
+                                                                        from_slot,
+                                                                        test_hit.after_position,
+                                                                        watched,
+                                                                        has_excluded,
+                                                                        excluded_case
+                                                                    );
+                                                                    match retired {
+                                                                        true -> none_res,
+                                                                        false -> {
+                                                                            let fact: |lat|::Reached = match test_hit.holds {
+                                                                                true -> |lat|::case_selection(spec.case_id, has_excluded, excluded_case),
+                                                                                false -> |lat|::reached_simple(|lat|::REACHED_EXCLUDED_CASE, 0u64)
+                                                                            };
+                                                                            CaseOnEdgeLookup { found: true, reached: fact }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine eval_structural_case_edges(
+        segs: @[|sl|::LoggedSegment],
+        edges: @[StructuralCaseEdge],
+        watched_place: |sl|::PlacePathSpan,
+        has_excl: bool8,
+        excl_case: u64,
+        from_blk: u32,
+        into_blk: u32
+    ) -> CaseOnEdgeLookup
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let none_case: CaseOnEdgeLookup = CaseOnEdgeLookup { found: false, reached: |lat|::reached_unknown() };
+        let outcome: CaseOnEdgeLookup = match |dynamic_buffer|::allocate::<u64>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> none_case,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as mask_buf } -> {
+                mutable tag_words: |dynamic_buffer|::DynamicBuffer<u64> = move mask_buf;
+                let matched_count: u64 = collect_matching_cases(segs, edges, watched_place, from_blk, into_blk, @mutable tag_words, 0u64, 0u64);
+                let result: CaseOnEdgeLookup = match matched_count == 0u64 {
+                    true -> none_case,
+                    false -> {
+                        let words_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@tag_words);
+                        match has_excl {
+                            true -> {
+                                let excl_present: bool8 = excl_case > 0u64 && bitset_words_contains(words_slice, excl_case - 1u64);
+                                match !excl_present {
+                                    true -> CaseOnEdgeLookup {
+                                            found: true,
+                                            reached: |lat|::reached_simple(|lat|::REACHED_EXCLUDED_CASE, 0u64)
+                                        },
+                                    false -> CaseOnEdgeLookup { found: true, reached: |lat|::reached_unknown() }
+                                }
+                            },
+                            false -> {
+                                let exact_slot: u64 = find_exact_single_bit(words_slice, 0u64, |lat|::NO_ID);
+                                match exact_slot < |lat|::NO_ID - 1u64 {
+                                    true -> CaseOnEdgeLookup {
+                                            found: true,
+                                            reached: |lat|::reached_simple(|lat|::REACHED_CASE, exact_slot + 1u64)
+                                        },
+                                    false -> CaseOnEdgeLookup { found: true, reached: |lat|::reached_unknown() }
+                                }
+                            }
+                        }
+                    }
+                };
+                |dynamic_buffer|::release::<u64>(move tag_words);
+                result
+            }
+        };
+        outcome
+    }
+
+    machine collect_matching_cases(
+        segs: @[|sl|::LoggedSegment],
+        edges: @[StructuralCaseEdge],
+        watched_place: |sl|::PlacePathSpan,
+        from_blk: u32,
+        into_blk: u32,
+        tag_words: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        edge_index: u64,
+        hit_count: u64
+    ) -> u64
+        requires edge_index <= edges.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by edges.length - edge_index
+    {
+        let total: u64 = match edge_index == edges.length {
+            true -> hit_count,
+            false -> {
+                let edge: StructuralCaseEdge = edges[edge_index];
+                let matches_edge: bool8 = edge.from_block_slot == from_blk && edge.target_block_slot == into_blk && edge.case_id > 0u64 && path_spans_equal(
+                    segs,
+                    edge.subject,
+                    watched_place
+                );
+                match matches_edge {
+                    false -> collect_matching_cases(segs, edges, watched_place, from_blk, into_blk, tag_words, edge_index + 1u64, hit_count),
+                    true -> {
+                        let inserted: bool8 = bitset_words_insert(tag_words, edge.case_id - 1u64);
+                        match inserted {
+                            false -> 0u64,
+                            true -> collect_matching_cases(segs, edges, watched_place, from_blk, into_blk, tag_words, edge_index + 1u64, hit_count +| 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        total
+    }
+
+    machine find_exact_single_bit(
+        words: @[u64],
+        word_index: u64,
+        found_slot: u64
+    ) -> u64
+        requires word_index <= words.length
+        reaches none
+        terminates by words.length - word_index
+    {
+        let result: u64 = match word_index == words.length {
+            true -> found_slot,
+            false -> {
+                let word: u64 = words[word_index];
+                match word == 0u64 {
+                    true -> find_exact_single_bit(words, word_index + 1u64, found_slot),
+                    false -> {
+                        let single_in_word: bool8 = (word & (word - 1u64)) == 0u64;
+                        match !single_in_word || found_slot != |lat|::NO_ID {
+                            true -> |lat|::NO_ID,
+                            false -> {
+                                let bit_pos: u64 = trailing_zero_u64(word, 0u64);
+                                let slot_val: u64 = match word_index < 144115188075855872u64 {
+                                    true -> (word_index << 6u64) +| bit_pos,
+                                    false -> |lat|::NO_ID
+                                };
+                                find_exact_single_bit(words, word_index + 1u64, slot_val)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        result
+    }
+
+    machine trailing_zero_u64(
+        word: u64,
+        bit_pos: u64
+    ) -> u64
+        requires bit_pos <= 64u64
+        reaches none
+        terminates by 64u64 - bit_pos
+    {
+        let pos: u64 = match bit_pos == 64u64 {
+            true -> 0u64,
+            false ->
+                match ((word >> bit_pos) & 1u64) != 0u64 {
+                    true -> bit_pos,
+                    false -> trailing_zero_u64(word, bit_pos + 1u64)
+                }
+        };
+        pos
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. `call_preserves_extent` & `window_handed_off`.
+// ---------------------------------------------------------------------------
+
+public machine call_preserves_extent(
+    program: @|lp_ir|::LoweredProgram,
+    segments: @[|sl|::LoggedSegment],
+    preservations: @[ExtentPreservationEntry],
+    asked_kind: u64,
+    asked_path: |sl|::PlacePathSpan,
+    row: |sl|::LoggedStore
+) -> bool8
+    reaches none
+{
+    let seg_start: u64 = asked_path.seg_start as u64;
+    let seg_len: u64 = asked_path.seg_len as u64;
+    let is_extent_leaf: bool8 = row.stored_kind == |sl|::STORED_KIND_ESTABLISHED && asked_kind == |lat|::ASKED_CONTENTS && seg_len > 0u64 && seg_start <= segments.length
+        && seg_len <= segments.length - seg_start && segments[seg_start + seg_len - 1u64].kind == |sl|::LOG_SEG_EXTENT;
+    let is_call_op: bool8 = match row.operation_id > 0u32 && ((row.operation_id - 1u32) as u64) < program.insts.length {
+        false -> false,
+        true -> {
+            let op: u8 = |lp_ir|::insts_at(program, (row.operation_id - 1u32) as u64).op;
+            op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_INDIRECT_CALL
+        }
+    };
+    let outcome: bool8 = match is_extent_leaf && is_call_op {
+        false -> false,
+        true -> {
+            let parent_path: |sl|::PlacePathSpan = |sl|::PlacePathSpan {
+                root_place: asked_path.root_place,
+                seg_start: asked_path.seg_start,
+                seg_len: asked_path.seg_len - 1u32
+            };
+            // Replacing a single indexed element leaves the parent sequence's
+            // extent intact; otherwise consult explicit extent-preservation proof rows.
+            let single_elem_write: RelativeSuffixLookup = path_is_prefix_of(segments, parent_path, row.backing.place);
+            let is_single_elem: bool8 = match single_elem_write.matched && single_elem_write.suffix_len == 1u32 && (single_elem_write.suffix_start as u64) < segments.length {
+                false -> false,
+                true -> {
+                    let seg_kind: u8 = segments[single_elem_write.suffix_start as u64].kind;
+                    seg_kind == |sl|::LOG_SEG_FIXED_INDEX || seg_kind == |sl|::LOG_SEG_RUNTIME_INDEX
+                }
+            };
+            match is_single_elem {
+                true -> true,
+                false -> lookup_preservation(segments, preservations, row.operation_id, parent_path, 0u64)
+            }
+        }
+    };
+    outcome
+
+    machine lookup_preservation(
+        segs: @[|sl|::LoggedSegment],
+        entries: @[ExtentPreservationEntry],
+        op_id: u32,
+        descriptor: |sl|::PlacePathSpan,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= entries.length
+        reaches none
+        terminates by entries.length - entry_index
+    {
+        let found: bool8 = match entry_index == entries.length {
+            true -> false,
+            false -> {
+                let entry: ExtentPreservationEntry = entries[entry_index];
+                match entry.operation_id == op_id && path_spans_equal(segs, entry.place, descriptor) {
+                    true -> entry.preserves,
+                    false -> lookup_preservation(segs, entries, op_id, descriptor, entry_index + 1u64)
+                }
+            }
+        };
+        found
+    }
+}
+
+public machine lookup_root_kind(
+    root_kinds: @[RootKindEntry],
+    root_place: u64,
+    entry_index: u64
+) -> u64
+    requires entry_index <= root_kinds.length
+    reaches none
+    terminates by root_kinds.length - entry_index
+{
+    let found: u64 = match entry_index == root_kinds.length {
+        true -> |lat|::NO_ID,
+        false ->
+            match root_kinds[entry_index].root_place == root_place {
+                true -> entry_index,
+                false -> lookup_root_kind(root_kinds, root_place, entry_index + 1u64)
+            }
+    };
+    found
+}
+
+// 1:1 port of `supply.rs::window_handed_off` with explicit worklist + growable bitset.
+public machine window_handed_off(
+    program: @|lp_ir|::LoweredProgram,
+    cfg: @ReachingCfg,
+    segments: @[|sl|::LoggedSegment],
+    root_kinds: @[RootKindEntry],
+    block_transfers: @[BlockParamTransferSpec],
+    place: |sl|::PlacePathSpan,
+    opened_by_op: u32,
+    used_block_slot: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let rk_idx: u64 = lookup_root_kind(root_kinds, place.root_place, 0u64);
+    let outcome: bool8 = match rk_idx >= root_kinds.length {
+        true -> false,
+        false -> {
+            let rk: RootKindEntry = root_kinds[rk_idx];
+            let owner_slot: u64 = rk.owner_block_slot as u64;
+            let used_slot: u64 = used_block_slot as u64;
+            match rk.kind != ROOT_KIND_BLOCK_PARAMETER || owner_slot >= cfg.block_count || used_slot >= cfg.block_count || reaching_cfg_dominates(
+                    cfg,
+                    owner_slot,
+                    used_slot
+                ) {
+                true -> false,
+                false -> {
+                    let opened_loc: OperationPointLookup = reaching_cfg_locate_operation(program, cfg, opened_by_op);
+                    match !opened_loc.found {
+                        true -> false,
+                        false ->
+                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as walked_buf } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move walked_buf);
+                                            false
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_buf } -> {
+                                            mutable walked: |dynamic_buffer|::DynamicBuffer<u64> = move walked_buf;
+                                            mutable pending: |dynamic_buffer|::DynamicBuffer<u32> = move pending_buf;
+                                            let handed: bool8 = run_window_handoff_walk(
+                                                program,
+                                                cfg,
+                                                segments,
+                                                block_transfers,
+                                                place,
+                                                rk.owner_block_slot,
+                                                owner_slot,
+                                                opened_loc.block_slot as u64,
+                                                @mutable walked,
+                                                @mutable pending
+                                            );
+                                            |dynamic_buffer|::release::<u32>(move pending);
+                                            |dynamic_buffer|::release::<u64>(move walked);
+                                            handed
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine run_window_handoff_walk(
+        prog: @|lp_ir|::LoweredProgram,
+        cfg_ref: @ReachingCfg,
+        segs: @[|sl|::LoggedSegment],
+        transfers: @[BlockParamTransferSpec],
+        target_place: |sl|::PlacePathSpan,
+        owner_u32: u32,
+        owner_slot: u64,
+        opened_slot: u64,
+        walked: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        pending: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let pushed_owner: bool8 = |dynamic_buffer|::push_in_place::<u32>(pending, owner_u32);
+        let walk_ok: bool8 = match pushed_owner {
+            false -> false,
+            true -> forward_scope_walk(prog, cfg_ref, segs, transfers, target_place, owner_slot, walked, pending, (cfg_ref.block_count *| 2u64) +| 2u64)
+        };
+        let outcome: bool8 = match walk_ok {
+            false -> false,
+            true -> bitset_words_contains(|dynamic_buffer|::as_slice::<u64>(walked), opened_slot)
+        };
+        outcome
+    }
+
+    machine edge_passes_place_whole(
+        segs: @[|sl|::LoggedSegment],
+        transfers: @[BlockParamTransferSpec],
+        from_slot: u32,
+        into_slot: u32,
+        target_place: |sl|::PlacePathSpan,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= transfers.length
+        reaches none
+        terminates by transfers.length - entry_index
+    {
+        let passed: bool8 = match entry_index == transfers.length {
+            true -> false,
+            false -> {
+                let spec: BlockParamTransferSpec = transfers[entry_index];
+                let covers: RelativeSuffixLookup = path_is_prefix_of(segs, spec.actual_path, target_place);
+                match spec.is_jump && spec.pred_block_slot == from_slot && spec.target_block_slot == into_slot && covers.matched {
+                    true -> true,
+                    false -> edge_passes_place_whole(segs, transfers, from_slot, into_slot, target_place, entry_index + 1u64)
+                }
+            }
+        };
+        passed
+    }
+
+    machine process_succs(
+        cfg_ref: @ReachingCfg,
+        segs: @[|sl|::LoggedSegment],
+        transfers: @[BlockParamTransferSpec],
+        target_place: |sl|::PlacePathSpan,
+        owner_slot: u64,
+        from_slot: u32,
+        is_jump_block: bool8,
+        succ_blocks: @[u32],
+        edge_pos: u64,
+        edge_end: u64,
+        pending: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires edge_end <= succ_blocks.length && edge_pos <= edge_end
+        reaches |virtual_memory|::OsPageMemory
+        terminates by edge_end - edge_pos
+    {
+        let ok: bool8 = match edge_pos == edge_end {
+            true -> true,
+            false -> {
+                let into_u32: u32 = succ_blocks[edge_pos];
+                let into_slot: u64 = into_u32 as u64;
+                let passed: bool8 = is_jump_block && edge_passes_place_whole(segs, transfers, from_slot, into_u32, target_place, 0u64);
+                match passed {
+                    true ->
+                        process_succs(
+                            cfg_ref,
+                            segs,
+                            transfers,
+                            target_place,
+                            owner_slot,
+                            from_slot,
+                            is_jump_block,
+                            succ_blocks,
+                            edge_pos + 1u64,
+                            edge_end,
+                            pending
+                        ),
+                    false ->
+                        match into_slot == owner_slot || !reaching_cfg_dominates(cfg_ref, owner_slot, into_slot) {
+                            true -> false,
+                            false -> {
+                                let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(pending, into_u32);
+                                match pushed {
+                                    false -> false,
+                                    true ->
+                                        process_succs(
+                                            cfg_ref,
+                                            segs,
+                                            transfers,
+                                            target_place,
+                                            owner_slot,
+                                            from_slot,
+                                            is_jump_block,
+                                            succ_blocks,
+                                            edge_pos + 1u64,
+                                            edge_end,
+                                            pending
+                                        )
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        ok
+    }
+
+    machine forward_scope_walk(
+        prog: @|lp_ir|::LoweredProgram,
+        cfg_ref: @ReachingCfg,
+        segs: @[|sl|::LoggedSegment],
+        transfers: @[BlockParamTransferSpec],
+        target_place: |sl|::PlacePathSpan,
+        owner_slot: u64,
+        walked: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        pending: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        steps_left: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by steps_left
+    {
+        let ok: bool8 = match pending.length == 0u64 {
+            true -> true,
+            false ->
+                match steps_left == 0u64 {
+                    true -> false,
+                    false -> {
+                        let current: u32 = pop_u32_buf(pending);
+                        let cur_slot: u64 = current as u64;
+                        match cur_slot >= cfg_ref.block_count || cfg_ref.block_start > prog.blocks.length || cur_slot >= prog.blocks.length - cfg_ref.block_start {
+                            true -> false,
+                            false -> {
+                                let already: bool8 = bitset_words_contains(|dynamic_buffer|::as_slice::<u64>(walked), cur_slot);
+                                match already {
+                                    true -> forward_scope_walk(prog, cfg_ref, segs, transfers, target_place, owner_slot, walked, pending, steps_left - 1u64),
+                                    false -> {
+                                        let marked: bool8 = bitset_words_insert(walked, cur_slot);
+                                        match marked {
+                                            false -> false,
+                                            true -> {
+                                                let blk: |lp_ir|::LoweredBlock = |lp_ir|::blocks_at(prog, cfg_ref.block_start + cur_slot);
+                                                let is_jump: bool8 = blk.terminator_kind == |lp_ir|::TERM_JUMP;
+                                                let range: SlotRange = reaching_cfg_successors_range(cfg_ref, cur_slot);
+                                                let succ_blk: @[u32] = |dynamic_buffer|::as_slice::<u32>(@cfg_ref.succ_blocks);
+                                                match range.start <= range.end && range.end <= succ_blk.length {
+                                                    false -> false,
+                                                    true -> {
+                                                        let step_ok: bool8 = process_succs(
+                                                            cfg_ref,
+                                                            segs,
+                                                            transfers,
+                                                            target_place,
+                                                            owner_slot,
+                                                            current,
+                                                            is_jump,
+                                                            succ_blk,
+                                                            range.start,
+                                                            range.end,
+                                                            pending
+                                                        );
+                                                        match step_ok {
+                                                            false -> false,
+                                                            true ->
+                                                                forward_scope_walk(
+                                                                    prog,
+                                                                    cfg_ref,
+                                                                    segs,
+                                                                    transfers,
+                                                                    target_place,
+                                                                    owner_slot,
+                                                                    walked,
+                                                                    pending,
+                                                                    steps_left - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        ok
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. `supplied_row_step` — iterative 1:1 port of `reaching/supply.rs::supplied`.
+// Returns either a direct `Reached`, a `Boundary`, or a follow-up request
+// (`FOLLOW_BACKING` / `FOLLOW_PLACE`) for `walk.omg`'s worklist!
+// ---------------------------------------------------------------------------
+
+machine step_direct(
+    reached: |lat|::Reached
+) -> SuppliedStepOutcome
+    reaches none
+{
+    SuppliedStepOutcome {
+        kind: STEP_OUTCOME_DIRECT,
+        reached: reached,
+        boundary_value_id: 0u64,
+        boundary_depth: 0u64,
+        follow_block_slot: 0u32,
+        follow_position: 0u32,
+        follow_source_base: |sl|::empty_place_path(),
+        follow_suffix_start: 0u32,
+        follow_suffix_len: 0u32,
+        clamp_depth: |lat|::NO_ID,
+        loses_identity: false,
+        retained_loan_established: false,
+        retained_loan_depth: 0u64,
+        refusal_op: 0u32
+    }
+}
+
+machine step_follow_backing(
+    block_slot: u32,
+    position: u32,
+    loses_identity: bool8,
+    retained_loan_established: bool8,
+    retained_loan_depth: u64
+) -> SuppliedStepOutcome
+    reaches none
+{
+    SuppliedStepOutcome {
+        kind: STEP_OUTCOME_FOLLOW_BACKING,
+        reached: |lat|::reached_unknown(),
+        boundary_value_id: 0u64,
+        boundary_depth: 0u64,
+        follow_block_slot: block_slot,
+        follow_position: position,
+        follow_source_base: |sl|::empty_place_path(),
+        follow_suffix_start: 0u32,
+        follow_suffix_len: 0u32,
+        clamp_depth: |lat|::NO_ID,
+        loses_identity: loses_identity,
+        retained_loan_established: retained_loan_established,
+        retained_loan_depth: retained_loan_depth,
+        refusal_op: 0u32
+    }
+}
+
+machine step_follow_place(
+    block_slot: u32,
+    position: u32,
+    source_base: |sl|::PlacePathSpan,
+    suffix_start: u32,
+    suffix_len: u32,
+    clamp_depth: u64,
+    loses_identity: bool8
+) -> SuppliedStepOutcome
+    reaches none
+{
+    SuppliedStepOutcome {
+        kind: STEP_OUTCOME_FOLLOW_PLACE,
+        reached: |lat|::reached_unknown(),
+        boundary_value_id: 0u64,
+        boundary_depth: 0u64,
+        follow_block_slot: block_slot,
+        follow_position: position,
+        follow_source_base: source_base,
+        follow_suffix_start: suffix_start,
+        follow_suffix_len: suffix_len,
+        clamp_depth: clamp_depth,
+        loses_identity: loses_identity,
+        retained_loan_established: false,
+        retained_loan_depth: 0u64,
+        refusal_op: 0u32
+    }
+}
+
+machine step_refused(
+    op_id: u32
+) -> SuppliedStepOutcome
+    reaches none
+{
+    SuppliedStepOutcome {
+        kind: STEP_OUTCOME_REFUSED,
+        reached: |lat|::reached_unknown(),
+        boundary_value_id: 0u64,
+        boundary_depth: 0u64,
+        follow_block_slot: 0u32,
+        follow_position: 0u32,
+        follow_source_base: |sl|::empty_place_path(),
+        follow_suffix_start: 0u32,
+        follow_suffix_len: 0u32,
+        clamp_depth: |lat|::NO_ID,
+        loses_identity: false,
+        retained_loan_established: false,
+        retained_loan_depth: 0u64,
+        refusal_op: op_id
+    }
+}
+
+machine lookup_call_boundary_value(
+    boundaries: @[CallBoundaryEntry],
+    operation_id: u32,
+    place_id: u64,
+    want_case: bool8,
+    entry_index: u64
+) -> u64
+    requires entry_index <= boundaries.length
+    reaches none
+    terminates by boundaries.length - entry_index
+{
+    let found: u64 = match entry_index == boundaries.length {
+        true -> |lat|::NO_ID,
+        false -> {
+            let entry: CallBoundaryEntry = boundaries[entry_index];
+            match entry.operation_id == operation_id && entry.place_id == place_id && entry.has_case == want_case {
+                true -> entry_index,
+                false -> lookup_call_boundary_value(boundaries, operation_id, place_id, want_case, entry_index + 1u64)
+            }
+        }
+    };
+    found
+}
+
+machine is_extent_producing_op(
+    op: u8
+) -> bool8
+    reaches none
+{
+    op == |lp_ir|::OP_COLLECTION_WINDOW || op == |lp_ir|::OP_CONST_BYTES || op == |lp_ir|::OP_ARRAY_INIT
+}
+
+machine is_invocation_op(
+    op: u8
+) -> bool8
+    reaches none
+{
+    op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_INDIRECT_CALL
+}
+
+machine is_pure_value_suffix(
+    segments: @[|sl|::LoggedSegment],
+    suffix_start: u64,
+    suffix_len: u64,
+    offset: u64
+) -> bool8
+    requires suffix_start <= segments.length && suffix_len <= segments.length - suffix_start && offset <= suffix_len
+    reaches none
+    terminates by suffix_len - offset
+{
+    let ok: bool8 = match offset == suffix_len {
+        true -> true,
+        false -> {
+            let kind: u8 = segments[suffix_start + offset].kind;
+            match kind == |sl|::LOG_SEG_REFERENT || kind == |sl|::LOG_SEG_UNKNOWN_CONTENTS {
+                true -> false,
+                false -> is_pure_value_suffix(segments, suffix_start, suffix_len, offset + 1u64)
+            }
+        }
+    };
+    ok
+}
+
+machine find_earlier_same_pos_row(
+    rows: @[|sl|::LoggedStore],
+    segments: @[|sl|::LoggedSegment],
+    alt_paths: @[|sl|::PlacePathSpan],
+    asked: |lat|::AskedQuery,
+    watched: |sl|::BackingSpan,
+    target_block_slot: u32,
+    target_position: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= rows.length
+    reaches none
+    terminates by cursor
+{
+    let found: u64 = match cursor == 0u64 {
+        true -> |lat|::NO_ID,
+        false -> {
+            let idx: u64 = cursor - 1u64;
+            let prev: |sl|::LoggedStore = rows[idx];
+            match prev.block_slot == target_block_slot && prev.position == target_position {
+                false -> |lat|::NO_ID,
+                true ->
+                    match row_ended_by_asked(segments, alt_paths, asked, watched, prev) {
+                        true -> idx,
+                        false -> find_earlier_same_pos_row(rows, segments, alt_paths, asked, watched, target_block_slot, target_position, idx)
+                    }
+            }
+        }
+    };
+    found
+}
+
+machine find_earlier_established_for_op(
+    rows: @[|sl|::LoggedStore],
+    target_op: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= rows.length
+    reaches none
+    terminates by cursor
+{
+    let found: u64 = match cursor == 0u64 {
+        true -> |lat|::NO_ID,
+        false -> {
+            let idx: u64 = cursor - 1u64;
+            let prev: |sl|::LoggedStore = rows[idx];
+            match prev.operation_id == target_op && prev.stored_kind == |sl|::STORED_KIND_ESTABLISHED {
+                true -> idx,
+                false -> find_earlier_established_for_op(rows, target_op, idx)
+            }
+        }
+    };
+    found
+}
+
+public machine supplied_row_step(
+    program: @|lp_ir|::LoweredProgram,
+    store_log: @|sl|::StoreLog,
+    call_boundaries: @[CallBoundaryEntry],
+    root_kinds: @[RootKindEntry],
+    initial_row_index: u64,
+    asked: |lat|::AskedQuery,
+    watched: |sl|::BackingSpan,
+    initialization: u64,
+    observations: u8,
+    exact_leaf_place_id: u64
+) -> SuppliedStepOutcome
+    reaches none
+{
+    let rows: @[|sl|::LoggedStore] = |dynamic_buffer|::as_slice::<|sl|::LoggedStore>(@store_log.rows);
+    let segs: @[|sl|::LoggedSegment] = |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@store_log.segments);
+    let alts: @[|sl|::PlacePathSpan] = |dynamic_buffer|::as_slice::<|sl|::PlacePathSpan>(@store_log.alt_paths);
+    let outcome: SuppliedStepOutcome = match initial_row_index < rows.length {
+        false -> step_refused(0u32),
+        true ->
+            iter_row(
+                program,
+                rows,
+                segs,
+                alts,
+                call_boundaries,
+                root_kinds,
+                initial_row_index,
+                asked,
+                watched,
+                initialization,
+                observations,
+                exact_leaf_place_id,
+                false,
+                initial_row_index + 1u64
+            )
+    };
+    outcome
+
+    machine apply_weakened(
+        raw: |lat|::Reached,
+        weakened: bool8
+    ) -> |lat|::Reached
+        reaches none
+    {
+        transition weakened {
+            true -> |lat|::reached_without_identity(raw),
+            false -> raw
+        }
+    }
+
+    machine iter_row(
+        prog: @|lp_ir|::LoweredProgram,
+        all_rows: @[|sl|::LoggedStore],
+        all_segs: @[|sl|::LoggedSegment],
+        all_alts: @[|sl|::PlacePathSpan],
+        call_bnds: @[CallBoundaryEntry],
+        rk_entries: @[RootKindEntry],
+        row_index: u64,
+        asked_q: |lat|::AskedQuery,
+        watched_b: |sl|::BackingSpan,
+        init_mode: u64,
+        obs_mode: u8,
+        exact_place: u64,
+        weakened: bool8,
+        steps_left: u64
+    ) -> SuppliedStepOutcome
+        requires row_index < all_rows.length
+        reaches none
+        terminates by steps_left
+    {
+        let outcome: SuppliedStepOutcome = match steps_left == 0u64 {
+            true -> step_direct(|lat|::reached_unknown()),
+            false -> {
+                let row: |sl|::LoggedStore = all_rows[row_index];
+                let before_pos: u32 = match row.position > 0u32 {
+                    true -> row.position - 1u32,
+                    false -> 0u32
+                };
+                // 1. MayChange (RetainedMutableLoan preserves establishment on suffix, strips identity).
+                match row.stored_kind == |sl|::STORED_KIND_MAY_CHANGE {
+                    true -> {
+                        let suffix_mc: RelativeSuffixLookup = backing_relative_suffix(all_segs, row.backing, watched_b);
+                        let is_retained_est: bool8 = row.mutation_source == |sl|::MUTATION_RETAINED_MUTABLE_LOAN && asked_q.kind == |lat|::ASKED_CONTENTS
+                            && suffix_mc.matched;
+                        step_follow_backing(row.block_slot, before_pos, true, is_retained_est, suffix_mc.suffix_len as u64)
+                    },
+                    false -> {
+                        // 2. WholeArray initialization mode.
+                        match init_mode == |lat|::INIT_WHOLE_ARRAY {
+                            true -> {
+                                let whole_ok: bool8 = backing_covers_whole_storage(all_segs, row.backing, watched_b);
+                                let whole_est_kind: bool8 = row.stored_kind == |sl|::STORED_KIND_ZEROED || row.stored_kind == |sl|::STORED_KIND_ESTABLISHED
+                                    || row.stored_kind == |sl|::STORED_KIND_IDENTITY_TRANSFER || row.stored_kind == |sl|::STORED_KIND_CASE;
+                                match !whole_ok || (!whole_est_kind && row.stored_kind != |sl|::STORED_KIND_MOVED) {
+                                    true -> step_direct(|lat|::reached_unestablished()),
+                                    false ->
+                                        match whole_est_kind {
+                                            true -> step_direct(|lat|::reached_established(watched_b.place.seg_len as u64)),
+                                            false -> step_follow_place(row.block_slot, before_pos, row.source_path, 0u32, 0u32, |lat|::NO_ID, weakened)
+                                        }
+                                }
+                            },
+                            false ->
+                                // 3. ViewPayload / UnknownPayloadWrite -> Unknown.
+                                match row.stored_kind == |sl|::STORED_KIND_VIEW_PAYLOAD || row.stored_kind == |sl|::STORED_KIND_UNKNOWN_PAYLOAD_WRITE {
+                                    true -> step_direct(|lat|::reached_unknown()),
+                                    false ->
+                                        // 4. Window queries answered by the row alone.
+                                        match asked_q.kind == |lat|::ASKED_WINDOW {
+                                            true ->
+                                                match (row.operation_id as u64) == asked_q.window_by_op {
+                                                    true -> step_direct(|lat|::reached_simple(|lat|::REACHED_OPEN, 0u64)),
+                                                    false -> step_direct(|lat|::reached_simple(|lat|::REACHED_CLOSED, 0u64))
+                                                },
+                                            false -> {
+                                                // 5. Compute relative suffix of `watched` beneath `row.backing`.
+                                                let beneath: RelativeSuffixLookup = backing_relative_suffix(all_segs, row.backing, watched_b);
+                                                match !beneath.matched {
+                                                    true -> {
+                                                        match row.stored_kind == |sl|::STORED_KIND_VACATED {
+                                                            true -> step_direct(|lat|::reached_unestablished()),
+                                                            false -> {
+                                                                let effective_q: |lat|::AskedQuery = |lat|::asked_observed_storage(asked_q, init_mode);
+                                                                let earlier: u64 = find_earlier_same_pos_row(
+                                                                    all_rows,
+                                                                    all_segs,
+                                                                    all_alts,
+                                                                    effective_q,
+                                                                    watched_b,
+                                                                    row.block_slot,
+                                                                    row.position,
+                                                                    row_index
+                                                                );
+                                                                match earlier < row_index {
+                                                                    true ->
+                                                                        iter_row(
+                                                                            prog,
+                                                                            all_rows,
+                                                                            all_segs,
+                                                                            all_alts,
+                                                                            call_bnds,
+                                                                            rk_entries,
+                                                                            earlier,
+                                                                            asked_q,
+                                                                            watched_b,
+                                                                            init_mode,
+                                                                            obs_mode,
+                                                                            exact_place,
+                                                                            true,
+                                                                            steps_left - 1u64
+                                                                        ),
+                                                                    false -> step_follow_backing(row.block_slot, before_pos, true, false, 0u64)
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        let beneath_len: u64 = beneath.suffix_len as u64;
+                                                        let beneath_start: u64 = beneath.suffix_start as u64;
+                                                        match row.stored_kind {
+                                                            |sl|::STORED_KIND_VACATED ->
+                                                                match asked_q.kind == |lat|::ASKED_CONTENTS {
+                                                                    true -> step_direct(|lat|::reached_unestablished()),
+                                                                    false -> step_direct(|lat|::reached_unknown())
+                                                                },
+                                                            |sl|::STORED_KIND_VALUE ->
+                                                                match asked_q.kind == |lat|::ASKED_CONTENTS && beneath_len == 0u64 {
+                                                                    true ->
+                                                                        step_direct(apply_weakened(|lat|::reached_value(row.value_or_case_or_erased), weakened)),
+                                                                    false -> step_direct(|lat|::reached_unknown())
+                                                                },
+                                                            |sl|::STORED_KIND_ERASED_SCALAR ->
+                                                                match asked_q.kind == |lat|::ASKED_CONTENTS && beneath_len == 0u64 {
+                                                                    true ->
+                                                                        step_direct(apply_weakened(
+                                                                            |lat|::reached_simple(|lat|::REACHED_ERASED_TERM, row.value_or_case_or_erased),
+                                                                            weakened
+                                                                        )),
+                                                                    false -> step_direct(|lat|::reached_unknown())
+                                                                },
+                                                            |sl|::STORED_KIND_CASE ->
+                                                                match asked_q.kind == |lat|::ASKED_CASE && beneath_len == 0u64 {
+                                                                    true ->
+                                                                        step_direct(apply_weakened(
+                                                                            |lat|::case_selection(
+                                                                                row.value_or_case_or_erased,
+                                                                                asked_q.has_excluded_case,
+                                                                                asked_q.excluded_case_id
+                                                                            ),
+                                                                            weakened
+                                                                        )),
+                                                                    false -> step_direct(|lat|::reached_unknown())
+                                                                },
+                                                            |sl|::STORED_KIND_ZEROED ->
+                                                                match asked_q.kind == |lat|::ASKED_CASE {
+                                                                    true ->
+                                                                        step_direct(apply_weakened(
+                                                                            |lat|::case_selection(1u64, asked_q.has_excluded_case, asked_q.excluded_case_id),
+                                                                            weakened
+                                                                        )),
+                                                                    false ->
+                                                                        step_direct(apply_weakened(|lat|::reached_simple(|lat|::REACHED_ZERO, 0u64), weakened))
+                                                                },
+                                                            |sl|::STORED_KIND_ESTABLISHED ->
+                                                                eval_established(
+                                                                    prog,
+                                                                    all_segs,
+                                                                    call_bnds,
+                                                                    rk_entries,
+                                                                    row,
+                                                                    asked_q,
+                                                                    obs_mode,
+                                                                    exact_place,
+                                                                    beneath_start,
+                                                                    beneath_len,
+                                                                    weakened
+                                                                ),
+                                                            |sl|::STORED_KIND_IDENTITY_TRANSFER -> {
+                                                                let pure_ok: bool8 = beneath_start <= all_segs.length && beneath_len <= all_segs.length - beneath_start
+                                                                    && is_pure_value_suffix(all_segs, beneath_start, beneath_len, 0u64);
+                                                                match pure_ok {
+                                                                    true ->
+                                                                        step_follow_place(
+                                                                            row.block_slot,
+                                                                            before_pos,
+                                                                            row.source_path,
+                                                                            beneath.suffix_start,
+                                                                            beneath.suffix_len,
+                                                                            beneath_len,
+                                                                            weakened
+                                                                        ),
+                                                                    false -> {
+                                                                        let est_idx: u64 = find_earlier_established_for_op(
+                                                                            all_rows,
+                                                                            row.operation_id,
+                                                                            row_index
+                                                                        );
+                                                                        match est_idx < row_index {
+                                                                            true ->
+                                                                                iter_row(
+                                                                                    prog,
+                                                                                    all_rows,
+                                                                                    all_segs,
+                                                                                    all_alts,
+                                                                                    call_bnds,
+                                                                                    rk_entries,
+                                                                                    est_idx,
+                                                                                    asked_q,
+                                                                                    watched_b,
+                                                                                    init_mode,
+                                                                                    obs_mode,
+                                                                                    exact_place,
+                                                                                    weakened,
+                                                                                    steps_left - 1u64
+                                                                                ),
+                                                                            false -> step_direct(|lat|::reached_unknown())
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            |sl|::STORED_KIND_MOVED ->
+                                                                step_follow_place(
+                                                                    row.block_slot,
+                                                                    before_pos,
+                                                                    row.source_path,
+                                                                    beneath.suffix_start,
+                                                                    beneath.suffix_len,
+                                                                    beneath_len,
+                                                                    weakened
+                                                                ),
+                                                            _ -> step_direct(|lat|::reached_unknown())
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine eval_established(
+        prog: @|lp_ir|::LoweredProgram,
+        all_segs: @[|sl|::LoggedSegment],
+        call_bnds: @[CallBoundaryEntry],
+        rk_entries: @[RootKindEntry],
+        row: |sl|::LoggedStore,
+        asked_q: |lat|::AskedQuery,
+        obs_mode: u8,
+        exact_place: u64,
+        beneath_start: u64,
+        beneath_len: u64,
+        weakened: bool8
+    ) -> SuppliedStepOutcome
+        reaches none
+    {
+        let inst_op: u8 = match row.operation_id > 0u32 && ((row.operation_id - 1u32) as u64) < prog.insts.length {
+            true -> |lp_ir|::insts_at(prog, (row.operation_id - 1u32) as u64).op,
+            false -> |lp_ir|::OP_NONE
+        };
+        let is_extent_ask: bool8 = asked_q.kind == |lat|::ASKED_CONTENTS && beneath_len == 1u64 && beneath_start < all_segs.length && all_segs[beneath_start].kind == |sl|::LOG_SEG_EXTENT
+            && is_extent_producing_op(inst_op);
+        let outcome: SuppliedStepOutcome = match is_extent_ask {
+            true -> step_direct(apply_weakened(|lat|::reached_simple(|lat|::REACHED_EXTENT, row.operation_id as u64), weakened)),
+            false ->
+                match asked_q.kind == |lat|::ASKED_CASE {
+                    true -> {
+                        let case_bnd_idx: u64 = match exact_place != 0u64 {
+                            true -> lookup_call_boundary_value(call_bnds, row.operation_id, exact_place, true, 0u64),
+                            false -> |lat|::NO_ID
+                        };
+                        match case_bnd_idx < call_bnds.length {
+                            true -> step_direct(apply_weakened(|lat|::reached_named_case(exact_place, row.operation_id as u64), weakened)),
+                            false -> step_direct(|lat|::reached_unknown())
+                        }
+                    },
+                    false ->
+                        match obs_mode == |lat|::OBS_WHOLE_INPUT && row.destination.seg_len == 0u32 {
+                            true ->
+                                match beneath_len == 0u64 {
+                                    true -> step_direct(apply_weakened(|lat|::reached_simple(|lat|::REACHED_INPUT, row.destination.root_place), weakened)),
+                                    false ->
+                                        match exact_place != 0u64 {
+                                            true -> step_direct(apply_weakened(|lat|::reached_simple(|lat|::REACHED_INPUT_PROJECTION, exact_place), weakened)),
+                                            false -> step_direct(apply_weakened(|lat|::reached_established(beneath_len), weakened))
+                                        }
+                                },
+                            false -> {
+                                let bnd_idx: u64 = match obs_mode != |lat|::OBS_NONE && exact_place != 0u64 {
+                                    true -> lookup_call_boundary_value(call_bnds, row.operation_id, exact_place, false, 0u64),
+                                    false -> |lat|::NO_ID
+                                };
+                                match bnd_idx < call_bnds.length {
+                                    true ->
+                                        match weakened {
+                                            true -> step_direct(|lat|::reached_unknown()),
+                                            false ->
+                                                SuppliedStepOutcome {
+                                                    kind: STEP_OUTCOME_BOUNDARY,
+                                                    reached: |lat|::reached_unknown(),
+                                                    boundary_value_id: call_bnds[bnd_idx].value_id,
+                                                    boundary_depth: beneath_len,
+                                                    follow_block_slot: 0u32,
+                                                    follow_position: 0u32,
+                                                    follow_source_base: |sl|::empty_place_path(),
+                                                    follow_suffix_start: 0u32,
+                                                    follow_suffix_len: 0u32,
+                                                    clamp_depth: |lat|::NO_ID,
+                                                    loses_identity: false,
+                                                    retained_loan_established: false,
+                                                    retained_loan_depth: 0u64,
+                                                    refusal_op: 0u32
+                                                }
+                                        },
+                                    false -> {
+                                        let rk_idx: u64 = lookup_root_kind(rk_entries, row.destination.root_place, 0u64);
+                                        let is_call_result: bool8 = row.backing.place.seg_len == 0u32 && is_invocation_op(inst_op) && rk_idx < rk_entries.length
+                                            && rk_entries[rk_idx].kind == ROOT_KIND_OPERATION_RESULT && rk_entries[rk_idx].producer_op == row.operation_id;
+                                        match is_call_result {
+                                            true -> step_direct(apply_weakened(|lat|::reached_established(beneath_len), weakened)),
+                                            false -> step_direct(|lat|::reached_unknown())
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+}

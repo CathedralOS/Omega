@@ -1,24 +1,46 @@
-// Parent facade wiring all 10 Stage 06 storage child subpackages
-// (`bindings`, `establishment`, `lifecycle`, `loans`, `log`,
-// `omission`, `reaching`, `reads`, `structure`, `views`) into
-// `stage06_storage_places`.
+// Parent facade and core symbolic storage context wiring all 10 Stage 06
+// storage child subpackages (`bindings`, `establishment`, `lifecycle`,
+// `loans`, `log`, `omission`, `reaching`, `reads`, `structure`, `views`) into
+// `stage06_storage_places`, plus W1-1 `ModuleTypeClauses`,
+// `DefaultRequirementsIndex`, `sum_case_premises_into`, `StorageBoundaries`,
+// `StorageCleanupWrite` edge/ordinal slices, and `StoragePlan`.
+//
+// 1:1 Omega port of
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/places.rs`
+// preserving all existing legacy-called exports while adding growable
+// `DynamicBuffer`-backed symbolic storage core wired onto W1-1
+// `LoweredProgram`, `SymbolicCatalog`, `WaveCheckTables`, `SymbolicPropArena`,
+// `StoreLog`, and `ReachingCfg`.
 
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as st;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_storage_bindings}/bindings_and_entry.omg as s_bindings;
 use {stage06_storage_establishment}/establishment.omg;
 use {stage06_storage_lifecycle}/owned_cleanup.omg as s_life;
 use {stage06_storage_loans}/ancestry.omg as s_loans;
 use {stage06_storage_log}/interning_and_index.omg;
+use {stage06_storage_log}/store_log.omg as s_log_store;
 use {stage06_storage_omission}/omission.omg as s_omit;
-use {stage06_storage_reaching}/provenance.omg as s_reach;
 use {stage06_storage_reaching}/lattice_and_solver.omg as s_reach_lat;
+use {stage06_storage_reaching}/provenance.omg as s_reach;
+use {stage06_storage_reaching}/supply.omg as s_reach_sup;
+use {stage06_storage_reaching}/walk.omg as s_reach_walk;
 use {stage06_storage_reads}/observations.omg as s_reads;
 use {stage06_storage_structure}/shapes.omg as s_struct;
 use {stage06_storage_views}/byte_views_and_predicates.omg as s_views;
 use {stage06_storage_views}/view_cells.omg as s_view_cells;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use bitset.omg;
 use leaves.omg;
 use lineage.omg;
 use projected_callables.omg;
-use bitset.omg;
+
+// ===========================================================================
+// Preserved legacy facade exports (unchanged signatures until Wave 3A).
+// ===========================================================================
 
 public machine backing_is_plain_byte_element(
     has_requires: bool8,
@@ -310,4 +332,1778 @@ public machine places_multi_case_sum_is_fully_vacated(
     reaches none
 {
     |s_views|::multi_case_sum_is_fully_vacated(has_regions, max_residuals, emit_cleanup, all_declared_cases_have_payloads, remaining_residual_count)
+}
+
+// ===========================================================================
+// W1-1 Symbolic Storage Core (`places.rs` 1:1 port, zero fixed caps).
+// ===========================================================================
+
+const PLACES_HANDLE_LIMIT: u64 = 2147483646u64;
+
+// Status codes for `storage_plan_build_from_lowered_machine`.
+public const STORAGE_OK: u8 = 0u8;
+public const STORAGE_ERR_BAD_PLACES: u8 = 1u8;
+public const STORAGE_ERR_FOREIGN: u8 = 2u8;
+public const STORAGE_ERR_STORE_DERIVE: u8 = 3u8;
+public const STORAGE_ERR_CAPACITY: u8 = 4u8;
+
+// `WindowOrigin` kinds mirroring `places.rs::WindowOrigin`.
+public const WINDOW_ORIGIN_MUTATION: u8 = 0u8;
+public const WINDOW_ORIGIN_RAW_STORAGE: u8 = 1u8;
+public const WINDOW_ORIGIN_DEFERRED_RECAST: u8 = 2u8;
+public const WINDOW_ORIGIN_MUTABLE_LITERAL: u8 = 3u8;
+public const WINDOW_ORIGIN_INIT_OPERAND: u8 = 4u8;
+
+// `EntryContents` kinds mirroring `places.rs::EntryContents`.
+public const ENTRY_CONTENTS_UNWRITTEN: u8 = 0u8;
+public const ENTRY_CONTENTS_MAYBE_WRITTEN: u8 = 1u8;
+
+public data CaseName [copy] {
+    place_id: u64;
+    case_id: u64;
+    value_id: u32;
+}
+
+public data CallCaseName [copy] {
+    operation_id: u32;
+    place_id: u64;
+    case_id: u64;
+    value_id: u32;
+}
+
+public data CaseNameLookup [copy] {
+    found: bool8;
+    value_id: u32;
+}
+
+public data StructuralTypeSpec [copy] {
+    type_id: u32;
+    has_direct_requires: bool8;
+}
+
+public data StructuralTypeChildEdge [copy] {
+    parent_type_id: u32;
+    child_type_id: u32;
+}
+
+public data StorageCleanupWrite [copy] {
+    edge_id: u64;
+    action_ordinal: u32;
+    block_slot: u32;
+    from_pred_slot: u32;
+    is_edge_arrival: bool8;
+    path: |s_log_store|::PlacePathSpan;
+    stored_kind: u8;
+}
+
+public data CleanupSliceRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+// ---------------------------------------------------------------------------
+// 1. `case_name_lookup` & `sum_case_premises_into` (interns directly into
+// `SymbolicPropArena`, zero fixed case-count caps).
+// ---------------------------------------------------------------------------
+
+public machine case_name_lookup(
+    names: @[CaseName],
+    place_id: u64,
+    case_id: u64
+) -> CaseNameLookup
+    reaches none
+{
+    binary_search(names, place_id, case_id, 0u64, names.length)
+
+    machine binary_search(
+        items: @[CaseName],
+        target_place: u64,
+        target_case: u64,
+        low: u64,
+        high: u64
+    ) -> CaseNameLookup
+        requires low <= high && high <= items.length
+        reaches none
+        terminates by high - low
+    {
+        let found: CaseNameLookup = match low < high {
+            false -> CaseNameLookup { found: false, value_id: 0u32 },
+            true -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                let item: CaseName = items[midpoint];
+                match item.place_id == target_place && item.case_id == target_case {
+                    true -> CaseNameLookup { found: true, value_id: item.value_id },
+                    false ->
+                        match item.place_id < target_place || (item.place_id == target_place && item.case_id < target_case) {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                match high - next_low < high - low {
+                                    true -> binary_search(items, target_place, target_case, next_low, high),
+                                    false -> CaseNameLookup { found: false, value_id: 0u32 }
+                                }
+                            },
+                            false ->
+                                match midpoint - low < high - low {
+                                    true -> binary_search(items, target_place, target_case, low, midpoint),
+                                    false -> CaseNameLookup { found: false, value_id: 0u32 }
+                                }
+                        }
+                }
+            }
+        };
+        found
+    }
+}
+
+// 1:1 port of `places.rs::sum_case_premises` interning canonical
+// `Equal`/`Disjunction`/`Conjunction`/`Implication` nodes into `SymbolicPropArena`.
+public machine sum_case_premises_into(
+    arena: @mutable |sa|::SymbolicPropArena,
+    names: @[CaseName],
+    out_prop_ids: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match names.length == 0u64 {
+        true -> true,
+        false -> {
+            let bool_type: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                arena,
+                |sa|::ScalarTypeRow {
+                    kind: 0u8,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 0u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let true_term: u32 = match bool_type == |sa|::SYMBOLIC_NONE {
+                true -> |sa|::SYMBOLIC_NONE,
+                false -> |sa|::symbolic_arena_intern_scalar_bool(arena, true)
+            };
+            let false_term: u32 = match true_term == |sa|::SYMBOLIC_NONE {
+                true -> |sa|::SYMBOLIC_NONE,
+                false -> |sa|::symbolic_arena_intern_scalar_bool(arena, false)
+            };
+            match false_term == |sa|::SYMBOLIC_NONE {
+                true -> false,
+                false ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as true_props_buf } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move true_props_buf);
+                                    false
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as false_props_buf } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move false_props_buf);
+                                            |dynamic_buffer|::release::<u32>(move true_props_buf);
+                                            false
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as others_buf } -> {
+                                            mutable true_props: |dynamic_buffer|::DynamicBuffer<u32> = move true_props_buf;
+                                            mutable false_props: |dynamic_buffer|::DynamicBuffer<u32> = move false_props_buf;
+                                            mutable others: |dynamic_buffer|::DynamicBuffer<u32> = move others_buf;
+                                            let built: bool8 = build_case_premises(
+                                                arena,
+                                                names,
+                                                bool_type,
+                                                true_term,
+                                                false_term,
+                                                @mutable true_props,
+                                                @mutable false_props,
+                                                @mutable others,
+                                                out_prop_ids
+                                            );
+                                            |dynamic_buffer|::release::<u32>(move others);
+                                            |dynamic_buffer|::release::<u32>(move false_props);
+                                            |dynamic_buffer|::release::<u32>(move true_props);
+                                            built
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine intern_holds_arrays(
+        prop_arena: @mutable |sa|::SymbolicPropArena,
+        case_names: @[CaseName],
+        bool_ty: u32,
+        t_term: u32,
+        f_term: u32,
+        true_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        false_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= case_names.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by case_names.length - entry_index
+    {
+        let ok: bool8 = match entry_index == case_names.length {
+            true -> true,
+            false -> {
+                let val_term: u32 = |sa|::symbolic_arena_intern_scalar_value(prop_arena, case_names[entry_index].value_id, bool_ty);
+                let p_true: u32 = match val_term == |sa|::SYMBOLIC_NONE {
+                    true -> |sa|::SYMBOLIC_NONE,
+                    false -> |sa|::symbolic_arena_intern_scalar_relation(prop_arena, |sa|::PROP_NODE_EQUAL, val_term, t_term)
+                };
+                let p_false: u32 = match p_true == |sa|::SYMBOLIC_NONE {
+                    true -> |sa|::SYMBOLIC_NONE,
+                    false -> |sa|::symbolic_arena_intern_scalar_relation(prop_arena, |sa|::PROP_NODE_EQUAL, val_term, f_term)
+                };
+                let pushed_t: bool8 = match p_false == |sa|::SYMBOLIC_NONE {
+                    true -> false,
+                    false -> |dynamic_buffer|::push_in_place::<u32>(true_props, p_true)
+                };
+                let pushed_f: bool8 = match pushed_t {
+                    false -> false,
+                    true -> |dynamic_buffer|::push_in_place::<u32>(false_props, p_false)
+                };
+                match pushed_f {
+                    false -> false,
+                    true -> intern_holds_arrays(prop_arena, case_names, bool_ty, t_term, f_term, true_props, false_props, entry_index + 1u64)
+                }
+            }
+        };
+        ok
+    }
+
+    machine collect_other_false_props(
+        false_slice: @[u32],
+        chosen: u64,
+        others: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= false_slice.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by false_slice.length - entry_index
+    {
+        let ok: bool8 = match entry_index == false_slice.length {
+            true -> true,
+            false ->
+                match entry_index == chosen {
+                    true -> collect_other_false_props(false_slice, chosen, others, entry_index + 1u64),
+                    false -> {
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(others, false_slice[entry_index]);
+                        match pushed {
+                            false -> false,
+                            true -> collect_other_false_props(false_slice, chosen, others, entry_index + 1u64)
+                        }
+                    }
+                }
+        };
+        ok
+    }
+
+    machine emit_exclusions(
+        prop_arena: @mutable |sa|::SymbolicPropArena,
+        true_slice: @[u32],
+        false_slice: @[u32],
+        others: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        chosen: u64
+    ) -> bool8
+        requires true_slice.length == false_slice.length && chosen <= true_slice.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by true_slice.length - chosen
+    {
+        let ok: bool8 = match chosen == true_slice.length {
+            true -> true,
+            false -> {
+                let conclusion: u32 = match true_slice.length == 2u64 {
+                    true -> false_slice[1u64 - chosen],
+                    false -> {
+                        |dynamic_buffer|::clear::<u32>(others);
+                        let gathered: bool8 = collect_other_false_props(false_slice, chosen, others, 0u64);
+                        match gathered {
+                            false -> |sa|::SYMBOLIC_NONE,
+                            true -> |sa|::symbolic_arena_intern_conjunction(prop_arena, |dynamic_buffer|::as_slice::<u32>(others))
+                        }
+                    }
+                };
+                let impl_prop: u32 = match conclusion == |sa|::SYMBOLIC_NONE {
+                    true -> |sa|::SYMBOLIC_NONE,
+                    false -> |sa|::symbolic_arena_intern_implication(prop_arena, true_slice[chosen], conclusion)
+                };
+                let pushed: bool8 = match impl_prop == |sa|::SYMBOLIC_NONE {
+                    true -> false,
+                    false -> |dynamic_buffer|::push_in_place::<u32>(out_props, impl_prop)
+                };
+                match pushed {
+                    false -> false,
+                    true -> emit_exclusions(prop_arena, true_slice, false_slice, others, out_props, chosen + 1u64)
+                }
+            }
+        };
+        ok
+    }
+
+    machine build_case_premises(
+        prop_arena: @mutable |sa|::SymbolicPropArena,
+        case_names: @[CaseName],
+        bool_ty: u32,
+        t_term: u32,
+        f_term: u32,
+        true_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        false_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        others: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires case_names.length > 0u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let interned: bool8 = intern_holds_arrays(prop_arena, case_names, bool_ty, t_term, f_term, true_props, false_props, 0u64);
+        let outcome: bool8 = match interned {
+            false -> false,
+            true -> {
+                let t_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(true_props);
+                let f_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(false_props);
+                match t_slice.length == f_slice.length && t_slice.length > 0u64 {
+                    false -> false,
+                    true ->
+                        match t_slice.length == 1u64 {
+                            true -> |dynamic_buffer|::push_in_place::<u32>(out_props, t_slice[0u64]),
+                            false -> {
+                                let disj_prop: u32 = |sa|::symbolic_arena_intern_disjunction(prop_arena, t_slice);
+                                let pushed_disj: bool8 = match disj_prop == |sa|::SYMBOLIC_NONE {
+                                    true -> false,
+                                    false -> |dynamic_buffer|::push_in_place::<u32>(out_props, disj_prop)
+                                };
+                                match pushed_disj {
+                                    false -> false,
+                                    true -> emit_exclusions(prop_arena, t_slice, f_slice, others, out_props, 0u64)
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. `ModuleTypeClauses [linear]` & `machine_has_type_clauses_or_domains`
+// (1:1 port of `places.rs::ModuleTypeClauses` using growable `InlineBitset` +
+// reverse-edge CSR worklist propagation; fails closed `true` on unknown IDs!).
+// ---------------------------------------------------------------------------
+
+public data ModuleTypeClauses [linear] {
+    present: |bitset|::InlineBitset;
+    direct: |bitset|::InlineBitset;
+    subtree: |bitset|::InlineBitset;
+    type_count: u64;
+}
+
+public data ModuleTypeClausesCreateOutcome {
+    case Ok(clauses: ModuleTypeClauses);
+    case Failed;
+}
+
+public machine module_type_clauses_create(
+) -> ModuleTypeClausesCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ModuleTypeClausesCreateOutcome = match |bitset|::inline_bitset_create() {
+        |bitset|::InlineBitsetCreateOutcome::Failed -> ModuleTypeClausesCreateOutcome::Failed,
+        |bitset|::InlineBitsetCreateOutcome::Ok { bitset as present } ->
+            match |bitset|::inline_bitset_create() {
+                |bitset|::InlineBitsetCreateOutcome::Failed -> {
+                    |bitset|::inline_bitset_release(move present);
+                    ModuleTypeClausesCreateOutcome::Failed
+                },
+                |bitset|::InlineBitsetCreateOutcome::Ok { bitset as direct } ->
+                    match |bitset|::inline_bitset_create() {
+                        |bitset|::InlineBitsetCreateOutcome::Failed -> {
+                            |bitset|::inline_bitset_release(move direct);
+                            |bitset|::inline_bitset_release(move present);
+                            ModuleTypeClausesCreateOutcome::Failed
+                        },
+                        |bitset|::InlineBitsetCreateOutcome::Ok { bitset as subtree } ->
+                            ModuleTypeClausesCreateOutcome::Ok {
+                                clauses: ModuleTypeClauses {
+                                    present: move present,
+                                    direct: move direct,
+                                    subtree: move subtree,
+                                    type_count: 0u64
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine module_type_clauses_release(
+    clauses: ModuleTypeClauses
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { present, direct, subtree, type_count as _ } = move clauses;
+    |bitset|::inline_bitset_release(move subtree);
+    |bitset|::inline_bitset_release(move direct);
+    |bitset|::inline_bitset_release(move present);
+}
+
+// Fail-closed: unknown, zero, out-of-range, or absent type IDs return `true`.
+public machine module_type_clauses_has_direct(
+    clauses: @ModuleTypeClauses,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match type_id == 0u32 {
+        true -> true,
+        false -> {
+            let slot: u64 = (type_id - 1u32) as u64;
+            match slot >= clauses.type_count || !|bitset|::inline_bitset_dyn_contains(@clauses.present, slot) {
+                true -> true,
+                false -> |bitset|::inline_bitset_dyn_contains(@clauses.direct, slot)
+            }
+        }
+    };
+    outcome
+}
+
+public machine module_type_clauses_has_subtree(
+    clauses: @ModuleTypeClauses,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match type_id == 0u32 {
+        true -> true,
+        false -> {
+            let slot: u64 = (type_id - 1u32) as u64;
+            match slot >= clauses.type_count || !|bitset|::inline_bitset_dyn_contains(@clauses.present, slot) {
+                true -> true,
+                false -> |bitset|::inline_bitset_dyn_contains(@clauses.subtree, slot)
+            }
+        }
+    };
+    outcome
+}
+
+public machine module_type_clauses_build(
+    type_specs: @[StructuralTypeSpec],
+    child_edges: @[StructuralTypeChildEdge],
+    invariants: @[|st|::DataInvariantRow],
+    clauses: @mutable ModuleTypeClauses
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |bitset|::inline_bitset_dyn_clear_dirty(@mutable clauses.present);
+    |bitset|::inline_bitset_dyn_clear_dirty(@mutable clauses.direct);
+    |bitset|::inline_bitset_dyn_clear_dirty(@mutable clauses.subtree);
+    clauses.type_count = 0u64;
+    let max_slot: u64 = max_type_slot(type_specs, 0u64, 0u64);
+    let density_limit: u64 = match type_specs.length *| 4u64 > 1024u64 {
+        true -> type_specs.length *| 4u64,
+        false -> 1024u64
+    };
+    let outcome: bool8 = match max_slot == 0u64 || max_slot > density_limit || max_slot > PLACES_HANDLE_LIMIT {
+        true -> true,
+        false -> {
+            clauses.type_count = max_slot;
+            let seeded_specs: bool8 = seed_specs_loop(type_specs, clauses, 0u64);
+            let seeded_invs: bool8 = match seeded_specs {
+                false -> false,
+                true -> seed_invariants_loop(invariants, clauses, max_slot, 0u64)
+            };
+            match seeded_invs {
+                false -> false,
+                true -> propagate_reverse_edges(child_edges, clauses, max_slot)
+            }
+        }
+    };
+    outcome
+
+    machine max_type_slot(
+        specs: @[StructuralTypeSpec],
+        entry_index: u64,
+        best: u64
+    ) -> u64
+        requires entry_index <= specs.length
+        reaches none
+        terminates by specs.length - entry_index
+    {
+        let out_max: u64 = match entry_index == specs.length {
+            true -> best,
+            false -> {
+                let candidate: u64 = specs[entry_index].type_id as u64;
+                let next_best: u64 = match candidate > best {
+                    true -> candidate,
+                    false -> best
+                };
+                max_type_slot(specs, entry_index + 1u64, next_best)
+            }
+        };
+        out_max
+    }
+
+    machine seed_specs_loop(
+        specs: @[StructuralTypeSpec],
+        cls: @mutable ModuleTypeClauses,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= specs.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by specs.length - entry_index
+    {
+        let ok: bool8 = match entry_index == specs.length {
+            true -> true,
+            false -> {
+                let spec: StructuralTypeSpec = specs[entry_index];
+                match spec.type_id == 0u32 {
+                    true -> seed_specs_loop(specs, cls, entry_index + 1u64),
+                    false -> {
+                        let slot: u64 = (spec.type_id - 1u32) as u64;
+                        let p_ok: bool8 = |bitset|::inline_bitset_dyn_insert(@mutable cls.present, slot).ok;
+                        let d_ok: bool8 = match p_ok {
+                            false -> false,
+                            true ->
+                                match spec.has_direct_requires {
+                                    false -> true,
+                                    true -> {
+                                        let ins_d: bool8 = |bitset|::inline_bitset_dyn_insert(@mutable cls.direct, slot).ok;
+                                        match ins_d {
+                                            false -> false,
+                                            true -> |bitset|::inline_bitset_dyn_insert(@mutable cls.subtree, slot).ok
+                                        }
+                                    }
+                                }
+                        };
+                        match d_ok {
+                            false -> false,
+                            true -> seed_specs_loop(specs, cls, entry_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine seed_invariants_loop(
+        invs: @[|st|::DataInvariantRow],
+        cls: @mutable ModuleTypeClauses,
+        max_slot: u64,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= invs.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by invs.length - entry_index
+    {
+        let ok: bool8 = match entry_index == invs.length {
+            true -> true,
+            false -> {
+                let tid: u32 = invs[entry_index].type_id;
+                match tid == 0u32 || ((tid - 1u32) as u64) >= max_slot {
+                    true -> seed_invariants_loop(invs, cls, max_slot, entry_index + 1u64),
+                    false -> {
+                        let slot: u64 = (tid - 1u32) as u64;
+                        let present_flag: bool8 = |bitset|::inline_bitset_dyn_contains(@cls.present, slot);
+                        let step_ok: bool8 = match present_flag {
+                            false -> true,
+                            true -> {
+                                let ins_d: bool8 = |bitset|::inline_bitset_dyn_insert(@mutable cls.direct, slot).ok;
+                                match ins_d {
+                                    false -> false,
+                                    true -> |bitset|::inline_bitset_dyn_insert(@mutable cls.subtree, slot).ok
+                                }
+                            }
+                        };
+                        match step_ok {
+                            false -> false,
+                            true -> seed_invariants_loop(invs, cls, max_slot, entry_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine propagate_reverse_edges(
+        edges: @[StructuralTypeChildEdge],
+        cls: @mutable ModuleTypeClauses,
+        max_slot: u64
+    ) -> bool8
+        requires max_slot <= PLACES_HANDLE_LIMIT
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match |dynamic_buffer|::allocate::<u32>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as off_buf } ->
+                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move off_buf);
+                        false
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as rev_buf } ->
+                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move rev_buf);
+                                |dynamic_buffer|::release::<u32>(move off_buf);
+                                false
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as cur_buf } ->
+                                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move cur_buf);
+                                        |dynamic_buffer|::release::<u32>(move rev_buf);
+                                        |dynamic_buffer|::release::<u32>(move off_buf);
+                                        false
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as wl_buf } -> {
+                                        mutable rev_offsets: |dynamic_buffer|::DynamicBuffer<u32> = move off_buf;
+                                        mutable rev_edges: |dynamic_buffer|::DynamicBuffer<u32> = move rev_buf;
+                                        mutable cursors: |dynamic_buffer|::DynamicBuffer<u32> = move cur_buf;
+                                        mutable worklist: |dynamic_buffer|::DynamicBuffer<u32> = move wl_buf;
+                                        let done: bool8 = run_reverse_prop(
+                                            edges,
+                                            cls,
+                                            max_slot,
+                                            @mutable rev_offsets,
+                                            @mutable rev_edges,
+                                            @mutable cursors,
+                                            @mutable worklist
+                                        );
+                                        |dynamic_buffer|::release::<u32>(move worklist);
+                                        |dynamic_buffer|::release::<u32>(move cursors);
+                                        |dynamic_buffer|::release::<u32>(move rev_edges);
+                                        |dynamic_buffer|::release::<u32>(move rev_offsets);
+                                        done
+                                    }
+                                }
+                        }
+                }
+        };
+        ok
+    }
+
+    machine run_reverse_prop(
+        edges: @[StructuralTypeChildEdge],
+        cls: @mutable ModuleTypeClauses,
+        max_slot: u64,
+        rev_offsets: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        rev_edges: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursors: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        worklist: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires max_slot <= PLACES_HANDLE_LIMIT
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let r1: bool8 = |dynamic_buffer|::resize_fill_in_place::<u32>(rev_offsets, max_slot + 1u64, 0u32);
+        let counted: bool8 = match r1 {
+            false -> false,
+            true -> count_rev_degrees(edges, cls, max_slot, rev_offsets, 0u64)
+        };
+        let prefixed: bool8 = match counted {
+            false -> false,
+            true -> {
+                let off_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(rev_offsets);
+                match max_slot < off_mut.length {
+                    false -> false,
+                    true -> prefix_sum_rev(off_mut, max_slot, 0u64)
+                }
+            }
+        };
+        let total_edges: u64 = match prefixed {
+            false -> 0u64,
+            true -> {
+                let off_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(rev_offsets);
+                match max_slot < off_slice.length {
+                    true -> off_slice[max_slot] as u64,
+                    false -> 0u64
+                }
+            }
+        };
+        let sized_rev: bool8 = match prefixed {
+            false -> false,
+            true -> |dynamic_buffer|::resize_fill_in_place::<u32>(rev_edges, total_edges, 0u32)
+        };
+        let copied_cur: bool8 = match sized_rev {
+            false -> false,
+            true -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(cursors, |dynamic_buffer|::as_slice::<u32>(rev_offsets))
+        };
+        let scattered: bool8 = match copied_cur {
+            false -> false,
+            true -> scatter_rev_edges(edges, cls, max_slot, cursors, rev_edges, 0u64)
+        };
+        let seeded_wl: bool8 = match scattered {
+            false -> false,
+            true -> seed_worklist_from_subtree(@cls.subtree, max_slot, worklist, 0u64)
+        };
+        let outcome: bool8 = match seeded_wl {
+            false -> false,
+            true ->
+                drain_worklist(
+                    |dynamic_buffer|::as_slice::<u32>(rev_offsets),
+                    |dynamic_buffer|::as_slice::<u32>(rev_edges),
+                    max_slot,
+                    cls,
+                    worklist,
+                    (max_slot *| 2u64) +| total_edges +| 4u64
+                )
+        };
+        outcome
+    }
+
+    machine count_rev_degrees(
+        edges: @[StructuralTypeChildEdge],
+        cls: @mutable ModuleTypeClauses,
+        max_slot: u64,
+        rev_offsets: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        edge_index: u64
+    ) -> bool8
+        requires edge_index <= edges.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by edges.length - edge_index
+    {
+        let ok: bool8 = match edge_index == edges.length {
+            true -> true,
+            false -> {
+                let edge: StructuralTypeChildEdge = edges[edge_index];
+                match edge.parent_type_id == 0u32 || ((edge.parent_type_id - 1u32) as u64) >= max_slot {
+                    true -> count_rev_degrees(edges, cls, max_slot, rev_offsets, edge_index + 1u64),
+                    false -> {
+                        let parent_slot: u64 = (edge.parent_type_id - 1u32) as u64;
+                        let child_valid: bool8 = edge.child_type_id > 0u32 && ((edge.child_type_id - 1u32) as u64) < max_slot && |bitset|::inline_bitset_dyn_contains(
+                            @cls.present,
+                            (edge.child_type_id - 1u32) as u64
+                        );
+                        let step_ok: bool8 = match child_valid {
+                            // Missing child fails closed: mark parent's subtree bit!
+                            false -> |bitset|::inline_bitset_dyn_insert(@mutable cls.subtree, parent_slot).ok,
+                            true -> {
+                                let child_slot: u64 = (edge.child_type_id - 1u32) as u64;
+                                let next_slot: u64 = child_slot +| 1u64;
+                                let off_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(rev_offsets);
+                                match next_slot < off_mut.length {
+                                    false -> false,
+                                    true -> {
+                                        let current_degree: u32 = off_mut[next_slot];
+                                        match (current_degree as u64) < PLACES_HANDLE_LIMIT {
+                                            false -> false,
+                                            true -> {
+                                                off_mut[next_slot] = current_degree + 1u32;
+                                                true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        match step_ok {
+                            false -> false,
+                            true -> count_rev_degrees(edges, cls, max_slot, rev_offsets, edge_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine prefix_sum_rev(
+        offsets: @mutable [u32],
+        max_slot: u64,
+        slot_index: u64
+    ) -> bool8
+        requires max_slot < offsets.length && slot_index <= max_slot
+        reaches none
+        terminates by max_slot - slot_index
+    {
+        let ok: bool8 = match slot_index == max_slot {
+            true -> true,
+            false -> {
+                let prev: u64 = offsets[slot_index] as u64;
+                let curr: u64 = offsets[slot_index + 1u64] as u64;
+                match curr <= PLACES_HANDLE_LIMIT && prev <= PLACES_HANDLE_LIMIT - curr {
+                    false -> false,
+                    true -> {
+                        offsets[slot_index + 1u64] = (prev + curr) as u32;
+                        prefix_sum_rev(offsets, max_slot, slot_index + 1u64)
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine scatter_rev_edges(
+        edges: @[StructuralTypeChildEdge],
+        cls: @ModuleTypeClauses,
+        max_slot: u64,
+        cursors: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        rev_edges: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        edge_index: u64
+    ) -> bool8
+        requires edge_index <= edges.length && max_slot <= PLACES_HANDLE_LIMIT
+        reaches none
+        terminates by edges.length - edge_index
+    {
+        let ok: bool8 = match edge_index == edges.length {
+            true -> true,
+            false -> {
+                let edge: StructuralTypeChildEdge = edges[edge_index];
+                let both_ok: bool8 = edge.parent_type_id > 0u32 && ((edge.parent_type_id - 1u32) as u64) < max_slot && edge.child_type_id > 0u32
+                    && ((edge.child_type_id - 1u32) as u64) < max_slot && |bitset|::inline_bitset_dyn_contains(@cls.present, (edge.child_type_id - 1u32) as u64);
+                match !both_ok {
+                    true -> scatter_rev_edges(edges, cls, max_slot, cursors, rev_edges, edge_index + 1u64),
+                    false -> {
+                        let parent_slot: u32 = edge.parent_type_id - 1u32;
+                        let child_slot: u64 = (edge.child_type_id - 1u32) as u64;
+                        let cur_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(cursors);
+                        let rev_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(rev_edges);
+                        match child_slot < cur_mut.length {
+                            false -> false,
+                            true -> {
+                                let pos: u64 = cur_mut[child_slot] as u64;
+                                match pos < rev_mut.length && pos < PLACES_HANDLE_LIMIT {
+                                    false -> false,
+                                    true -> {
+                                        rev_mut[pos] = parent_slot;
+                                        cur_mut[child_slot] = (pos + 1u64) as u32;
+                                        scatter_rev_edges(edges, cls, max_slot, cursors, rev_edges, edge_index + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine seed_worklist_from_subtree(
+        subtree: @|bitset|::InlineBitset,
+        max_slot: u64,
+        worklist: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        slot_index: u64
+    ) -> bool8
+        requires slot_index <= max_slot && max_slot <= PLACES_HANDLE_LIMIT
+        reaches |virtual_memory|::OsPageMemory
+        terminates by max_slot - slot_index
+    {
+        let ok: bool8 = match slot_index == max_slot {
+            true -> true,
+            false ->
+                match |bitset|::inline_bitset_dyn_contains(subtree, slot_index) {
+                    false -> seed_worklist_from_subtree(subtree, max_slot, worklist, slot_index + 1u64),
+                    true -> {
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(worklist, slot_index as u32);
+                        match pushed {
+                            false -> false,
+                            true -> seed_worklist_from_subtree(subtree, max_slot, worklist, slot_index + 1u64)
+                        }
+                    }
+                }
+        };
+        ok
+    }
+
+    machine push_parents_step(
+        rev_edges: @[u32],
+        edge_pos: u64,
+        edge_end: u64,
+        cls: @mutable ModuleTypeClauses,
+        worklist: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires edge_end <= rev_edges.length && edge_pos <= edge_end
+        reaches |virtual_memory|::OsPageMemory
+        terminates by edge_end - edge_pos
+    {
+        let ok: bool8 = match edge_pos == edge_end {
+            true -> true,
+            false -> {
+                let parent_u32: u32 = rev_edges[edge_pos];
+                let upd: |bitset|::InlineBitsetUpdate = |bitset|::inline_bitset_dyn_insert(@mutable cls.subtree, parent_u32 as u64);
+                let pushed: bool8 = match upd.ok {
+                    false -> false,
+                    true ->
+                        match upd.changed_or_prev {
+                            false -> true,
+                            true -> |dynamic_buffer|::push_in_place::<u32>(worklist, parent_u32)
+                        }
+                };
+                match pushed {
+                    false -> false,
+                    true -> push_parents_step(rev_edges, edge_pos + 1u64, edge_end, cls, worklist)
+                }
+            }
+        };
+        ok
+    }
+
+    machine drain_worklist(
+        rev_offsets: @[u32],
+        rev_edges: @[u32],
+        max_slot: u64,
+        cls: @mutable ModuleTypeClauses,
+        worklist: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        steps_left: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by steps_left
+    {
+        let ok: bool8 = match worklist.length == 0u64 {
+            true -> true,
+            false ->
+                match steps_left == 0u64 {
+                    true -> false,
+                    false -> {
+                        let wl_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(worklist);
+                        let wl_len: u64 = wl_slice.length;
+                        let child_slot: u64 = wl_slice[wl_len - 1u64] as u64;
+                        |dynamic_buffer|::truncate::<u32>(worklist, wl_len - 1u64);
+                        match child_slot < max_slot && child_slot + 1u64 < rev_offsets.length {
+                            false -> drain_worklist(rev_offsets, rev_edges, max_slot, cls, worklist, steps_left - 1u64),
+                            true -> {
+                                let start: u64 = rev_offsets[child_slot] as u64;
+                                let end: u64 = rev_offsets[child_slot + 1u64] as u64;
+                                match start <= end && end <= rev_edges.length {
+                                    false -> false,
+                                    true -> {
+                                        let step_ok: bool8 = push_parents_step(rev_edges, start, end, cls, worklist);
+                                        match step_ok {
+                                            false -> false,
+                                            true -> drain_worklist(rev_offsets, rev_edges, max_slot, cls, worklist, steps_left - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        ok
+    }
+}
+
+// 1:1 port of `places.rs::machine_has_type_clauses_or_domains` wired onto
+// W1-1 `LoweredProgram` + `SymbolicCatalog`. Fails closed `true` on OOB!
+public machine machine_has_type_clauses_or_domains(
+    program: @|lp_ir|::LoweredProgram,
+    machine_index: u64,
+    clauses: @ModuleTypeClauses
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match machine_index < program.machines.length {
+        false -> true,
+        true -> {
+            let lowered_machine: |lp_ir|::LoweredMachine = |lp_ir|::machines_at(program, machine_index);
+            let ret_gated: bool8 = lowered_machine.return_type > 0u32 && module_type_clauses_has_subtree(clauses, lowered_machine.return_type);
+            match ret_gated {
+                true -> true,
+                false -> {
+                    // Check SymbolicCatalog machine_memberships for this machine_id.
+                    let machine_id: u32 = match machine_index < PLACES_HANDLE_LIMIT {
+                        true -> (machine_index + 1u64) as u32,
+                        false -> 0u32
+                    };
+                    let mems: @[|st|::ContractMembershipRow] = |dynamic_buffer|::as_slice::<|st|::ContractMembershipRow>(@program.symbolic_catalog.machine_memberships);
+                    match has_machine_membership(mems, machine_id, 0u64) {
+                        true -> true,
+                        false -> {
+                            let local_start: u64 = lowered_machine.local_start as u64;
+                            let local_count: u64 = lowered_machine.local_count as u64;
+                            let locals_gated: bool8 = match local_start <= program.locals.length && local_count <= program.locals.length - local_start {
+                                false -> true,
+                                true -> check_locals_loop(program, local_start, local_count, clauses, 0u64)
+                            };
+                            match locals_gated {
+                                true -> true,
+                                false -> {
+                                    let block_start: u64 = lowered_machine.block_start as u64;
+                                    let block_count: u64 = lowered_machine.block_count as u64;
+                                    match block_start <= program.blocks.length && block_count <= program.blocks.length - block_start {
+                                        false -> true,
+                                        true -> check_blocks_loop(program, block_start, block_count, clauses, 0u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine has_machine_membership(
+        rows: @[|st|::ContractMembershipRow],
+        target_machine_id: u32,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= rows.length
+        reaches none
+        terminates by rows.length - entry_index
+    {
+        let found: bool8 = match entry_index == rows.length {
+            true -> false,
+            false ->
+                match rows[entry_index].machine_id == target_machine_id {
+                    true -> true,
+                    false -> has_machine_membership(rows, target_machine_id, entry_index + 1u64)
+                }
+        };
+        found
+    }
+
+    machine check_locals_loop(
+        prog: @|lp_ir|::LoweredProgram,
+        start: u64,
+        count: u64,
+        cls: @ModuleTypeClauses,
+        offset: u64
+    ) -> bool8
+        requires start <= prog.locals.length && count <= prog.locals.length - start && offset <= count
+        reaches none
+        terminates by count - offset
+    {
+        let gated: bool8 = match offset == count {
+            true -> false,
+            false -> {
+                let loc: |lp_ir|::LoweredLocal = |lp_ir|::locals_at(prog, start + offset);
+                match loc.type_id > 0u32 && module_type_clauses_has_subtree(cls, loc.type_id) {
+                    true -> true,
+                    false -> check_locals_loop(prog, start, count, cls, offset + 1u64)
+                }
+            }
+        };
+        gated
+    }
+
+    machine check_insts_loop(
+        prog: @|lp_ir|::LoweredProgram,
+        inst_start: u64,
+        inst_count: u64,
+        cls: @ModuleTypeClauses,
+        offset: u64
+    ) -> bool8
+        requires inst_start <= prog.insts.length && inst_count <= prog.insts.length - inst_start && offset <= inst_count
+        reaches none
+        terminates by inst_count - offset
+    {
+        let gated: bool8 = match offset == inst_count {
+            true -> false,
+            false -> {
+                let inst: |lp_ir|::LoweredInst = |lp_ir|::insts_at(prog, inst_start + offset);
+                match inst.type_id > 0u32 && module_type_clauses_has_subtree(cls, inst.type_id) {
+                    true -> true,
+                    false -> check_insts_loop(prog, inst_start, inst_count, cls, offset + 1u64)
+                }
+            }
+        };
+        gated
+    }
+
+    machine check_blocks_loop(
+        prog: @|lp_ir|::LoweredProgram,
+        blk_start: u64,
+        blk_count: u64,
+        cls: @ModuleTypeClauses,
+        offset: u64
+    ) -> bool8
+        requires blk_start <= prog.
+        blocks.length && blk_count <= prog.
+        blocks.length - blk_start && offset <= blk_count
+        reaches none
+        terminates by blk_count - offset
+    {
+        let gated: bool8 = match offset == blk_count {
+            true -> false,
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = |lp_ir|::blocks_at(prog, blk_start + offset);
+                let i_start: u64 = blk.inst_start as u64;
+                let i_count: u64 = blk.inst_count as u64;
+                let inst_gated: bool8 = match i_start <= prog.insts.length && i_count <= prog.insts.length - i_start {
+                    false -> true,
+                    true -> check_insts_loop(prog, i_start, i_count, cls, 0u64)
+                };
+                match inst_gated {
+                    true -> true,
+                    false -> check_blocks_loop(prog, blk_start, blk_count, cls, offset + 1u64)
+                }
+            }
+        };
+        gated
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. `StorageBoundaries [linear]` — formed directly from `WaveCheckTables.values`
+// (`ORIGIN_STORAGE_CONTENT` and `ORIGIN_STORAGE_CASE`, entry vs call).
+// ---------------------------------------------------------------------------
+
+public data StorageBoundaries [linear] {
+    entry_values: |dynamic_buffer|::DynamicBuffer<|s_reach_sup|::EntryBoundaryEntry>;
+    entry_cases: |dynamic_buffer|::DynamicBuffer<CaseName>;
+    call_values: |dynamic_buffer|::DynamicBuffer<|s_reach_sup|::CallBoundaryEntry>;
+    call_cases: |dynamic_buffer|::DynamicBuffer<CallCaseName>;
+}
+
+public data StorageBoundariesCreateOutcome {
+    case Ok(boundaries: StorageBoundaries);
+    case Failed;
+}
+
+public machine storage_boundaries_create(
+) -> StorageBoundariesCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: StorageBoundariesCreateOutcome = match |dynamic_buffer|::allocate::<|s_reach_sup|::EntryBoundaryEntry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> StorageBoundariesCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entry_values } ->
+            match |dynamic_buffer|::allocate::<CaseName>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|s_reach_sup|::EntryBoundaryEntry>(move entry_values);
+                    StorageBoundariesCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entry_cases } ->
+                    match |dynamic_buffer|::allocate::<|s_reach_sup|::CallBoundaryEntry>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<CaseName>(move entry_cases);
+                            |dynamic_buffer|::release::<|s_reach_sup|::EntryBoundaryEntry>(move entry_values);
+                            StorageBoundariesCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as call_values } ->
+                            match |dynamic_buffer|::allocate::<CallCaseName>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|s_reach_sup|::CallBoundaryEntry>(move call_values);
+                                    |dynamic_buffer|::release::<CaseName>(move entry_cases);
+                                    |dynamic_buffer|::release::<|s_reach_sup|::EntryBoundaryEntry>(move entry_values);
+                                    StorageBoundariesCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as call_cases } ->
+                                    StorageBoundariesCreateOutcome::Ok {
+                                        boundaries: StorageBoundaries {
+                                            entry_values: move entry_values,
+                                            entry_cases: move entry_cases,
+                                            call_values: move call_values,
+                                            call_cases: move call_cases
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine storage_boundaries_release(
+    boundaries: StorageBoundaries
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { entry_values, entry_cases, call_values, call_cases } = move boundaries;
+    |dynamic_buffer|::release::<CallCaseName>(move call_cases);
+    |dynamic_buffer|::release::<|s_reach_sup|::CallBoundaryEntry>(move call_values);
+    |dynamic_buffer|::release::<CaseName>(move entry_cases);
+    |dynamic_buffer|::release::<|s_reach_sup|::EntryBoundaryEntry>(move entry_values);
+}
+
+public machine storage_boundaries_form(
+    tables: @|st|::WaveCheckTables,
+    boundaries: @mutable StorageBoundaries
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|s_reach_sup|::EntryBoundaryEntry>(@mutable boundaries.entry_values);
+    |dynamic_buffer|::clear::<CaseName>(@mutable boundaries.entry_cases);
+    |dynamic_buffer|::clear::<|s_reach_sup|::CallBoundaryEntry>(@mutable boundaries.call_values);
+    |dynamic_buffer|::clear::<CallCaseName>(@mutable boundaries.call_cases);
+    let values: @[|lp_val|::ValueRow] = |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values);
+    let collected: bool8 = collect_values_loop(values, boundaries, 0u64);
+    let outcome: bool8 = match collected {
+        false -> false,
+        true -> {
+            let ec_mut: @mutable [CaseName] = |dynamic_buffer|::as_mut_slice::<CaseName>(@mutable boundaries.entry_cases);
+            match ec_mut.length > 1u64 {
+                true -> sort_case_names(ec_mut, 1u64),
+                false -> {}
+            };
+            true
+        }
+    };
+    outcome
+
+    machine collect_values_loop(
+        rows: @[|lp_val|::ValueRow],
+        bnds: @mutable StorageBoundaries,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= rows.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by rows.length - entry_index
+    {
+        let ok: bool8 = match entry_index == rows.length {
+            true -> true,
+            false ->
+                match entry_index >= PLACES_HANDLE_LIMIT {
+                    true -> false,
+                    false -> {
+                        let val_id: u32 = (entry_index + 1u64) as u32;
+                        let origin: |lp_val|::ValueOrigin = rows[entry_index].origin;
+                        let step_ok: bool8 = match origin.kind {
+                            |lp_val|::ORIGIN_STORAGE_CONTENT ->
+                                match origin.primary_id == 0u64 {
+                                    true -> false,
+                                    false ->
+                                        match origin.secondary_id == 0u64 {
+                                            true ->
+                                                |dynamic_buffer|::push_in_place::<|s_reach_sup|::EntryBoundaryEntry>(
+                                                    @mutable bnds.entry_values,
+                                                    |s_reach_sup|::EntryBoundaryEntry {
+                                                        place_id: origin.primary_id,
+                                                        value_id: val_id as u64,
+                                                        has_case: false,
+                                                        case_id: 0u64
+                                                    }
+                                                ),
+                                            false ->
+                                                match origin.secondary_id <= PLACES_HANDLE_LIMIT {
+                                                    false -> false,
+                                                    true ->
+                                                        |dynamic_buffer|::push_in_place::<|s_reach_sup|::CallBoundaryEntry>(
+                                                            @mutable bnds.call_values,
+                                                            |s_reach_sup|::CallBoundaryEntry {
+                                                                operation_id: origin.secondary_id as u32,
+                                                                place_id: origin.primary_id,
+                                                                value_id: val_id as u64,
+                                                                has_case: false,
+                                                                case_id: 0u64
+                                                            }
+                                                        )
+                                                }
+                                        }
+                                },
+                            |lp_val|::ORIGIN_STORAGE_CASE ->
+                                match origin.primary_id == 0u64 || origin.secondary_id == 0u64 {
+                                    true -> false,
+                                    false ->
+                                        match origin.after_op == 0u64 {
+                                            true -> {
+                                                let p1: bool8 = |dynamic_buffer|::push_in_place::<CaseName>(
+                                                    @mutable bnds.entry_cases,
+                                                    CaseName {
+                                                        place_id: origin.primary_id,
+                                                        case_id: origin.secondary_id,
+                                                        value_id: val_id
+                                                    }
+                                                );
+                                                match p1 {
+                                                    false -> false,
+                                                    true ->
+                                                        |dynamic_buffer|::push_in_place::<|s_reach_sup|::EntryBoundaryEntry>(
+                                                            @mutable bnds.entry_values,
+                                                            |s_reach_sup|::EntryBoundaryEntry {
+                                                                place_id: origin.primary_id,
+                                                                value_id: val_id as u64,
+                                                                has_case: true,
+                                                                case_id: origin.secondary_id
+                                                            }
+                                                        )
+                                                }
+                                            },
+                                            false ->
+                                                match origin.after_op <= PLACES_HANDLE_LIMIT {
+                                                    false -> false,
+                                                    true -> {
+                                                        let p1: bool8 = |dynamic_buffer|::push_in_place::<CallCaseName>(
+                                                            @mutable bnds.call_cases,
+                                                            CallCaseName {
+                                                                operation_id: origin.after_op as u32,
+                                                                place_id: origin.primary_id,
+                                                                case_id: origin.secondary_id,
+                                                                value_id: val_id
+                                                            }
+                                                        );
+                                                        match p1 {
+                                                            false -> false,
+                                                            true ->
+                                                                |dynamic_buffer|::push_in_place::<|s_reach_sup|::CallBoundaryEntry>(
+                                                                    @mutable bnds.call_values,
+                                                                    |s_reach_sup|::CallBoundaryEntry {
+                                                                        operation_id: origin.after_op as u32,
+                                                                        place_id: origin.primary_id,
+                                                                        value_id: val_id as u64,
+                                                                        has_case: true,
+                                                                        case_id: origin.secondary_id
+                                                                    }
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                },
+                            |lp_val|::ORIGIN_MACHINE_PARAMETER -> true,
+                            |lp_val|::ORIGIN_MACHINE_RESULT -> true,
+                            |lp_val|::ORIGIN_BLOCK_PARAMETER -> true,
+                            |lp_val|::ORIGIN_OPERATION -> true,
+                            _ -> false
+                        };
+                        match step_ok {
+                            false -> false,
+                            true -> collect_values_loop(rows, bnds, entry_index + 1u64)
+                        }
+                    }
+                }
+        };
+        ok
+    }
+
+    machine case_name_less(
+        left: CaseName,
+        right: CaseName
+    ) -> bool8
+        reaches none
+    {
+        left.place_id < right.place_id || (left.place_id == right.place_id && left.case_id < right.case_id)
+    }
+
+    machine insert_case_name(
+        items: @mutable [CaseName],
+        cursor: u64,
+        key: CaseName
+    )
+        requires cursor < items.length
+        reaches none
+        terminates by cursor
+    {
+        match cursor == 0u64 {
+            true -> {
+                items[0u64] = key;
+            },
+            false -> {
+                let prev: CaseName = items[cursor - 1u64];
+                match case_name_less(key, prev) {
+                    false -> {
+                        items[cursor] = key;
+                    },
+                    true -> {
+                        items[cursor] = prev;
+                        insert_case_name(items, cursor - 1u64, key)
+                    }
+                }
+            }
+        };
+    }
+
+    machine sort_case_names(
+        items: @mutable [CaseName],
+        entry_index: u64
+    )
+        requires entry_index <= items.length
+        reaches none
+        terminates by items.length - entry_index
+    {
+        match entry_index == items.length {
+            true -> {},
+            false -> {
+                let key: CaseName = items[entry_index];
+                insert_case_name(items, entry_index, key);
+                sort_case_names(items, entry_index + 1u64)
+            }
+        };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Binary-searched cleanup-write edge/ordinal slices (1:1 `places.rs`
+// `cleanup_writes_for_edge`, `cleanup_writes_for_edge_ordinal`,
+// `cleanup_writes_on_edge_up_to`).
+// ---------------------------------------------------------------------------
+
+machine partition_cleanup_edge_lt(
+    writes: @[StorageCleanupWrite],
+    target_edge: u64,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high && high <= writes.length
+    ensures result <= high
+    reaches none
+    terminates by high - low
+{
+    let pos: u64 = match low < high {
+        false -> low,
+        true -> {
+            let midpoint: u64 = low + ((high - low) / 2u64);
+            match writes[midpoint].edge_id < target_edge {
+                true -> {
+                    let next_low: u64 = midpoint + 1u64;
+                    match high - next_low < high - low {
+                        true -> partition_cleanup_edge_lt(writes, target_edge, next_low, high),
+                        false -> low
+                    }
+                },
+                false ->
+                    match midpoint - low < high - low {
+                        true -> partition_cleanup_edge_lt(writes, target_edge, low, midpoint),
+                        false -> low
+                    }
+            }
+        }
+    };
+    pos
+}
+
+machine partition_cleanup_edge_le(
+    writes: @[StorageCleanupWrite],
+    target_edge: u64,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high && high <= writes.length
+    ensures result <= high
+    reaches none
+    terminates by high - low
+{
+    let pos: u64 = match low < high {
+        false -> low,
+        true -> {
+            let midpoint: u64 = low + ((high - low) / 2u64);
+            match writes[midpoint].edge_id <= target_edge {
+                true -> {
+                    let next_low: u64 = midpoint + 1u64;
+                    match high - next_low < high - low {
+                        true -> partition_cleanup_edge_le(writes, target_edge, next_low, high),
+                        false -> low
+                    }
+                },
+                false ->
+                    match midpoint - low < high - low {
+                        true -> partition_cleanup_edge_le(writes, target_edge, low, midpoint),
+                        false -> low
+                    }
+            }
+        }
+    };
+    pos
+}
+
+machine partition_cleanup_ordinal(
+    writes: @[StorageCleanupWrite],
+    target_ordinal: u32,
+    inclusive: bool8,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high && high <= writes.length
+    ensures result <= high
+    reaches none
+    terminates by high - low
+{
+    let pos: u64 = match low < high {
+        false -> low,
+        true -> {
+            let midpoint: u64 = low + ((high - low) / 2u64);
+            let ord: u32 = writes[midpoint].action_ordinal;
+            let go_right: bool8 = match inclusive {
+                true -> ord <= target_ordinal,
+                false -> ord < target_ordinal
+            };
+            match go_right {
+                true -> {
+                    let next_low: u64 = midpoint + 1u64;
+                    match high - next_low < high - low {
+                        true -> partition_cleanup_ordinal(writes, target_ordinal, inclusive, next_low, high),
+                        false -> low
+                    }
+                },
+                false ->
+                    match midpoint - low < high - low {
+                        true -> partition_cleanup_ordinal(writes, target_ordinal, inclusive, low, midpoint),
+                        false -> low
+                    }
+            }
+        }
+    };
+    pos
+}
+
+public machine cleanup_writes_for_edge(
+    writes: @[StorageCleanupWrite],
+    edge_id: u64
+) -> CleanupSliceRange
+    reaches none
+{
+    let start: u64 = partition_cleanup_edge_lt(writes, edge_id, 0u64, writes.length);
+    let outcome: CleanupSliceRange = match start < writes.length && writes[start].edge_id == edge_id {
+        false -> CleanupSliceRange { start: 0u64, end: 0u64 },
+        true -> {
+            let end: u64 = partition_cleanup_edge_le(writes, edge_id, start, writes.length);
+            CleanupSliceRange { start: start, end: end }
+        }
+    };
+    outcome
+}
+
+public machine cleanup_writes_for_edge_ordinal(
+    writes: @[StorageCleanupWrite],
+    edge_id: u64,
+    action_ordinal: u32
+) -> CleanupSliceRange
+    reaches none
+{
+    let edge_range: CleanupSliceRange = cleanup_writes_for_edge(writes, edge_id);
+    let outcome: CleanupSliceRange = match edge_range.start < edge_range.end && edge_range.end <= writes.length {
+        false -> CleanupSliceRange { start: 0u64, end: 0u64 },
+        true -> {
+            let start: u64 = partition_cleanup_ordinal(writes, action_ordinal, false, edge_range.start, edge_range.end);
+            match start < edge_range.end && writes[start].action_ordinal == action_ordinal {
+                false -> CleanupSliceRange { start: 0u64, end: 0u64 },
+                true -> {
+                    let end: u64 = partition_cleanup_ordinal(writes, action_ordinal, true, start, edge_range.end);
+                    CleanupSliceRange { start: start, end: end }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine cleanup_writes_on_edge_up_to(
+    writes: @[StorageCleanupWrite],
+    edge_id: u64,
+    action_ordinal: u32,
+    inclusive: bool8
+) -> CleanupSliceRange
+    reaches none
+{
+    let edge_range: CleanupSliceRange = cleanup_writes_for_edge(writes, edge_id);
+    let outcome: CleanupSliceRange = match edge_range.start < edge_range.end && edge_range.end <= writes.length {
+        false -> CleanupSliceRange { start: 0u64, end: 0u64 },
+        true -> {
+            let end: u64 = partition_cleanup_ordinal(writes, action_ordinal, inclusive, edge_range.start, edge_range.end);
+            CleanupSliceRange { start: edge_range.start, end: end }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// 5. `StoragePlan [linear]` — authenticated machine storage plan combining
+// `ModuleTypeClauses`, `StorageBoundaries`, `StoreLog`, `ReachingCfg`, and
+// sorted `StorageCleanupWrite`s, plus end-to-end reaching query entrypoint.
+// ---------------------------------------------------------------------------
+
+public data StoragePlan [linear] {
+    machine_index: u64;
+    type_clauses: ModuleTypeClauses;
+    boundaries: StorageBoundaries;
+    store_log: |s_log_store|::StoreLog;
+    cfg: |s_reach_sup|::ReachingCfg;
+    cleanup_writes: |dynamic_buffer|::DynamicBuffer<StorageCleanupWrite>;
+    has_type_clauses_or_domains: bool8;
+    uses_overlay_literal: bool8;
+}
+
+public data StoragePlanCreateOutcome {
+    case Ok(plan: StoragePlan);
+    case Failed;
+}
+
+public machine storage_plan_create(
+) -> StoragePlanCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: StoragePlanCreateOutcome = match module_type_clauses_create() {
+        ModuleTypeClausesCreateOutcome::Failed -> StoragePlanCreateOutcome::Failed,
+        ModuleTypeClausesCreateOutcome::Ok { clauses as type_clauses } ->
+            match storage_boundaries_create() {
+                StorageBoundariesCreateOutcome::Failed -> {
+                    module_type_clauses_release(move type_clauses);
+                    StoragePlanCreateOutcome::Failed
+                },
+                StorageBoundariesCreateOutcome::Ok { boundaries } ->
+                    match |s_log_store|::store_log_create() {
+                        |s_log_store|::StoreLogCreateOutcome::Failed -> {
+                            storage_boundaries_release(move boundaries);
+                            module_type_clauses_release(move type_clauses);
+                            StoragePlanCreateOutcome::Failed
+                        },
+                        |s_log_store|::StoreLogCreateOutcome::Ok { store_log } ->
+                            match |s_reach_sup|::reaching_cfg_create() {
+                                |s_reach_sup|::ReachingCfgCreateOutcome::Failed -> {
+                                    |s_log_store|::store_log_release(move store_log);
+                                    storage_boundaries_release(move boundaries);
+                                    module_type_clauses_release(move type_clauses);
+                                    StoragePlanCreateOutcome::Failed
+                                },
+                                |s_reach_sup|::ReachingCfgCreateOutcome::Ok { cfg } ->
+                                    match |dynamic_buffer|::allocate::<StorageCleanupWrite>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |s_reach_sup|::reaching_cfg_release(move cfg);
+                                            |s_log_store|::store_log_release(move store_log);
+                                            storage_boundaries_release(move boundaries);
+                                            module_type_clauses_release(move type_clauses);
+                                            StoragePlanCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as cleanup_writes } ->
+                                            StoragePlanCreateOutcome::Ok {
+                                                plan: StoragePlan {
+                                                    machine_index: 0u64,
+                                                    type_clauses: move type_clauses,
+                                                    boundaries: move boundaries,
+                                                    store_log: move store_log,
+                                                    cfg: move cfg,
+                                                    cleanup_writes: move cleanup_writes,
+                                                    has_type_clauses_or_domains: false,
+                                                    uses_overlay_literal: false
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine storage_plan_release(
+    plan: StoragePlan
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        machine_index as _,
+        type_clauses,
+        boundaries,
+        store_log,
+        cfg,
+        cleanup_writes,
+        has_type_clauses_or_domains as _,
+        uses_overlay_literal as _
+    } = move plan;
+    |dynamic_buffer|::release::<StorageCleanupWrite>(move cleanup_writes);
+    |s_reach_sup|::reaching_cfg_release(move cfg);
+    |s_log_store|::store_log_release(move store_log);
+    storage_boundaries_release(move boundaries);
+    module_type_clauses_release(move type_clauses);
+}
+
+// Authenticates `WaveCheckTables.places` first (failing closed on tampered
+// place tables!), builds `ModuleTypeClauses`, `StorageBoundaries`, `StoreLog`,
+// and `ReachingCfg` for `machine_index`.
+public machine storage_plan_build_from_lowered_machine(
+    program: @|lp_ir|::LoweredProgram,
+    machine_index: u64,
+    type_specs: @[StructuralTypeSpec],
+    type_edges: @[StructuralTypeChildEdge],
+    case_edges: @[|s_reach_sup|::StructuralCaseEdge],
+    plan: @mutable StoragePlan
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let places_status: u64 = |s_log_store|::places_table_are_interned(@program.wave_tables.places);
+    let outcome: u8 = match places_status != |interning_and_index|::INTERN_OK {
+        true -> STORAGE_ERR_BAD_PLACES,
+        false ->
+            match machine_index < program.machines.length {
+                false -> STORAGE_ERR_FOREIGN,
+                true -> {
+                    plan.machine_index = machine_index;
+                    |dynamic_buffer|::clear::<StorageCleanupWrite>(@mutable plan.cleanup_writes);
+                    let invariants: @[|st|::DataInvariantRow] = |dynamic_buffer|::as_slice::<|st|::DataInvariantRow>(@program.symbolic_catalog.data_invariants);
+                    let clauses_ok: bool8 = module_type_clauses_build(type_specs, type_edges, invariants, @mutable plan.type_clauses);
+                    match clauses_ok {
+                        false -> STORAGE_ERR_CAPACITY,
+                        true -> {
+                            plan.has_type_clauses_or_domains = machine_has_type_clauses_or_domains(program, machine_index, @plan.type_clauses);
+                            let bnds_ok: bool8 = storage_boundaries_form(@program.wave_tables, @mutable plan.boundaries);
+                            match bnds_ok {
+                                false -> STORAGE_ERR_FOREIGN,
+                                true -> {
+                                    let log_status: |s_log_store|::StoreStatus = |s_log_store|::stores_from_lowered_machine(
+                                        program,
+                                        machine_index,
+                                        @mutable plan.store_log
+                                    );
+                                    match !log_status.ok {
+                                        true -> STORAGE_ERR_STORE_DERIVE,
+                                        false -> {
+                                            plan.uses_overlay_literal = plan.store_log.uses_overlay_literal;
+                                            let cfg_ok: bool8 = |s_reach_sup|::reaching_cfg_build_from_lowered_machine(
+                                                program,
+                                                machine_index,
+                                                case_edges,
+                                                @mutable plan.cfg
+                                            );
+                                            match cfg_ok {
+                                                true -> STORAGE_OK,
+                                                false -> STORAGE_ERR_FOREIGN
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine storage_plan_reaching_with_solved(
+    program: @|lp_ir|::LoweredProgram,
+    plan: @StoragePlan,
+    workspace: @mutable |s_reach_walk|::ReachingWorkspace,
+    solved_init: @mutable |s_reach_walk|::SolvedInitTable,
+    use_solved_init: bool8,
+    asked: |s_reach_lat|::AskedQuery,
+    watched: |s_log_store|::BackingSpan,
+    start_block_slot: u32,
+    start_up_to: u64,
+    config: |s_reach_walk|::ReachingQueryConfig,
+    case_edges: @[|s_reach_sup|::StructuralCaseEdge],
+    memberships: @[|s_reach_sup|::CaseMembershipSpec],
+    block_transfers: @[|s_reach_sup|::BlockParamTransferSpec],
+    observations: @[|s_reach_sup|::ObservationEntry],
+    cleanup_writes: @[|s_reach_sup|::CleanupWriteEntry],
+    root_kinds: @[|s_reach_sup|::RootKindEntry],
+    extent_preservations: @[|s_reach_sup|::ExtentPreservationEntry],
+    value_owner_blocks: @[u64],
+    extent_owner_blocks: @[u64]
+) -> |s_reach_walk|::ReachingOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |s_reach_walk|::reaching_with_solved(
+        program,
+        @program.wave_tables,
+        @plan.cfg,
+        @plan.store_log,
+        workspace,
+        solved_init,
+        use_solved_init,
+        asked,
+        watched,
+        start_block_slot,
+        start_up_to,
+        config,
+        case_edges,
+        memberships,
+        block_transfers,
+        |dynamic_buffer|::as_slice::<|s_reach_sup|::EntryBoundaryEntry>(@plan.boundaries.entry_values),
+        |dynamic_buffer|::as_slice::<|s_reach_sup|::CallBoundaryEntry>(@plan.boundaries.call_values),
+        observations,
+        cleanup_writes,
+        root_kinds,
+        extent_preservations,
+        value_owner_blocks,
+        extent_owner_blocks
+    )
 }

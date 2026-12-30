@@ -1,21 +1,30 @@
-// Build plan for Stage 06 storage lineage, overlap partitioning, CSR boundaries, and leaf traversal.
+// Build plan for Stage 06 storage lineage, overlap partitioning, CSR boundaries,
+// dynamic bitsets, leaf traversal, and symbolic Storage core plan/context.
 
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use bitset_test.omg as bitset_test_mod;
+use places_test.omg as places_test_mod;
 use storage_test.omg as test_mod;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_storage_places" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/lowered-program" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "establishment" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lifecycle" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "loans" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "log" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "log" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "omission" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "reaching" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "reaching" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "reads" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structure" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "views" }));
     _ = builder.tests.group::<|test_mod|::StorageTests::run>();
+    _ = builder.tests.group::<|bitset_test_mod|::BitsetTests::run>();
+    _ = builder.tests.group::<|places_test_mod|::PlacesCoreTests::run>();
 }

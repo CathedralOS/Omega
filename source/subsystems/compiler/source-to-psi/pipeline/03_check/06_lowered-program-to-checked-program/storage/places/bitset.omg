@@ -1,9 +1,19 @@
-// Inline 64-bit bitmask fast paths with transparent caller-owned `[u64]` spill
-// (`> 64` entries, zero hard compile-time caps) and O(dirty) dirty-gated resets.
+// Inline 64-bit bitmask fast paths with transparent spill (`> 64` entries,
+// zero hard compile-time caps) and O(dirty) dirty-gated resets.
 //
-// 1:1 Omega port of `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/bitset.rs`.
+// Provides both:
+// - caller-owned slice helpers (`InlineBitsetHeader` + `@mutable [u64]`, `reaches none`),
+// - growable `DynamicBuffer<u64>`-backed `InlineBitset`, `CrossedSet`, and `VariantBitset`
+//   (zero heap allocation on `0..64`, transparent growth on `>= 64`, O(dirty) resets).
+//
+// 1:1 Omega port of
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/bitset.rs`.
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const BITSET_U64_MAX: u64 = 18446744073709551615u64;
+const BITSET_INDEX_WORD_LIMIT: u64 = 288230376151711740u64;
 
 public data InlineBitsetHeader [copy] {
     inline_word: u64;
@@ -22,8 +32,23 @@ public data InlineBitsetSingleton [copy] {
     bit_index: u64;
 }
 
+public data InlineBitsetCursor [copy] {
+    current_word: u64;
+    base_bit: u64;
+    next_spill_word: u64;
+    spill_limit: u64;
+}
+
+public data InlineBitsetIterStep [copy] {
+    found: bool8;
+    bit_index: u64;
+    cursor: InlineBitsetCursor;
+}
+
 public machine inline_bitset_new(
-) -> InlineBitsetHeader {
+) -> InlineBitsetHeader
+    reaches none
+{
     InlineBitsetHeader {
         inline_word: 0u64,
         spill_dirty: false,
@@ -35,6 +60,7 @@ machine bit_mask_u64(
     offset: u64
 ) -> u64
     requires offset < 64u64
+    reaches none
 {
     1u64 << offset
 }
@@ -43,6 +69,7 @@ machine low_bits_mask(
     bit_count: u64
 ) -> u64
     requires bit_count <= 64u64
+    reaches none
 {
     let outcome: u64 = match bit_count == 0u64 {
         true -> 0u64,
@@ -63,6 +90,7 @@ machine fill_u64_range(
 )
     requires end <= buffer.length
     requires start <= end
+    reaches none
     terminates by end - start
 {
     match start == end {
@@ -80,7 +108,9 @@ machine fill_u64_range(
 public machine inline_bitset_all_ones(
     count: u64,
     spill: @mutable [u64]
-) -> InlineBitsetMutation {
+) -> InlineBitsetMutation
+    reaches none
+{
     let outcome: InlineBitsetMutation = match count == 0u64 {
         true -> InlineBitsetMutation {
                 header: inline_bitset_new(),
@@ -144,7 +174,9 @@ public machine inline_bitset_insert(
     header: InlineBitsetHeader,
     spill: @mutable [u64],
     bit_index: u64
-) -> InlineBitsetMutation {
+) -> InlineBitsetMutation
+    reaches none
+{
     let outcome: InlineBitsetMutation = match bit_index < 64u64 {
         true -> {
             let mask: u64 = bit_mask_u64(bit_index);
@@ -203,7 +235,9 @@ public machine inline_bitset_remove(
     header: InlineBitsetHeader,
     spill: @mutable [u64],
     bit_index: u64
-) -> InlineBitsetMutation {
+) -> InlineBitsetMutation
+    reaches none
+{
     let outcome: InlineBitsetMutation = match bit_index < 64u64 {
         true -> {
             let mask: u64 = bit_mask_u64(bit_index);
@@ -247,7 +281,9 @@ public machine inline_bitset_set(
     spill: @mutable [u64],
     bit_index: u64,
     value: bool8
-) -> InlineBitsetMutation {
+) -> InlineBitsetMutation
+    reaches none
+{
     let outcome: InlineBitsetMutation = match value {
         true -> {
             let instruction: InlineBitsetMutation = inline_bitset_insert(header, spill, bit_index);
@@ -267,7 +303,9 @@ public machine inline_bitset_contains(
     header: InlineBitsetHeader,
     spill: @[u64],
     bit_index: u64
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     let outcome: bool8 = match bit_index < 64u64 {
         true -> (header.inline_word & bit_mask_u64(bit_index)) != 0u64,
         false ->
@@ -286,18 +324,19 @@ public machine inline_bitset_contains(
 
 machine check_full_words_all_ones(
     spill: @[u64],
-    index: u64,
+    entry_index: u64,
     full_words: u64
 ) -> bool8
     requires full_words <= spill.length
-    requires index <= full_words
-    terminates by full_words - index
+    requires entry_index <= full_words
+    reaches none
+    terminates by full_words - entry_index
 {
-    let outcome: bool8 = match index == full_words {
+    let outcome: bool8 = match entry_index == full_words {
         true -> true,
         false ->
-            match spill[index] == BITSET_U64_MAX {
-                true -> check_full_words_all_ones(spill, index + 1u64, full_words),
+            match spill[entry_index] == BITSET_U64_MAX {
+                true -> check_full_words_all_ones(spill, entry_index + 1u64, full_words),
                 false -> false
             }
     };
@@ -309,7 +348,9 @@ public machine inline_bitset_all_set(
     header: InlineBitsetHeader,
     spill: @[u64],
     count: u64
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     let outcome: bool8 = match count == 0u64 {
         true -> true,
         false ->
@@ -361,7 +402,9 @@ public machine inline_bitset_all_set(
 public machine inline_bitset_clear_dirty(
     header: InlineBitsetHeader,
     spill: @mutable [u64]
-) -> InlineBitsetHeader {
+) -> InlineBitsetHeader
+    reaches none
+{
     match header.spill_dirty {
         true -> {
             let clear_length: u64 = match header.spill_words_used <= spill.length {
@@ -377,18 +420,19 @@ public machine inline_bitset_clear_dirty(
 
 machine spill_words_all_zero(
     spill: @[u64],
-    index: u64,
+    entry_index: u64,
     limit: u64
 ) -> bool8
     requires limit <= spill.length
-    requires index <= limit
-    terminates by limit - index
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
 {
-    let outcome: bool8 = match index == limit {
+    let outcome: bool8 = match entry_index == limit {
         true -> true,
         false ->
-            match spill[index] == 0u64 {
-                true -> spill_words_all_zero(spill, index + 1u64, limit),
+            match spill[entry_index] == 0u64 {
+                true -> spill_words_all_zero(spill, entry_index + 1u64, limit),
                 false -> false
             }
     };
@@ -398,7 +442,9 @@ machine spill_words_all_zero(
 public machine inline_bitset_is_empty(
     header: InlineBitsetHeader,
     spill: @[u64]
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     let outcome: bool8 = match header.inline_word != 0u64 {
         true -> false,
         false ->
@@ -422,6 +468,7 @@ machine ctz_u64(
 ) -> u64
     requires bit <= 64u64
     ensures result <= 64u64
+    reaches none
     terminates by 64u64 - bit
 {
     let outcome: u64 = match bit == 64u64 {
@@ -437,36 +484,39 @@ machine ctz_u64(
 
 machine is_pow2_word(
     word: u64
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     word != 0u64 && (word & (word - 1u64)) == 0u64
 }
 
 machine scan_spill_singleton(
     spill: @[u64],
-    index: u64,
+    entry_index: u64,
     limit: u64,
     found_already: bool8,
     found_bit: u64
 ) -> InlineBitsetSingleton
     requires limit <= spill.length
-    requires index <= limit
-    terminates by limit - index
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
 {
-    let outcome: InlineBitsetSingleton = match index == limit {
+    let outcome: InlineBitsetSingleton = match entry_index == limit {
         true -> InlineBitsetSingleton { found: found_already, bit_index: found_bit },
         false -> {
-            let word: u64 = spill[index];
+            let word: u64 = spill[entry_index];
             match word == 0u64 {
-                true -> scan_spill_singleton(spill, index + 1u64, limit, found_already, found_bit),
+                true -> scan_spill_singleton(spill, entry_index + 1u64, limit, found_already, found_bit),
                 false ->
                     match found_already || !is_pow2_word(word) {
                         true -> InlineBitsetSingleton { found: false, bit_index: 0u64 },
                         false ->
-                            match index < 288230376151711740u64 {
+                            match entry_index < BITSET_INDEX_WORD_LIMIT {
                                 false -> InlineBitsetSingleton { found: false, bit_index: 0u64 },
                                 true -> {
-                                    let bit_position: u64 = 64u64 + (index * 64u64) + ctz_u64(word, 0u64);
-                                    scan_spill_singleton(spill, index + 1u64, limit, true, bit_position)
+                                    let bit_position: u64 = 64u64 + (entry_index * 64u64) + ctz_u64(word, 0u64);
+                                    scan_spill_singleton(spill, entry_index + 1u64, limit, true, bit_position)
                                 }
                             }
                     }
@@ -479,7 +529,9 @@ machine scan_spill_singleton(
 public machine inline_bitset_exact_singleton(
     header: InlineBitsetHeader,
     spill: @[u64]
-) -> InlineBitsetSingleton {
+) -> InlineBitsetSingleton
+    reaches none
+{
     let outcome: InlineBitsetSingleton = match !header.spill_dirty {
         true ->
             match is_pow2_word(header.inline_word) {
@@ -509,19 +561,20 @@ public machine inline_bitset_exact_singleton(
 machine spill_intersects_loop(
     left: @[u64],
     right: @[u64],
-    index: u64,
+    entry_index: u64,
     limit: u64
 ) -> bool8
     requires limit <= left.length && limit <= right.length
-    requires index <= limit
-    terminates by limit - index
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
 {
-    let outcome: bool8 = match index == limit {
+    let outcome: bool8 = match entry_index == limit {
         true -> false,
         false ->
-            match (left[index] & right[index]) != 0u64 {
+            match (left[entry_index] & right[entry_index]) != 0u64 {
                 true -> true,
-                false -> spill_intersects_loop(left, right, index + 1u64, limit)
+                false -> spill_intersects_loop(left, right, entry_index + 1u64, limit)
             }
     };
     outcome
@@ -532,28 +585,964 @@ public machine inline_bitset_intersects(
     left_spill: @[u64],
     right_header: InlineBitsetHeader,
     right_spill: @[u64]
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     let outcome: bool8 = match (left_header.inline_word & right_header.inline_word) != 0u64 {
         true -> true,
         false ->
             match !left_header.spill_dirty || !right_header.spill_dirty {
                 true -> false,
                 false -> {
-                    let l_lim: u64 = match left_header.spill_words_used <= left_spill.length {
+                    let left_limit: u64 = match left_header.spill_words_used <= left_spill.length {
                         true -> left_header.spill_words_used,
                         false -> left_spill.length
                     };
-                    let r_lim: u64 = match right_header.spill_words_used <= right_spill.length {
+                    let right_limit: u64 = match right_header.spill_words_used <= right_spill.length {
                         true -> right_header.spill_words_used,
                         false -> right_spill.length
                     };
-                    let limit: u64 = match l_lim <= r_lim {
-                        true -> l_lim,
-                        false -> r_lim
+                    let limit: u64 = match left_limit <= right_limit {
+                        true -> left_limit,
+                        false -> right_limit
                     };
                     spill_intersects_loop(left_spill, right_spill, 0u64, limit)
                 }
             }
     };
     outcome
+}
+
+// Unions `other` into `(target_header, target_spill)` in O(1) for `<= 64` bits
+// and O(words) when spilled. Returns `ok = false` if `target_spill` cannot hold
+// `other`'s active spill words.
+machine spill_union_loop(
+    destination: @mutable [u64],
+    source: @[u64],
+    entry_index: u64,
+    limit: u64,
+    changed: bool8
+) -> bool8
+    requires limit <= destination.length && limit <= source.length
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    let outcome: bool8 = match entry_index == limit {
+        true -> changed,
+        false -> {
+            let previous: u64 = destination[entry_index];
+            let next_word: u64 = previous | source[entry_index];
+            destination[entry_index] = next_word;
+            spill_union_loop(destination, source, entry_index + 1u64, limit, changed || next_word != previous)
+        }
+    };
+    outcome
+}
+
+public machine inline_bitset_union_with(
+    target_header: InlineBitsetHeader,
+    target_spill: @mutable [u64],
+    other_header: InlineBitsetHeader,
+    other_spill: @[u64]
+) -> InlineBitsetMutation
+    reaches none
+{
+    let merged_inline: u64 = target_header.inline_word | other_header.inline_word;
+    let inline_changed: bool8 = merged_inline != target_header.inline_word;
+    let outcome: InlineBitsetMutation = match !other_header.spill_dirty {
+        true ->
+            InlineBitsetMutation {
+                header: InlineBitsetHeader {
+                    inline_word: merged_inline,
+                    spill_dirty: target_header.spill_dirty,
+                    spill_words_used: target_header.spill_words_used
+                },
+                changed_or_prev: inline_changed,
+                ok: true
+            },
+        false -> {
+            let other_used: u64 = match other_header.spill_words_used <= other_spill.length {
+                true -> other_header.spill_words_used,
+                false -> other_spill.length
+            };
+            match other_used <= target_spill.length {
+                false -> InlineBitsetMutation { header: target_header, changed_or_prev: false, ok: false },
+                true -> {
+                    let target_used: u64 = match target_header.spill_dirty && target_header.spill_words_used <= target_spill.length {
+                        true -> target_header.spill_words_used,
+                        false -> 0u64
+                    };
+                    let next_used: u64 = match other_used > target_used {
+                        true -> {
+                            fill_u64_range(target_spill, target_used, other_used, 0u64);
+                            other_used
+                        },
+                        false -> target_used
+                    };
+                    let spill_changed: bool8 = spill_union_loop(target_spill, other_spill, 0u64, other_used, false);
+                    InlineBitsetMutation {
+                        header: InlineBitsetHeader {
+                            inline_word: merged_inline,
+                            spill_dirty: true,
+                            spill_words_used: next_used
+                        },
+                        changed_or_prev: inline_changed || spill_changed,
+                        ok: true
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Intersects `(target_header, target_spill)` with `other` in O(1) for `<= 64`
+// bits and O(words) when spilled.
+machine spill_intersect_loop(
+    destination: @mutable [u64],
+    source: @[u64],
+    entry_index: u64,
+    limit: u64
+)
+    requires limit <= destination.length && limit <= source.length
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    match entry_index == limit {
+        true -> {},
+        false -> {
+            destination[entry_index] = destination[entry_index] & source[entry_index];
+            spill_intersect_loop(destination, source, entry_index + 1u64, limit)
+        }
+    };
+}
+
+public machine inline_bitset_intersect_with(
+    target_header: InlineBitsetHeader,
+    target_spill: @mutable [u64],
+    other_header: InlineBitsetHeader,
+    other_spill: @[u64]
+) -> InlineBitsetHeader
+    reaches none
+{
+    let intersected_inline: u64 = target_header.inline_word & other_header.inline_word;
+    let outcome: InlineBitsetHeader = match !target_header.spill_dirty {
+        true -> InlineBitsetHeader {
+                inline_word: intersected_inline,
+                spill_dirty: false,
+                spill_words_used: 0u64
+            },
+        false -> {
+            let target_used: u64 = match target_header.spill_words_used <= target_spill.length {
+                true -> target_header.spill_words_used,
+                false -> target_spill.length
+            };
+            match !other_header.spill_dirty {
+                true -> {
+                    fill_u64_range(target_spill, 0u64, target_used, 0u64);
+                    InlineBitsetHeader {
+                        inline_word: intersected_inline,
+                        spill_dirty: false,
+                        spill_words_used: 0u64
+                    }
+                },
+                false -> {
+                    let other_used: u64 = match other_header.spill_words_used <= other_spill.length {
+                        true -> other_header.spill_words_used,
+                        false -> other_spill.length
+                    };
+                    let common_words: u64 = match target_used <= other_used {
+                        true -> target_used,
+                        false -> other_used
+                    };
+                    spill_intersect_loop(target_spill, other_spill, 0u64, common_words);
+                    fill_u64_range(target_spill, common_words, target_used, 0u64);
+                    InlineBitsetHeader {
+                        inline_word: intersected_inline,
+                        spill_dirty: common_words > 0u64,
+                        spill_words_used: common_words
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Initializes an ascending one-bit iterator cursor over `(header, spill)`.
+public machine inline_bitset_iter_ones_start(
+    header: InlineBitsetHeader,
+    spill: @[u64]
+) -> InlineBitsetCursor
+    reaches none
+{
+    let limit: u64 = match header.spill_dirty {
+        false -> 0u64,
+        true ->
+            match header.spill_words_used <= spill.length {
+                true -> header.spill_words_used,
+                false -> spill.length
+            }
+    };
+    InlineBitsetCursor {
+        current_word: header.inline_word,
+        base_bit: 0u64,
+        next_spill_word: 0u64,
+        spill_limit: limit
+    }
+}
+
+machine advance_cursor_to_nonzero(
+    spill: @[u64],
+    next_word_index: u64,
+    spill_limit: u64
+) -> InlineBitsetCursor
+    requires spill_limit <= spill.length
+    requires next_word_index <= spill_limit
+    reaches none
+    terminates by spill_limit - next_word_index
+{
+    let outcome: InlineBitsetCursor = match next_word_index == spill_limit {
+        true -> InlineBitsetCursor {
+                current_word: 0u64,
+                base_bit: 0u64,
+                next_spill_word: spill_limit,
+                spill_limit: spill_limit
+            },
+        false -> {
+            let word: u64 = spill[next_word_index];
+            match word == 0u64 {
+                true -> advance_cursor_to_nonzero(spill, next_word_index + 1u64, spill_limit),
+                false ->
+                    match next_word_index < BITSET_INDEX_WORD_LIMIT {
+                        false -> InlineBitsetCursor {
+                                current_word: 0u64,
+                                base_bit: 0u64,
+                                next_spill_word: spill_limit,
+                                spill_limit: spill_limit
+                            },
+                        true ->
+                            InlineBitsetCursor {
+                                current_word: word,
+                                base_bit: 64u64 + (next_word_index * 64u64),
+                                next_spill_word: next_word_index + 1u64,
+                                spill_limit: spill_limit
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Yields the next set bit index in ascending order using lowest-bit clearing
+// (`word & (word - 1)`), mirroring Rust `InlineBitsetOnes::next`.
+public machine inline_bitset_iter_ones_next(
+    cursor: InlineBitsetCursor,
+    spill: @[u64]
+) -> InlineBitsetIterStep
+    reaches none
+{
+    let ready: InlineBitsetCursor = match cursor.current_word != 0u64 {
+        true -> cursor,
+        false -> {
+            let safe_limit: u64 = match cursor.spill_limit <= spill.length {
+                true -> cursor.spill_limit,
+                false -> spill.length
+            };
+            match cursor.next_spill_word <= safe_limit {
+                true -> advance_cursor_to_nonzero(spill, cursor.next_spill_word, safe_limit),
+                false -> InlineBitsetCursor {
+                        current_word: 0u64,
+                        base_bit: 0u64,
+                        next_spill_word: safe_limit,
+                        spill_limit: safe_limit
+                    }
+            }
+        }
+    };
+    let outcome: InlineBitsetIterStep = match ready.current_word == 0u64 {
+        true -> InlineBitsetIterStep { found: false, bit_index: 0u64, cursor: ready },
+        false -> {
+            let trailing_bit: u64 = ctz_u64(ready.current_word, 0u64);
+            let cleared_word: u64 = ready.current_word & (ready.current_word - 1u64);
+            InlineBitsetIterStep {
+                found: true,
+                bit_index: ready.base_bit +| trailing_bit,
+                cursor: InlineBitsetCursor {
+                    current_word: cleared_word,
+                    base_bit: ready.base_bit,
+                    next_spill_word: ready.next_spill_word,
+                    spill_limit: ready.spill_limit
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Growable `DynamicBuffer<u64>`-backed `InlineBitset`, `CrossedSet`, and
+// `VariantBitset` (zero heap allocation on `0..64`, unbounded dynamic spill
+// for `>= 64`, O(dirty) resets, zero fixed compile-time caps).
+// ---------------------------------------------------------------------------
+
+public data InlineBitset [linear] {
+    inline_word: u64;
+    spill: |dynamic_buffer|::DynamicBuffer<u64>;
+    spill_dirty: bool8;
+}
+
+public data InlineBitsetCreateOutcome {
+    case Ok(bitset: InlineBitset);
+    case Failed;
+}
+
+public data InlineBitsetUpdate [copy] {
+    ok: bool8;
+    changed_or_prev: bool8;
+}
+
+public machine inline_bitset_create(
+) -> InlineBitsetCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: InlineBitsetCreateOutcome = match |dynamic_buffer|::allocate::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> InlineBitsetCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as spill } ->
+            InlineBitsetCreateOutcome::Ok {
+                bitset: InlineBitset { inline_word: 0u64, spill: move spill, spill_dirty: false }
+            }
+    };
+    outcome
+}
+
+public machine inline_bitset_release(
+    bitset: InlineBitset
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { inline_word as _, spill, spill_dirty as _ } = move bitset;
+    |dynamic_buffer|::release::<u64>(move spill);
+}
+
+public machine inline_bitset_dyn_header(
+    bitset: @InlineBitset
+) -> InlineBitsetHeader
+    reaches none
+{
+    InlineBitsetHeader {
+        inline_word: bitset.inline_word,
+        spill_dirty: bitset.spill_dirty,
+        spill_words_used: bitset.spill.length
+    }
+}
+
+public machine inline_bitset_dyn_clear_dirty(
+    bitset: @mutable InlineBitset
+)
+    reaches none
+{
+    bitset.inline_word = 0u64;
+    match bitset.spill_dirty {
+        true -> {
+            let words: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable bitset.spill);
+            fill_u64_range(words, 0u64, words.length, 0u64);
+            bitset.spill_dirty = false;
+        },
+        false -> {}
+    };
+}
+
+public machine inline_bitset_dyn_set_all_ones(
+    bitset: @mutable InlineBitset,
+    count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    inline_bitset_dyn_clear_dirty(bitset);
+    let outcome: bool8 = match count == 0u64 {
+        true -> true,
+        false ->
+            match count <= 64u64 {
+                true -> {
+                    bitset.inline_word = low_bits_mask(count);
+                    true
+                },
+                false -> {
+                    let extra: u64 = count - 64u64;
+                    let full_words: u64 = extra >> 6u64;
+                    let rem_bits: u64 = extra & 63u64;
+                    let has_rem: u64 = match rem_bits > 0u64 {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let total_words: u64 = full_words + has_rem;
+                    match |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable bitset.spill, total_words) {
+                        false -> false,
+                        true -> {
+                            let words: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable bitset.spill);
+                            match full_words <= words.length {
+                                false -> false,
+                                true -> {
+                                    fill_u64_range(words, 0u64, full_words, BITSET_U64_MAX);
+                                    match rem_bits > 0u64 && full_words < words.length {
+                                        true -> {
+                                            words[full_words] = low_bits_mask(rem_bits);
+                                        },
+                                        false -> {}
+                                    };
+                                    bitset.inline_word = BITSET_U64_MAX;
+                                    bitset.spill_dirty = true;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine inline_bitset_dyn_insert(
+    bitset: @mutable InlineBitset,
+    bit_index: u64
+) -> InlineBitsetUpdate
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: InlineBitsetUpdate = match bit_index < 64u64 {
+        true -> {
+            let mask: u64 = bit_mask_u64(bit_index);
+            let newly_set: bool8 = (bitset.inline_word & mask) == 0u64;
+            bitset.inline_word = bitset.inline_word | mask;
+            InlineBitsetUpdate { ok: true, changed_or_prev: newly_set }
+        },
+        false -> {
+            let extra: u64 = bit_index - 64u64;
+            let word_index: u64 = extra >> 6u64;
+            let bit_offset: u64 = extra & 63u64;
+            match word_index < BITSET_INDEX_WORD_LIMIT {
+                false -> InlineBitsetUpdate { ok: false, changed_or_prev: false },
+                true ->
+                    match |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable bitset.spill, word_index + 1u64) {
+                        false -> InlineBitsetUpdate { ok: false, changed_or_prev: false },
+                        true -> {
+                            let words: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable bitset.spill);
+                            match word_index < words.length {
+                                false -> InlineBitsetUpdate { ok: false, changed_or_prev: false },
+                                true -> {
+                                    let mask: u64 = bit_mask_u64(bit_offset);
+                                    let current: u64 = words[word_index];
+                                    let newly_set: bool8 = (current & mask) == 0u64;
+                                    words[word_index] = current | mask;
+                                    bitset.spill_dirty = true;
+                                    InlineBitsetUpdate { ok: true, changed_or_prev: newly_set }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine inline_bitset_dyn_remove(
+    bitset: @mutable InlineBitset,
+    bit_index: u64
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match bit_index < 64u64 {
+        true -> {
+            let mask: u64 = bit_mask_u64(bit_index);
+            let was_set: bool8 = (bitset.inline_word & mask) != 0u64;
+            bitset.inline_word = bitset.inline_word & (BITSET_U64_MAX ^ mask);
+            was_set
+        },
+        false ->
+            match !bitset.spill_dirty {
+                true -> false,
+                false -> {
+                    let extra: u64 = bit_index - 64u64;
+                    let word_index: u64 = extra >> 6u64;
+                    let bit_offset: u64 = extra & 63u64;
+                    let words: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable bitset.spill);
+                    match word_index < words.length {
+                        false -> false,
+                        true -> {
+                            let mask: u64 = bit_mask_u64(bit_offset);
+                            let current: u64 = words[word_index];
+                            let was_set: bool8 = (current & mask) != 0u64;
+                            words[word_index] = current & (BITSET_U64_MAX ^ mask);
+                            was_set
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine inline_bitset_dyn_set(
+    bitset: @mutable InlineBitset,
+    bit_index: u64,
+    value: bool8
+) -> InlineBitsetUpdate
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: InlineBitsetUpdate = match value {
+        true -> {
+            let inserted: InlineBitsetUpdate = inline_bitset_dyn_insert(bitset, bit_index);
+            InlineBitsetUpdate {
+                ok: inserted.ok,
+                changed_or_prev: inserted.ok && !inserted.changed_or_prev
+            }
+        },
+        false -> InlineBitsetUpdate {
+                ok: true,
+                changed_or_prev: inline_bitset_dyn_remove(bitset, bit_index)
+            }
+    };
+    outcome
+}
+
+public machine inline_bitset_dyn_contains(
+    bitset: @InlineBitset,
+    bit_index: u64
+) -> bool8
+    reaches none
+{
+    inline_bitset_contains(inline_bitset_dyn_header(bitset), |dynamic_buffer|::as_slice::<u64>(@bitset.spill), bit_index)
+}
+
+public machine inline_bitset_dyn_all_set(
+    bitset: @InlineBitset,
+    count: u64
+) -> bool8
+    reaches none
+{
+    inline_bitset_all_set(inline_bitset_dyn_header(bitset), |dynamic_buffer|::as_slice::<u64>(@bitset.spill), count)
+}
+
+public machine inline_bitset_dyn_is_empty(
+    bitset: @InlineBitset
+) -> bool8
+    reaches none
+{
+    inline_bitset_is_empty(inline_bitset_dyn_header(bitset), |dynamic_buffer|::as_slice::<u64>(@bitset.spill))
+}
+
+public machine inline_bitset_dyn_exact_singleton(
+    bitset: @InlineBitset
+) -> InlineBitsetSingleton
+    reaches none
+{
+    inline_bitset_exact_singleton(inline_bitset_dyn_header(bitset), |dynamic_buffer|::as_slice::<u64>(@bitset.spill))
+}
+
+public machine inline_bitset_dyn_intersects(
+    left: @InlineBitset,
+    right: @InlineBitset
+) -> bool8
+    reaches none
+{
+    inline_bitset_intersects(
+        inline_bitset_dyn_header(left),
+        |dynamic_buffer|::as_slice::<u64>(@left.spill),
+        inline_bitset_dyn_header(right),
+        |dynamic_buffer|::as_slice::<u64>(@right.spill)
+    )
+}
+
+public machine inline_bitset_dyn_union_with(
+    target: @mutable InlineBitset,
+    other: @InlineBitset
+) -> InlineBitsetUpdate
+    reaches |virtual_memory|::OsPageMemory
+{
+    let merged_inline: u64 = target.inline_word | other.inline_word;
+    let inline_changed: bool8 = merged_inline != target.inline_word;
+    target.inline_word = merged_inline;
+    let outcome: InlineBitsetUpdate = match !other.spill_dirty {
+        true -> InlineBitsetUpdate { ok: true, changed_or_prev: inline_changed },
+        false -> {
+            let other_len: u64 = other.spill.length;
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable target.spill, other_len) {
+                false -> InlineBitsetUpdate { ok: false, changed_or_prev: inline_changed },
+                true -> {
+                    let target_words: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable target.spill);
+                    let other_words: @[u64] = |dynamic_buffer|::as_slice::<u64>(@other.spill);
+                    let limit: u64 = match target_words.length <= other_words.length {
+                        true -> target_words.length,
+                        false -> other_words.length
+                    };
+                    let spill_changed: bool8 = spill_union_loop(target_words, other_words, 0u64, limit, false);
+                    target.spill_dirty = true;
+                    InlineBitsetUpdate { ok: true, changed_or_prev: inline_changed || spill_changed }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine inline_bitset_dyn_intersect_with(
+    target: @mutable InlineBitset,
+    other: @InlineBitset
+)
+    reaches none
+{
+    target.inline_word = target.inline_word & other.inline_word;
+    match target.spill_dirty {
+        false -> {},
+        true -> {
+            let target_words: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable target.spill);
+            match !other.spill_dirty {
+                true -> {
+                    fill_u64_range(target_words, 0u64, target_words.length, 0u64);
+                    target.spill_dirty = false;
+                },
+                false -> {
+                    let other_words: @[u64] = |dynamic_buffer|::as_slice::<u64>(@other.spill);
+                    let common_words: u64 = match target_words.length <= other_words.length {
+                        true -> target_words.length,
+                        false -> other_words.length
+                    };
+                    spill_intersect_loop(target_words, other_words, 0u64, common_words);
+                    fill_u64_range(target_words, common_words, target_words.length, 0u64);
+                }
+            };
+        }
+    };
+}
+
+public machine inline_bitset_dyn_iter_ones(
+    bitset: @InlineBitset
+) -> InlineBitsetCursor
+    reaches none
+{
+    inline_bitset_iter_ones_start(inline_bitset_dyn_header(bitset), |dynamic_buffer|::as_slice::<u64>(@bitset.spill))
+}
+
+public machine inline_bitset_dyn_next_one(
+    bitset: @InlineBitset,
+    cursor: InlineBitsetCursor
+) -> InlineBitsetIterStep
+    reaches none
+{
+    inline_bitset_iter_ones_next(cursor, |dynamic_buffer|::as_slice::<u64>(@bitset.spill))
+}
+
+public machine inline_bitset_dyn_collect_ones(
+    bitset: @InlineBitset,
+    out_bits: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let initial_cursor: InlineBitsetCursor = inline_bitset_dyn_iter_ones(bitset);
+    let spill_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@bitset.spill);
+    let max_bits: u64 = match spill_slice.length < BITSET_INDEX_WORD_LIMIT {
+        true -> 64u64 + (spill_slice.length * 64u64),
+        false -> 64u64
+    };
+    collect_loop(spill_slice, initial_cursor, out_bits, max_bits)
+
+    machine collect_loop(
+        spill: @[u64],
+        cursor: InlineBitsetCursor,
+        out_bits: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        remaining: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let step: InlineBitsetIterStep = inline_bitset_iter_ones_next(cursor, spill);
+                match step.found {
+                    false -> true,
+                    true ->
+                        match |dynamic_buffer|::push_in_place::<u64>(out_bits, step.bit_index) {
+                            false -> false,
+                            true -> collect_loop(spill, step.cursor, out_bits, remaining - 1u64)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine inline_bitset_dyn_clone_into(
+    destination: @mutable InlineBitset,
+    source: @InlineBitset
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    inline_bitset_dyn_clear_dirty(destination);
+    inline_bitset_dyn_union_with(destination, source).ok
+}
+
+// ---------------------------------------------------------------------------
+// `CrossedSet`: per-walk crossed-entry block set backed by `InlineBitset`
+// plus `block_count` domain bound so out-of-range queries fail closed.
+// Mirrors Rust `bitset.rs::CrossedEntries`.
+// ---------------------------------------------------------------------------
+
+public data CrossedSet [linear] {
+    bits: InlineBitset;
+    block_count: u64;
+}
+
+public data CrossedSetCreateOutcome {
+    case Ok(crossed: CrossedSet);
+    case Failed;
+}
+
+public machine crossed_set_create(
+    block_count: u64
+) -> CrossedSetCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CrossedSetCreateOutcome = match inline_bitset_create() {
+        InlineBitsetCreateOutcome::Failed -> CrossedSetCreateOutcome::Failed,
+        InlineBitsetCreateOutcome::Ok { bitset } -> CrossedSetCreateOutcome::Ok {
+                crossed: CrossedSet { bits: move bitset, block_count: block_count }
+            }
+    };
+    outcome
+}
+
+public machine crossed_set_release(
+    crossed: CrossedSet
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { bits, block_count as _ } = move crossed;
+    inline_bitset_release(move bits);
+}
+
+public machine crossed_set_reset(
+    crossed: @mutable CrossedSet,
+    block_count: u64
+)
+    reaches none
+{
+    inline_bitset_dyn_clear_dirty(@mutable crossed.bits);
+    crossed.block_count = block_count;
+}
+
+public machine crossed_set_mark_crossed(
+    crossed: @mutable CrossedSet,
+    block_index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match block_index < crossed.block_count {
+        false -> false,
+        true -> inline_bitset_dyn_insert(@mutable crossed.bits, block_index).ok
+    };
+    outcome
+}
+
+public machine crossed_set_is_crossed(
+    crossed: @CrossedSet,
+    block_index: u64
+) -> bool8
+    reaches none
+{
+    block_index < crossed.block_count && inline_bitset_dyn_contains(@crossed.bits, block_index)
+}
+
+// Fail-closed: returns `true` iff `block_index < block_count` and NOT crossed.
+public machine crossed_set_is_uncrossed(
+    crossed: @CrossedSet,
+    block_index: u64
+) -> bool8
+    reaches none
+{
+    block_index < crossed.block_count && !inline_bitset_dyn_contains(@crossed.bits, block_index)
+}
+
+public machine crossed_set_materialize_bools(
+    crossed: @CrossedSet,
+    out_bools: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<bool8>(out_bools);
+    let outcome: bool8 = match |dynamic_buffer|::resize_fill_in_place::<bool8>(out_bools, crossed.block_count, false) {
+        false -> false,
+        true -> {
+            let bool_slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(out_bools);
+            let spill_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@crossed.bits.spill);
+            let initial_cursor: InlineBitsetCursor = inline_bitset_dyn_iter_ones(@crossed.bits);
+            let max_steps: u64 = match spill_slice.length < BITSET_INDEX_WORD_LIMIT {
+                true -> 64u64 + (spill_slice.length * 64u64),
+                false -> 64u64
+            };
+            mark_loop(spill_slice, initial_cursor, crossed.block_count, bool_slice, max_steps);
+            true
+        }
+    };
+    outcome
+
+    machine mark_loop(
+        spill: @[u64],
+        cursor: InlineBitsetCursor,
+        block_count: u64,
+        out_bools: @mutable [bool8],
+        remaining: u64
+    )
+        reaches none
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let step: InlineBitsetIterStep = inline_bitset_iter_ones_next(cursor, spill);
+                match step.found {
+                    false -> {},
+                    true -> {
+                        match step.bit_index < block_count && step.bit_index < out_bools.length {
+                            true -> {
+                                out_bools[step.bit_index] = true;
+                            },
+                            false -> {}
+                        };
+                        mark_loop(spill, step.cursor, block_count, out_bools, remaining - 1u64)
+                    }
+                }
+            }
+        };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `VariantBitset`: possible-variant bitmask for a sum place (`place_tag_mask`
+// fast path, zero hard cap for `> 64` variants). Mirrors Rust `SumTagMask`.
+// ---------------------------------------------------------------------------
+
+public data VariantBitset [linear] {
+    bits: InlineBitset;
+}
+
+public data VariantBitsetCreateOutcome {
+    case Ok(variants: VariantBitset);
+    case Failed;
+}
+
+public machine variant_bitset_empty(
+) -> VariantBitsetCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: VariantBitsetCreateOutcome = match inline_bitset_create() {
+        InlineBitsetCreateOutcome::Failed -> VariantBitsetCreateOutcome::Failed,
+        InlineBitsetCreateOutcome::Ok { bitset } -> VariantBitsetCreateOutcome::Ok { variants: VariantBitset { bits: move bitset } }
+    };
+    outcome
+}
+
+public machine variant_bitset_all_variants(
+    variant_count: u64
+) -> VariantBitsetCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: VariantBitsetCreateOutcome = match inline_bitset_create() {
+        InlineBitsetCreateOutcome::Failed -> VariantBitsetCreateOutcome::Failed,
+        InlineBitsetCreateOutcome::Ok { bitset as raw_bits } -> {
+            mutable bits: InlineBitset = move raw_bits;
+            match inline_bitset_dyn_set_all_ones(@mutable bits, variant_count) {
+                true -> VariantBitsetCreateOutcome::Ok { variants: VariantBitset { bits: move bits } },
+                false -> {
+                    inline_bitset_release(move bits);
+                    VariantBitsetCreateOutcome::Failed
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine variant_bitset_release(
+    variants: VariantBitset
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { bits } = move variants;
+    inline_bitset_release(move bits);
+}
+
+public machine variant_bitset_clear(
+    variants: @mutable VariantBitset
+)
+    reaches none
+{
+    inline_bitset_dyn_clear_dirty(@mutable variants.bits);
+}
+
+public machine variant_bitset_insert_variant(
+    variants: @mutable VariantBitset,
+    variant_index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    inline_bitset_dyn_insert(@mutable variants.bits, variant_index).ok
+}
+
+public machine variant_bitset_exclude_variant(
+    variants: @mutable VariantBitset,
+    variant_index: u64
+) -> bool8
+    reaches none
+{
+    inline_bitset_dyn_remove(@mutable variants.bits, variant_index)
+}
+
+public machine variant_bitset_join_with(
+    target: @mutable VariantBitset,
+    other: @VariantBitset
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    inline_bitset_dyn_union_with(@mutable target.bits, @other.bits).ok
+}
+
+public machine variant_bitset_intersect_with(
+    target: @mutable VariantBitset,
+    other: @VariantBitset
+)
+    reaches none
+{
+    inline_bitset_dyn_intersect_with(@mutable target.bits, @other.bits);
+}
+
+public machine variant_bitset_contains(
+    variants: @VariantBitset,
+    variant_index: u64
+) -> bool8
+    reaches none
+{
+    inline_bitset_dyn_contains(@variants.bits, variant_index)
+}
+
+public machine variant_bitset_is_empty(
+    variants: @VariantBitset
+) -> bool8
+    reaches none
+{
+    inline_bitset_dyn_is_empty(@variants.bits)
+}
+
+public machine variant_bitset_exact_variant(
+    variants: @VariantBitset
+) -> InlineBitsetSingleton
+    reaches none
+{
+    inline_bitset_dyn_exact_singleton(@variants.bits)
 }

@@ -1,12 +1,20 @@
 // Build plan for Stage 06 storage log (place interning, write ceiling,
-// reaching-write indexing, pure-value projections, extent-descriptor safety,
-// and package field moves).
+// full LoweredProgram store derivation, overlay validation, retained mutable
+// loan invalidations, call identity transfers, CSR reaching-write indexing,
+// pure-value projections, extent-descriptor safety, and package field moves).
 
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use log_test.omg as test_mod;
+use store_log_test.omg as store_log_test_mod;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_storage_log" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/lowered-program" }), @vm_services[..]);
     _ = builder.tests.group::<|test_mod|::StorageLogTests::run>();
+    _ = builder.tests.group::<|store_log_test_mod|::StoreLogSymbolicTests::run>();
 }
