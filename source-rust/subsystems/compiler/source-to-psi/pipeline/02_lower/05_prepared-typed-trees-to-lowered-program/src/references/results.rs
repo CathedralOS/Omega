@@ -117,14 +117,32 @@ pub(crate) fn graph_unavailable(module: &TerminalModule, error: DescriptorGraphE
     refusal
 }
 
-// Keep the serial working set bounded even without a tile index.
+// Keep the dispatch width bounded even when one immutable closure serves
+// the entire pass. Dynamic calls need the original roots for each wave.
+pub(super) fn analysis_batches<'a>(
+    analyses: &ModuleAnalyses<'_>,
+    waves: &'a mut [Vec<usize>],
+    share: bool,
+) -> std::slice::ChunksMut<'a, Vec<usize>> {
+    let width = if share
+        && analyses.module().machines.len() <= crate::KEEP_WARM_STORAGE_MACHINES
+        && waves.len() > 1
+        && !analyses.has_dynamic_calls()
+    {
+        waves.len()
+    } else {
+        1
+    };
+    waves.chunks_mut(width)
+}
+
 pub(super) fn analysis_waves(
     module: &TerminalModule,
     analyses: &ModuleAnalyses<'_>,
     slots: Vec<usize>,
     parallel: bool,
 ) -> Vec<Vec<usize>> {
-    if slots.len() > crate::ANALYSIS_WAVE
+    if slots.len() > crate::MACHINE_WAVE
         || (parallel && slots.len() > 1 && analyses.tiles().get(0).is_some())
     {
         analyses
@@ -215,7 +233,7 @@ pub(crate) fn publish(
             })
             .collect();
         let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
-        let waves = analysis_waves(module, &analyses, active_slots, parallel);
+        let mut waves = analysis_waves(module, &analyses, active_slots, parallel);
         let can_share_wave_graph = elaboration.nominal_calls.is_empty()
             && scoped.values().all(|positions| positions.is_empty())
             && dynamic_roots.is_empty();
@@ -226,10 +244,10 @@ pub(crate) fn publish(
                 .map_or(u64::MAX, |(machine_id, _)| machine_id.get())
         };
         let keep_earlier = |slot: &mut Option<Refusal>, candidate: Refusal| {
-            let replace = slot
+            let keep = slot
                 .as_ref()
-                .is_none_or(|existing| refusal_key(&candidate) < refusal_key(existing));
-            if replace {
+                .is_some_and(|existing| refusal_key(&candidate) >= refusal_key(existing));
+            if !keep {
                 *slot = Some(candidate);
             }
         };
@@ -239,17 +257,14 @@ pub(crate) fn publish(
         let mut retained_error: Option<Refusal> = None;
         let mut successor_error: Option<Refusal> = None;
         let mut parent_error: Option<Refusal> = None;
-        for (wave_index, mut wave_slots) in waves.into_iter().enumerate() {
-            // Release the preceding wave even when a deferred diagnostic
-            // skipped its successor or parent pass.
+        for (wave_index, batch) in
+            analysis_batches(&analyses, &mut waves, can_share_wave_graph).enumerate()
+        {
             if evict_between_waves && wave_index != 0 {
                 analyses.evict_storage_wave();
             }
-            if wave_slots.len() > 1 && !wave_slots.is_sorted() {
-                wave_slots.sort_unstable();
-            }
             let shared_graph = if can_share_wave_graph {
-                let roots = wave_slots.iter().map(|&slot| module.machines[slot].id);
+                let roots = batch.iter().flatten().map(|&slot| module.machines[slot].id);
                 match analyses.descriptor_closure_for_wave(
                     DescriptorSlotKind::BorrowedStorage,
                     roots,
@@ -264,69 +279,74 @@ pub(crate) fn publish(
             } else {
                 None
             };
-            let (mut upgraded_views, precomputed_retained_calls) = match publish_retained_call_loans(
-                &analyses,
-                shared_graph.as_ref(),
-                &mut elaboration.tables,
-                &mut elaboration.sources,
-                &wave_slots,
-                &callers,
-                &dynamic_roots,
-                parallel,
-            ) {
-                Ok(result) => result,
-                Err(error) => {
-                    keep_earlier(&mut retained_error, error);
+            for wave_slots in batch {
+                if !wave_slots.is_sorted() {
+                    wave_slots.sort_unstable();
+                }
+                let (mut upgraded_views, precomputed_retained_calls) =
+                    match publish_retained_call_loans(
+                        &analyses,
+                        shared_graph.as_ref(),
+                        &mut elaboration.tables,
+                        &mut elaboration.sources,
+                        wave_slots,
+                        &callers,
+                        &dynamic_roots,
+                        parallel,
+                    ) {
+                        Ok(result) => result,
+                        Err(error) => {
+                            keep_earlier(&mut retained_error, error);
+                            continue;
+                        }
+                    };
+                if retained_error.is_some() {
                     continue;
                 }
-            };
-            if retained_error.is_some() {
-                continue;
-            }
-            let mut successor_loans = match publish_successor_loans(
-                module,
-                analyses.type_index(),
-                &mut elaboration.tables,
-                &mut elaboration.sources,
-                &wave_slots,
-                finished_slots,
-                parallel,
-            ) {
-                Ok(loans) => loans,
-                Err(error) => {
-                    keep_earlier(&mut successor_error, error);
+                let mut successor_loans = match publish_successor_loans(
+                    module,
+                    analyses.type_index(),
+                    &mut elaboration.tables,
+                    &mut elaboration.sources,
+                    wave_slots,
+                    finished_slots,
+                    parallel,
+                ) {
+                    Ok(loans) => loans,
+                    Err(error) => {
+                        keep_earlier(&mut successor_error, error);
+                        continue;
+                    }
+                };
+                if successor_error.is_some() {
                     continue;
                 }
-            };
-            if successor_error.is_some() {
-                continue;
+                // Some library callers supply sparse or reordered catalogs. Keep the
+                // original order within each machine when grouping those rows.
+                if !successor_loans.is_sorted_by_key(|loan| loan.machine) {
+                    successor_loans.sort_by_key(|loan| loan.machine);
+                }
+                if !upgraded_views.is_sorted_by_key(|view| view.machine) {
+                    upgraded_views.sort_by_key(|view| view.machine);
+                }
+                if let Err(error) = publish_parents(
+                    &analyses,
+                    shared_graph.as_ref(),
+                    &elaboration.nominal_calls,
+                    &mut elaboration.tables,
+                    &elaboration.sources,
+                    &elaboration.names,
+                    &successor_loans,
+                    &upgraded_views,
+                    precomputed_retained_calls,
+                    &scoped,
+                    wave_slots,
+                    finished_slots,
+                    parallel,
+                ) {
+                    keep_earlier(&mut parent_error, error);
+                }
             }
-            // Some library callers supply sparse or reordered catalogs. Keep the
-            // original order within each machine when grouping those rows.
-            if !successor_loans.is_sorted_by_key(|loan| loan.machine) {
-                successor_loans.sort_by_key(|loan| loan.machine);
-            }
-            if !upgraded_views.is_sorted_by_key(|view| view.machine) {
-                upgraded_views.sort_by_key(|view| view.machine);
-            }
-            if let Err(error) = publish_parents(
-                &analyses,
-                shared_graph.as_ref(),
-                &elaboration.nominal_calls,
-                &mut elaboration.tables,
-                &elaboration.sources,
-                &elaboration.names,
-                &successor_loans,
-                &upgraded_views,
-                precomputed_retained_calls,
-                &scoped,
-                &wave_slots,
-                finished_slots,
-                parallel,
-            ) {
-                keep_earlier(&mut parent_error, error);
-            }
-            drop(shared_graph);
         }
         if let Some(error) = retained_error.or(successor_error).or(parent_error) {
             return Err(error);
@@ -604,7 +624,7 @@ fn publish_retained_call_loans(
                     {
                         recorded_state
                     } else {
-                        let no_active = analysis.stored_effects(callee).is_none_or(|effects| {
+                        let no_active = analysis.stored_effects(callee).into_iter().all(|effects| {
                             effects.iter().all(|effect| {
                                 use terminal_semantics::descriptor_results::DescriptorStoredOrigin as Origin;
                                 !effect.origins.is_empty()
@@ -1337,25 +1357,32 @@ fn publish_results(
         .filter_map(|&id| module.machine_position(id))
         .collect();
     let full_evict = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
-    let waves = analysis_waves(module, &analyses, selected_slots, parallel);
+    let mut waves = analysis_waves(module, &analyses, selected_slots, parallel);
     let mut results = Vec::new();
-    for wave_slots in waves {
-        let wave_ids: Vec<MachineId> = wave_slots
-            .iter()
-            .map(|&slot| module.machines[slot].id)
-            .collect();
+    let share = nominal_calls.is_empty() && scoped.values().all(|positions| positions.is_empty());
+    for batch in analysis_batches(&analyses, &mut waves, share) {
         let graph = analyses
-            .borrowed_storage_closure(wave_ids.iter().copied(), nominal_calls, &scoped)
+            .borrowed_storage_closure(
+                batch.iter().flatten().map(|&slot| module.machines[slot].id),
+                nominal_calls,
+                &scoped,
+            )
             .map_err(|error| graph_unavailable(module, error))?;
-        let wave_out = map_with_analysis(
-            parallel,
-            wave_ids,
-            || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
-            || (),
-            |analysis, (), id| solve(analysis, id),
-        );
+        for wave_slots in batch {
+            let wave_ids: Vec<MachineId> = wave_slots
+                .iter()
+                .map(|&slot| module.machines[slot].id)
+                .collect();
+            let wave_out = map_with_analysis(
+                parallel,
+                wave_ids,
+                || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
+                || (),
+                |analysis, (), id| solve(analysis, id),
+            );
+            results.extend(wave_slots.iter().copied().zip(wave_out));
+        }
         drop(graph);
-        results.extend(wave_slots.into_iter().zip(wave_out));
         if full_evict {
             analyses.evict_storage_wave();
         }

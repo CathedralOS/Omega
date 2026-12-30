@@ -40,7 +40,38 @@ pub(crate) struct ModuleWalks<'m> {
     analyses: Option<ModuleAnalyses<'m>>,
 }
 
+pub(crate) struct PlanningWave<'a> {
+    walks: &'a ModuleWalks<'a>,
+    rows: Option<terminal_semantics::module_analyses::AffineWave<'a>>,
+}
+
+impl PlanningWave<'_> {
+    pub(crate) fn module(&self) -> &TerminalModule {
+        self.walks.module()
+    }
+    pub(crate) fn affine(
+        &self,
+        machine: MachineId,
+    ) -> Result<MachineAffine<'_>, plain_affine::Error> {
+        match &self.rows {
+            Some(rows) => rows.affine(machine),
+            None => self.walks.affine(machine),
+        }
+    }
+}
+
 impl<'m> ModuleWalks<'m> {
+    // A write invalidates the snapshot. Rebind before planning a stale tail.
+    pub(crate) fn planning_wave(&self, slots: impl IntoIterator<Item = usize>) -> PlanningWave<'_> {
+        PlanningWave {
+            walks: self,
+            rows: self
+                .analyses
+                .as_ref()
+                .map(|analyses| analyses.affine_wave(slots)),
+        }
+    }
+
     pub(crate) fn waves(&self, slots: &[usize], width: usize) -> Vec<Vec<usize>> {
         self.analyses.as_ref().map_or_else(
             || {
@@ -274,7 +305,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
         &TerminalMachine,
         &[terminal_psi::StructuralTypeDeclaration],
     ) -> Option<Plan>,
-    plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
+    plan: impl Fn(&PlanningWave<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<ApplyOutcome, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, DirtySlots), Error> {
@@ -330,7 +361,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
             std::collections::BinaryHeap::new();
         let mut emitted: Vec<bool> = Vec::new();
         while !pending.is_empty() {
-            let waves = if pending.len() > crate::PLAN_WAVE || (parallel && carried.is_some()) {
+            let waves = if pending.len() > crate::MACHINE_WAVE || (parallel && carried.is_some()) {
                 carried
                     .as_ref()
                     .map(|bundle| bundle.tiles())
@@ -360,8 +391,9 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                             &summary_dirty,
                         )
                     };
+                    let planning = walks.planning_wave(wave.iter().copied());
                     let fill = |(pos, planned): (usize, &mut Option<Plan>)| {
-                        *planned = Some(plan(&walks, &module.machines[wave[pos]]));
+                        *planned = Some(plan(&planning, &module.machines[wave[pos]]));
                     };
                     if parallel && wave.len() > 1 {
                         wave_plans.par_iter_mut().enumerate().for_each(fill);
@@ -429,8 +461,10 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                                 &local_dirty,
                                 &summary_dirty,
                             );
+                            let planning =
+                                walks.planning_wave(stale_positions.iter().map(|&pos| wave[pos]));
                             let refreshed = map_ordered(parallel, &stale_positions, |&tail| {
-                                (tail, plan(&walks, &module.machines[wave[tail]]))
+                                (tail, plan(&planning, &module.machines[wave[tail]]))
                             });
                             if evict_between_waves {
                                 walks.evict_storage_wave();
@@ -486,11 +520,11 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                     if applied[slot] {
                         continue;
                     }
-                    let stale = pre_settled[slot]
+                    let valid = pre_settled[slot]
                         .as_ref()
                         .and_then(&reads)
-                        .is_none_or(|deps| deps.iter().any(|dep| mutated.contains(*dep)));
-                    if stale {
+                        .is_some_and(|deps| deps.iter().all(|dep| !mutated.contains(*dep)));
+                    if !valid {
                         pre_settled[slot] = None;
                         pending.push(slot);
                     }
@@ -522,7 +556,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     }
 
     let all_slots: Vec<usize> = (0..count).collect();
-    let waves = if count > crate::PLAN_WAVE || (parallel && carried.is_some()) {
+    let waves = if count > crate::MACHINE_WAVE || (parallel && carried.is_some()) {
         carried
             .as_ref()
             .map(|bundle| bundle.tiles())
@@ -579,9 +613,10 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                         &summary_dirty,
                     )
                 };
+                let planning = walks.planning_wave(wave.iter().copied());
                 let fill = |(pos, planned): (usize, &mut Option<Plan>)| {
                     if planned.is_none() {
-                        *planned = Some(plan(&walks, &module.machines[wave[pos]]));
+                        *planned = Some(plan(&planning, &module.machines[wave[pos]]));
                     }
                 };
                 if parallel && wave.len() > 1 {
@@ -684,8 +719,10 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                         &local_dirty,
                         &summary_dirty,
                     );
+                    let planning =
+                        walks.planning_wave(stale_positions.iter().map(|&pos| wave[pos]));
                     let refreshed = map_ordered(parallel, &stale_positions, |&tail| {
-                        (tail, plan(&walks, &module.machines[wave[tail]]))
+                        (tail, plan(&planning, &module.machines[wave[tail]]))
                     });
                     if evict_between_waves {
                         walks.evict_storage_wave();

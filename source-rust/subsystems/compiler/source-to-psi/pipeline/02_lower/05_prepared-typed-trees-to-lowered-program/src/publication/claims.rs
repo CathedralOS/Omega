@@ -231,13 +231,14 @@ pub(crate) fn publish(
                 && carried
                     .as_ref()
                     .and_then(|bundle| bundle.tiles().get(slot))
-                    .is_none_or(|row| row.claims_work())
+                    .into_iter()
+                    .all(|row| row.claims_work())
         })
         .collect();
     let mut carried_out = carried;
     let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
     let parallel = worker_budget::current_workers() > 1;
-    let waves = if parallel && missing_slots.len() > crate::MACHINE_WAVE {
+    let waves = if missing_slots.len() > crate::MACHINE_WAVE {
         carried_out
             .as_ref()
             .map(|bundle| bundle.tiles())
@@ -261,7 +262,8 @@ pub(crate) fn publish(
                 &dirty.local_only,
                 &dirty.summary_changed,
             );
-            let plan = |&slot: &usize| walks.affine(module.machines[slot].id)?.plan_claims();
+            let planning = walks.planning_wave(wave_slots.iter().copied());
+            let plan = |&slot: &usize| planning.affine(module.machines[slot].id)?.plan_claims();
             let out = crate::lower::machine_order::map_ordered(
                 parallel && wave_slots.len() > 1,
                 wave_slots,
@@ -475,6 +477,57 @@ mod tests {
     }
 
     #[test]
+    fn finished_storage_and_claims_match_across_worker_counts() {
+        for count in [12, 330] {
+            let run = |workers| {
+                worker_budget::ExecutionBudget::with_workers(workers)
+                    .unwrap()
+                    .run(|| {
+                        let mut program = crate::elaboration::lower_side_table_program(
+                            &mut Default::default(),
+                            &mut Default::default(),
+                            Default::default(),
+                        )
+                        .unwrap();
+                        program.module =
+                            claiming_callers((1..=count).map(|owner| (owner + 1).min(count)));
+                        for machine in &program.module.machines {
+                            let mut sources = MachineSources::default();
+                            let absent = || {
+                                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent)
+                            };
+                            sources.operations.push(absent().into());
+                            sources.edges.push(absent().into());
+                            assert_eq!(program.sources.push(sources), machine.id);
+                            program.tables.machines.push(Default::default());
+                            program.names.push(Default::default());
+                        }
+                        crate::elaboration::finish_side_table_storage(
+                            id(1),
+                            &mut program,
+                            Default::default(),
+                        )
+                        .unwrap();
+                        for machine in &program.module.machines {
+                            assert_eq!(
+                                machine.blocks[0].operations[0].kind.claim_transfers().len(),
+                                1
+                            );
+                        }
+                        (
+                            program.module,
+                            format!("{:?}{:?}", program.tables, program.sources),
+                        )
+                    })
+            };
+            let serial = run(1);
+            for workers in [4, 16] {
+                assert_eq!(serial, run(workers));
+            }
+        }
+    }
+
+    #[test]
     fn layered_claims_and_plans_match_across_worker_counts() {
         use crate::lower::machine_order::{
             ApplyOutcome, MachineOrderPass, plan_then_apply_speculative_outcomes,
@@ -562,7 +615,9 @@ mod tests {
                     (module, applied)
                 })
         };
-        assert_eq!(run(1), run(16));
+        let serial = run(1);
+        assert_eq!(serial, run(4));
+        assert_eq!(serial, run(16));
     }
 
     #[test]

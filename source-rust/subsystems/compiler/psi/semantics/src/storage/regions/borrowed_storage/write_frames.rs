@@ -32,7 +32,7 @@ impl std::fmt::Display for WriteFrameError {
 }
 
 const WRITE_FRAME_WAVE_MACHINES: usize = 512;
-const KEEP_WARM_WRITE_FRAME_MACHINES: usize = 16_384;
+use crate::module_analyses::KEEP_WARM_WRITE_FRAME_MACHINES;
 
 fn frame_analyses(
     module: &terminal_psi::TerminalModule,
@@ -87,6 +87,25 @@ pub fn bottom_up_slot_waves(
 }
 
 impl crate::module_analyses::ModuleSummaryTable {
+    // Propagate all root memberships together, in caller-first component order.
+    // Recursive peers reach the same set of descendants.
+    pub(crate) fn propagate_roots(offsets: &[u32], edges: &[u32], masks: &mut [u64]) {
+        let count = offsets.len() - 1;
+        recursive_call_order(&vec![false; count], offsets, edges, |component| {
+            for word in masks.chunks_exact_mut(count) {
+                let mut roots = 0;
+                for &slot in component {
+                    roots |= word[slot];
+                    for &caller in &edges[offsets[slot] as usize..offsets[slot + 1] as usize] {
+                        roots |= word[caller as usize];
+                    }
+                }
+                for &slot in component {
+                    word[slot] = roots;
+                }
+            }
+        });
+    }
     pub(crate) fn recursive_slots(offsets: &[u32], edges: &[u32]) -> Vec<bool> {
         let mut recursive = vec![false; offsets.len() - 1];
         recursive_call_order(&vec![false; recursive.len()], offsets, edges, |component| {
@@ -104,7 +123,7 @@ impl crate::module_analyses::ModuleSummaryTable {
         slots: &[usize],
         max_wave: usize,
     ) -> Vec<Vec<usize>> {
-        slot_waves(module, slots, max_wave, self.get(0).map(|_| self), 1)
+        self.descriptor_waves(module, slots, max_wave)
     }
 
     // Descriptor workers can resolve a missing callee on demand within a
@@ -115,12 +134,12 @@ impl crate::module_analyses::ModuleSummaryTable {
         slots: &[usize],
         max_wave: usize,
     ) -> Vec<Vec<usize>> {
-        let min_wave = if slots.len() < 256 {
+        let min_wave = if slots.len() <= 256 {
             1
         } else {
             (worker_budget::current_workers() * 4).max(64).min(max_wave)
         };
-        slot_waves(module, slots, max_wave, Some(self), min_wave)
+        slot_waves(module, slots, max_wave, self.get(0).map(|_| self), min_wave)
     }
 }
 
@@ -237,7 +256,10 @@ fn slot_waves(
         while let Some(mut group) = levels.next() {
             // Never pull a wide level into a sparse tail, even when there
             // is room left in the current eviction batch.
-            while group.len() < min_wave
+            // Publish the deepest callees (including recursive leaves) before
+            // planning their first callers against the resulting contracts.
+            while !waves.is_empty()
+                && group.len() < min_wave
                 && let Some(next) = levels
                     .next_if(|next| next.len() < min_wave && group.len() + next.len() <= max_wave)
             {
@@ -367,8 +389,8 @@ fn recursive_call_order(
     order
 }
 
-/// Compute selected frames in bounded call-graph waves. Only completed
-/// summaries and call edges carry over to the next group of callers.
+/// Compute selected frames in bounded call-graph waves. Shared storage
+/// remains available to subsequent passes on warm modules.
 pub fn inferred_published_write_frames_for_in(
     analyses: &mut crate::module_analyses::ModuleAnalyses<'_>,
     _selected_operations: impl Iterator<Item = MachineId>,
@@ -454,18 +476,26 @@ fn derive_write_frames(
         .then(|| crate::descriptors::dataflow::ModuleSummaries::for_replaced_rows(module));
     let mut override_cache = (checked_provider_count > 0)
         .then(|| crate::module_analyses::WriteFrameOverrideCache::new(module.machines.len()));
-    // Preserve input rows until their own wave. Other rows are temporary
-    // even when reached through a callback or an excluded machine.
-    // Stage 05 owns the tiled rows through frame publication. Independent
-    // inference borrows its input rows and must release temporary callees.
-    let keep_storage_rows = keep_warm_module && analyses.tiles().get(0).is_some();
-    if keep_storage_rows && checked_provider_count == 0 {
+    if keep_warm_module && checked_provider_count == 0 {
+        // Standalone partial queries borrow their input cache. Keep all rows
+        // through the last wave, then return only the temporary workspace.
+        let borrowed = (included_slots.len() < module.machines.len()
+            && analyses.tiles().get(0).is_none())
+        .then(|| analyses.warm_borrowed_storage_slots());
         let rows = analyses.borrowed_storage_write_frame_rows_for(&included_slots, unreadable)?;
         infer_shared_frames(analyses, &rows, waves, &mut frames)?;
+        if let Some(input) = borrowed {
+            let crate::DescriptorRows::Shared { mut members, .. } = rows else {
+                unreachable!("write-frame closures use the shared row family")
+            };
+            members.retain(|&slot| !input[slot]);
+            if !members.is_empty() {
+                analyses.evict_borrowed_storage_slots(&members);
+            }
+        }
         return Ok(frames);
     }
-    let mut warm = (!keep_storage_rows && module.machines.len() > WRITE_FRAME_WAVE_MACHINES)
-        .then(|| analyses.warm_borrowed_storage_slots());
+    let mut warm = (!keep_warm_module).then(|| analyses.warm_borrowed_storage_slots());
     for wave_slots in waves {
         let rows = if checked_provider_count == 0 {
             let shared_rows =
@@ -1553,6 +1583,7 @@ mod tests {
                 })
         };
         let serial = run(1);
+        assert_eq!(serial, run(4));
         assert_eq!(serial, run(16));
         for machine in &module.machines {
             assert_eq!(serial.get(machine.id), Some(&Some(Vec::new())));
@@ -1659,8 +1690,27 @@ mod tests {
                     let mut analyses =
                         crate::ModuleAnalyses::new_for_storage(&module, parallel).unwrap();
                     let slots = (0..330).collect::<Vec<_>>();
+                    let wave = analyses.affine_wave(slots.iter().copied());
+                    for slot in [0, 1, 29, 30, 63, 64, 329] {
+                        let root = module.machines[slot].id;
+                        let individual = analyses
+                            .descriptor_closure(
+                                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                                [root],
+                            )
+                            .unwrap();
+                        assert!(
+                            wave.view(root)
+                                .unwrap()
+                                .machine_ids()
+                                .eq(individual.view().machine_ids())
+                        );
+                    }
+                    drop(wave);
                     for width in [WRITE_FRAME_WAVE_MACHINES, slots.len()] {
-                        let waves = analyses.tiles().descriptor_waves(&module, &slots, width);
+                        let waves = analyses
+                            .tiles()
+                            .bottom_up_slot_waves_from_tiles(&module, &slots, width);
                         assert!(waves.len() <= 8);
                         assert_eq!(waves[0], (30..330).collect::<Vec<_>>());
                         assert_eq!(
@@ -1700,7 +1750,9 @@ mod tests {
                     (frames, ends)
                 })
         };
-        assert_eq!(run(1), run(16));
+        let serial = run(1);
+        assert_eq!(serial, run(4));
+        assert_eq!(serial, run(16));
     }
 
     #[test]
@@ -2421,16 +2473,14 @@ mod tests {
         assert!(!marked[1]);
     }
     #[test]
-    fn streaming_write_frame_validation_agrees_across_multi_wave_evictions() {
+    fn untiled_write_frame_validation_keeps_warm_rows_across_waves() {
         use semantic_vocabulary::{BlockId, ContractId, EdgeId, OperationId};
         use terminal_psi::{
             Block, MachineContract, Operation, OperationKind, OperationResult,
             RegisterTargetApplicability, TerminalMachine, TerminalModule, Terminator,
         };
 
-        // 600 machines force multiple bottom-up waves
-        // with inter-wave call edges so `evict_descriptor_rows()` exercises `callees_by_slot`
-        // and `ModuleSummaries` handoff across wave boundaries.
+        // A chain longer than a single wave exercises untiled row reuse.
         let mut module = TerminalModule::declarations();
         for ordinal in 1u64..=600 {
             let machine_id = MachineId::new(ordinal).unwrap();
