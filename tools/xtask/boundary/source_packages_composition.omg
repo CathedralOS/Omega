@@ -36,6 +36,8 @@ public machine permits(
     reaches none
 {
     let psi_root: @[u8] = "source/subsystems/compiler/psi";
+    let verify_root: @[u8] = "source/subsystems/compiler/psi/verify";
+    let verify_stages_root: @[u8] = "source/subsystems/compiler/psi/verify/stages";
     let semantics_root: @[u8] = "source/subsystems/compiler/psi/semantics";
     let wire_root: @[u8] = "source/subsystems/compiler/psi/artifact/wire";
     let codec_root: @[u8] = "source/subsystems/compiler/psi/artifact/codec";
@@ -44,7 +46,12 @@ public machine permits(
         |support|::pipe_contains("|source/subsystems/compiler/psi|source/subsystems/compiler/psi/semantics|source/subsystems/compiler/psi/semantics/proofs|source/subsystems/package-manager|source/subsystems/source|", owner) ->
             bool_to_grant(|support|::under(dependency, owner)),
         |byte_buffer|::bytes_equal(owner, wire_root) || |byte_buffer|::bytes_equal(owner, codec_root) -> check_strict_children(wire_root, dependency),
-        |byte_buffer|::bytes_equal(owner, "source/subsystems/compiler/psi/verify") -> check_strict_children(psi_root, dependency),
+        |byte_buffer|::bytes_equal(owner, verify_root) -> check_strict_children(psi_root, dependency),
+        !|byte_buffer|::bytes_equal(owner, verify_stages_root) && |support|::under(owner, verify_stages_root) ->
+            bool_to_grant(!|byte_buffer|::bytes_equal(dependency, psi_root) && |support|::under(dependency, psi_root) && (!|support|::under(
+                dependency,
+                verify_root
+            ) || (!|byte_buffer|::bytes_equal(dependency, owner) && |support|::under(dependency, owner)))),
         |support|::pipe_contains("|source/subsystems/compiler/psi/semantics/verifiers/callables_packages_and_content_verifier|source/subsystems/compiler/psi/semantics/verifiers/ownership_and_sync_verifier|", owner) ->
             check_strict_children(semantics_root, dependency),
         |byte_buffer|::bytes_equal(owner, interpreter_root) ->
