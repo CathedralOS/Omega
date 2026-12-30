@@ -639,11 +639,7 @@ machine transfer_value(
         facts: @|lowered_types|::LoweredTypes,
         type_id: u32
     ) -> bool8 {
-        let kind: u8 = |lowered_types|::type_kind(@facts.pool, type_id);
-        let owner: u64 = |lowered_types|::type_data_a(@facts.pool, type_id) as u64;
-        let is_affine: bool8 = (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && owner > 0u64 && (owner - 1u64) < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT
-            && |lowered_program|::is_affine_record(program, owner - 1u64);
-        |value_storage|::reference_free(program, facts, type_id) && !is_affine
+        |value_storage|::reference_free(program, facts, type_id) && is_safe_copy_field_type(program, facts, type_id, 8u32)
     }
 
     machine scan_plain_in_block(
@@ -939,92 +935,6 @@ machine transfer_value(
             }
         };
         outcome
-    }
-
-    machine field_schema_for_record(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|lowered_types|::LoweredTypes,
-        owner_type_id: u32,
-        variant: u64
-    ) -> |lowered_program|::SourceRecord {
-        let owner_sym: u32 = |lowered_types|::type_data_a(@facts.pool, owner_type_id);
-        let outcome: |lowered_program|::SourceRecord = match {
-            variant == 0u64 -> |lowered_program|::record_for(program, owner_sym),
-            variant <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && |lowered_types|::case_matches_subject(facts, variant as u32, owner_type_id) ->
-                |lowered_program|::payload_for(program, owner_sym, variant as u32),
-            _ -> |lowered_program|::SourceRecord::Absent
-        };
-        outcome
-    }
-
-    machine all_affine_fields_moved(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|lowered_types|::LoweredTypes,
-        workspace: @|check_workspace|::MachineCheckWorkspace,
-        root: u32,
-        resident: u64,
-        variant: u64
-    ) -> bool8 {
-        let outcome: bool8 = match resident >= program.locals.length {
-            true -> false,
-            false -> {
-                let owner_ty: u32 = |lowered_program|::locals_at(program, resident).type_id as u32;
-                match field_schema_for_record(program, facts, owner_ty, variant) {
-                    |lowered_program|::SourceRecord::Fields { first, count } ->
-                        scan_moved(program, facts, workspace, root, owner_ty, first as u64, 0u64, count as u64),
-                    _ -> false
-                }
-            }
-        };
-        outcome
-
-        machine scan_moved(
-            program: @|lowered_program|::LoweredProgram,
-            facts: @|lowered_types|::LoweredTypes,
-            workspace: @|check_workspace|::MachineCheckWorkspace,
-            root: u32,
-            owner_ty: u32,
-            first: u64,
-            offset: u64,
-            count: u64
-        ) -> bool8
-            requires offset <= count
-            terminates by count - offset
-        {
-            let outcome: bool8 = match offset == count {
-                true -> true,
-                false -> {
-                    let fslot: u64 = first +| offset;
-                    match fslot >= program.field_count || fslot >= program.fields.length {
-                        true -> false,
-                        false -> {
-                            let frow: |lowered_program|::SourceField = |lowered_program|::fields_at(program, fslot);
-                            let applied: u32 = |lowered_types|::applied_field_type(facts, owner_ty, frow.symbol);
-                            let fty: u32 = match applied != |lowered_types|::TYPE_NONE {
-                                true -> applied,
-                                false -> frow.type_id as u32
-                            };
-                            let fkind: u8 = |lowered_types|::type_kind(@facts.pool, fty);
-                            let fowner: u64 = |lowered_types|::type_data_a(@facts.pool, fty) as u64;
-                            let is_safe_copy: bool8 = fkind == |lowered_types|::TY_KIND_UNIT || fkind == |lowered_types|::TY_KIND_BOOL || fkind == |lowered_types|::TY_KIND_INT
-                                || fkind == |lowered_types|::TY_KIND_FLOAT || fkind == |lowered_types|::TY_KIND_POLICY_INTEGER || fkind == |lowered_types|::TY_KIND_CONST_INTEGER
-                                || fkind == |lowered_types|::TY_KIND_STR || fkind == |lowered_types|::TY_KIND_SLICE || fkind == |lowered_types|::TY_KIND_REFERENCE
-                                || fkind == |lowered_types|::TY_KIND_MACHINE || ((fkind == |lowered_types|::TY_KIND_DATA || fkind == |lowered_types|::TY_KIND_GENERIC_INSTANCE)
-                                && fowner > 0u64 && (fowner - 1u64) < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && !|lowered_program|::is_affine_record(
-                                program,
-                                fowner - 1u64
-                            ));
-                            let field_ok: bool8 = is_safe_copy || |check_workspace|::partial_field_is_moved(workspace, root, offset);
-                            match field_ok {
-                                false -> false,
-                                true -> scan_moved(program, facts, workspace, root, owner_ty, first, offset + 1u64, count)
-                            }
-                        }
-                    }
-                }
-            };
-            outcome
-        }
     }
 
     // Emit the move where its field is evaluated. Every remaining affine
@@ -1534,6 +1444,112 @@ public machine is_linear_record(
     record_slot < facts.publication.multiplicity.length && |publication|::multiplicity_at(@facts.publication, record_slot) == |semantics|::MULTIPLICITY_LINEAR
 }
 
+machine field_schema_for_record(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    owner_type_id: u32,
+    variant: u64
+) -> |lowered_program|::SourceRecord {
+    let owner_sym: u32 = |lowered_types|::type_data_a(@facts.pool, owner_type_id);
+    let outcome: |lowered_program|::SourceRecord = match {
+        variant == 0u64 -> |lowered_program|::record_for(program, owner_sym),
+        variant <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && |lowered_types|::case_matches_subject(facts, variant as u32, owner_type_id) ->
+            |lowered_program|::payload_for(program, owner_sym, variant as u32),
+        _ -> |lowered_program|::SourceRecord::Absent
+    };
+    outcome
+}
+
+machine all_affine_fields_moved(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    root: u32,
+    resident: u64,
+    variant: u64
+) -> bool8 {
+    let outcome: bool8 = match resident >= program.locals.length {
+        true -> false,
+        false -> {
+            let owner_ty: u32 = |lowered_program|::locals_at(program, resident).type_id as u32;
+            match field_schema_for_record(program, facts, owner_ty, variant) {
+                |lowered_program|::SourceRecord::Fields { first, count } ->
+                    scan_moved(program, facts, workspace, root, owner_ty, first as u64, 0u64, count as u64),
+                _ -> false
+            }
+        }
+    };
+    outcome
+
+    machine scan_moved(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        root: u32,
+        owner_ty: u32,
+        first: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let fslot: u64 = first +| offset;
+                match fslot >= program.field_count || fslot >= program.fields.length {
+                    true -> false,
+                    false -> {
+                        let frow: |lowered_program|::SourceField = |lowered_program|::fields_at(program, fslot);
+                        let applied: u32 = |lowered_types|::applied_field_type(facts, owner_ty, frow.symbol);
+                        let fty: u32 = match applied != |lowered_types|::TYPE_NONE {
+                            true -> applied,
+                            false -> frow.type_id as u32
+                        };
+                        let is_safe_copy: bool8 = is_safe_copy_field_type(program, facts, fty, 8u32);
+                        let field_ok: bool8 = is_safe_copy || |check_workspace|::partial_field_is_moved(workspace, root, offset);
+                        match field_ok {
+                            false -> false,
+                            true -> scan_moved(program, facts, workspace, root, owner_ty, first, offset + 1u64, count)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Returns true iff `type_id` is provably safe to discard as an unmoved field
+// during structural decomposition: scalars, references, machines, non-affine
+// non-linear records, and fixed-length arrays whose element type is recursively
+// safe-copy. Fails closed on affine/linear records, arrays containing affine or
+// linear elements, generic parameters, atomics, unknown kinds, and depth == 0.
+machine is_safe_copy_field_type(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    type_id: u32,
+    depth: u32
+) -> bool8
+    terminates by depth
+{
+    let kind: u8 = |lowered_types|::type_kind(@facts.pool, type_id);
+    let outcome: bool8 = match {
+        depth == 0u32 -> false,
+        kind == |lowered_types|::TY_KIND_UNIT || kind == |lowered_types|::TY_KIND_BOOL || kind == |lowered_types|::TY_KIND_INT || kind == |lowered_types|::TY_KIND_FLOAT || kind == |lowered_types|::TY_KIND_POLICY_INTEGER || kind == |lowered_types|::TY_KIND_CONST_INTEGER || kind == |lowered_types|::TY_KIND_STR || kind == |lowered_types|::TY_KIND_SLICE || kind == |lowered_types|::TY_KIND_REFERENCE || kind == |lowered_types|::TY_KIND_MACHINE ->
+            true,
+        kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE -> {
+            let owner: u64 = |lowered_types|::type_data_a(@facts.pool, type_id) as u64;
+            owner > 0u64 && (owner - 1u64) < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && !|lowered_program|::is_affine_record(program, owner - 1u64)
+                && !is_linear_record(facts, owner - 1u64)
+        },
+        kind == |lowered_types|::TY_KIND_ARRAY -> is_safe_copy_field_type(program, facts, |lowered_types|::type_data_a(@facts.pool, type_id), depth - 1u32),
+        _ -> false
+    };
+    outcome
+}
+
 // Returns true iff `type_id` owns a non-erased `[linear]` structural value
 // (directly as a data/generic record or inside a fixed-length array).
 public machine is_linear_type(
@@ -1731,6 +1747,14 @@ public machine transfer_decompose(
                                                     |check_workspace|::set_state_restorable_field(states, resident, 0u64);
                                                     |cverdict|::set_moved_into_local(verdict, source_slot, instruction_id);
                                                     |check_workspace|::set_val_moved_block(workspace, source_slot, (block_local + 1u64) as u32);
+                                                    let decompose_complete: bool8 = !is_linear_type(facts, source_type, 8u32) || all_affine_fields_moved(
+                                                        program,
+                                                        facts,
+                                                        workspace,
+                                                        root,
+                                                        resident,
+                                                        0u64
+                                                    );
                                                     |check_workspace|::append_partial_move(
                                                         workspace,
                                                         |check_workspace|::PartialFieldMove {
@@ -1738,7 +1762,7 @@ public machine transfer_decompose(
                                                             variant: 0u64,
                                                             field_offset: 18446744073709551615u64,
                                                             is_param: |lowered_program|::locals_at(program, resident).is_param,
-                                                            all_affine_moved: true,
+                                                            all_affine_moved: decompose_complete,
                                                             machine_idx: machine_idx,
                                                             inst_id: instruction_id,
                                                             related_id: root
