@@ -427,12 +427,37 @@ machine finalize_admission(
     rows: @mutable [|policy|::AuthoredFormationRow],
     events: @[|policy|::ExecutedDeclarationEvent],
     output: @mutable [|policy|::AdmittedTestGroupRow]
-) -> |policy|::DeclarationAdmission {
+) -> |policy|::DeclarationAdmission
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: |policy|::DeclarationAdmission = match status == |policy|::DECL_OK {
         false -> refused(status),
         true -> {
             sort_rows_stable(rows);
-            |policy|::admit_test_groups(|tickets|::returned_to(@session.host.roots, session.groups.owner) == true, @rows[..], events, output)
+            let limit: u64 = match events.length < output.length {
+                true -> events.length,
+                false -> output.length
+            };
+            match limit > 9223372036854775807u64 {
+                true -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
+                false ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(limit * 2u64 + 1u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                            mutable owned: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+                            let slots: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable owned);
+                            let checked: |policy|::DeclarationAdmission = |policy|::admit_test_groups(
+                                |tickets|::returned_to(@session.host.roots, session.groups.owner),
+                                @rows[..],
+                                events,
+                                output,
+                                slots
+                            );
+                            |dynamic_buffer|::release::<u64>(move owned);
+                            checked
+                        }
+                    }
+            }
         }
     };
     outcome

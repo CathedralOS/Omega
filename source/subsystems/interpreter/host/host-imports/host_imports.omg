@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 // Package entry point for `interpreter_host_imports`.
 //
 // Directory map:
@@ -209,43 +210,43 @@ public machine hi_translate_wasi_errno_to_preview2(
 }
 
 public machine hi_original_home_table_get_slice(
-    header: |entry_index|::Header,
+    header: @|entry_index|::Index,
     entries: @[|home_table|::OriginalHomeEntry],
-    slots: @[u32],
     namespace_id: u64,
     allocation_id: u64
 ) -> |home_table|::OriginalHomeLookup {
-    |home_table|::lookup(header, entries, slots, namespace_id, allocation_id)
+    |home_table|::lookup(header, entries, namespace_id, allocation_id)
 }
 
 public machine hi_original_home_table_insert_slice(
-    header: @mutable |entry_index|::Header,
+    header: @mutable |entry_index|::Index,
     entries: @mutable [|home_table|::OriginalHomeEntry],
-    slots: @mutable [u32],
     namespace_id: u64,
     allocation_id: u64,
     home_index: u64
-) -> bool8 {
-    |home_table|::insert(header, entries, slots, namespace_id, allocation_id, home_index)
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |home_table|::insert(header, entries, namespace_id, allocation_id, home_index)
 }
 
 public machine hi_completed_shape_table_get_slice(
-    header: |entry_index|::Header,
+    header: @|entry_index|::Index,
     entries: @[|shape_table|::CompletedShapeEntry],
-    slots: @[u32],
     structural_type_id: u64,
     public_shape_id: u16
 ) -> |shape_table|::CompletedShapeLookup {
-    |shape_table|::lookup(header, entries, slots, structural_type_id, public_shape_id)
+    |shape_table|::lookup(header, entries, structural_type_id, public_shape_id)
 }
 
 public machine hi_completed_shape_table_insert_slice(
-    header: @mutable |entry_index|::Header,
+    header: @mutable |entry_index|::Index,
     entries: @mutable [|shape_table|::CompletedShapeEntry],
-    slots: @mutable [u32],
     structural_type_id: u64,
     public_shape_id: u16,
     node_index: u64
-) -> bool8 {
-    |shape_table|::insert(header, entries, slots, structural_type_id, public_shape_id, node_index)
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |shape_table|::insert(header, entries, structural_type_id, public_shape_id, node_index)
 }

@@ -543,13 +543,15 @@ public machine admit_boundary_marshaling_and_effect(
             let expected_keys: [u64; 1] = [request.expected_access_view_key];
             let establishments: [|binputs_views|::AccessViewEstablishmentRow; 1] = [request.access_view_row];
             mutable handles: [u64; 1] = [0u64];
-            let view_status: u8 = |binputs_views|::validate_access_view_establishments(
+            mutable buckets: [|binputs_views|::PlaceBucket; 1];
+            let view_status: u8 = |binputs_views|::validate_access_view_establishments_in(
                 @path_segments[..],
                 @expected_keys[..],
                 1u64,
                 @establishments[..],
                 1u64,
-                @mutable handles[..]
+                @mutable handles[..],
+                @mutable buckets[..]
             );
             match view_status != |binputs_views|::ACCESS_VIEW_STATUS_OK {
                 true ->

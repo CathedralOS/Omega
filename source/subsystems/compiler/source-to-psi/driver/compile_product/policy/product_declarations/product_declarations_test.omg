@@ -1,7 +1,10 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use product_declarations.omg;
 
 public trait CompilerDriverProductDeclarationsTests {
     machine run()
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -335,6 +338,7 @@ public machine test_dense_parent_graph_visits_each_service_once()
 
 public machine test_group_admission_closed_requirements_and_duplicate_refusal()
     satisfies CompilerDriverProductDeclarationsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let formations: [|product_declarations|::AuthoredFormationRow; 2] = [
@@ -398,12 +402,15 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
         }
     ];
 
+    check_many_applications(@formations[..], events_ok[0u64]);
     mutable groups: [|product_declarations|::AdmittedTestGroupRow; 2];
+    mutable slots: [u64; 4];
     let admitted: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_test_groups(
         true,
         formations[..],
         events_ok[..],
-        @mutable groups[..]
+        @mutable groups[..],
+        @mutable slots[..]
     );
     require_true(admitted.status == |product_declarations|::DECL_OK && admitted.count == 2);
     require_true(groups[0].adapter_symbol_id == 950 && groups[0].closed_requirement_symbol_id == 9001);
@@ -416,7 +423,8 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
         true,
         formations[..],
         repeated[..],
-        @mutable groups[0..1]
+        @mutable groups[0..1],
+        @mutable slots[..]
     );
     require_true(duplicate.status == |product_declarations|::DECL_DUPLICATE_TEST_GROUP && duplicate.count == 0);
     repeated[1].closed_requirement_symbol_id = 9002;
@@ -424,7 +432,8 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
         true,
         formations[..],
         repeated[..],
-        @mutable groups[..]
+        @mutable groups[..],
+        @mutable slots[..]
     );
     require_true(unconfigured.status == |product_declarations|::DECL_OPERAND_INVALID && unconfigured.count == 0);
     repeated[1].has_evaluated_configuration = true;
@@ -432,7 +441,8 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
         true,
         formations[..],
         repeated[..],
-        @mutable groups[..]
+        @mutable groups[..],
+        @mutable slots[..]
     );
     require_true(distinct.status == |product_declarations|::DECL_OK && distinct.count == 2 && groups[1].closed_requirement_symbol_id == 9002);
     repeated[1].closed_requirement_symbol_id = 0;
@@ -440,19 +450,79 @@ public machine test_group_admission_closed_requirements_and_duplicate_refusal()
         true,
         formations[..],
         repeated[..],
-        @mutable groups[..]
+        @mutable groups[..],
+        @mutable slots[..]
     );
     require_true(missing.status == |product_declarations|::DECL_OPERAND_INVALID && missing.count == 0);
 }
 
+machine check_many_applications(
+    formations: @[|product_declarations|::AuthoredFormationRow],
+    event: |product_declarations|::ExecutedDeclarationEvent
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable events: [|product_declarations|::ExecutedDeclarationEvent; 2050];
+    mutable groups: [|product_declarations|::AdmittedTestGroupRow; 2049];
+    fill(@mutable events[..], event, 0u64);
+    events[2049u64].closed_requirement_symbol_id = events[0u64].closed_requirement_symbol_id;
+    match |dynamic_buffer|::allocate_zeroed::<u64>(4099u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable owned: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+            let admitted: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_test_groups(
+                true,
+                formations,
+                @events[..2049u64],
+                @mutable groups[..],
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable owned)
+            );
+            let duplicate: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_test_groups(
+                true,
+                formations,
+                @events[..],
+                @mutable groups[..],
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable owned)
+            );
+            |dynamic_buffer|::release::<u64>(move owned);
+            require_true(admitted.status == |product_declarations|::DECL_OK && admitted.count == 2049u64);
+            require_true(groups[2048u64].closed_requirement_symbol_id == 2049u64 && groups[2048u64].event_ordinal == 2048u64);
+            require_true(duplicate.status == |product_declarations|::DECL_DUPLICATE_TEST_GROUP && duplicate.count == 0u64);
+        }
+    };
+
+    machine fill(
+        events: @mutable [|product_declarations|::ExecutedDeclarationEvent],
+        event: |product_declarations|::ExecutedDeclarationEvent,
+        index: u64
+    )
+        requires index <= events.length
+        terminates by events.length - index
+    {
+        match index < events.length {
+            false -> {},
+            true -> {
+                events[index] = event;
+                events[index].closed_requirement_symbol_id = index + 1u64;
+                fill(events, event, index + 1u64)
+            }
+        };
+    }
+}
+
 public machine test_interleaved_declarations_past_sixteen()
     satisfies CompilerDriverProductDeclarationsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable formations: [|product_declarations|::AuthoredFormationRow; 40];
     mutable events: [|product_declarations|::ExecutedDeclarationEvent; 40];
     mutable services: [u64; 20];
     mutable groups: [|product_declarations|::AdmittedTestGroupRow; 20];
+    mutable slots: [u64; 40];
     fill(@mutable formations[..], @mutable events[..], 0);
     let audits: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_service_audits(
         true,
@@ -464,7 +534,8 @@ public machine test_interleaved_declarations_past_sixteen()
         true,
         formations[..],
         events[..],
-        @mutable groups[..]
+        @mutable groups[..],
+        @mutable slots[..]
     );
     require_true(audits.status == |product_declarations|::DECL_OK && audits.count == 20);
     require_true(registered.status == |product_declarations|::DECL_OK && registered.count == 20);
@@ -473,14 +544,16 @@ public machine test_interleaved_declarations_past_sixteen()
         true,
         formations[..],
         events[..],
-        @mutable groups[0..19]
+        @mutable groups[0..19],
+        @mutable slots[..]
     );
     require_true(short.status == |product_declarations|::DECL_CAPACITY_EXCEEDED && short.count == 0);
     let empty: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_test_groups(
         true,
         formations[..],
         events[0..0],
-        @mutable groups[0..0]
+        @mutable groups[0..0],
+        @mutable slots[..]
     );
     require_true(empty.status == |product_declarations|::DECL_OK && empty.count == 0);
 

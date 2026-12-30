@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 use boundary_effects.omg;
 use boundary_effects_support_test.omg as test_support;
 use boundary_predicates.omg;
@@ -9,6 +10,7 @@ use processor_state_and_supplies.omg;
 
 public trait InterpreterEmbeddingBoundaryEffectsTests {
     machine run()
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -429,6 +431,7 @@ public machine test_original_storage_roots_loans_and_scalar_path_binary_search()
 
 public machine test_boundary_predicates_observation_phases_nan_and_postconditions()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Mirrors `completion_observes_only_shared_borrows`.
@@ -1593,6 +1596,7 @@ public machine test_wired_all_boundary_effects_entrypoints()
 
 public machine test_boundary_effects_unbounded_predicates_80_and_processor_state_32()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. 80-node proposition DAG (> legacy 64-node cap)
@@ -1765,6 +1769,7 @@ public machine test_boundary_effects_unbounded_predicates_80_and_processor_state
 
 public machine test_boundary_predicates_atomicity_nan_and_enum_hardening()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Unknown scalar value_kind fails closed in scalar_value_has_literal and bind_scalar_value.
@@ -2061,6 +2066,7 @@ public machine test_boundary_results_buffers_loans_storage_and_processor_hardeni
 
 public machine test_predicate_subgraph_float_operands_custody_and_processor_target_hardening()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. PROP_IEEE_FLOAT_COMPARE validates the sibling operand even when the other is UndeterminedNaN.
@@ -2201,6 +2207,7 @@ public machine test_mixed_sum_and_inline_atomic_host_custody()
 
 public machine test_unbounded_processor_state_and_proposition_dag_growth_twins()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Positive/negative twin past legacy 16-entry ProcessorStateEnvironment cap (24 registers/MSRs/ports).
@@ -2243,7 +2250,7 @@ public machine test_unbounded_processor_state_and_proposition_dag_growth_twins()
         1u64
     ) == |processor_state_and_supplies|::STATE_ERR_TABLE_FULL);
 
-    // 2. Positive/negative twin past the 512-node inline stack fast path in boundary_predicates (600 nodes).
+    // A shared child must not consume the depth budget of its siblings.
     mutable nodes: [|boundary_predicates|::PropositionNode; 600];
     |test_support|::fill_conjunction_chain(@mutable nodes[..], 0u64);
     mutable truth_scratch: [u8; 600];
@@ -2251,6 +2258,25 @@ public machine test_unbounded_processor_state_and_proposition_dag_growth_twins()
     let parameter_tags: [u64; 0] = [];
     let arguments: [|boundary_predicates|::ScalarArgumentSummary; 0] = [];
     let roots: [u64; 1] = [599u64];
+    let observation: |boundary_predicates|::ReturnedAggregateObservation = |boundary_predicates|::ReturnedAggregateObservation { .. };
+    |test_support|::require_true(|boundary_predicates|::evaluate_closed_proposition_with_scratch(
+        @nodes[..],
+        599u64,
+        599u64,
+        @mutable truth_scratch[..],
+        @bound_scratch[..],
+        0u64,
+        observation
+    ) == |boundary_predicates|::TRUTH_UNKNOWN);
+    |test_support|::require_true(|boundary_predicates|::evaluate_closed_proposition_with_scratch(
+        @nodes[..],
+        599u64,
+        600u64,
+        @mutable truth_scratch[..],
+        @bound_scratch[..],
+        0u64,
+        observation
+    ) == |boundary_predicates|::TRUTH_TRUE);
     |test_support|::require_true(|boundary_predicates|::validate_input_requirements_with_scratch(
         @roots[..],
         1u64,
@@ -2276,4 +2302,21 @@ public machine test_unbounded_processor_state_and_proposition_dag_growth_twins()
         @mutable truth_scratch[..],
         @nodes[..]
     ) == |boundary_predicates|::PRED_ERR_INPUT_REQUIREMENT_FALSE);
+}
+
+public machine test_predicate_cycles_and_deciding_siblings()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let entries: [|boundary_predicates|::BoundScalarEntry; 0] = [];
+    mutable nodes: [|boundary_predicates|::PropositionNode; 3] = [
+        |test_support|::binary_proposition(|boundary_predicates|::PROP_DISJUNCTION, 1u64, 2u64),
+        |test_support|::binary_proposition(|boundary_predicates|::PROP_NEGATION, 1u64, 0u64),
+        |test_support|::proposition_node(|boundary_predicates|::PROP_TRUTH)
+    ];
+    |test_support|::require_true(|test_support|::evaluate_closed_proposition_local(@nodes[..], 0u64, 1u64, @entries[..], 0u64) == |boundary_predicates|::TRUTH_UNKNOWN);
+    |test_support|::require_true(|test_support|::evaluate_closed_proposition_local(@nodes[..], 0u64, 2u64, @entries[..], 0u64) == |boundary_predicates|::TRUTH_TRUE);
+    nodes[2u64].kind = |boundary_predicates|::PROP_FALSEHOOD;
+    |test_support|::require_true(|test_support|::evaluate_closed_proposition_local(@nodes[..], 0u64, 3u64, @entries[..], 0u64) == |boundary_predicates|::TRUTH_UNKNOWN);
 }

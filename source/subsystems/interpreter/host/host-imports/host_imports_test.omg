@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 use host_imports_dispatch.omg as import_dispatch;
 use host_imports.omg;
 use io/numerics_and_io.omg;
@@ -24,6 +25,7 @@ use host_imports_support_test.omg as support;
 
 public trait InterpreterHostImportsTests {
     machine run()
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -128,6 +130,7 @@ public machine test_c_string_length_descriptor_mode_and_buffered_streams()
 
 public machine test_native_provider_interval_sweep_placements_and_service_reach()
     satisfies InterpreterHostImportsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let disjoint_intervals: [|provider_codecs|::StorageByteInterval; 3] = [
@@ -212,6 +215,7 @@ public machine test_native_provider_interval_sweep_placements_and_service_reach(
 
 public machine test_native_provider_record_shapes_leases_and_repetition_offsets()
     satisfies InterpreterHostImportsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Sorted public child intervals: zero-sized children allowed, overlaps rejected.
@@ -230,32 +234,19 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
     |support|::expect(|provider_shapes|::verify_public_record_child_intervals(@overlapping_children[..], 2u64, 16u64) == |provider_shapes|::RECORD_INTERVAL_OVERLAPS_OR_UNSORTED);
 
     // Retaining a prefix must hide later nodes even for the same type.
-    let completed_entries: [|shape_table|::CompletedShapeEntry; 3] = [
-        |shape_table|::CompletedShapeEntry { structural_type_id: 1u64, node_index: 2u64, .. },
-        |shape_table|::CompletedShapeEntry {
-            structural_type_id: 1u64,
-            public_shape_id: 3u16,
-            node_index: 5u64
-        },
-        |shape_table|::CompletedShapeEntry {
-            structural_type_id: 4u64,
-            public_shape_id: 1u16,
-            node_index: 9u64
-        }
-    ];
-    let no_slots: [u32; 0] = [];
-    mutable completed: |entry_index|::Header;
-    |support|::expect(!|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 1u64, 0u16).found);
-    completed.entry_count = 1u64;
-    |support|::expect(|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 1u64, 0u16).node_index == 2u64);
-    |support|::expect(!|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 1u64, 3u16).found);
-    completed.entry_count = 2u64;
-    |support|::expect(!|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 1u64, 2u16).found);
-    completed.entry_count = 3u64;
-    |support|::expect(|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 1u64, 3u16).node_index == 5u64);
-    |support|::expect(|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 1u64, 0u16).node_index == 2u64);
-    |support|::expect(|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 4u64, 1u16).node_index == 9u64);
-    |support|::expect(!|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 2u64, 0u16).found);
+    mutable completed_entries: [|shape_table|::CompletedShapeEntry; 3];
+    mutable completed: |entry_index|::Index = |support|::new_index();
+    |support|::expect(!|shape_table|::lookup(@completed, @completed_entries[..], 1u64, 0u16).found);
+    |support|::expect(|shape_table|::insert(@mutable completed, @mutable completed_entries[..], 1u64, 0u16, 2u64));
+    |support|::expect(|shape_table|::lookup(@completed, @completed_entries[..], 1u64, 0u16).node_index == 2u64);
+    |support|::expect(!|shape_table|::lookup(@completed, @completed_entries[..], 1u64, 3u16).found);
+    |support|::expect(|shape_table|::insert(@mutable completed, @mutable completed_entries[..], 1u64, 3u16, 5u64));
+    |support|::expect(!|shape_table|::lookup(@completed, @completed_entries[..], 1u64, 2u16).found);
+    |support|::expect(|shape_table|::insert(@mutable completed, @mutable completed_entries[..], 4u64, 1u16, 9u64));
+    |support|::expect(|shape_table|::lookup(@completed, @completed_entries[..], 1u64, 3u16).node_index == 5u64);
+    |support|::expect(|shape_table|::lookup(@completed, @completed_entries[..], 1u64, 0u16).node_index == 2u64);
+    |support|::expect(|shape_table|::lookup(@completed, @completed_entries[..], 4u64, 1u16).node_index == 9u64);
+    |support|::expect(!|shape_table|::lookup(@completed, @completed_entries[..], 2u64, 0u16).found);
 
     // Offset-indexed integer record matching: u64 (0..8) + [u32; 2] (8..16) + ref (16..24) = 24 bytes, align 8.
     let contracts: [|provider_shapes|::IntegerRecordContract; 3] = [
@@ -363,6 +354,7 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
     };
     |support|::expect(|provider_shapes|::capture_satisfies_reference_dependency(stored_dependency, |provider_shapes|::ACCESS_SHARED, 1u64, true, 2u64));
     |support|::expect(!|provider_shapes|::capture_satisfies_reference_dependency(stored_dependency, |provider_shapes|::ACCESS_SHARED, 1u64, true, 1u64));
+    |entry_index|::release(move completed);
 }
 
 public machine test_clock_environment_and_wasm_host_runtime()
@@ -1482,6 +1474,7 @@ public machine test_native_provider_reference_outputs_and_pointer_plan()
 
 public machine test_native_provider_original_homes_and_parameter_admission()
     satisfies InterpreterHostImportsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Host address provenance rules (host address or null only).
@@ -1678,6 +1671,7 @@ public machine test_native_provider_original_homes_and_parameter_admission()
 
 public machine test_host_imports_fail_closed_invariants()
     satisfies InterpreterHostImportsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Unknown clock namespace rejected even for selector 0.
@@ -1831,202 +1825,183 @@ public machine test_wired_all_host_imports_entrypoints()
 
 public machine test_completed_shape_lookup_survives_slot_buffer_growth()
     satisfies InterpreterHostImportsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable header: |entry_index|::Header;
+    mutable header: |entry_index|::Index = |support|::new_index();
     mutable entries: [|shape_table|::CompletedShapeEntry; 48];
-    mutable slots: [u32; 128];
-    |support|::insert_completed_shapes_via_facade(@mutable header, @mutable entries[..], @mutable slots[0u64..64u64], 17u64, 0u64);
-    let before: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(
-        header,
-        @entries[..],
-        @slots[0u64..64u64],
-        2000u64,
-        0u16
-    );
+    |support|::insert_completed_shapes_via_facade(@mutable header, @mutable entries[..], 17u64, 0u64);
+    let before: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(@header, @entries[..], 2000u64, 0u16);
     |support|::expect(before.found && before.node_index == 8000u64);
-    let after: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(header, @entries[..], @slots[..], 2000u64, 0u16);
-    |support|::expect(after.found && after.node_index == 8000u64);
-    |support|::expect(header.entry_count == 17u64 && header.slot_count == 64u64);
-    |support|::expect(|shape_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 2000u64, 0u16, 0u64));
+    |support|::expect(header.entry_count == 17u64 && header.slots.length == 64u64);
+    |support|::expect(|shape_table|::insert(@mutable header, @mutable entries[..], 2000u64, 0u16, 0u64));
     |support|::expect(header.entry_count == 17u64);
-    |support|::insert_completed_shapes_via_facade(@mutable header, @mutable entries[..], @mutable slots[..], 40u64, 17u64);
-    |support|::expect(header.slot_count == 128u64);
-    let updated: |shape_table|::CompletedShapeLookup = |shape_table|::lookup(header, @entries[..], @slots[..], 2000u64, 0u16);
+    |support|::insert_completed_shapes_via_facade(@mutable header, @mutable entries[..], 40u64, 17u64);
+    |support|::expect(header.slots.length == 128u64);
+    let updated: |shape_table|::CompletedShapeLookup = |shape_table|::lookup(@header, @entries[..], 2000u64, 0u16);
     |support|::expect(updated.found && updated.node_index == 0u64);
 
     // Keep equal semantic types with different public shapes distinct.
-    |support|::expect(|shape_table|::insert(@mutable header, @mutable entries[..], @mutable slots[0u64..32u64], 2000u64, 1u16, 42u64));
-    |support|::expect(header.slot_count == 0u64 && header.entry_count == 41u64);
-    |support|::expect(|shape_table|::lookup(header, @entries[..], @slots[..], 2000u64, 1u16).node_index == 42u64);
-    |support|::expect(|shape_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 2000u64, 2u16, 43u64));
-    |support|::expect(header.slot_count == 128u64 && header.entry_count == 42u64);
-    let original: |shape_table|::CompletedShapeLookup = |shape_table|::lookup(header, @entries[..], @slots[..], 2000u64, 0u16);
+    |support|::expect(|shape_table|::insert(@mutable header, @mutable entries[..], 2000u64, 1u16, 42u64));
+    |support|::expect(header.entry_count == 41u64);
+    |support|::expect(|shape_table|::lookup(@header, @entries[..], 2000u64, 1u16).node_index == 42u64);
+    |support|::expect(|shape_table|::insert(@mutable header, @mutable entries[..], 2000u64, 2u16, 43u64));
+    |support|::expect(header.slots.length == 128u64 && header.entry_count == 42u64);
+    let original: |shape_table|::CompletedShapeLookup = |shape_table|::lookup(@header, @entries[..], 2000u64, 0u16);
     |support|::expect(original.found && original.node_index == 0u64);
-    |support|::expect(|shape_table|::lookup(header, @entries[..], @slots[..], 2000u64, 1u16).node_index == 42u64);
-    |support|::expect(|shape_table|::lookup(header, @entries[..], @slots[..], 2000u64, 2u16).node_index == 43u64);
-    |support|::expect(!|shape_table|::lookup(header, @entries[..], @slots[..], 2000u64, 3u16).found);
-    |support|::expect(!|shape_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 0u64, 1u16, 99u64));
+    |support|::expect(|shape_table|::lookup(@header, @entries[..], 2000u64, 1u16).node_index == 42u64);
+    |support|::expect(|shape_table|::lookup(@header, @entries[..], 2000u64, 2u16).node_index == 43u64);
+    |support|::expect(!|shape_table|::lookup(@header, @entries[..], 2000u64, 3u16).found);
+    |support|::expect(!|shape_table|::insert(@mutable header, @mutable entries[..], 0u64, 1u16, 99u64));
     |support|::expect(header.entry_count == 42u64);
+    |entry_index|::release(move header);
 }
 
-public machine test_original_home_collision_wraps_on_promotion()
+public machine test_original_home_collision_wraps_across_growth()
     satisfies InterpreterHostImportsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable header: |entry_index|::Header;
+    mutable header: |entry_index|::Index = |support|::new_index();
     mutable entries: [|home_table|::OriginalHomeEntry; 17];
-    mutable slots: [u32; 64];
     // Both roots hash to the last slot. The second must wrap to slot zero.
-    |support|::expect(|home_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 10u64, 41u64, 1u64));
-    |support|::expect(|home_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 10u64, 132u64, 2u64));
-    |support|::insert_original_homes_via_facade(@mutable header, @mutable entries[..], @mutable slots[..], 16u64, 2u64);
-    |support|::expect(header.slot_count == 0u64);
-    |support|::insert_original_homes_via_facade(@mutable header, @mutable entries[..], @mutable slots[..], 17u64, 16u64);
-    |support|::expect(header.slot_count == 64u64 && slots[63u64] == 1u32 && slots[0u64] == 2u32);
-    |support|::expect(|home_table|::lookup(header, @entries[..], @slots[..], 10u64, 132u64).home_index == 2u64);
-    |support|::expect(!|home_table|::lookup(header, @entries[..], @slots[..], 10u64, 137u64).found);
+    |support|::expect(|home_table|::insert(@mutable header, @mutable entries[..], 10u64, 41u64, 1u64));
+    |support|::expect(|home_table|::insert(@mutable header, @mutable entries[..], 10u64, 132u64, 2u64));
+    |support|::insert_original_homes_via_facade(@mutable header, @mutable entries[..], 16u64, 2u64);
+    |support|::expect(header.slots.length == 32u64);
+    |support|::insert_original_homes_via_facade(@mutable header, @mutable entries[..], 17u64, 16u64);
+    |support|::expect(header.slots.length == 64u64);
+    |support|::expect(|home_table|::lookup(@header, @entries[..], 10u64, 132u64).home_index == 2u64);
+    |support|::expect(!|home_table|::lookup(@header, @entries[..], 10u64, 137u64).found);
+    |entry_index|::release(move header);
 }
 
 public machine test_original_home_lookup_survives_slot_buffer_growth()
     satisfies InterpreterHostImportsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable header: |entry_index|::Header = zero_value::<|entry_index|::Header>();
+    mutable header: |entry_index|::Index = |support|::new_index();
     mutable entries: [|home_table|::OriginalHomeEntry; 48];
-    mutable slots: [u32; 128];
-    |support|::insert_original_homes_via_facade(@mutable header, @mutable entries[..], @mutable slots[0u64..64u64], 17u64, 0u64);
-    let before: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(header, @entries[..], @slots[0u64..64u64], 10u64, 1004u64);
+    |support|::insert_original_homes_via_facade(@mutable header, @mutable entries[..], 17u64, 0u64);
+    let before: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(@header, @entries[..], 10u64, 1004u64);
     |support|::expect(before.found && before.home_index == 5004u64);
-    let after: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(header, @entries[..], @slots[..], 10u64, 1004u64);
-    |support|::expect(after.found && after.home_index == 5004u64);
-    |support|::expect(header.slot_count == 64u64);
-    |support|::expect(|home_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 10u64, 1004u64, 0u64));
+    |support|::expect(header.slots.length == 64u64);
+    |support|::expect(|home_table|::insert(@mutable header, @mutable entries[..], 10u64, 1004u64, 0u64));
     |support|::expect(header.entry_count == 17u64);
-    |support|::insert_original_homes_via_facade(@mutable header, @mutable entries[..], @mutable slots[..], 40u64, 17u64);
-    |support|::expect(header.slot_count == 128u64);
-    let updated: |home_table|::OriginalHomeLookup = |home_table|::lookup(header, @entries[..], @slots[..], 10u64, 1004u64);
+    |support|::insert_original_homes_via_facade(@mutable header, @mutable entries[..], 40u64, 17u64);
+    |support|::expect(header.slots.length == 128u64);
+    let updated: |home_table|::OriginalHomeLookup = |home_table|::lookup(@header, @entries[..], 10u64, 1004u64);
     |support|::expect(updated.found && updated.home_index == 0u64);
 
-    // A short borrow can still read and append. Rebuild when slots return.
-    |support|::expect(|home_table|::lookup(header, @entries[..], @slots[0u64..32u64], 13u64, 1039u64).home_index == 5039u64);
-    |support|::insert_original_homes_via_facade(@mutable header, @mutable entries[..], @mutable slots[0u64..32u64], 41u64, 40u64);
-    |support|::expect(header.slot_count == 0u64);
-    |support|::expect(|home_table|::lookup(header, @entries[..], @slots[..], 10u64, 1040u64).home_index == 5040u64);
-    |support|::insert_original_homes_via_facade(@mutable header, @mutable entries[..], @mutable slots[..], 42u64, 41u64);
-    |support|::expect(header.slot_count == 128u64);
-    |support|::expect(|home_table|::lookup(header, @entries[..], @slots[..], 10u64, 1040u64).home_index == 5040u64);
+    // Existing keys remain visible as new rows are appended.
+    |support|::expect(|home_table|::lookup(@header, @entries[..], 13u64, 1039u64).home_index == 5039u64);
+    |support|::insert_original_homes_via_facade(@mutable header, @mutable entries[..], 41u64, 40u64);
+    |support|::expect(header.slots.length == 128u64);
+    |support|::expect(|home_table|::lookup(@header, @entries[..], 10u64, 1040u64).home_index == 5040u64);
+    |support|::insert_original_homes_via_facade(@mutable header, @mutable entries[..], 42u64, 41u64);
+    |support|::expect(header.slots.length == 128u64);
+    |support|::expect(|home_table|::lookup(@header, @entries[..], 10u64, 1040u64).home_index == 5040u64);
+    |entry_index|::release(move header);
 }
 
 public machine test_native_provider_unbounded_tables_96()
     satisfies InterpreterHostImportsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Original homes across two increases in slot capacity.
-    mutable home_header: |entry_index|::Header = zero_value::<|entry_index|::Header>();
+    mutable home_header: |entry_index|::Index = |support|::new_index();
     mutable home_entries: [|home_table|::OriginalHomeEntry; 96] = zero_value::<[|home_table|::OriginalHomeEntry; 96]>();
-    mutable home_slots: [u32; 256] = zero_value::<[u32; 256]>();
-    |support|::insert_original_homes_via_facade(@mutable home_header, @mutable home_entries[..], @mutable home_slots[..], 96u64, 0u64);
-    |support|::expect(home_header.entry_count == 96u64 && home_header.slot_count == 256u64);
+    |support|::insert_original_homes_via_facade(@mutable home_header, @mutable home_entries[..], 96u64, 0u64);
+    |support|::expect(home_header.entry_count == 96u64 && home_header.slots.length == 256u64);
 
-    let first_home: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(
-        home_header,
-        @home_entries[..],
-        @home_slots[..],
-        10u64,
-        1000u64
-    );
-    let last_home: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(
-        home_header,
-        @home_entries[..],
-        @home_slots[..],
-        13u64,
-        1095u64
-    );
-    let miss_home: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(
-        home_header,
-        @home_entries[..],
-        @home_slots[..],
-        10u64,
-        9999u64
-    );
+    let first_home: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(@home_header, @home_entries[..], 10u64, 1000u64);
+    let last_home: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(@home_header, @home_entries[..], 13u64, 1095u64);
+    let miss_home: |home_table|::OriginalHomeLookup = |host_imports|::hi_original_home_table_get_slice(@home_header, @home_entries[..], 10u64, 9999u64);
     |support|::expect(first_home.found && first_home.home_index == 5000u64);
     |support|::expect(last_home.found && last_home.home_index == 5095u64);
     |support|::expect(!miss_home.found);
 
     // Update existing key in-place without consuming extra capacity.
-    |support|::expect(|host_imports|::hi_original_home_table_insert_slice(
-        @mutable home_header,
-        @mutable home_entries[..],
-        @mutable home_slots[..],
-        13u64,
-        1095u64,
-        7777u64
-    ));
+    |support|::expect(|host_imports|::hi_original_home_table_insert_slice(@mutable home_header, @mutable home_entries[..], 13u64, 1095u64, 7777u64));
     |support|::expect(home_header.entry_count == 96u64);
-    |support|::expect(|host_imports|::hi_original_home_table_get_slice(home_header, @home_entries[..], @home_slots[..], 13u64, 1095u64).home_index == 7777u64);
+    |support|::expect(|host_imports|::hi_original_home_table_get_slice(@home_header, @home_entries[..], 13u64, 1095u64).home_index == 7777u64);
 
     // Negative twin: 97th distinct key fails closed when 96-entry slice is full.
-    |support|::expect(!|host_imports|::hi_original_home_table_insert_slice(
-        @mutable home_header,
-        @mutable home_entries[..],
-        @mutable home_slots[..],
-        99u64,
-        9999u64,
-        1u64
-    ));
+    |support|::expect(!|host_imports|::hi_original_home_table_insert_slice(@mutable home_header, @mutable home_entries[..], 99u64, 9999u64, 1u64));
 
     // Completed shapes across the same growth boundaries.
-    mutable shape_header: |entry_index|::Header = zero_value::<|entry_index|::Header>();
+    mutable shape_header: |entry_index|::Index = |support|::new_index();
     mutable shape_entries: [|shape_table|::CompletedShapeEntry; 96] = zero_value::<[|shape_table|::CompletedShapeEntry; 96]>();
-    mutable shape_slots: [u32; 256] = zero_value::<[u32; 256]>();
-    |support|::insert_completed_shapes_via_facade(@mutable shape_header, @mutable shape_entries[..], @mutable shape_slots[..], 96u64, 0u64);
-    |support|::expect(shape_header.entry_count == 96u64 && shape_header.slot_count == 256u64);
+    |support|::insert_completed_shapes_via_facade(@mutable shape_header, @mutable shape_entries[..], 96u64, 0u64);
+    |support|::expect(shape_header.entry_count == 96u64 && shape_header.slots.length == 256u64);
 
-    let first_shape: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(
-        shape_header,
-        @shape_entries[..],
-        @shape_slots[..],
-        2000u64,
-        0u16
-    );
-    let last_shape: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(
-        shape_header,
-        @shape_entries[..],
-        @shape_slots[..],
-        2095u64,
-        7u16
-    );
-    let miss_shape: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(
-        shape_header,
-        @shape_entries[..],
-        @shape_slots[..],
-        2095u64,
-        6u16
-    );
+    let first_shape: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(@shape_header, @shape_entries[..], 2000u64, 0u16);
+    let last_shape: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(@shape_header, @shape_entries[..], 2095u64, 7u16);
+    let miss_shape: |shape_table|::CompletedShapeLookup = |host_imports|::hi_completed_shape_table_get_slice(@shape_header, @shape_entries[..], 2095u64, 6u16);
     |support|::expect(first_shape.found && first_shape.node_index == 8000u64);
     |support|::expect(last_shape.found && last_shape.node_index == 8095u64);
     |support|::expect(!miss_shape.found);
 
     // Update existing key in-place without consuming extra capacity.
-    |support|::expect(|host_imports|::hi_completed_shape_table_insert_slice(
-        @mutable shape_header,
-        @mutable shape_entries[..],
-        @mutable shape_slots[..],
-        2095u64,
-        7u16,
-        9999u64
-    ));
+    |support|::expect(|host_imports|::hi_completed_shape_table_insert_slice(@mutable shape_header, @mutable shape_entries[..], 2095u64, 7u16, 9999u64));
     |support|::expect(shape_header.entry_count == 96u64);
-    |support|::expect(|host_imports|::hi_completed_shape_table_get_slice(shape_header, @shape_entries[..], @shape_slots[..], 2095u64, 7u16).node_index == 9999u64);
+    |support|::expect(|host_imports|::hi_completed_shape_table_get_slice(@shape_header, @shape_entries[..], 2095u64, 7u16).node_index == 9999u64);
 
     // Negative twin: 97th distinct key fails closed when 96-entry slice is full.
-    |support|::expect(!|host_imports|::hi_completed_shape_table_insert_slice(
-        @mutable shape_header,
-        @mutable shape_entries[..],
-        @mutable shape_slots[..],
-        9999u64,
-        1u16,
-        1u64
-    ));
+    |support|::expect(!|host_imports|::hi_completed_shape_table_insert_slice(@mutable shape_header, @mutable shape_entries[..], 9999u64, 1u16, 1u64));
+    |entry_index|::release(move shape_header);
+    |entry_index|::release(move home_header);
+}
+
+public machine test_large_provider_request_and_dimension_indexes()
+    satisfies InterpreterHostImportsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable requests: [|provider_codecs|::SemanticFieldRequest; 257];
+    mutable placements: [|provider_codecs|::FieldPlacementEntry; 257];
+    mutable dimensions: [|provider_homes|::PointerRepetitionDimension; 257];
+    fill(@mutable requests[..], @mutable placements[..], @mutable dimensions[..], 0u64);
+    |support|::expect(|provider_codecs|::match_sorted_field_placements(@requests[..], 257u64, @placements[..], 257u64) == |provider_codecs|::PLACEMENT_MATCH_OK);
+    requests[256u64] = requests[0u64];
+    |support|::expect(|provider_codecs|::match_sorted_field_placements(@requests[..], 257u64, @placements[..], 257u64) == |provider_codecs|::PLACEMENT_MATCH_DUPLICATE_PATH);
+    let template: [u64; 257];
+    mutable actual: [u64; 257];
+    actual[256u64] = 1u64;
+    let matched: |provider_homes|::ReferenceSlotOffsetResult = |provider_homes|::resolve_reference_slot_offset(
+        0u64,
+        8u64,
+        16u64,
+        @template[..],
+        @actual[..],
+        257u64,
+        257u64,
+        @dimensions[..],
+        257u64
+    );
+    |support|::expect(matched.status == |provider_homes|::REFERENCE_SLOT_MATCHED && matched.byte_offset == 8u64);
+    dimensions[256u64].path_position = 0u64;
+    |support|::expect(|provider_homes|::resolve_reference_slot_offset(0u64, 8u64, 16u64, @template[..], @actual[..], 257u64, 257u64, @dimensions[..], 257u64).status == |provider_homes|::REFERENCE_SLOT_INVALID_RECIPE);
+
+    machine fill(
+        requests: @mutable [|provider_codecs|::SemanticFieldRequest],
+        placements: @mutable [|provider_codecs|::FieldPlacementEntry],
+        dimensions: @mutable [|provider_homes|::PointerRepetitionDimension],
+        index: u64
+    )
+        requires index <= requests.length && requests.length == placements.length && requests.length == dimensions.length
+        terminates by requests.length - index
+    {
+        match index < requests.length {
+            false -> {},
+            true -> {
+                requests[index] = |support|::make_semantic_field_request(index, 1u32);
+                placements[index] = |provider_codecs|::FieldPlacementEntry { canonical_path_key: index, logical_carrier_tag: 1u32, .. };
+                dimensions[index] = |support|::make_pointer_repetition_dimension(index, 2u64, 8u64);
+                fill(requests, placements, dimensions, index + 1u64)
+            }
+        };
+    }
 }
