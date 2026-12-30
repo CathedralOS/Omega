@@ -4,7 +4,6 @@
 use gs_regime.omg;
 use fx_control.omg;
 use operational.omg;
-use ceilings.omg;
 use effects_check.omg;
 
 public trait Stage06EffectsCheckTests {
@@ -585,21 +584,17 @@ public machine test_wired_all_effects_check_entrypoints()
     satisfies Stage06EffectsCheckTests::run
     crashes? Trap
 {
-    // 1. ceilings.omg
-    let ok_refusal: |ceilings|::CeilingRefusal = |effects_check|::ec_make_ok_refusal();
-    require_true(ok_refusal.reason == 0u8);
-
-    // 2. fx_control.omg
+    // 1. fx_control.omg
     let empty_fx_state: |fx_control|::FxState = |effects_check|::ec_empty_fx_state();
     let joined_fx_state: |fx_control|::FxJoinResult = |effects_check|::ec_join_fx_state(empty_fx_state, empty_fx_state);
     require_true(joined_fx_state.changed && joined_fx_state.state.control == 0u8);
 
-    // 3. gs_regime.omg
+    // 2. gs_regime.omg
     let toggled_user_gs: u8 = |effects_check|::ec_toggle_gs(|gs_regime|::GS_KERNEL);
     require_true(toggled_user_gs == |gs_regime|::GS_USER);
     require_true(|effects_check|::ec_join_gs(|gs_regime|::GS_KERNEL, |gs_regime|::GS_USER) == |gs_regime|::GS_CONFLICT);
 
-    // 4. operational.omg
+    // 3. operational.omg
     let empty_blocks: [|operational|::OpEffectBlock; 0] = [];
     let empty_successors: [u32; 0] = [];
     mutable empty_reachable: [bool8; 0] = [];

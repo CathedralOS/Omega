@@ -6,6 +6,7 @@ use {stage06_assembly}/scalar.omg as asm_scalar;
 use dataflow/fact_dag.omg;
 use proof_read_deps.omg;
 use {omega_arena}/direct_probe.omg as probe;
+use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use proofs/bounds/structural/projection_bounds.omg;
 use borrows/field_restoration.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
@@ -237,6 +238,10 @@ public data MachineCheckWorkspace [linear] {
     calls: |call_progress|::CallGraph;
     deadlock: |deadlock_graph|::MachineSync;
     proof_index_expansion_terms: u64;
+    // Without a selected target policy, packed operations must hold on every
+    // supported architecture's baseline.
+    has_cpu_policies: bool8;
+    cpu_policies: |cpu_features|::TargetCpuFeaturePolicies;
     unproved_count: u64;
     first_unproved: |cverdict|::CheckRefusal;
     pending_fields: |field_restoration|::Pending;
@@ -4216,6 +4221,8 @@ machine workspace_create_s4(
                     calls: move calls,
                     deadlock: zero_value::<|deadlock_graph|::MachineSync>(),
                     proof_index_expansion_terms: 0u64,
+                    has_cpu_policies: false,
+                    cpu_policies: |cpu_features|::TargetCpuFeaturePolicies { .. },
                     unproved_count: 0u64,
                     first_unproved: zero_value::<|cverdict|::CheckRefusal>(),
                     pending_fields: move pending_fields,
@@ -4428,6 +4435,8 @@ public machine workspace_release(
         calls,
         deadlock as _,
         proof_index_expansion_terms as _,
+        has_cpu_policies as _,
+        cpu_policies as _,
         unproved_count as _,
         first_unproved as _,
         pending_fields,

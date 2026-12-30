@@ -20,6 +20,7 @@ use invocations/entry_guards_ext.omg;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {omega_arena}/direct_probe.omg as probe;
+use {stage06_proof_floats}/ieee_float_order.omg as float_order;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
 
 machine len_interval_at(
@@ -1401,13 +1402,22 @@ public machine admits(
                 embedded_sum_holds(program, facts, verdict, caller_machine_idx, call, factor, addend, scale, endpoint, branches, positive, negative),
             |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
                 (upper_prefix == 0 && lower.field == 0 && upper.field == 0 && !lower.is_length && !upper.is_length && (guard.carrier == |types|::TYPE_F32
-                    || guard.carrier == |types|::TYPE_F64) && eg_float_ordered_holds(
+                    || guard.carrier == |types|::TYPE_F64) && (eg_float_ordered_holds(
                     program,
                     verdict,
                     guard.carrier,
                     actual(program, call, lower),
                     actual(program, call, upper)
-                )) || (upper_prefix == 0 && lower.field == 0 && !lower.is_length && eg_unsigned_zero_holds(
+                ) || eg_float_order_chain_holds(
+                    program,
+                    verdict,
+                    guard.carrier,
+                    branches,
+                    positive,
+                    negative,
+                    actual(program, call, lower),
+                    actual(program, call, upper)
+                ))) || (upper_prefix == 0 && lower.field == 0 && !lower.is_length && eg_unsigned_zero_holds(
                     program,
                     facts,
                     verdict,
@@ -10650,6 +10660,188 @@ machine dominating_branch_proves_cpu_guard(
     }
 }
 
+// Whether the machine writes vector control state at all, and whether such a
+// write can run between entry and the site, which retires its entry guards.
+data CpuFactHistory [copy] {
+    has_vector_writes: bool8;
+    entry_invalidated: bool8;
+}
+
+machine cpu_fact_history(
+    program: @|lowered_program|::LoweredProgram,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_local: u64,
+    instruction_id: u32
+) -> CpuFactHistory {
+    let machine_id: u64 = machine_idx as u64;
+    let outcome: CpuFactHistory = match machine_id > 0u64 && machine_id <= program.machines.length && machine_id <= (program.machine_count as u64) {
+        false -> CpuFactHistory { has_vector_writes: true, entry_invalidated: true },
+        true -> {
+            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_id - 1u64);
+            let block_limit: u64 = match (row.block_count as u64) <= 4294967294u64 {
+                true -> row.block_count as u64,
+                false -> 4294967294u64
+            };
+            let has_vector_writes: bool8 = machine_has_vector_control_writes(program, row.block_start as u64, block_limit, 0u64);
+            CpuFactHistory {
+                has_vector_writes: has_vector_writes,
+                entry_invalidated: has_vector_writes && vector_control_write_between(
+                    program,
+                    workspace,
+                    row.block_start as u64,
+                    block_limit,
+                    0u64,
+                    block_local,
+                    instruction_id
+                )
+            }
+        }
+    };
+    outcome
+}
+
+// Bits of `required_bits` that hold at one site when it runs on `architecture`.
+// A guard arm for the other architecture is false there, so it cannot weaken a
+// disjunction; a guard with only such arms makes the site unreachable there.
+public machine proven_cpu_feature_bits(
+    program: @|lowered_program|::LoweredProgram,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_local: u64,
+    instruction_id: u32,
+    architecture: u8,
+    required_bits: u32
+) -> u32
+    requires block_local < workspace.dominators.length
+{
+    let feature_count: u64 = match {
+        architecture == |cpu_features|::CPU_ARCH_X86_64 -> |cpu_features|::X86_FEATURE_COUNT,
+        architecture == |cpu_features|::CPU_ARCH_AARCH64 -> |cpu_features|::AARCH64_FEATURE_COUNT,
+        _ -> 0u64
+    };
+    let guard_limit: u64 = match program.cpu_guard_count <= program.cpu_guards.length {
+        true -> program.cpu_guard_count,
+        false -> program.cpu_guards.length
+    };
+    let history: CpuFactHistory = cpu_fact_history(program, workspace, machine_idx, block_local, instruction_id);
+    scan_features(program, workspace, machine_idx, block_local, instruction_id, architecture, required_bits, history, guard_limit, 0u64, feature_count, 0u32)
+
+    machine arm_holds(
+        arm_architecture: u8,
+        arm_feature: u8,
+        architecture: u8,
+        feature_tag: u8
+    ) -> bool8 {
+        cpu_feature_implies(arm_architecture, arm_feature, architecture, feature_tag) || (arm_architecture != architecture && |cpu_features|::cpu_feature_from_tags(
+            arm_architecture,
+            arm_feature
+        ).found)
+    }
+
+    machine entry_guard_holds(
+        program: @|lowered_program|::LoweredProgram,
+        machine_idx: u32,
+        architecture: u8,
+        feature_tag: u8,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.cpu_guards.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index >= limit {
+            true -> false,
+            false -> {
+                let guard: |lowered_program|::CpuFeatureGuard = |lowered_program|::cpu_guards_at(program, index);
+                let holds: bool8 = guard.machine_id == machine_idx && arm_holds(guard.arch_a, guard.feature_a, architecture, feature_tag) && (!guard.has_alt
+                    || arm_holds(guard.arch_b, guard.feature_b, architecture, feature_tag));
+                match holds {
+                    true -> true,
+                    false -> entry_guard_holds(program, machine_idx, architecture, feature_tag, index + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_features(
+        program: @|lowered_program|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        block_local: u64,
+        instruction_id: u32,
+        architecture: u8,
+        required_bits: u32,
+        history: CpuFactHistory,
+        guard_limit: u64,
+        ordinal: u64,
+        feature_count: u64,
+        proven_bits: u32
+    ) -> u32
+        requires block_local < workspace.dominators.length && guard_limit <= program.cpu_guards.length && ordinal <= feature_count && feature_count <= 32u64
+        terminates by feature_count - ordinal
+    {
+        let outcome: u32 = match ordinal >= feature_count {
+            true -> proven_bits,
+            false -> {
+                let is_x86: bool8 = architecture == |cpu_features|::CPU_ARCH_X86_64;
+                let feature_tag: u8 = match is_x86 {
+                    true -> |cpu_features|::x86_feature_tag(ordinal as u8),
+                    false -> |cpu_features|::aarch64_feature_tag(ordinal as u8)
+                };
+                let feature_bit: u32 = match is_x86 {
+                    true -> |cpu_features|::x86_feature_bit(ordinal as u8),
+                    false -> |cpu_features|::aarch64_feature_bit(ordinal as u8)
+                };
+                // A branch that proves the other architecture's baseline also
+                // rules this architecture out.
+                let need: |lowered_program|::CpuFeatureGuard = |lowered_program|::CpuFeatureGuard {
+                    machine_id: machine_idx,
+                    arch_a: architecture,
+                    feature_a: feature_tag,
+                    has_alt: true,
+                    arch_b: match is_x86 {
+                        true -> |cpu_features|::CPU_ARCH_AARCH64,
+                        false -> |cpu_features|::CPU_ARCH_X86_64
+                    },
+                    feature_b: match is_x86 {
+                        true -> |cpu_features|::AARCH64_TAG_NEON,
+                        false -> |cpu_features|::X86_TAG_SSE2
+                    }
+                };
+                let holds: bool8 = (required_bits & feature_bit) != 0u32 && ((!history.entry_invalidated && entry_guard_holds(
+                    program,
+                    machine_idx,
+                    architecture,
+                    feature_tag,
+                    0u64,
+                    guard_limit
+                )) || dominating_branch_proves_cpu_guard(program, workspace, machine_idx, block_local, instruction_id, history.has_vector_writes, need));
+                let next_bits: u32 = match holds {
+                    true -> proven_bits | feature_bit,
+                    false -> proven_bits
+                };
+                scan_features(
+                    program,
+                    workspace,
+                    machine_idx,
+                    block_local,
+                    instruction_id,
+                    architecture,
+                    required_bits,
+                    history,
+                    guard_limit,
+                    ordinal + 1u64,
+                    feature_count,
+                    next_bits
+                )
+            }
+        };
+        outcome
+    }
+}
+
 machine admits_cpu_guards(
     program: @|lowered_program|::LoweredProgram,
     workspace: @|flow|::MachineCheckWorkspace,
@@ -10664,30 +10856,25 @@ machine admits_cpu_guards(
         true -> program.cpu_guard_count,
         false -> program.cpu_guards.length
     };
-    let cmid: u64 = caller_machine_idx as u64;
-    let has_vec_writes: bool8 = match limit > 0u64 && cmid > 0u64 && cmid <= program.machines.length && cmid <= (program.machine_count as u64) {
-        false -> false,
-        true -> {
-            let crow: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, cmid - 1u64);
-            let cblk_limit: u64 = match (crow.block_count as u64) <= 4294967294u64 {
-                true -> crow.block_count as u64,
-                false -> 4294967294u64
-            };
-            machine_has_vector_control_writes(program, crow.block_start as u64, cblk_limit, 0u64)
+    let outcome: bool8 = match limit == 0u64 {
+        true -> true,
+        false -> {
+            let history: CpuFactHistory = cpu_fact_history(program, workspace, caller_machine_idx, block_local, call_inst_id);
+            scan(
+                program,
+                workspace,
+                caller_machine_idx,
+                block_local,
+                call_inst_id,
+                history.has_vector_writes,
+                history.entry_invalidated,
+                callee_id,
+                0u64,
+                limit
+            )
         }
     };
-    let entry_invalidated: bool8 = match has_vec_writes && cmid > 0u64 && cmid <= program.machines.length && cmid <= (program.machine_count as u64) {
-        false -> false,
-        true -> {
-            let crow: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, cmid - 1u64);
-            let cblk_limit: u64 = match (crow.block_count as u64) <= 4294967294u64 {
-                true -> crow.block_count as u64,
-                false -> 4294967294u64
-            };
-            vector_control_write_between(program, workspace, crow.block_start as u64, cblk_limit, 0u64, block_local, call_inst_id)
-        }
-    };
-    scan(program, workspace, caller_machine_idx, block_local, call_inst_id, has_vec_writes, entry_invalidated, callee_id, 0u64, limit)
+    outcome
 
     machine scan(
         program: @|lowered_program|::LoweredProgram,
@@ -12400,6 +12587,12 @@ machine ordered_upper_matches(
     outcome
 }
 
+machine is_float_carrier(
+    type_id: u32
+) -> bool8 {
+    type_id == |types|::TYPE_F32 || type_id == |types|::TYPE_F64 || type_id == |types|::TYPE_UNTYPED_FLOAT
+}
+
 machine eg_atom_proves_ordered(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -12416,12 +12609,15 @@ machine eg_atom_proves_ordered(
     up_len: bool8,
     need_strict: bool8
 ) -> bool8 {
+    // A false floating-point comparison also holds for NaN, so only integer
+    // comparisons may be reversed.
+    let refuted: bool8 = !truth && !is_float_carrier(instruction(program, arg_a).type_id as u32) && !is_float_carrier(instruction(program, arg_b).type_id as u32);
     let is_le_lr: bool8 = (truth && (operation == |lowered_program|::OP_LE || operation == |lowered_program|::OP_LT || (!need_strict && operation == |lowered_program|::OP_EQ)))
-        || (!truth && (operation == |lowered_program|::OP_GT || (!need_strict && operation == |lowered_program|::OP_GE)));
-    let is_lt_lr: bool8 = (truth && operation == |lowered_program|::OP_LT) || (!truth && operation == |lowered_program|::OP_GE);
+        || (refuted && (operation == |lowered_program|::OP_GT || (!need_strict && operation == |lowered_program|::OP_GE)));
+    let is_lt_lr: bool8 = (truth && operation == |lowered_program|::OP_LT) || (refuted && operation == |lowered_program|::OP_GE);
     let is_le_rl: bool8 = (truth && (operation == |lowered_program|::OP_GE || operation == |lowered_program|::OP_GT || (!need_strict && operation == |lowered_program|::OP_EQ)))
-        || (!truth && (operation == |lowered_program|::OP_LT || (!need_strict && operation == |lowered_program|::OP_LE)));
-    let is_lt_rl: bool8 = (truth && operation == |lowered_program|::OP_GT) || (!truth && operation == |lowered_program|::OP_LE);
+        || (refuted && (operation == |lowered_program|::OP_LT || (!need_strict && operation == |lowered_program|::OP_LE)));
+    let is_lt_rl: bool8 = (truth && operation == |lowered_program|::OP_GT) || (refuted && operation == |lowered_program|::OP_LE);
     let ok_lr: bool8 = match need_strict {
         true -> is_lt_lr,
         false -> is_le_lr
@@ -18748,60 +18944,370 @@ machine eg_float_ordered_holds(
     let lo_iv: |checks|::Interval = eg_float_interval(program, verdict, carrier, lo_val);
     let hi_iv: |checks|::Interval = eg_float_interval(program, verdict, carrier, hi_val);
     lo_val != 0u32 && hi_val != 0u32 && lo_iv.known && hi_iv.known && lo_iv.maximum <= hi_iv.minimum
+}
 
-    machine eg_float_interval(
-        program: @|lowered_program|::LoweredProgram,
-        verdict: @|checks|::CheckedProgramVerdict,
-        carrier: u32,
-        val: u32
-    ) -> |checks|::Interval {
-        let slot: u64 = val as u64;
-        let from_verdict: |checks|::Interval = match slot > 0u64 && slot <= |checks|::CHECKED_VALUE_HANDLE_LIMIT {
-            true -> |checks|::value_range_at(verdict, slot - 1u64),
-            false -> |checks|::Interval { .. }
-        };
-        let outcome: |checks|::Interval = match from_verdict.known {
-            true -> from_verdict,
-            false -> {
-                let immutable_initializer: u32 = |bounds|::unique_immutable_init(program, val);
-                let instruction_row: |lowered_program|::LoweredInst = instruction(program, immutable_initializer);
-                match {
-                    instruction_row.op != |lowered_program|::OP_CONST_FLOAT -> |checks|::Interval { .. },
-                    carrier == |types|::TYPE_F64 && instruction_row.arg_a == 1u32 -> {
-                        let is_nan: bool8 = (instruction_row.imm_u64 & 9218868437227405312u64) == 9218868437227405312u64 && (instruction_row.imm_u64 & 4503599627370495u64) != 0u64;
-                        match is_nan {
-                            true -> |checks|::Interval { .. },
-                            false -> {
-                                let magnitude: u64 = instruction_row.imm_u64 & 9223372036854775807u64;
-                                let key: i128 = match {
-                                    magnitude == 0u64 -> 0i128,
-                                    (instruction_row.imm_u64 & 9223372036854775808u64) != 0u64 -> 0i128 -% (magnitude as i128),
-                                    _ -> magnitude as i128
-                                };
-                                |checks|::Interval { known: true, minimum: key, maximum: key }
-                            }
+machine eg_float_interval(
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier: u32,
+    val: u32
+) -> |checks|::Interval {
+    let slot: u64 = val as u64;
+    let from_verdict: |checks|::Interval = match slot > 0u64 && slot <= |checks|::CHECKED_VALUE_HANDLE_LIMIT {
+        true -> |checks|::value_range_at(verdict, slot - 1u64),
+        false -> |checks|::Interval { .. }
+    };
+    let outcome: |checks|::Interval = match from_verdict.known {
+        true -> from_verdict,
+        false -> {
+            let immutable_initializer: u32 = |bounds|::unique_immutable_init(program, val);
+            let instruction_row: |lowered_program|::LoweredInst = instruction(program, immutable_initializer);
+            match {
+                instruction_row.op != |lowered_program|::OP_CONST_FLOAT -> |checks|::Interval { .. },
+                carrier == |types|::TYPE_F64 && instruction_row.arg_a == 1u32 -> {
+                    let is_nan: bool8 = (instruction_row.imm_u64 & 9218868437227405312u64) == 9218868437227405312u64 && (instruction_row.imm_u64 & 4503599627370495u64) != 0u64;
+                    match is_nan {
+                        true -> |checks|::Interval { .. },
+                        false -> {
+                            let magnitude: u64 = instruction_row.imm_u64 & 9223372036854775807u64;
+                            let key: i128 = match {
+                                magnitude == 0u64 -> 0i128,
+                                (instruction_row.imm_u64 & 9223372036854775808u64) != 0u64 -> 0i128 -% (magnitude as i128),
+                                _ -> magnitude as i128
+                            };
+                            |checks|::Interval { known: true, minimum: key, maximum: key }
                         }
-                    },
-                    carrier == |types|::TYPE_F32 && instruction_row.arg_a == 0u32 -> {
-                        let is_nan: bool8 = (instruction_row.imm_u64 & 2139095040u64) == 2139095040u64 && (instruction_row.imm_u64 & 8388607u64) != 0u64;
-                        match is_nan {
-                            true -> |checks|::Interval { .. },
-                            false -> {
-                                let magnitude: u64 = instruction_row.imm_u64 & 2147483647u64;
-                                let key: i128 = match {
-                                    magnitude == 0u64 -> 0i128,
-                                    (instruction_row.imm_u64 & 2147483648u64) != 0u64 -> 0i128 -% (magnitude as i128),
-                                    _ -> magnitude as i128
-                                };
-                                |checks|::Interval { known: true, minimum: key, maximum: key }
-                            }
+                    }
+                },
+                carrier == |types|::TYPE_F32 && instruction_row.arg_a == 0u32 -> {
+                    let is_nan: bool8 = (instruction_row.imm_u64 & 2139095040u64) == 2139095040u64 && (instruction_row.imm_u64 & 8388607u64) != 0u64;
+                    match is_nan {
+                        true -> |checks|::Interval { .. },
+                        false -> {
+                            let magnitude: u64 = instruction_row.imm_u64 & 2147483647u64;
+                            let key: i128 = match {
+                                magnitude == 0u64 -> 0i128,
+                                (instruction_row.imm_u64 & 2147483648u64) != 0u64 -> 0i128 -% (magnitude as i128),
+                                _ -> magnitude as i128
+                            };
+                            |checks|::Interval { known: true, minimum: key, maximum: key }
                         }
-                    },
-                    _ -> |checks|::Interval { .. }
-                }
+                    }
+                },
+                _ -> |checks|::Interval { .. }
+            }
+        }
+    };
+    outcome
+}
+
+const FLOAT_ORDER_NODES: u64 = 12u64;
+const FLOAT_ORDER_EDGES: u64 = 32u64;
+
+// `key` identifies one immutable local or one SSA value. A known range holds
+// IEEE order keys, which exist only for values that are not NaN.
+data FloatOrderNode [copy] {
+    key: u64;
+    range: |checks|::Interval;
+}
+
+// Comparisons beyond the fixed rows add no edge, so a full graph can only miss
+// a proof.
+data FloatOrderGraph [copy] {
+    nodes: [FloatOrderNode; FLOAT_ORDER_NODES];
+    node_count: u64;
+    edges: [|float_order|::OrderEdge; FLOAT_ORDER_EDGES];
+    edge_count: u64;
+}
+
+// Prove `low_value <= high_value` by chaining comparisons that are true at the
+// site. A comparison known only to be false is never an edge, because NaN
+// makes every ordered comparison false.
+machine eg_float_order_chain_holds(
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    low_value: u32,
+    high_value: u32
+) -> bool8 {
+    mutable graph: FloatOrderGraph = FloatOrderGraph { .. };
+    let start: u64 = node_for(program, verdict, carrier, low_value, @mutable graph);
+    let target: u64 = node_for(program, verdict, carrier, high_value, @mutable graph);
+    collect_set(program, verdict, carrier, branches, positive, true, 0u64, positive.limit, @mutable graph);
+    collect_set(program, verdict, carrier, branches, negative, false, 0u64, negative.limit, @mutable graph);
+    let outcome: bool8 = match start == 0u64 || target == 0u64 || graph.edge_count == 0u64 || graph.node_count > FLOAT_ORDER_NODES {
+        true -> false,
+        false -> {
+            bridge_ranges(@mutable graph, 0u64, graph.node_count, 0u64);
+            search(@graph, start - 1u64, target -1u64)
+        }
+    };
+    outcome
+
+    machine search(
+        graph: @FloatOrderGraph,
+        start: u64,
+        target: u64
+    ) -> bool8 {
+        mutable edge_offsets: [u64; 13];
+        mutable write_cursors: [u64; 12];
+        mutable outgoing: [|float_order|::OrderEdge; FLOAT_ORDER_EDGES];
+        mutable seen: [bool8; 24];
+        mutable reached: [|float_order|::BfsNode; 24];
+        let outcome: bool8 = match graph.node_count <= FLOAT_ORDER_NODES && graph.edge_count <= FLOAT_ORDER_EDGES {
+            false -> false,
+            true -> {
+                _ = |float_order|::build_order_csr_from_edges(
+                    graph.node_count,
+                    graph.edge_count,
+                    @graph.edges[..],
+                    @mutable edge_offsets[..],
+                    @mutable write_cursors[..],
+                    @mutable outgoing[..]
+                );
+                |float_order|::prove_order_from_csr(
+                    start,
+                    target,
+                    false,
+                    graph.node_count,
+                    @edge_offsets[..],
+                    @outgoing[..],
+                    @mutable seen[..],
+                    @mutable reached[..]
+                ).proved
             }
         };
         outcome
+    }
+
+    // One-based node position, zero when the value has no stable identity or
+    // the graph is full.
+    machine node_for(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        carrier: u32,
+        value: u32,
+        graph: @mutable FloatOrderGraph
+    ) -> u64 {
+        let local: u32 = |bounds|::stable_local(program, value);
+        let key: u64 = match local != 0u32 {
+            true -> 4294967296u64 +| (local as u64),
+            false -> |bounds|::unique_immutable_init(program, value) as u64
+        };
+        let range: |checks|::Interval = eg_float_interval(program, verdict, carrier, value);
+        let outcome: u64 = match value == 0u32 || key == 0u64 || !has_carrier(program, carrier, value) {
+            true -> 0u64,
+            false -> find_or_append(graph, key, range, 0u64)
+        };
+        outcome
+    }
+
+    machine has_carrier(
+        program: @|lowered_program|::LoweredProgram,
+        carrier: u32,
+        value: u32
+    ) -> bool8 {
+        let type_id: u32 = instruction(program, value).type_id as u32;
+        type_id == carrier || (carrier == |types|::TYPE_F64 && type_id == |types|::TYPE_UNTYPED_FLOAT)
+    }
+
+    machine find_or_append(
+        graph: @mutable FloatOrderGraph,
+        key: u64,
+        range: |checks|::Interval,
+        slot: u64
+    ) -> u64
+        requires slot <= FLOAT_ORDER_NODES
+        terminates by FLOAT_ORDER_NODES - slot
+    {
+        let outcome: u64 = match {
+            slot >= FLOAT_ORDER_NODES -> 0u64,
+            slot >= graph.node_count -> {
+                graph.nodes[slot] = FloatOrderNode { key: key, range: range };
+                graph.node_count = slot + 1u64;
+                slot + 1u64
+            },
+            graph.nodes[slot].key == key -> {
+                match range.known && !graph.nodes[slot].range.known {
+                    true -> {
+                        graph.nodes[slot].range = range;
+                    },
+                    false -> {}
+                };
+                slot + 1u64
+            },
+            _ -> find_or_append(graph, key, range, slot + 1u64)
+        };
+        outcome
+    }
+
+    machine push_edge(
+        graph: @mutable FloatOrderGraph,
+        from_node: u64,
+        to_node: u64,
+        strict: bool8,
+        step_kind: u8
+    ) {
+        let slot: u64 = graph.edge_count;
+        match from_node > 0u64 && to_node > 0u64 && slot < FLOAT_ORDER_EDGES {
+            true -> {
+                graph.edges[slot] = |float_order|::OrderEdge {
+                    from_term: from_node - 1u64,
+                    to_term: to_node - 1u64,
+                    strict: strict,
+                    step_kind: step_kind,
+                    fact_index: slot
+                };
+                graph.edge_count = slot + 1u64;
+            },
+            false -> {}
+        };
+    }
+
+    machine collect_true_comparison(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        carrier: u32,
+        operation: u8,
+        left_value: u32,
+        right_value: u32,
+        graph: @mutable FloatOrderGraph
+    ) {
+        let ordered: bool8 = operation == |lowered_program|::OP_LT || operation == |lowered_program|::OP_LE || operation == |lowered_program|::OP_GT
+            || operation == |lowered_program|::OP_GE || operation == |lowered_program|::OP_EQ;
+        match ordered && has_carrier(program, carrier, left_value) && has_carrier(program, carrier, right_value) {
+            false -> {},
+            true -> {
+                let left: u64 = node_for(program, verdict, carrier, left_value, graph);
+                let right: u64 = node_for(program, verdict, carrier, right_value, graph);
+                match operation == |lowered_program|::OP_LT {
+                    true -> push_edge(graph, left, right, true, |float_order|::STEP_FACT),
+                    false ->
+                        match operation == |lowered_program|::OP_LE {
+                            true -> push_edge(graph, left, right, false, |float_order|::STEP_FACT),
+                            false ->
+                                match operation == |lowered_program|::OP_GT {
+                                    true -> push_edge(graph, right, left, true, |float_order|::STEP_FACT),
+                                    false ->
+                                        match operation == |lowered_program|::OP_GE {
+                                            true -> push_edge(graph, right, left, false, |float_order|::STEP_FACT),
+                                            false ->
+                                                match operation == |lowered_program|::OP_EQ {
+                                                    true -> {
+                                                        push_edge(graph, left, right, false, |float_order|::STEP_FACT);
+                                                        push_edge(graph, right, left, false, |float_order|::STEP_FACT);
+                                                    },
+                                                    false -> {}
+                                                }
+                                        }
+                                }
+                        }
+                };
+            }
+        };
+    }
+
+    machine collect_conjuncts(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        carrier: u32,
+        stack: @mutable [EgConjunctItem],
+        count: u64,
+        fuel: u64,
+        graph: @mutable FloatOrderGraph
+    )
+        terminates by fuel
+    {
+        match count == 0u64 || fuel == 0u64 || count > stack.length {
+            true -> {},
+            false -> {
+                let rest: u64 = count - 1u64;
+                let item: EgConjunctItem = stack[rest];
+                let row: |lowered_program|::LoweredInst = instruction(program, |bounds|::unique_immutable_init(program, item.expr_id));
+                let splits: bool8 = (item.truth && row.op == |lowered_program|::OP_LOG_AND) || (!item.truth && row.op == |lowered_program|::OP_LOG_OR);
+                match {
+                    row.op == |lowered_program|::OP_LOG_NOT && rest < stack.length -> {
+                        stack[rest] = EgConjunctItem { expr_id: row.arg_a, truth: !item.truth };
+                        collect_conjuncts(program, verdict, carrier, stack, rest + 1u64, fuel - 1u64, graph)
+                    },
+                    splits && rest + 1u64 < stack.length -> {
+                        stack[rest] = EgConjunctItem { expr_id: row.arg_a, truth: item.truth };
+                        stack[rest + 1u64] = EgConjunctItem { expr_id: row.arg_b, truth: item.truth };
+                        collect_conjuncts(program, verdict, carrier, stack, rest + 2u64, fuel - 1u64, graph)
+                    },
+                    _ -> {
+                        match item.truth {
+                            true -> collect_true_comparison(program, verdict, carrier, row.op, row.arg_a, row.arg_b, graph),
+                            false -> {}
+                        };
+                        collect_conjuncts(program, verdict, carrier, stack, rest, fuel - 1u64, graph)
+                    }
+                }
+            }
+        };
+    }
+
+    machine collect_set(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        carrier: u32,
+        branches: @[|bounds|::Branch],
+        set: @|bounds|::BlockSet,
+        truth: bool8,
+        slot: u64,
+        limit: u64,
+        graph: @mutable FloatOrderGraph
+    )
+        requires slot <= limit
+        terminates by limit - slot
+    {
+        match slot >= limit || slot >= branches.length {
+            true -> {},
+            false -> {
+                match |bounds|::has_block(set, slot) {
+                    false -> {},
+                    true -> {
+                        let branch: |bounds|::Branch = branches[slot];
+                        match truth {
+                            true -> collect_true_comparison(program, verdict, carrier, branch.op, branch.left_value, branch.right_value, graph),
+                            false -> {}
+                        };
+                        mutable stack: [EgConjunctItem; 16];
+                        let seeded: u64 = eg_seed_branch(branch, truth, @mutable stack[..]);
+                        collect_conjuncts(program, verdict, carrier, @mutable stack[..], seeded, 32u64, graph);
+                    }
+                };
+                collect_set(program, verdict, carrier, branches, set, truth, slot + 1u64, limit, graph)
+            }
+        };
+    }
+
+    // Values with known order keys are ordered by those keys alone.
+    machine bridge_ranges(
+        graph: @mutable FloatOrderGraph,
+        low: u64,
+        count: u64,
+        high: u64
+    )
+        requires low <= count && count <= FLOAT_ORDER_NODES && high <= count
+        terminates by (count - low, count - high)
+    {
+        match {
+            low >= count -> {},
+            high >= count -> bridge_ranges(graph, low + 1u64, count, 0u64),
+            _ -> {
+                let lower: |checks|::Interval = graph.nodes[low].range;
+                let upper: |checks|::Interval = graph.nodes[high].range;
+                match low != high && lower.known && upper.known && lower.maximum <= upper.minimum {
+                    true -> push_edge(graph, low + 1u64, high + 1u64, lower.maximum < upper.minimum, |float_order|::STEP_CLOSED_BRIDGE),
+                    false -> {}
+                };
+                bridge_ranges(graph, low, count, high + 1u64)
+            }
+        };
     }
 }
 

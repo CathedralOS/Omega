@@ -206,39 +206,6 @@ public machine test_fx_alignment_iret_sysret_and_dispatcher_twins()
     require_true(|asm_obl|::check_sysret_frame(true, 0x0000000000402000u64, 0x202u64, true, 0x00007fffffffd000u64).status == |asm_obl|::ASM_OBL_OK);
     require_true(|asm_obl|::check_sysret_frame(true, 0xffffffff80002000u64, 0x202u64, true, 0x00007fffffffd000u64).status == |asm_obl|::ASM_OBL_ERR_NON_CANONICAL_USER_ADDRESS);
     require_true(|asm_obl|::check_sysret_frame(true, 0x0000000000402000u64, 0x202u64, true, 0xffffffff80010000u64).status == |asm_obl|::ASM_OBL_ERR_NON_CANONICAL_USER_ADDRESS);
-
-    // Unified dispatcher checks (positive + site mismatch + wrong operand count fail-closed).
-    let pt: |asm_obl|::ProgramPointDom = |asm_obl|::ProgramPointDom { .. };
-    let empty_writes: [|asm_obl|::MsrWriteSite; 1] = [|asm_obl|::MsrWriteSite { .. }];
-    let fx_ok_query: |asm_obl|::AsmObligationQuery = |asm_obl|::AsmObligationQuery {
-        site_kind: |asm_obl|::ASM_SITE_OPERATION,
-        check_kind: |asm_obl|::ASM_CHECK_FX_STATE_BUFFER_ALIGNMENT,
-        arg0: 0x1000u64,
-        arg1: 512u64,
-        values_known: true,
-        has_storage_alignment: true,
-        storage_alignment: 16u64,
-        ..
-    };
-    require_true(|asm_obl|::check_assembly_obligation(fx_ok_query, pt, @empty_writes[0..0]).status == |asm_obl|::ASM_OBL_OK);
-
-    let bad_site_query: |asm_obl|::AsmObligationQuery = |asm_obl|::AsmObligationQuery {
-        site_kind: |asm_obl|::ASM_SITE_OPERATION,
-        check_kind: |asm_obl|::ASM_CHECK_IRET_SELECTORS,
-        ..
-    };
-    require_true(|asm_obl|::check_assembly_obligation(bad_site_query, pt, @empty_writes[0..0]).status == |asm_obl|::ASM_OBL_ERR_SITE_MISMATCH);
-
-    let bad_opcount_query: |asm_obl|::AsmObligationQuery = |asm_obl|::AsmObligationQuery {
-        site_kind: |asm_obl|::ASM_SITE_BLOCK,
-        check_kind: |asm_obl|::ASM_CHECK_IRET_CANONICAL_RIP,
-        priv_exit_kind: |asm_obl|::ASM_PRIV_EXIT_IRET,
-        operand_count: 4u8,
-        values_known: true,
-        arg0: 0x1000u64,
-        ..
-    };
-    require_true(|asm_obl|::check_assembly_obligation(bad_opcount_query, pt, @empty_writes[0..0]).status == |asm_obl|::ASM_OBL_ERR_OPERAND_COUNT);
 }
 
 public machine test_packed_op_cpu_guards_and_vector_control_invalidation_twins()

@@ -1,18 +1,11 @@
-// Unified entrypoints for all 4 `stage06_effects_check` modules:
-// `ceilings_and_crashes`, `fx_control`, `gs_regime`, and `operational`.
+// Entry points for the `stage06_effects_check` modules: `fx_control`,
+// `gs_regime`, and `operational`.
 
-use ceilings.omg;
 use fx_control.omg;
 use gs_regime.omg;
 use operational.omg;
 
-// 1. ceilings.omg
-public machine ec_make_ok_refusal(
-) -> |ceilings|::CeilingRefusal {
-    |ceilings|::make_ok_refusal()
-}
-
-// 2. fx_control.omg
+// 1. fx_control.omg
 public machine ec_empty_fx_state(
 ) -> |fx_control|::FxState {
     |fx_control|::empty_fx_state()
@@ -25,7 +18,7 @@ public machine ec_join_fx_state(
     |fx_control|::join_fx_state(existing, incoming)
 }
 
-// 3. gs_regime.omg
+// 2. gs_regime.omg
 public machine ec_toggle_gs(
     regime: u8
 ) -> u8 {
@@ -39,7 +32,7 @@ public machine ec_join_gs(
     |gs_regime|::join_gs(existing, incoming)
 }
 
-// 4. operational.omg
+// 3. operational.omg
 public machine ec_has_reachable_normal_return(
     block_count: u64,
     entry_idx: u64,
