@@ -2110,7 +2110,7 @@ machine guarded_index_below_length(
                 false -> |lowered_program|::VALUE_NONE
             };
             match {
-                width > 0 && capacity.known && capacity.minimum > 0 && capacity.minimum <= 18446744073709551615i128 && (directly_below(program, facts, verdict, |check_workspace|::branches_slice(workspace), @block_dominators, index_operand, capacity) || |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_operand, |order_proof|::Limit::Constant { maximum: capacity.minimum as u64 }, |check_workspace|::branches_slice(workspace), @block_dominators.positive, @block_dominators.negative) || (width == 1u64 && guarded_via_field(program, facts, workspace, verdict, machine_idx, block, index_operand, true, capacity.minimum as u64, 0u32)) || (width == 1u64 && |record_index|::bounded_sum(program, facts, verdict, machine_idx, sum, |record_index|::Use::FixedIndex { length: capacity.minimum as u64 }, |check_workspace|::branches_slice(workspace), @block_dominators)) || |record_index|::linear_relation_fits_index(program, facts, verdict, machine_idx, index_operand, width, |record_index|::Use::FixedIndex { length: capacity.minimum as u64 }, |check_workspace|::branches_slice(workspace), @block_dominators) || (width == 1u64 && branch_conjunct_index_below_fixed(program, facts, workspace, verdict, machine_idx, block, index, capacity.minimum as u64)) || (width == 1u64 && fixed_sum_via_guarded_upper(program, facts, workspace, verdict, machine_idx, block, sum, capacity.minimum as u64)) || (width == 1u64 && shard2_fixed_sum_chain_below_cap(program, facts, workspace, verdict, machine_idx, block, sum, capacity.minimum as u64))) ->
+                width > 0 && capacity.known && capacity.minimum > 0 && capacity.minimum <= 18446744073709551615i128 && (directly_below(program, facts, verdict, |check_workspace|::branches_slice(workspace), @block_dominators, index_operand, capacity) || |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_operand, |order_proof|::Limit::Constant { maximum: capacity.minimum as u64 }, |check_workspace|::branches_slice(workspace), @block_dominators.positive, @block_dominators.negative) || (width == 1u64 && guarded_via_field(program, facts, workspace, verdict, machine_idx, block, index_operand, true, capacity.minimum as u64, 0u32)) || (width == 1u64 && |record_index|::bounded_sum(program, facts, verdict, machine_idx, sum, |record_index|::Use::FixedIndex { length: capacity.minimum as u64 }, |check_workspace|::branches_slice(workspace), @block_dominators)) || |record_index|::linear_relation_fits_index(program, facts, verdict, machine_idx, index_operand, width, |record_index|::Use::FixedIndex { length: capacity.minimum as u64 }, |check_workspace|::branches_slice(workspace), @block_dominators) || (width == 1u64 && branch_conjunct_index_below_fixed(program, facts, workspace, verdict, machine_idx, block, index, capacity.minimum as u64)) || (width == 1u64 && fixed_sum_via_guarded_upper(program, facts, workspace, verdict, machine_idx, block, sum, capacity.minimum as u64)) || (width == 1u64 && shard2_fixed_sum_chain_below_cap(program, facts, workspace, verdict, machine_idx, block, sum, capacity.minimum as u64)) || (width == 1u64 && call_bool_guard_index_below_length(program, facts, workspace, verdict, machine_idx, block, collection, index, receiver, true, capacity.minimum as u64))) ->
                     true,
                 width == 0 -> false,
                 |lowered_types|::type_kind(@facts.pool, type_id) != |lowered_types|::TY_KIND_REFERENCE || (access != |lowered_types|::REF_ACCESS_SHARED && access != |lowered_types|::REF_ACCESS_MUTABLE) ->
@@ -2119,6 +2119,8 @@ machine guarded_index_below_length(
                 |guarded_length|::covers_access(program, facts, verdict, workspace, @block_dominators, collection, index_operand) -> true,
                 guarded_ssa_slice_below_length(program, facts, workspace, verdict, block, collection, index, index_operand, width, 0u64) -> true,
                 call_result_length_identity_below_order(program, facts, workspace, machine_idx, block, collection, index_operand) -> true,
+                width == 1u64 && call_bool_guard_index_below_length(program, facts, workspace, verdict, machine_idx, block, collection, index, receiver, false, 0u64) ->
+                    true,
                 receiver == 0 ->
                     guarded_ssa_slice_below_length(program, facts, workspace, verdict, block, collection, index, index_operand, width, 0u64) || window_stop_index_below_length(
                         program,
@@ -9965,8 +9967,136 @@ machine shard2_ssa_transitive_below_len(
 ) -> bool8
     requires block < 4294967294u64
 {
-    scan_len_bound_branches(program, facts, workspace, verdict, block, collection, index, receiver, 0u64) || (receiver != 0u32 && program.guards.length > 0u64
-        && scan_length_bound_guards(program, workspace, machine_idx, block, index, receiver, 0u64, program.guards.length))
+    scan_len_bound_branches(program, facts, workspace, verdict, block, collection, index, receiver, 0u64) || (program.guards.length > 0u64 && scan_entry_guards_for_collection(
+        program,
+        facts,
+        workspace,
+        machine_idx,
+        block,
+        collection,
+        index,
+        receiver
+    ))
+
+    machine resolve_field_base_local(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        base_value: u32
+    ) -> u32 {
+        let peeled_value: u32 = |branch_bounds|::unique_immutable_init(program, base_value);
+        let effective_base: u32 = match peeled_value != 0u32 {
+            true -> peeled_value,
+            false -> base_value
+        };
+        let unwrapped_base: u32 = match effective_base > 0u32 && (effective_base as u64) <= program.insts.length && (|lowered_program|::insts_at(
+                program,
+                (effective_base - 1u32) as u64
+            ).op == |lowered_program|::OP_BORROW || |lowered_program|::insts_at(program, (effective_base - 1u32) as u64).op == |lowered_program|::OP_DEREF) {
+            true -> |lowered_program|::insts_at(program, (effective_base - 1u32) as u64).arg_a,
+            false -> effective_base
+        };
+        let stable_base: u32 = |branch_bounds|::stable_local(program, unwrapped_base);
+        let outcome: u32 = match stable_base != 0u32 {
+            true -> stable_base,
+            false -> {
+                let loaded_base: u32 = |branch_bounds|::loaded_local(program, unwrapped_base);
+                let loaded_slot: u64 = (loaded_base as u64) -| 1u64;
+                match loaded_base != 0u32 && loaded_slot < program.locals.length && |lowered_program|::locals_at(program, loaded_slot).is_param
+                        && |lowered_types|::type_kind(@facts.pool, |lowered_program|::locals_at(program, loaded_slot).type_id as u32) == |lowered_types|::TY_KIND_REFERENCE {
+                    true -> loaded_base,
+                    false -> 0u32
+                }
+            }
+        };
+        outcome
+    }
+
+    machine subject_field_unchanged(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        subject: |lowered_program|::GuardSubject
+    ) -> bool8 {
+        let outcome: bool8 = match subject.field == 0u32 {
+            true -> true,
+            false ->
+                subject.local != 0u32 && |projection_bounds|::unchanged_with_types(
+                    program,
+                    facts,
+                    @workspace.history,
+                    workspace.history.latest,
+                    0u32,
+                    subject.local,
+                    subject.field as u64,
+                    program.inst_count as u64
+                )
+        };
+        outcome
+    }
+
+    machine scan_entry_guards_for_collection(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_idx: u32,
+        block: u64,
+        collection: u32,
+        index: u32,
+        receiver: u32
+    ) -> bool8
+        requires block < 4294967294u64
+    {
+        let outcome: bool8 = match receiver != 0u32 {
+            true -> scan_length_bound_guards(program, facts, workspace, machine_idx, block, index, receiver, 0u32, 0u64, program.guards.length),
+            false -> {
+                let unwrapped_collection: u32 = |branch_bounds|::unique_immutable_init(program, collection);
+                let initial_collection: u32 = match unwrapped_collection != 0u32 {
+                    true -> unwrapped_collection,
+                    false -> collection
+                };
+                let initial_id: u64 = initial_collection as u64;
+                let peeled_collection_id: u64 = match initial_id > 0u64 && initial_id <= program.insts.length && |lowered_program|::insts_at(
+                        program,
+                        initial_id - 1u64
+                    ).op == |lowered_program|::OP_COLLECTION_WINDOW && |lowered_program|::insts_at(program, initial_id - 1u64).arg_b == 0u32 && |lowered_program|::insts_at(
+                        program,
+                        initial_id - 1u64
+                    ).imm_u64 == 0u64 {
+                    true -> {
+                        let window_base: u32 = |lowered_program|::insts_at(program, initial_id - 1u64).arg_a;
+                        let unwrapped_base: u32 = |branch_bounds|::unique_immutable_init(program, window_base);
+                        match unwrapped_base != 0u32 {
+                            true -> unwrapped_base as u64,
+                            false -> window_base as u64
+                        }
+                    },
+                    false -> initial_id
+                };
+                match peeled_collection_id == 0u64 || peeled_collection_id > program.insts.length {
+                    true -> false,
+                    false -> {
+                        let field_row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, peeled_collection_id - 1u64);
+                        let base_local: u32 = match field_row.op == |lowered_program|::OP_FIELD_READ && field_row.imm_u64 == 0u64 && field_row.arg_b < 4294967295u32 {
+                            true -> resolve_field_base_local(program, facts, field_row.arg_a),
+                            false -> 0u32
+                        };
+                        let field_one: u32 = field_row.arg_b +| 1u32;
+                        base_local != 0u32 && |projection_bounds|::unchanged_with_types(
+                            program,
+                            facts,
+                            @workspace.history,
+                            workspace.history.latest,
+                            0u32,
+                            base_local,
+                            field_one as u64,
+                            program.inst_count as u64
+                        ) && scan_length_bound_guards(program, facts, workspace, machine_idx, block, index, base_local, field_one, 0u64, program.guards.length)
+                    }
+                }
+            }
+        };
+        outcome
+    }
 
     machine is_col_len(
         program: @|lowered_program|::LoweredProgram,
@@ -10133,10 +10263,16 @@ machine shard2_ssa_transitive_below_len(
 
     machine matches_subject(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
         value: u32,
         subj: |lowered_program|::GuardSubject
     ) -> bool8 {
-        let initializer_id: u64 = |branch_bounds|::unique_immutable_init(program, value) as u64;
+        let unwrapped_value: u32 = |branch_bounds|::unique_immutable_init(program, value);
+        let initializer_id: u64 = match unwrapped_value != 0u32 {
+            true -> unwrapped_value as u64,
+            false -> value as u64
+        };
         let outcome: bool8 = match subj.local == 0u32 || subj.is_length {
             true -> false,
             false ->
@@ -10147,10 +10283,11 @@ machine shard2_ssa_transitive_below_len(
                             && |lowered_program|::insts_at(program, initializer_id - 1u64).imm_u64 == 0u64 && |lowered_program|::insts_at(
                             program,
                             initializer_id - 1u64
-                        ).arg_b == subj.field - 1u32 && |branch_bounds|::stable_local(
+                        ).arg_b == subj.field - 1u32 && resolve_field_base_local(
                             program,
+                            facts,
                             |lowered_program|::insts_at(program, initializer_id - 1u64).arg_a
-                        ) == subj.local
+                        ) == subj.local && subject_field_unchanged(program, facts, workspace, subj)
                 }
         };
         outcome
@@ -10172,10 +10309,20 @@ machine shard2_ssa_transitive_below_len(
             false -> {
                 let group: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot);
                 let group_matches: bool8 = group.machine_id == machine_idx && match group.predicate {
-                    |lowered_program|::ScalarGuard::Ordered { lower, upper,.. } ->
-                        lower.local == idx_loc && lower.field == 0u32 && !lower.is_length && upper.local == mid_subj.local && upper.field == mid_subj.field
-                            && !upper.is_length,
-                    _ -> false
+                    |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        upper_prefix == 0u32 && lower.local == idx_loc && lower.field == 0u32 && !lower.is_length && upper.local == mid_subj.local
+                            && upper.field == mid_subj.field && !upper.is_length,
+                    |lowered_program|::ScalarGuard::DifferenceBound { .. } -> false,
+                    |lowered_program|::ScalarGuard::Alternative { .. } -> false,
+                    |lowered_program|::ScalarGuard::Affine { .. } -> false,
+                    |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> false,
+                    |lowered_program|::ScalarGuard::LengthBound { .. } -> false,
+                    |lowered_program|::ScalarGuard::Window { .. } -> false,
+                    |lowered_program|::ScalarGuard::NotEqual { .. } -> false,
+                    |lowered_program|::ScalarGuard::NoWrap { .. } -> false,
+                    |lowered_program|::ScalarGuard::LinearRelation { .. } -> false,
+                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false,
+                    |lowered_program|::ScalarGuard::QuotientUpper { .. } -> false
                 };
                 match group_matches {
                     true -> true,
@@ -10188,6 +10335,7 @@ machine shard2_ssa_transitive_below_len(
 
     machine dominates_ne_subject(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         block: u64,
         index: u32,
@@ -10216,15 +10364,15 @@ machine shard2_ssa_transitive_below_len(
                 let is_rev_le: bool8 = allow_lt && positive_dominates != negative_dominates && ((positive_dominates && (right.op == |lowered_program|::OP_GE
                     || right.op == |lowered_program|::OP_EQ)) || (!positive_dominates && right.op == |lowered_program|::OP_LT));
                 let match_found: bool8 = ((is_ne || is_fwd_lt || is_fwd_le) && same_index_operand(program, workspace, right.left_value, index)
-                    && matches_subject(program, right.right_value, mid_subj)) || ((is_ne || is_rev_lt || is_rev_le) && same_index_operand(
+                    && matches_subject(program, facts, workspace, right.right_value, mid_subj)) || ((is_ne || is_rev_lt || is_rev_le) && same_index_operand(
                     program,
                     workspace,
                     right.right_value,
                     index
-                ) && matches_subject(program, right.left_value, mid_subj));
+                ) && matches_subject(program, facts, workspace, right.left_value, mid_subj));
                 match match_found {
                     true -> true,
-                    false -> dominates_ne_subject(program, workspace, block, index, mid_subj, allow_lt, slot + 1u64)
+                    false -> dominates_ne_subject(program, facts, workspace, block, index, mid_subj, allow_lt, slot + 1u64)
                 }
             }
         };
@@ -10233,11 +10381,13 @@ machine shard2_ssa_transitive_below_len(
 
     machine scan_length_bound_guards(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         machine_idx: u32,
         block: u64,
         index: u32,
-        receiver: u32,
+        collection_local: u32,
+        collection_field_one: u32,
         slot: u64,
         limit: u64
     ) -> bool8
@@ -10251,13 +10401,951 @@ machine shard2_ssa_transitive_below_len(
                 let index_local: u32 = |branch_bounds|::stable_local(program, index);
                 let group_matches: bool8 = group.machine_id == machine_idx && match group.predicate {
                     |lowered_program|::ScalarGuard::LengthBound { value, collection, strict } ->
-                        collection.local == receiver && collection.field == 0u32 && dominates_ne_subject(program, workspace, block, index, value, strict, 0u64)
-                            && (strict || has_ordered_guard(program, machine_idx, index_local, value, 0u64, limit)),
-                    _ -> false
+                        collection.local == collection_local && collection.field == collection_field_one && subject_field_unchanged(
+                            program,
+                            facts,
+                            workspace,
+                            value
+                        ) && dominates_ne_subject(program, facts, workspace, block, index, value, strict, 0u64) && (strict || has_ordered_guard(
+                            program,
+                            machine_idx,
+                            index_local,
+                            value,
+                            0u64,
+                            limit
+                        )),
+                    |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        upper_prefix == 0u32 && upper.is_length && upper.local == collection_local && upper.field == collection_field_one && !lower.is_length
+                            && subject_field_unchanged(program, facts, workspace, lower) && dominates_ne_subject(
+                            program,
+                            facts,
+                            workspace,
+                            block,
+                            index,
+                            lower,
+                            false,
+                            0u64
+                        ) && has_ordered_guard(program, machine_idx, index_local, lower, 0u64, limit),
+                    |lowered_program|::ScalarGuard::DifferenceBound { .. } -> false,
+                    |lowered_program|::ScalarGuard::Alternative { .. } -> false,
+                    |lowered_program|::ScalarGuard::Affine { .. } -> false,
+                    |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> false,
+                    |lowered_program|::ScalarGuard::Window { .. } -> false,
+                    |lowered_program|::ScalarGuard::NotEqual { .. } -> false,
+                    |lowered_program|::ScalarGuard::NoWrap { .. } -> false,
+                    |lowered_program|::ScalarGuard::LinearRelation { .. } -> false,
+                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false,
+                    |lowered_program|::ScalarGuard::QuotientUpper { .. } -> false
                 };
                 match group_matches {
                     true -> true,
-                    false -> scan_length_bound_guards(program, workspace, machine_idx, block, index, receiver, slot + 1u64, limit)
+                    false ->
+                        scan_length_bound_guards(
+                            program,
+                            facts,
+                            workspace,
+                            machine_idx,
+                            block,
+                            index,
+                            collection_local,
+                            collection_field_one,
+                            slot + 1u64,
+                            limit
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Consume dominating Boolean calls whose verified `ResultBoolGuard` (`ensures
+// !result || <guard>`) proves `index < collection.length` (or `< fixed_cap`)
+// across bare slices, fixed arrays, and unchanged nested field slices.
+machine call_bool_guard_index_below_length(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    block: u64,
+    collection: u32,
+    index: u32,
+    receiver: u32,
+    is_fixed: bool8,
+    fixed_cap: u64
+) -> bool8
+    requires block < 4294967294u64
+{
+    let guard_limit: u64 = match program.result_bool_guard_count <= program.result_bool_guards.length {
+        true -> program.result_bool_guard_count,
+        false -> program.result_bool_guards.length
+    };
+    let outcome: bool8 = match guard_limit == 0u64 || block >= workspace.dominators.length {
+        true -> false,
+        false -> {
+            let positive_limit: u64 = |check_workspace|::dominators_at(workspace, block).positive.limit;
+            let negative_limit: u64 = |check_workspace|::dominators_at(workspace, block).negative.limit;
+            let raw_branch_limit: u64 = match positive_limit > negative_limit {
+                true -> positive_limit,
+                false -> negative_limit
+            };
+            let branch_limit: u64 = match raw_branch_limit <= workspace.branches.length {
+                true -> raw_branch_limit,
+                false -> workspace.branches.length
+            };
+            scan_dom_branches(
+                program,
+                facts,
+                workspace,
+                verdict,
+                machine_idx,
+                block,
+                collection,
+                index,
+                receiver,
+                is_fixed,
+                fixed_cap,
+                guard_limit,
+                0u64,
+                branch_limit
+            )
+        }
+    };
+    outcome
+
+    machine peel_collection_view(
+        program: @|lowered_program|::LoweredProgram,
+        collection_value: u32
+    ) -> u32 {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, collection_value);
+        let initial_value: u32 = match unwrapped != 0u32 {
+            true -> unwrapped,
+            false -> collection_value
+        };
+        let initial_id: u64 = initial_value as u64;
+        let outcome: u32 = match initial_id > 0u64 && initial_id <= program.insts.length && |lowered_program|::insts_at(program, initial_id - 1u64).op == |lowered_program|::OP_COLLECTION_WINDOW
+                && |lowered_program|::insts_at(program, initial_id - 1u64).arg_b == 0u32 && |lowered_program|::insts_at(program, initial_id - 1u64).imm_u64 == 0u64 {
+            true -> {
+                let window_base: u32 = |lowered_program|::insts_at(program, initial_id - 1u64).arg_a;
+                let base_unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, window_base);
+                match base_unwrapped != 0u32 {
+                    true -> base_unwrapped,
+                    false -> window_base
+                }
+            },
+            false -> initial_value
+        };
+        outcome
+    }
+
+    machine same_collection_or_path(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        left_collection: u32,
+        right_collection: u32
+    ) -> bool8 {
+        let left_peeled: u32 = peel_collection_view(program, left_collection);
+        let right_peeled: u32 = peel_collection_view(program, right_collection);
+        same_collection_source(program, facts, workspace, left_collection, right_collection) || same_collection_source(
+            program,
+            facts,
+            workspace,
+            left_peeled,
+            right_peeled
+        ) || (left_peeled != 0u32 && right_peeled != 0u32 && |projection_bounds|::same_path_with_types(
+            program,
+            facts,
+            @workspace.history,
+            left_peeled,
+            right_peeled,
+            0u64,
+            program.insts.length
+        ))
+    }
+
+    machine get_call_arg(
+        program: @|lowered_program|::LoweredProgram,
+        callee: |lowered_program|::LoweredMachine,
+        call_inst: |lowered_program|::LoweredInst,
+        param_local: u32
+    ) -> u32 {
+        let parameter_id: u64 = param_local as u64;
+        let parameter_start: u64 = callee.param_start as u64;
+        let parameter_offset: u64 = (parameter_id -| parameter_start) -| 1u64;
+        let argument_position: u64 = (call_inst.arg_b as u64) +| parameter_offset;
+        transition parameter_id > parameter_start && parameter_offset < (callee.param_count as u64) && parameter_offset < call_inst.imm_u64 && argument_position < (program.arg_count as u64)
+                && argument_position < program.args.length {
+            true -> |lowered_program|::args_at(program, argument_position),
+            false -> 0u32
+        }
+    }
+
+    machine matches_scalar_subject(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        target_value: u32,
+        argument_value: u32,
+        subject: |lowered_program|::GuardSubject
+    ) -> bool8 {
+        let outcome: bool8 = match {
+            target_value == 0u32 || argument_value == 0u32 || subject.is_length -> false,
+            subject.field == 0u32 ->
+                same_index_operand(program, workspace, target_value, argument_value) || |projection_bounds|::same_path_with_types(
+                    program,
+                    facts,
+                    @workspace.history,
+                    target_value,
+                    argument_value,
+                    0u64,
+                    program.insts.length
+                ),
+            _ -> {
+                let unwrapped_target: u32 = |branch_bounds|::unique_immutable_init(program, target_value);
+                let effective_target: u32 = match unwrapped_target != 0u32 {
+                    true -> unwrapped_target,
+                    false -> target_value
+                };
+                let target_id: u64 = effective_target as u64;
+                match target_id == 0u64 || target_id > program.insts.length {
+                    true -> false,
+                    false -> {
+                        let field_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, target_id - 1u64);
+                        field_inst.op == |lowered_program|::OP_FIELD_READ && field_inst.imm_u64 == 0u64 && field_inst.arg_b == subject.field - 1u32
+                            && (field_inst.arg_a == argument_value || (|branch_bounds|::stable_local(program, field_inst.arg_a) != 0u32 && |branch_bounds|::stable_local(
+                            program,
+                            field_inst.arg_a
+                        ) == |branch_bounds|::stable_local(program, argument_value)) || |projection_bounds|::same_path_with_types(
+                            program,
+                            facts,
+                            @workspace.history,
+                            field_inst.arg_a,
+                            argument_value,
+                            subject.field as u64,
+                            program.insts.length
+                        ))
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine matches_collection_length(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        machine_idx: u32,
+        collection: u32,
+        receiver: u32,
+        is_fixed: bool8,
+        fixed_cap: u64,
+        has_const_bound: bool8,
+        const_bound: u64,
+        callee: |lowered_program|::LoweredMachine,
+        call_inst: |lowered_program|::LoweredInst,
+        upper: |lowered_program|::GuardSubject
+    ) -> bool8 {
+        let outcome: bool8 = match {
+            has_const_bound && upper.local == 0u32 -> is_fixed && const_bound <= fixed_cap,
+            has_const_bound || upper.local == 0u32 -> false,
+            _ -> {
+                let upper_argument: u32 = get_call_arg(program, callee, call_inst, upper.local);
+                match {
+                    upper_argument == 0u32 -> false,
+                    upper.is_length && upper.field == 0u32 -> same_collection_or_path(program, facts, workspace, collection, upper_argument),
+                    upper.is_length -> {
+                        let collection_peeled: u32 = peel_collection_view(program, collection);
+                        let collection_id: u64 = collection_peeled as u64;
+                        match collection_id == 0u64 || collection_id > program.insts.length {
+                            true -> false,
+                            false -> {
+                                let field_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, collection_id - 1u64);
+                                field_inst.op == |lowered_program|::OP_FIELD_READ && field_inst.imm_u64 == 0u64 && field_inst.arg_b == upper.field - 1u32
+                                    && (field_inst.arg_a == upper_argument || |projection_bounds|::same_path_with_types(
+                                    program,
+                                    facts,
+                                    @workspace.history,
+                                    field_inst.arg_a,
+                                    upper_argument,
+                                    upper.field as u64,
+                                    program.insts.length
+                                ))
+                            }
+                        }
+                    },
+                    upper.field != 0u32 -> false,
+                    _ -> {
+                        let unwrapped_upper: u32 = |branch_bounds|::unique_immutable_init(program, upper_argument);
+                        let effective_upper: u32 = match unwrapped_upper != 0u32 {
+                            true -> unwrapped_upper,
+                            false -> upper_argument
+                        };
+                        let upper_id: u64 = effective_upper as u64;
+                        let matches_direct_length: bool8 = upper_id > 0u64 && upper_id <= program.insts.length && |lowered_program|::insts_at(
+                            program,
+                            upper_id - 1u64
+                        ).op == |lowered_program|::OP_COLLECTION_LENGTH && same_collection_or_path(
+                            program,
+                            facts,
+                            workspace,
+                            collection,
+                            |lowered_program|::insts_at(program, upper_id - 1u64).arg_a
+                        );
+                        let upper_slot: u64 = upper_id -| 1u64;
+                        let matches_fixed_interval: bool8 = is_fixed && upper_id > 0u64 && upper_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
+                            && |cverdict|::range_known_at(verdict, upper_slot) && |cverdict|::value_range_at(verdict, upper_slot).maximum >= 0i128
+                            && |cverdict|::value_range_at(verdict, upper_slot).maximum <= (fixed_cap as i128);
+                        let matches_guarded_slice_cap: bool8 = !is_fixed && receiver != 0u32 && |branch_bounds|::stable_local(program, upper_argument) != 0u32
+                            && |collection_bounds|::value_bounded_by_collection_length(
+                            program,
+                            facts,
+                            machine_idx,
+                            upper_argument,
+                            collection,
+                            receiver,
+                            |cverdict|::Interval { .. }
+                        );
+                        matches_direct_length || matches_fixed_interval || matches_guarded_slice_cap
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine subject_is_positive(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        block: u64,
+        argument_value: u32,
+        subject: |lowered_program|::GuardSubject,
+        branch_limit: u64
+    ) -> bool8
+        requires block < workspace.dominators.length && branch_limit <= workspace.branches.length
+    {
+        let argument_slot: u64 = (argument_value as u64) -| 1u64;
+        let direct_positive: bool8 = subject.field == 0u32 && !subject.is_length && argument_value > 0u32 && argument_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
+            && |cverdict|::range_known_at(verdict, argument_slot) && |cverdict|::value_range_at(verdict, argument_slot).minimum >= 1i128;
+        direct_positive || scan_positive_branches(program, facts, workspace, verdict, block, argument_value, subject, 0u64, branch_limit)
+
+        machine is_zero_interval(
+            interval: |cverdict|::Interval
+        ) -> bool8 {
+            interval.known && interval.minimum == 0i128 && interval.maximum == 0i128
+        }
+
+        machine is_at_least_one_interval(
+            interval: |cverdict|::Interval
+        ) -> bool8 {
+            interval.known && interval.minimum >= 1i128
+        }
+
+        machine scan_positive_branches(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            block: u64,
+            argument_value: u32,
+            subject: |lowered_program|::GuardSubject,
+            branch_slot: u64,
+            branch_limit: u64
+        ) -> bool8
+            requires block < workspace.dominators.length && branch_slot <= branch_limit && branch_limit <= workspace.branches.length
+            terminates by branch_limit - branch_slot
+        {
+            let outcome: bool8 = match branch_slot >= branch_limit {
+                true -> false,
+                false -> {
+                    let positive_dominates: bool8 = |check_workspace|::dominator_positive_has(workspace, block, branch_slot);
+                    let negative_dominates: bool8 = |check_workspace|::dominator_negative_has(workspace, block, branch_slot);
+                    let branch: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, branch_slot);
+                    let proved_positive: bool8 = match positive_dominates == negative_dominates {
+                        true -> false,
+                        false -> {
+                            let ordering: |branch_bounds|::Order = |branch_bounds|::order(branch.op, positive_dominates, true);
+                            let is_ne: bool8 = (positive_dominates && branch.op == |lowered_program|::OP_NE) || (negative_dominates && branch.op == |lowered_program|::OP_EQ);
+                            let left_gt_zero: bool8 = (is_ne || (!ordering.less && ordering.greater && !ordering.equal)) && is_zero_interval(branch.right.range)
+                                && matches_scalar_subject(program, facts, workspace, branch.left_value, argument_value, subject);
+                            let left_ge_one: bool8 = !ordering.less && (ordering.greater || ordering.equal) && is_at_least_one_interval(branch.right.range)
+                                && matches_scalar_subject(program, facts, workspace, branch.left_value, argument_value, subject);
+                            let right_gt_zero: bool8 = (is_ne || (!ordering.greater && ordering.less && !ordering.equal)) && is_zero_interval(branch.left.range)
+                                && matches_scalar_subject(program, facts, workspace, branch.right_value, argument_value, subject);
+                            let right_ge_one: bool8 = !ordering.greater && (ordering.less || ordering.equal) && is_at_least_one_interval(branch.left.range)
+                                && matches_scalar_subject(program, facts, workspace, branch.right_value, argument_value, subject);
+                            left_gt_zero || left_ge_one || right_gt_zero || right_ge_one
+                        }
+                    };
+                    match proved_positive {
+                        true -> true,
+                        false -> scan_positive_branches(program, facts, workspace, verdict, block, argument_value, subject, branch_slot + 1u64, branch_limit)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine scan_callee_bool_guards(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        machine_idx: u32,
+        block: u64,
+        collection: u32,
+        index: u32,
+        receiver: u32,
+        is_fixed: bool8,
+        fixed_cap: u64,
+        callee: |lowered_program|::LoweredMachine,
+        callee_slot: u64,
+        call_inst: |lowered_program|::LoweredInst,
+        branch_limit: u64,
+        guard_index: u64,
+        guard_limit: u64
+    ) -> bool8
+        requires block < workspace.dominators.length
+            && branch_limit <= workspace.branches.length
+            && guard_index <= guard_limit
+            && guard_limit <= program.result_bool_guards.length
+        terminates by guard_limit - guard_index
+    {
+        let outcome: bool8 = match guard_index >= guard_limit {
+            true -> false,
+            false -> {
+                let guard_row: |lowered_program|::ResultBoolGuard = |lowered_program|::result_bool_guards_at(program, guard_index);
+                let row_proved: bool8 = guard_row.row_kind == |lowered_program|::RBG_KIND_BOOL_GUARD && guard_row.owner == callee_slot && |branch_bounds|::unwrap_integer_carrier(
+                    facts,
+                    guard_row.carrier
+                ) == |lowered_types|::TYPE_U64 && match guard_row.predicate {
+                    |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } -> {
+                        let lower_argument: u32 = get_call_arg(program, callee, call_inst, lower.local);
+                        guard_row.strict && upper_prefix == 0u32 && lower.local != 0u32 && matches_scalar_subject(
+                            program,
+                            facts,
+                            workspace,
+                            index,
+                            lower_argument,
+                            lower
+                        ) && matches_collection_length(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            machine_idx,
+                            collection,
+                            receiver,
+                            is_fixed,
+                            fixed_cap,
+                            guard_row.has_const_bound,
+                            guard_row.const_bound,
+                            callee,
+                            call_inst,
+                            upper
+                        )
+                    },
+                    |lowered_program|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
+                        let value_argument: u32 = get_call_arg(program, callee, call_inst, value.local);
+                        let lower_argument: u32 = get_call_arg(program, callee, call_inst, lower.local);
+                        value.local != 0u32 && lower.local != 0u32 && value_argument != 0u32 && lower_argument != 0u32 && matches_scalar_subject(
+                            program,
+                            facts,
+                            workspace,
+                            index,
+                            lower_argument,
+                            lower
+                        ) && matches_collection_length(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            machine_idx,
+                            collection,
+                            receiver,
+                            is_fixed,
+                            fixed_cap,
+                            false,
+                            0u64,
+                            callee,
+                            call_inst,
+                            upper
+                        ) && (guard_row.strict || subject_is_positive(program, facts, workspace, verdict, block, value_argument, value, branch_limit))
+                    },
+                    |lowered_program|::ScalarGuard::Alternative { .. } -> false,
+                    |lowered_program|::ScalarGuard::Affine { .. } -> false,
+                    |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> false,
+                    |lowered_program|::ScalarGuard::LengthBound { .. } -> false,
+                    |lowered_program|::ScalarGuard::Window { .. } -> false,
+                    |lowered_program|::ScalarGuard::NotEqual { .. } -> false,
+                    |lowered_program|::ScalarGuard::NoWrap { .. } -> false,
+                    |lowered_program|::ScalarGuard::LinearRelation { .. } -> false,
+                    |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false,
+                    |lowered_program|::ScalarGuard::QuotientUpper { .. } -> false
+                };
+                match row_proved {
+                    true -> true,
+                    false ->
+                        scan_callee_bool_guards(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            machine_idx,
+                            block,
+                            collection,
+                            index,
+                            receiver,
+                            is_fixed,
+                            fixed_cap,
+                            callee,
+                            callee_slot,
+                            call_inst,
+                            branch_limit,
+                            guard_index + 1u64,
+                            guard_limit
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine call_proves_index_below(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        machine_idx: u32,
+        block: u64,
+        call_value: u32,
+        collection: u32,
+        index: u32,
+        receiver: u32,
+        is_fixed: bool8,
+        fixed_cap: u64,
+        branch_limit: u64,
+        guard_limit: u64
+    ) -> bool8
+        requires block < workspace.dominators.length && branch_limit <= workspace.branches.length && guard_limit <= program.result_bool_guards.length
+    {
+        let call_id: u64 = call_value as u64;
+        let outcome: bool8 = match call_id == 0u64 || call_id > program.insts.length || |lowered_program|::insts_at(program, call_id - 1u64).op != |lowered_program|::OP_CALL {
+            true -> false,
+            false -> {
+                let call_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, call_id - 1u64);
+                let callee_id: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+                let callee_slot: u64 = callee_id -| 1u64;
+                match callee_id == 0u64 || callee_slot >= (program.machine_count as u64) || callee_slot >= program.machines.length || callee_slot >= program.machine_meta.length
+                        || |lowered_program|::residual_ensures_at(program, callee_slot) {
+                    true -> false,
+                    false -> {
+                        let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
+                        match call_inst.imm_u64 != (callee.param_count as u64) {
+                            true -> false,
+                            false ->
+                                scan_callee_bool_guards(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    machine_idx,
+                                    block,
+                                    collection,
+                                    index,
+                                    receiver,
+                                    is_fixed,
+                                    fixed_cap,
+                                    callee,
+                                    callee_slot,
+                                    call_inst,
+                                    branch_limit,
+                                    0u64,
+                                    guard_limit
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine const_bool_tag(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        value_id: u32
+    ) -> u8 {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+        let effective: u32 = match unwrapped != 0u32 {
+            true -> unwrapped,
+            false -> value_id
+        };
+        let slot: u64 = (effective as u64) -| 1u64;
+        let is_const_bool: bool8 = effective != 0u32 && slot < program.insts.length && |lowered_program|::insts_at(program, slot).op == |lowered_program|::OP_CONST_BOOL;
+        let is_const_false: bool8 = is_const_bool && |lowered_program|::insts_at(program, slot).imm_u64 == 0u64;
+        let is_const_true: bool8 = is_const_bool && |lowered_program|::insts_at(program, slot).imm_u64 != 0u64;
+        let is_range_false: bool8 = effective != 0u32 && slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, slot)
+            && |cverdict|::value_range_at(verdict, slot).minimum == 0i128 && |cverdict|::value_range_at(verdict, slot).maximum == 0i128;
+        let is_range_true: bool8 = effective != 0u32 && slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, slot)
+            && |cverdict|::value_range_at(verdict, slot).minimum == 1i128 && |cverdict|::value_range_at(verdict, slot).maximum == 1i128;
+        let outcome: u8 = match is_const_false || is_range_false {
+            true -> 1u8,
+            false ->
+                match is_const_true || is_range_true {
+                    true -> 2u8,
+                    false -> 0u8
+                }
+        };
+        outcome
+    }
+
+    machine drain_bool_calls(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        machine_idx: u32,
+        block: u64,
+        collection: u32,
+        index: u32,
+        receiver: u32,
+        is_fixed: bool8,
+        fixed_cap: u64,
+        branch_limit: u64,
+        guard_limit: u64,
+        work_values: @mutable [u32; 16],
+        work_want_true: @mutable [bool8; 16],
+        work_count: u64,
+        remaining_fuel: u64
+    ) -> bool8
+        requires block < workspace.dominators.length
+            && branch_limit <= workspace.branches.length
+            && guard_limit <= program.result_bool_guards.length
+            && work_count <= 16u64
+        terminates by remaining_fuel
+    {
+        let outcome: bool8 = match work_count == 0u64 || remaining_fuel == 0u64 {
+            true -> false,
+            false -> {
+                let top_index: u64 = work_count - 1u64;
+                let raw_value: u32 = work_values[top_index];
+                let want_true: bool8 = work_want_true[top_index];
+                let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, raw_value);
+                let effective_value: u32 = match unwrapped != 0u32 {
+                    true -> unwrapped,
+                    false -> raw_value
+                };
+                let effective_id: u64 = effective_value as u64;
+                match effective_id == 0u64 || effective_id > program.insts.length {
+                    true ->
+                        drain_bool_calls(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            machine_idx,
+                            block,
+                            collection,
+                            index,
+                            receiver,
+                            is_fixed,
+                            fixed_cap,
+                            branch_limit,
+                            guard_limit,
+                            work_values,
+                            work_want_true,
+                            top_index,
+                            remaining_fuel - 1u64
+                        ),
+                    false -> {
+                        let inst_row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, effective_id - 1u64);
+                        match {
+                            want_true && inst_row.op == |lowered_program|::OP_CALL && call_proves_index_below(program, facts, workspace, verdict, machine_idx, block, effective_value, collection, index, receiver, is_fixed, fixed_cap, branch_limit, guard_limit) ->
+                                true,
+                            inst_row.op == |lowered_program|::OP_LOG_NOT && inst_row.arg_a != 0u32 -> {
+                                work_values[top_index] = inst_row.arg_a;
+                                work_want_true[top_index] = !want_true;
+                                drain_bool_calls(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    machine_idx,
+                                    block,
+                                    collection,
+                                    index,
+                                    receiver,
+                                    is_fixed,
+                                    fixed_cap,
+                                    branch_limit,
+                                    guard_limit,
+                                    work_values,
+                                    work_want_true,
+                                    top_index + 1u64,
+                                    remaining_fuel - 1u64
+                                )
+                            },
+                            ((want_true && inst_row.op == |lowered_program|::OP_LOG_AND) || (!want_true && inst_row.op == |lowered_program|::OP_LOG_OR)) && top_index + 2u64 <= 16u64 -> {
+                                work_values[top_index] = inst_row.arg_a;
+                                work_want_true[top_index] = want_true;
+                                work_values[top_index + 1u64] = inst_row.arg_b;
+                                work_want_true[top_index + 1u64] = want_true;
+                                drain_bool_calls(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    machine_idx,
+                                    block,
+                                    collection,
+                                    index,
+                                    receiver,
+                                    is_fixed,
+                                    fixed_cap,
+                                    branch_limit,
+                                    guard_limit,
+                                    work_values,
+                                    work_want_true,
+                                    top_index + 2u64,
+                                    remaining_fuel - 1u64
+                                )
+                            },
+                            inst_row.op == |lowered_program|::OP_EQ || inst_row.op == |lowered_program|::OP_NE -> {
+                                let left_tag: u8 = const_bool_tag(program, verdict, inst_row.arg_a);
+                                let right_tag: u8 = const_bool_tag(program, verdict, inst_row.arg_b);
+                                let invert_op: bool8 = inst_row.op == |lowered_program|::OP_NE;
+                                match {
+                                    right_tag != 0u8 && inst_row.arg_a != 0u32 -> {
+                                        let flip_polarity: bool8 = (right_tag == 1u8) != invert_op;
+                                        work_values[top_index] = inst_row.arg_a;
+                                        work_want_true[top_index] = match flip_polarity {
+                                            true -> !want_true,
+                                            false -> want_true
+                                        };
+                                        drain_bool_calls(
+                                            program,
+                                            facts,
+                                            workspace,
+                                            verdict,
+                                            machine_idx,
+                                            block,
+                                            collection,
+                                            index,
+                                            receiver,
+                                            is_fixed,
+                                            fixed_cap,
+                                            branch_limit,
+                                            guard_limit,
+                                            work_values,
+                                            work_want_true,
+                                            top_index + 1u64,
+                                            remaining_fuel - 1u64
+                                        )
+                                    },
+                                    left_tag != 0u8 && inst_row.arg_b != 0u32 -> {
+                                        let flip_polarity: bool8 = (left_tag == 1u8) != invert_op;
+                                        work_values[top_index] = inst_row.arg_b;
+                                        work_want_true[top_index] = match flip_polarity {
+                                            true -> !want_true,
+                                            false -> want_true
+                                        };
+                                        drain_bool_calls(
+                                            program,
+                                            facts,
+                                            workspace,
+                                            verdict,
+                                            machine_idx,
+                                            block,
+                                            collection,
+                                            index,
+                                            receiver,
+                                            is_fixed,
+                                            fixed_cap,
+                                            branch_limit,
+                                            guard_limit,
+                                            work_values,
+                                            work_want_true,
+                                            top_index + 1u64,
+                                            remaining_fuel - 1u64
+                                        )
+                                    },
+                                    _ ->
+                                        drain_bool_calls(
+                                            program,
+                                            facts,
+                                            workspace,
+                                            verdict,
+                                            machine_idx,
+                                            block,
+                                            collection,
+                                            index,
+                                            receiver,
+                                            is_fixed,
+                                            fixed_cap,
+                                            branch_limit,
+                                            guard_limit,
+                                            work_values,
+                                            work_want_true,
+                                            top_index,
+                                            remaining_fuel - 1u64
+                                        )
+                                }
+                            },
+                            _ ->
+                                drain_bool_calls(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    machine_idx,
+                                    block,
+                                    collection,
+                                    index,
+                                    receiver,
+                                    is_fixed,
+                                    fixed_cap,
+                                    branch_limit,
+                                    guard_limit,
+                                    work_values,
+                                    work_want_true,
+                                    top_index,
+                                    remaining_fuel - 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_dom_branches(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        machine_idx: u32,
+        block: u64,
+        collection: u32,
+        index: u32,
+        receiver: u32,
+        is_fixed: bool8,
+        fixed_cap: u64,
+        guard_limit: u64,
+        branch_slot: u64,
+        branch_limit: u64
+    ) -> bool8
+        requires block < workspace.dominators.length
+            && branch_slot <= branch_limit
+            && branch_limit <= workspace.branches.length
+            && guard_limit <= program.result_bool_guards.length
+        terminates by branch_limit - branch_slot
+    {
+        let outcome: bool8 = match branch_slot >= branch_limit {
+            true -> false,
+            false -> {
+                let positive_dominates: bool8 = |check_workspace|::dominator_positive_has(workspace, block, branch_slot);
+                let negative_dominates: bool8 = |check_workspace|::dominator_negative_has(workspace, block, branch_slot);
+                let branch: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, branch_slot);
+                let branch_proved: bool8 = match positive_dominates == negative_dominates {
+                    true -> false,
+                    false -> {
+                        let direct_call: u32 = match positive_dominates {
+                            true -> |branch_bounds|::branch_call(program, branch),
+                            false -> 0u32
+                        };
+                        let direct_ok: bool8 = direct_call != 0u32 && call_proves_index_below(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            machine_idx,
+                            block,
+                            direct_call,
+                            collection,
+                            index,
+                            receiver,
+                            is_fixed,
+                            fixed_cap,
+                            branch_limit,
+                            guard_limit
+                        );
+                        match direct_ok {
+                            true -> true,
+                            false -> {
+                                mutable work_values: [u32; 16];
+                                mutable work_want_true: [bool8; 16];
+                                let seed_count: u64 = match {
+                                    positive_dominates && branch.op == |lowered_program|::OP_LOG_AND -> {
+                                        work_values[0] = branch.left_value;
+                                        work_want_true[0] = true;
+                                        work_values[1] = branch.right_value;
+                                        work_want_true[1] = true;
+                                        2u64
+                                    },
+                                    negative_dominates && branch.op == |lowered_program|::OP_LOG_OR -> {
+                                        work_values[0] = branch.left_value;
+                                        work_want_true[0] = false;
+                                        work_values[1] = branch.right_value;
+                                        work_want_true[1] = false;
+                                        2u64
+                                    },
+                                    |branch_bounds|::is_boolean_truth_branch(branch) -> {
+                                        work_values[0] = branch.left_value;
+                                        work_want_true[0] = positive_dominates;
+                                        1u64
+                                    },
+                                    _ -> 0u64
+                                };
+                                seed_count > 0u64 && drain_bool_calls(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    machine_idx,
+                                    block,
+                                    collection,
+                                    index,
+                                    receiver,
+                                    is_fixed,
+                                    fixed_cap,
+                                    branch_limit,
+                                    guard_limit,
+                                    @mutable work_values,
+                                    @mutable work_want_true,
+                                    seed_count,
+                                    32u64
+                                )
+                            }
+                        }
+                    }
+                };
+                match branch_proved {
+                    true -> true,
+                    false ->
+                        scan_dom_branches(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            machine_idx,
+                            block,
+                            collection,
+                            index,
+                            receiver,
+                            is_fixed,
+                            fixed_cap,
+                            guard_limit,
+                            branch_slot + 1u64,
+                            branch_limit
+                        )
                 }
             }
         };
