@@ -901,3 +901,55 @@ fn address_use_overrides_a_direct_call_even_after_visiting_the_callee() {
         assert_eq!(reached.direct_only, [machine_id(3)]);
     }
 }
+
+#[test]
+fn scope_and_binding_preserve_machine_order_and_first_refusal() {
+    let run = |workers| {
+        target_bound_program::worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                let mut module = graph();
+                module
+                    .machines
+                    .extend((4..=20).map(|id| machine(id, call(2))));
+                let roots = (4..=20).map(machine_id).collect::<Vec<_>>();
+                let reach = scope_with_roots(module.clone(), "linux_arm64", &roots).unwrap();
+                let record =
+                    terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
+                let artifact = terminal_codec::CanonicalTerminalArtifact::from_parts(
+                    module.clone(),
+                    record,
+                    None,
+                )
+                .unwrap();
+                let bind = |target_name: &'static str, parent| {
+                    target_bound_program::TargetBoundReach::bind(
+                        artifact.view(),
+                        psi_target_layouts::terminal_target_context(artifact.view(), target_name),
+                        target::TargetProfile::from_canonical_target_name(target_name).unwrap(),
+                        machine_id(1),
+                        reach.emitted.clone(),
+                        Vec::new(),
+                        &[],
+                        parent,
+                    )
+                };
+                let bound = bind("linux_arm64", None).unwrap();
+                let error = bind("linux_x86_64", Some(&bound)).unwrap_err();
+                assert_eq!(
+                    error,
+                    "callable layouts belong to another canonical artifact or target"
+                );
+                for body in &mut module.machines[15..] {
+                    body.assembly_target_requirement =
+                        terminal_psi::RegisterTargetApplicability::X86_64;
+                }
+                let refusal = scope_with_roots(module, "linux_arm64", &roots)
+                    .err()
+                    .unwrap()
+                    .to_string();
+                (reach.emitted, reach.direct_only, bound, error, refusal)
+            })
+    };
+    assert_eq!(run(1), run(16));
+}

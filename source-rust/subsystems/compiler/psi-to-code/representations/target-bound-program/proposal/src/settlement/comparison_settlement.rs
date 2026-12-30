@@ -15,8 +15,8 @@ pub struct SelectedComparisonOccurrences {
     pub integer: Vec<TerminalIntegerComparisonOccurrenceProposal>, // Only integer comparisons backed by an explicit boundary realization; builtins may be omitted.
 }
 
-pub fn settle_comparison_occurrences(
-    module: &terminal_psi::TerminalModule,
+pub fn settle_comparison_occurrences<'module>(
+    module: &'module terminal_psi::TerminalModule,
     selected: &build_providers::selections::SelectedProviderPlanFacts,
     coverage: &TerminalBoundaryApplicationCoverage,
     execution_machines: &[semantic_vocabulary::MachineId],
@@ -54,7 +54,8 @@ pub fn settle_comparison_occurrences(
         }
         execution_machines.binary_search(&machine_id).is_ok()
     };
-    let scan_machines = |machines: &[terminal_psi::TerminalMachine]| -> Result<SelectedComparisonOccurrences, Vec<Diagnostic>> {
+    let scan_machines = |machines: &'module [terminal_psi::TerminalMachine]| {
+        let mut comparisons = Vec::new();
         let mut local = SelectedComparisonOccurrences {
             ieee_float: Vec::new(),
             integer: Vec::new(),
@@ -70,6 +71,9 @@ pub fn settle_comparison_occurrences(
                 ) {
                     continue;
                 }
+                if matches!(operation.kind, OperationKind::IeeeFloatCompare { .. }) {
+                    comparisons.push((machine, operation));
+                }
                 let fail = |reason: &str| {
                     vec![
                         Diagnostic::error(format!(
@@ -82,18 +86,18 @@ pub fn settle_comparison_occurrences(
                 // Every IEEE float comparison requires a settled provider plan,
                 // whereas integer comparisons may fall back to builtin lowering
                 // when no boundary realization row is present.
-                let Ok(row_index) = realizations
-                    .binary_search_by_key(&operation.id.get(), |row| row.terminal_operation().get())
-                else {
+                let Ok(row_index) = realizations.binary_search_by_key(&operation.id.get(), |row| {
+                    row.terminal_operation().get()
+                }) else {
                     if matches!(operation.kind, OperationKind::IeeeFloatCompare { .. }) {
                         return Err(fail("has no selected boundary execution"));
                     }
                     continue;
                 };
                 let row = &realizations[row_index];
-                let identity = row
-                    .selected_plan_digest()
-                    .ok_or_else(|| fail("comparison requires a checked or intrinsic provider plan"))?;
+                let identity = row.selected_plan_digest().ok_or_else(|| {
+                    fail("comparison requires a checked or intrinsic provider plan")
+                })?;
                 let position = plan_indices.partition_point(|(digest, _)| digest < identity);
                 let Some((digest, provider_plan_index)) = plan_indices.get(position) else {
                     return Err(fail("selected execution names an absent provider plan"));
@@ -129,7 +133,9 @@ pub fn settle_comparison_occurrences(
                             Selected::Less => IeeeFloatComparisonOperation::Less,
                             Selected::LessOrEqual => IeeeFloatComparisonOperation::LessOrEqual,
                             Selected::Greater => IeeeFloatComparisonOperation::Greater,
-                            Selected::GreaterOrEqual => IeeeFloatComparisonOperation::GreaterOrEqual,
+                            Selected::GreaterOrEqual => {
+                                IeeeFloatComparisonOperation::GreaterOrEqual
+                            }
                             Selected::Add
                             | Selected::Subtract
                             | Selected::Multiply
@@ -138,7 +144,9 @@ pub fn settle_comparison_occurrences(
                             }
                         };
                         if *comparison != selected_comparison {
-                            return Err(fail("selected float execution changes comparison meaning"));
+                            return Err(fail(
+                                "selected float execution changes comparison meaning",
+                            ));
                         }
                         local
                             .ieee_float
@@ -177,10 +185,10 @@ pub fn settle_comparison_occurrences(
                 }
             }
         }
-        Ok(local)
+        Ok((local, comparisons))
     };
     let workers = worker_budget::current_workers().max(1);
-    let occurrences = if workers <= 1 || module.machines.len() < 64 {
+    let (occurrences, comparisons) = if workers <= 1 || module.machines.len() < 64 {
         scan_machines(&module.machines)?
     } else {
         use worker_budget::prelude::*;
@@ -194,34 +202,39 @@ pub fn settle_comparison_occurrences(
             ieee_float: Vec::new(),
             integer: Vec::new(),
         };
+        let mut comparisons = Vec::new();
         for chunk in chunks {
-            let local = chunk?;
+            let (local, sources) = chunk?;
+            comparisons.extend(sources);
             combined.ieee_float.extend(local.ieee_float);
             combined.integer.extend(local.integer);
         }
-        combined
+        (combined, comparisons)
     };
-    TerminalIeeeFloatComparisonOccurrenceProposal::validate_roster_with_digests(
-        module,
-        plans,
-        Some(plan_digests),
-        &occurrences.ieee_float,
-        execution_machines,
-    )
-    .and_then(|()| {
-        TerminalIntegerComparisonOccurrenceProposal::validate_roster_with_digests(
-            module,
-            plans,
-            Some(plan_digests),
-            &occurrences.integer,
-            execution_machines,
-        )
-    })
-    .map_err(|message| {
-        vec![
-            Diagnostic::error(message)
-                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-        ]
-    })?;
+    super::comparison_occurrences::validate_comparison_scope(module, execution_machines)
+        .and_then(|()| {
+            TerminalIeeeFloatComparisonOccurrenceProposal::validate_scanned(
+                plans,
+                Some(plan_digests),
+                &occurrences.ieee_float,
+                execution_machines,
+                comparisons,
+            )
+        })
+        .and_then(|()| {
+            TerminalIntegerComparisonOccurrenceProposal::validate_in_scope(
+                module,
+                plans,
+                Some(plan_digests),
+                &occurrences.integer,
+                execution_machines,
+            )
+        })
+        .map_err(|message| {
+            vec![
+                Diagnostic::error(message)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]
+        })?;
     Ok(occurrences)
 }
