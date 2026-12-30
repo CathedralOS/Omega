@@ -15,7 +15,9 @@ public const SITE_MACHINE: u8 = 1u8;
 public const VERDICT_ACCEPTED: u8 = 0u8;
 public const VERDICT_REJECTED: u8 = 1u8;
 public const VERDICT_INCOMPLETE: u8 = 2u8;
-public const VERDICT_FALLBACK: u8 = 3u8;
+public const VERDICT_UNSUPPORTED: u8 = 3u8;
+// Legacy alias retained until Wave 3A removes legacy callers.
+public const VERDICT_FALLBACK: u8 = VERDICT_UNSUPPORTED;
 public const VERDICT_DEFECT: u8 = 4u8;
 
 public const OBL_OTHER: u8 = 0u8;
@@ -89,7 +91,7 @@ public machine fall_back_or_defect(
     let selected_outcome: VerdictSummary = match refused.reason == REASON_UNSUPPORTED {
         true ->
             VerdictSummary {
-                outcome: VERDICT_FALLBACK,
+                outcome: VERDICT_UNSUPPORTED,
                 primary_reason: refused.reason,
                 primary_machine: refused.machine,
                 formations_count: 0u64,
@@ -373,7 +375,7 @@ public machine conclude_verdict(
     let selected_outcome: VerdictSummary = match has_unsupported {
         true ->
             VerdictSummary {
-                outcome: VERDICT_FALLBACK,
+                outcome: VERDICT_UNSUPPORTED,
                 primary_reason: REASON_UNSUPPORTED,
                 primary_machine: unsupported_machine,
                 formations_count: 0u64,

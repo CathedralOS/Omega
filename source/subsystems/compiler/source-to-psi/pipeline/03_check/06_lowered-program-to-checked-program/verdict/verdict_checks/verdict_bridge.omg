@@ -1,0 +1,609 @@
+// Streaming two-tier Stage 06 -> Stage 07 adapter (`verdict_bridge`).
+//
+// Projects the symbolic prover's admitted facts, cross-wave summaries, and
+// refusals into the exact minimal live subset of `CheckedProgramVerdict`
+// consumed by Stage 07 (`07_checked-program-to-psi`), `driver/source_batch/`,
+// `source_to_psi_envelope.omg`, and `application/project_build/`:
+// - Bucket A (admission, wave framing, refusal + evidence + order model)
+// - Bucket B (cross-wave `calls`, `progress_calls`, `machine_unsafe_atoms_packed`)
+// - Bucket C (exact 13 wave-local per-instruction hint slots, reset every wave)
+//
+// Strict invariants:
+// - `verdict.admitted` remains `false` during every active wave; only
+//   `bridge_finish_waves` may set `admitted = true` after verifying every
+//   obligation, machine count, sparse-table health, and verdict summary.
+// - All obligation-to-refusal and unsafe-atom checks fail closed on unknown
+//   tags or invalid invariants.
+
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use verdict.omg;
+
+// Operation-safety subkinds for mapping `OBL_OPERATION_SAFETY` into exact
+// legacy `CHECK_REFUSAL_*` diagnostic kinds for `source_diagnostics.omg`.
+public const SAFETY_SUBKIND_UNPROVED_ARITH: u8 = 0u8;
+public const SAFETY_SUBKIND_OVERFLOW: u8 = 1u8;
+public const SAFETY_SUBKIND_DIV_BY_ZERO: u8 = 2u8;
+public const SAFETY_SUBKIND_SHIFT_RANGE: u8 = 3u8;
+public const SAFETY_SUBKIND_INDEX_BOUNDS: u8 = 4u8;
+public const SAFETY_SUBKIND_EXACT_CAST: u8 = 5u8;
+public const SAFETY_SUBKIND_DOMAIN_RESTORATION: u8 = 6u8;
+
+// Exhaustive mapping from canonical Stage 05/06 obligation kinds (`lp_obl::OBL_*`)
+// to `CheckedProgramVerdict` diagnostic refusal kinds. Fails closed on unknown tags.
+public machine obligation_kind_to_check_refusal(
+    obligation_kind: u8,
+    safety_subkind: u8
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        obligation_kind == |lp_obl|::OBL_CLAIM -> |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        obligation_kind == |lp_obl|::OBL_LOAN -> |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT,
+        obligation_kind == |lp_obl|::OBL_RESTORATION_WINDOW -> |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        obligation_kind == |lp_obl|::OBL_DOMAIN_DEBT -> |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        obligation_kind == |lp_obl|::OBL_ESTABLISHMENT_DEBT -> |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        obligation_kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP -> |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        obligation_kind == |lp_obl|::OBL_IRREFUTABLE_CASE -> |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        obligation_kind == |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE -> |cverdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC,
+        obligation_kind == |lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY -> |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        obligation_kind == |lp_obl|::OBL_THEOREM_REQUIREMENT -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
+        obligation_kind == |lp_obl|::OBL_CALL_REQUIREMENT -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
+        obligation_kind == |lp_obl|::OBL_COLLECTION_REQUIREMENT -> |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        obligation_kind == |lp_obl|::OBL_OPERATION_SAFETY ->
+            match {
+                safety_subkind == SAFETY_SUBKIND_UNPROVED_ARITH -> |cverdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC,
+                safety_subkind == SAFETY_SUBKIND_OVERFLOW -> |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                safety_subkind == SAFETY_SUBKIND_DIV_BY_ZERO -> |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO,
+                safety_subkind == SAFETY_SUBKIND_SHIFT_RANGE -> |cverdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE,
+                safety_subkind == SAFETY_SUBKIND_INDEX_BOUNDS -> |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                safety_subkind == SAFETY_SUBKIND_EXACT_CAST -> |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                safety_subkind == SAFETY_SUBKIND_DOMAIN_RESTORATION -> |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+                _ -> |cverdict|::CHECK_REFUSAL_CAPACITY
+            },
+        obligation_kind == |lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
+        obligation_kind == |lp_obl|::OBL_DATA_DOMAIN -> |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        obligation_kind == |lp_obl|::OBL_ARRIVAL_INVARIANT -> |cverdict|::CHECK_REFUSAL_PRECONDITION,
+        obligation_kind == |lp_obl|::OBL_NORMAL_GUARANTEE -> |cverdict|::CHECK_REFUSAL_POSTCONDITION,
+        obligation_kind == |lp_obl|::OBL_PUBLISHED_GUARANTEE -> |cverdict|::CHECK_REFUSAL_POSTCONDITION,
+        obligation_kind == |lp_obl|::OBL_CRASH_COVERAGE -> |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+        obligation_kind == |lp_obl|::OBL_WELL_FOUNDEDNESS -> |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
+        obligation_kind == |lp_obl|::OBL_RANK_COMPARISON -> |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
+        _ -> |cverdict|::CHECK_REFUSAL_CAPACITY
+    };
+    outcome
+}
+
+// Maps canonical `lp_obl::OBL_*` tags onto the restated-clause guarantee
+// discriminator used by `verdict::without_restated_clauses`.
+public machine lowered_obligation_kind_to_verdict_kind(
+    obligation_kind: u8
+) -> u8
+    reaches none
+{
+    transition obligation_kind {
+        |lp_obl|::OBL_NORMAL_GUARANTEE -> |verdict|::OBL_NORMAL_GUARANTEE,
+        |lp_obl|::OBL_PUBLISHED_GUARANTEE -> |verdict|::OBL_PUBLISHED_GUARANTEE,
+        _ -> |verdict|::OBL_OTHER
+    }
+}
+
+// Bucket C descriptor projecting the exact 13 wave-local per-instruction hints
+// read by Stage 07 (`value_range_at`/`range_known_at`, `exact_arithmetic_proved_at`,
+// `bounded_sum_at`, `operand_order_at`, `guarded_index_at`, `index_minimum_length_at`,
+// `window_origin_at`, `window_end_at`, `moved_into_argument_at`, `moved_into_local_at`,
+// `payload_case_at`, `literal_domain_at`).
+public data WaveSlotHintRow [copy] {
+    slot: u64;
+    has_range: bool8;
+    range: |cverdict|::Interval;
+    exact_arithmetic_proved: bool8;
+    has_bounded_sum: bool8;
+    bounded_sum: |cverdict|::BoundedSum;
+    has_operand_order: bool8;
+    operand_order: |cverdict|::ValueOrder;
+    has_guarded_index: bool8;
+    guarded_index: |cverdict|::GuardedIndex;
+    has_index_min_length: bool8;
+    index_min_length: u64;
+    has_window_origin: bool8;
+    window_origin: |cverdict|::WindowOrigin;
+    has_window_end: bool8;
+    window_end: u32;
+    moved_into_argument: u32;
+    moved_into_local: u32;
+    payload_case: u32;
+    literal_domain: u32;
+}
+
+public machine wave_slot_hint_empty(
+    slot: u64
+) -> WaveSlotHintRow
+    reaches none
+{
+    WaveSlotHintRow { slot: slot, .. }
+}
+
+machine saturating_add_u32_bridge(
+    left_value: u32,
+    right_value: u32
+) -> u32
+    reaches none
+{
+    transition right_value <= 4294967295u32 - left_value {
+        true -> left_value + right_value,
+        false -> 4294967295u32
+    }
+}
+
+machine saturating_add_u64_bridge(
+    left_value: u64,
+    right_value: u64
+) -> u64
+    reaches none
+{
+    transition right_value <= 18446744073709551615u64 - left_value {
+        true -> left_value + right_value,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine clamp_u64_to_u32_bridge(
+    value: u64
+) -> u32
+    reaches none
+{
+    transition value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+// ============================================================================
+// Bucket A: Wave framing, admission seal, refusal evidence, and order model
+// ============================================================================
+
+// Resets wave-local Bucket C tables for a new wave while preserving cross-wave
+// Bucket B summaries (`calls`, `progress_calls`, `machine_unsafe_atoms_packed`).
+// Always keeps `verdict.admitted = false` until `bridge_finish_waves` seals it.
+public machine bridge_begin_wave(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    wave_instruction_base: u64,
+    wave_inst_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    verdict_out.admitted = false;
+    let outcome: bool8 = match {
+        !verdict_out.initialized -> {
+            |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+            false
+        },
+        !|cverdict|::is_ok(verdict_out) -> false,
+        wave_inst_count > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT -> {
+            |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+            false
+        },
+        _ -> {
+            |cverdict|::advance_value_wave(verdict_out, wave_instruction_base, wave_inst_count);
+            verdict_out.admitted = false;
+            match |cverdict|::is_ok(verdict_out) && !|cverdict|::has_sparse_overflow(verdict_out) {
+                true -> true,
+                false -> {
+                    |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                    false
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Commits checked counts for one completed wave without prematurely admitting
+// the program. Rejects monotonic count regressions fail-closed.
+public machine bridge_commit_wave_machines(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    wave_end_machine_count: u32,
+    wave_block_count: u32,
+    wave_inst_count: u32,
+    discharged_count: u32,
+    unproved_count: u64
+) -> bool8
+    reaches none
+{
+    verdict_out.admitted = false;
+    let outcome: bool8 = match wave_end_machine_count < verdict_out.checked_machine_count {
+        true -> {
+            |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_CAPACITY, wave_end_machine_count, 0u32, 0u32, 0u32);
+            false
+        },
+        false -> {
+            verdict_out.checked_machine_count = wave_end_machine_count;
+            verdict_out.checked_block_count = saturating_add_u32_bridge(verdict_out.checked_block_count, wave_block_count);
+            verdict_out.checked_inst_count = saturating_add_u32_bridge(verdict_out.checked_inst_count, wave_inst_count);
+            verdict_out.discharged_obligations = saturating_add_u32_bridge(verdict_out.discharged_obligations, discharged_count);
+            verdict_out.unproved_obligations = saturating_add_u64_bridge(verdict_out.unproved_obligations, unproved_count);
+            |cverdict|::is_ok(verdict_out) && verdict_out.unproved_obligations == 0u64
+        }
+    };
+    outcome
+}
+
+// Records the first refusal with structured `RefusalEvidence` and ensures
+// `admitted = false`. Refuses silently accepting `CHECK_REFUSAL_NONE`.
+public machine bridge_record_symbolic_refusal(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    refusal_kind: u8,
+    machine_index: u32,
+    block_index: u32,
+    inst_index: u32,
+    related_id: u32,
+    evidence: |cverdict|::RefusalEvidence
+)
+    reaches none
+{
+    let effective_kind: u8 = match refusal_kind == |cverdict|::CHECK_REFUSAL_NONE {
+        true -> |cverdict|::CHECK_REFUSAL_CAPACITY,
+        false -> refusal_kind
+    };
+    verdict_out.admitted = false;
+    match verdict_out.refusal.kind == |cverdict|::CHECK_REFUSAL_NONE {
+        true -> {
+            verdict_out.refusal = |cverdict|::CheckRefusal {
+                kind: effective_kind,
+                machine_index: machine_index,
+                block_index: block_index,
+                inst_index: inst_index,
+                related_id: related_id,
+                evidence: evidence
+            };
+        },
+        false -> {}
+    };
+}
+
+// Attaches counterexample `OrderBinding` rows onto `verdict.order_model`
+// using a freshly allocated `DynamicBuffer`, releasing any prior model.
+public machine bridge_attach_order_model(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    bindings: @[|cverdict|::OrderBinding],
+    binding_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        binding_count > bindings.length -> false,
+        binding_count == 0u64 -> {
+            let previous: |cverdict|::OrderModel = |cverdict|::exchange_model(@mutable verdict_out.order_model, |cverdict|::OrderModel::Absent);
+            |cverdict|::release_model(move previous);
+            true
+        },
+        _ ->
+            match |dynamic_buffer|::allocate_zeroed::<|cverdict|::OrderBinding>(binding_count) {
+                |dynamic_buffer|::CreateOutcome::<|cverdict|::OrderBinding>::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::<|cverdict|::OrderBinding>::Ok { buffer as owned_entries } -> {
+                    mutable entries: |dynamic_buffer|::DynamicBuffer<|cverdict|::OrderBinding> = move owned_entries;
+                    copy_bindings(bindings, |dynamic_buffer|::as_mut_slice::<|cverdict|::OrderBinding>(@mutable entries), binding_count, 0u64);
+                    let previous: |cverdict|::OrderModel = |cverdict|::exchange_model(
+                        @mutable verdict_out.order_model,
+                        |cverdict|::OrderModel::Present { entries: move entries }
+                    );
+                    |cverdict|::release_model(move previous);
+                    true
+                }
+            }
+    };
+    outcome
+
+    machine copy_bindings(
+        source_rows: @[|cverdict|::OrderBinding],
+        destination_rows: @mutable [|cverdict|::OrderBinding],
+        count: u64,
+        cursor: u64
+    )
+        requires count <= source_rows.length && count <= destination_rows.length && cursor <= count
+        terminates by count - cursor
+    {
+        match cursor < count {
+            false -> {},
+            true -> {
+                destination_rows[cursor] = source_rows[cursor];
+                copy_bindings(source_rows, destination_rows, count, cursor + 1u64)
+            }
+        };
+    }
+}
+
+// Seals `CheckedProgramVerdict` at `finish_waves`. Admission succeeds ONLY when
+// every machine was checked, every obligation was proved, no sparse table
+// overflowed, and `summary` is strictly `VERDICT_ACCEPTED` with zero failures.
+public machine bridge_finish_waves(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    expected_machine_count: u32,
+    summary: |verdict|::VerdictSummary
+) -> bool8
+    reaches none
+{
+    let summary_clean: bool8 = summary.outcome == |verdict|::VERDICT_ACCEPTED && summary.formations_count == 0u64 && summary.violations_count == 0u64
+        && summary.unproved_count == 0u64 && summary.unestablished_count == 0u64 && summary.conflicts_count == 0u64 && summary.exceeded_count == 0u64;
+    let total_unproved: u64 = match verdict_out.unproved_obligations >= summary.unproved_count {
+        true -> verdict_out.unproved_obligations,
+        false -> summary.unproved_count
+    };
+    verdict_out.unproved_obligations = total_unproved;
+    let tables_healthy: bool8 = verdict_out.initialized && |cverdict|::is_ok(verdict_out) && !|cverdict|::has_sparse_overflow(verdict_out) && verdict_out.checked_machine_count == expected_machine_count
+        && total_unproved == 0u64;
+    let admit: bool8 = summary_clean && tables_healthy;
+    match admit {
+        true -> {
+            verdict_out.admitted = true;
+        },
+        false -> {
+            verdict_out.admitted = false;
+            match verdict_out.refusal.kind == |cverdict|::CHECK_REFUSAL_NONE {
+                true -> {
+                    let fallback_kind: u8 = match {
+                        |cverdict|::has_sparse_overflow(verdict_out) || !verdict_out.initialized || verdict_out.checked_machine_count != expected_machine_count ->
+                            |cverdict|::CHECK_REFUSAL_CAPACITY,
+                        summary.conflicts_count > 0u64 -> |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT,
+                        summary.unestablished_count > 0u64 -> |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+                        summary.exceeded_count > 0u64 -> |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING,
+                        summary.outcome == |verdict|::VERDICT_INCOMPLETE -> |cverdict|::CHECK_REFUSAL_BEYOND_FLOOR,
+                        total_unproved > 0u64 -> |cverdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC,
+                        _ -> |cverdict|::CHECK_REFUSAL_CAPACITY
+                    };
+                    |cverdict|::record_refusal(verdict_out, fallback_kind, clamp_u64_to_u32_bridge(summary.primary_machine), 0u32, 0u32, 0u32);
+                },
+                false -> {}
+            };
+        }
+    };
+    verdict_out.admitted
+}
+
+// ============================================================================
+// Bucket B: Cross-wave summaries (`calls`, `progress_calls`, `unsafe_atoms`)
+// ============================================================================
+
+// Writes cross-wave checked call edges for `project_build/entry/product/dependency_reach.omg`.
+public machine bridge_write_checked_calls(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    calls: @[|cverdict|::CheckedCall],
+    call_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        call_count > calls.length -> false,
+        !|cverdict|::checked_calls_prepare(@mutable verdict_out.calls, call_count) -> {
+            |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+            false
+        },
+        _ -> {
+            verdict_out.calls.count = 0u64;
+            write_call_step(verdict_out, calls, call_count, 0u64)
+        }
+    };
+    outcome
+
+    machine write_call_step(
+        verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+        calls: @[|cverdict|::CheckedCall],
+        call_count: u64,
+        slot: u64
+    ) -> bool8
+        requires call_count <= calls.length && slot <= call_count
+        terminates by call_count - slot
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match slot == call_count {
+            true -> true,
+            false ->
+                match |cverdict|::set_checked_call(verdict_out, slot, calls[slot]) {
+                    false -> {
+                        |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                        false
+                    },
+                    true -> write_call_step(verdict_out, calls, call_count, slot + 1u64)
+                }
+        };
+        ok
+    }
+}
+
+// Records a ranked-SCC progress call keyed by the global instruction slot
+// (`verdict.wave_instruction_base +| wave_local_inst_slot`), surviving all
+// subsequent `advance_value_wave` calls for Stage 07 `finish_progress`.
+public machine bridge_record_progress_call(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    wave_local_inst_slot: u64,
+    caller_id: u32,
+    callee_id: u32,
+    component_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match caller_id == 0u32 || callee_id == 0u32 {
+        true -> false,
+        false -> {
+            let global_slot: u64 = verdict_out.wave_instruction_base +| wave_local_inst_slot;
+            let stored: bool8 = |cverdict|::set_progress_call(
+                verdict_out,
+                global_slot,
+                |cverdict|::ProgressCall {
+                    caller: caller_id,
+                    callee: callee_id,
+                    component: component_id
+                }
+            );
+            match stored && !|cverdict|::has_sparse_overflow(verdict_out) {
+                true -> true,
+                false -> {
+                    |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_CAPACITY, caller_id, 0u32, 0u32, callee_id);
+                    false
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine bridge_prepare_machine_unsafe_atoms(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    machine_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let prepared: bool8 = |cverdict|::prepare_machine_unsafe_atoms(verdict_out, machine_count);
+    match !prepared {
+        true -> |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+        false -> {}
+    };
+    prepared
+}
+
+// Writes direct and transitive unsafe-atom bitmasks for one machine slot.
+// Fails closed if any unknown bit is set outside `UNSAFE_ATOM_ALL_BITS_MASK`
+// or if `direct_bits` is not a subset of `transitive_bits`.
+public machine bridge_write_machine_unsafe_atoms(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    machine_slot: u64,
+    direct_bits: u8,
+    transitive_bits: u8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let invalid_mask: u8 = |cverdict|::UNSAFE_ATOM_ALL_BITS_MASK ^ 255u8;
+    let unknown_bits: bool8 = (direct_bits & invalid_mask) != 0u8 || (transitive_bits & invalid_mask) != 0u8;
+    let direct_subset_ok: bool8 = (direct_bits & (transitive_bits ^ |cverdict|::UNSAFE_ATOM_ALL_BITS_MASK)) == 0u8;
+    let outcome: bool8 = match unknown_bits || !direct_subset_ok {
+        true -> {
+            |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, clamp_u64_to_u32_bridge(machine_slot), 0u32, 0u32, 0u32);
+            false
+        },
+        false -> {
+            |cverdict|::set_machine_unsafe_atoms(verdict_out, machine_slot, direct_bits, transitive_bits);
+            |cverdict|::is_ok(verdict_out)
+        }
+    };
+    outcome
+}
+
+// ============================================================================
+// Bucket C: Exact 13 wave-local per-instruction hints (reset every wave)
+// ============================================================================
+
+// Projects one wave-local instruction slot's symbolic facts onto `CheckedProgramVerdict`.
+// Rejects out-of-range slots or inverted ranges (`known && minimum > maximum`) fail-closed.
+public machine bridge_apply_wave_slot_hint(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    hint: @WaveSlotHintRow
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let range_invalid: bool8 = hint.has_range && hint.range.known && hint.range.minimum > hint.range.maximum;
+    let slot_invalid: bool8 = hint.slot >= |cverdict|::CHECKED_VALUE_HANDLE_LIMIT;
+    let outcome: bool8 = match range_invalid || slot_invalid {
+        true -> {
+            |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, clamp_u64_to_u32_bridge(hint.slot), 0u32);
+            false
+        },
+        false -> {
+            let slot: u64 = hint.slot;
+            match hint.has_range {
+                true -> |cverdict|::set_value_range_slot(verdict_out, slot, hint.range),
+                false -> {}
+            };
+            match hint.exact_arithmetic_proved {
+                true -> |cverdict|::set_exact_arithmetic_proved(verdict_out, slot, true),
+                false -> {}
+            };
+            match hint.has_bounded_sum {
+                true -> |cverdict|::set_bounded_sum(verdict_out, slot, hint.bounded_sum),
+                false -> {}
+            };
+            match hint.has_operand_order {
+                true -> |cverdict|::set_operand_order(verdict_out, slot, hint.operand_order),
+                false -> {}
+            };
+            match hint.has_guarded_index {
+                true -> |cverdict|::set_guarded_index(verdict_out, slot, hint.guarded_index),
+                false -> {}
+            };
+            match hint.has_index_min_length {
+                true -> |cverdict|::set_index_minimum_length(verdict_out, slot, hint.index_min_length),
+                false -> {}
+            };
+            match hint.has_window_origin {
+                true -> |cverdict|::set_window_origin(verdict_out, slot, hint.window_origin),
+                false -> {}
+            };
+            match hint.has_window_end {
+                true -> |cverdict|::set_window_end(verdict_out, slot, hint.window_end),
+                false -> {}
+            };
+            match hint.moved_into_argument != 0u32 {
+                true -> |cverdict|::set_moved_into_argument(verdict_out, slot, hint.moved_into_argument),
+                false -> {}
+            };
+            match hint.moved_into_local != 0u32 {
+                true -> |cverdict|::set_moved_into_local(verdict_out, slot, hint.moved_into_local),
+                false -> {}
+            };
+            match hint.payload_case != 0u32 {
+                true -> |cverdict|::set_payload_case(verdict_out, slot, hint.payload_case),
+                false -> {}
+            };
+            match hint.literal_domain != 0u32 {
+                true -> |cverdict|::set_literal_domain(verdict_out, slot, hint.literal_domain),
+                false -> {}
+            };
+            match |cverdict|::is_ok(verdict_out) && !|cverdict|::has_sparse_overflow(verdict_out) {
+                true -> true,
+                false -> {
+                    |cverdict|::record_refusal(verdict_out, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, clamp_u64_to_u32_bridge(slot), 0u32);
+                    false
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Tail-recursive batch emitter for wave-local Bucket C hint rows.
+public machine bridge_project_wave_hints(
+    verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+    hints: @[WaveSlotHintRow],
+    hint_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match hint_count > hints.length {
+        true -> false,
+        false -> project_step(verdict_out, hints, hint_count, 0u64)
+    };
+    outcome
+
+    machine project_step(
+        verdict_out: @mutable |cverdict|::CheckedProgramVerdict,
+        hints: @[WaveSlotHintRow],
+        hint_count: u64,
+        cursor: u64
+    ) -> bool8
+        requires hint_count <= hints.length && cursor <= hint_count
+        terminates by hint_count - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match cursor == hint_count {
+            true -> true,
+            false ->
+                match bridge_apply_wave_slot_hint(verdict_out, @hints[cursor]) {
+                    false -> false,
+                    true -> project_step(verdict_out, hints, hint_count, cursor + 1u64)
+                }
+        };
+        ok
+    }
+}

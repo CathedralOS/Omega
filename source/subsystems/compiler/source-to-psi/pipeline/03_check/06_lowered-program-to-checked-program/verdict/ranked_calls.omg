@@ -1,0 +1,1630 @@
+// Records Tarjan-SCC recursive call evidence in `ProofApplicationScope` for
+// discharged, strictly ranked proof callables while preserving original call
+// ordinals.
+//
+// 1:1 port of `source-rust/.../06_lowered-program-to-checked-program/src/verdict/ranked_calls.rs`:
+// - One-based `ProofDeclarationId` coordinates (`1..=declaration_count`).
+// - Existing recursive components and their evidence stay untouched (idempotent).
+// - Machine-or-state ownership uses the wire validator's first match, including
+//   unranked owners (never redirects an unranked owner's call).
+// - Stable source-order CSR scatter keeps original `call_ordinal` aligned even
+//   when skipping unranked or external calls.
+// - Iterative explicit-stack Tarjan SCC over `DynamicBuffer` (zero fixed caps,
+//   zero non-tail recursion). Only cyclic SCCs (`len > 1` or self-loop) emit
+//   recursive evidence.
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const RANKED_CALLS_OK: u8 = 0u8;
+public const RANKED_CALLS_ERR_INVALID_MEMBER_SPAN: u8 = 1u8;
+public const RANKED_CALLS_ERR_INVALID_DECL: u8 = 2u8;
+public const RANKED_CALLS_ERR_INVALID_STATE_SPAN: u8 = 3u8;
+public const RANKED_CALLS_ERR_INVALID_CALL_SPAN: u8 = 4u8;
+public const RANKED_CALLS_ERR_INVALID_ORDINAL: u8 = 5u8;
+public const RANKED_CALLS_ERR_CAPACITY: u8 = 6u8;
+
+const NODE_ABSENT: u32 = 4294967295u32;
+
+public data PlanMachineRow [copy] {
+    machine_decl: u32;
+    states_start: u32;
+    states_len: u32;
+}
+
+public data MachineCallSummaryRow [copy] {
+    machine_decl: u32;
+    calls_start: u32;
+    calls_len: u32;
+}
+
+public data ProofCheckedRecursiveCall [copy] {
+    caller: u32;
+    call_ordinal: u32;
+    callee: u32;
+}
+
+public data ProofCheckedRecursiveComponent [copy] {
+    members_start: u32;
+    members_len: u32;
+    calls_start: u32;
+    calls_len: u32;
+}
+
+public data RankedCallScope [linear] {
+    declaration_count: u32;
+    plan_machines: |dynamic_buffer|::DynamicBuffer<PlanMachineRow>;
+    plan_symbols: |dynamic_buffer|::DynamicBuffer<u32>;
+    call_summaries: |dynamic_buffer|::DynamicBuffer<MachineCallSummaryRow>;
+    call_callees: |dynamic_buffer|::DynamicBuffer<u32>;
+    recursive_components: |dynamic_buffer|::DynamicBuffer<ProofCheckedRecursiveComponent>;
+    recursive_members: |dynamic_buffer|::DynamicBuffer<u32>;
+    recursive_calls: |dynamic_buffer|::DynamicBuffer<ProofCheckedRecursiveCall>;
+}
+
+public data RankedCallScopeCreateOutcome {
+    case Ok(scope: RankedCallScope);
+    case Failed;
+}
+
+public machine ranked_call_scope_create(
+    declaration_count: u32
+) -> RankedCallScopeCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: RankedCallScopeCreateOutcome = match |dynamic_buffer|::allocate::<PlanMachineRow>(8u64) {
+        |dynamic_buffer|::CreateOutcome::<PlanMachineRow>::Failed -> RankedCallScopeCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<PlanMachineRow>::Ok { buffer as plan_machines } ->
+            match |dynamic_buffer|::allocate::<u32>(8u64) {
+                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                    |dynamic_buffer|::release::<PlanMachineRow>(move plan_machines);
+                    RankedCallScopeCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as plan_symbols } ->
+                    match |dynamic_buffer|::allocate::<MachineCallSummaryRow>(8u64) {
+                        |dynamic_buffer|::CreateOutcome::<MachineCallSummaryRow>::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move plan_symbols);
+                            |dynamic_buffer|::release::<PlanMachineRow>(move plan_machines);
+                            RankedCallScopeCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<MachineCallSummaryRow>::Ok { buffer as call_summaries } ->
+                            match |dynamic_buffer|::allocate::<u32>(8u64) {
+                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                    |dynamic_buffer|::release::<MachineCallSummaryRow>(move call_summaries);
+                                    |dynamic_buffer|::release::<u32>(move plan_symbols);
+                                    |dynamic_buffer|::release::<PlanMachineRow>(move plan_machines);
+                                    RankedCallScopeCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as call_callees } ->
+                                    match |dynamic_buffer|::allocate::<ProofCheckedRecursiveComponent>(4u64) {
+                                        |dynamic_buffer|::CreateOutcome::<ProofCheckedRecursiveComponent>::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move call_callees);
+                                            |dynamic_buffer|::release::<MachineCallSummaryRow>(move call_summaries);
+                                            |dynamic_buffer|::release::<u32>(move plan_symbols);
+                                            |dynamic_buffer|::release::<PlanMachineRow>(move plan_machines);
+                                            RankedCallScopeCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<ProofCheckedRecursiveComponent>::Ok { buffer as recursive_components } ->
+                                            match |dynamic_buffer|::allocate::<u32>(8u64) {
+                                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                    |dynamic_buffer|::release::<ProofCheckedRecursiveComponent>(move recursive_components);
+                                                    |dynamic_buffer|::release::<u32>(move call_callees);
+                                                    |dynamic_buffer|::release::<MachineCallSummaryRow>(move call_summaries);
+                                                    |dynamic_buffer|::release::<u32>(move plan_symbols);
+                                                    |dynamic_buffer|::release::<PlanMachineRow>(move plan_machines);
+                                                    RankedCallScopeCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as recursive_members } ->
+                                                    match |dynamic_buffer|::allocate::<ProofCheckedRecursiveCall>(8u64) {
+                                                        |dynamic_buffer|::CreateOutcome::<ProofCheckedRecursiveCall>::Failed -> {
+                                                            |dynamic_buffer|::release::<u32>(move recursive_members);
+                                                            |dynamic_buffer|::release::<ProofCheckedRecursiveComponent>(move recursive_components);
+                                                            |dynamic_buffer|::release::<u32>(move call_callees);
+                                                            |dynamic_buffer|::release::<MachineCallSummaryRow>(move call_summaries);
+                                                            |dynamic_buffer|::release::<u32>(move plan_symbols);
+                                                            |dynamic_buffer|::release::<PlanMachineRow>(move plan_machines);
+                                                            RankedCallScopeCreateOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::<ProofCheckedRecursiveCall>::Ok { buffer as recursive_calls } ->
+                                                            RankedCallScopeCreateOutcome::Ok {
+                                                                scope: RankedCallScope {
+                                                                    declaration_count: declaration_count,
+                                                                    plan_machines: move plan_machines,
+                                                                    plan_symbols: move plan_symbols,
+                                                                    call_summaries: move call_summaries,
+                                                                    call_callees: move call_callees,
+                                                                    recursive_components: move recursive_components,
+                                                                    recursive_members: move recursive_members,
+                                                                    recursive_calls: move recursive_calls
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine ranked_call_scope_release(
+    scope: RankedCallScope
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        declaration_count as _,
+        plan_machines,
+        plan_symbols,
+        call_summaries,
+        call_callees,
+        recursive_components,
+        recursive_members,
+        recursive_calls
+    } = move scope;
+    |dynamic_buffer|::release::<ProofCheckedRecursiveCall>(move recursive_calls);
+    |dynamic_buffer|::release::<u32>(move recursive_members);
+    |dynamic_buffer|::release::<ProofCheckedRecursiveComponent>(move recursive_components);
+    |dynamic_buffer|::release::<u32>(move call_callees);
+    |dynamic_buffer|::release::<MachineCallSummaryRow>(move call_summaries);
+    |dynamic_buffer|::release::<u32>(move plan_symbols);
+    |dynamic_buffer|::release::<PlanMachineRow>(move plan_machines);
+}
+
+data RawCallEdge [copy] {
+    source_node: u32;
+    target_node: u32;
+    call_ordinal: u32;
+}
+
+data TarjanFrame [copy] {
+    node: u32;
+    edge_cursor: u32;
+    edge_end: u32;
+}
+
+data TarjanWork [linear] {
+    recorded: |dynamic_buffer|::DynamicBuffer<bool8>;
+    filtered_ranked: |dynamic_buffer|::DynamicBuffer<u32>;
+    node_of: |dynamic_buffer|::DynamicBuffer<u32>;
+    owners: |dynamic_buffer|::DynamicBuffer<u32>;
+    summary_of: |dynamic_buffer|::DynamicBuffer<u32>;
+    raw_edges: |dynamic_buffer|::DynamicBuffer<RawCallEdge>;
+    csr_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    csr_cursors: |dynamic_buffer|::DynamicBuffer<u32>;
+    csr_targets: |dynamic_buffer|::DynamicBuffer<u32>;
+    csr_ordinals: |dynamic_buffer|::DynamicBuffer<u32>;
+    disc: |dynamic_buffer|::DynamicBuffer<u32>;
+    low: |dynamic_buffer|::DynamicBuffer<u32>;
+    on_stack: |dynamic_buffer|::DynamicBuffer<bool8>;
+    tarjan_stack: |dynamic_buffer|::DynamicBuffer<u32>;
+    call_stack: |dynamic_buffer|::DynamicBuffer<TarjanFrame>;
+    component_nodes: |dynamic_buffer|::DynamicBuffer<u32>;
+    internal_mark: |dynamic_buffer|::DynamicBuffer<bool8>;
+}
+
+data TarjanWorkOutcome {
+    case Ok(work: TarjanWork);
+    case Failed;
+}
+
+machine tarjan_work_create(
+    decl_slots: u64
+) -> TarjanWorkOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: TarjanWorkOutcome = match |dynamic_buffer|::allocate_zeroed::<bool8>(decl_slots) {
+        |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> TarjanWorkOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as recorded } ->
+            match |dynamic_buffer|::allocate::<u32>(8u64) {
+                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                    |dynamic_buffer|::release::<bool8>(move recorded);
+                    TarjanWorkOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as filtered_ranked } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(decl_slots) {
+                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                            |dynamic_buffer|::release::<bool8>(move recorded);
+                            TarjanWorkOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as node_of } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u32>(decl_slots) {
+                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move node_of);
+                                    |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                                    |dynamic_buffer|::release::<bool8>(move recorded);
+                                    TarjanWorkOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owners } ->
+                                    tarjan_work_create_part2(move recorded, move filtered_ranked, move node_of, move owners)
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine tarjan_work_create_part2(
+        recorded: |dynamic_buffer|::DynamicBuffer<bool8>,
+        filtered_ranked: |dynamic_buffer|::DynamicBuffer<u32>,
+        node_of: |dynamic_buffer|::DynamicBuffer<u32>,
+        owners: |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> TarjanWorkOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: TarjanWorkOutcome = match |dynamic_buffer|::allocate::<u32>(8u64) {
+            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                |dynamic_buffer|::release::<u32>(move owners);
+                |dynamic_buffer|::release::<u32>(move node_of);
+                |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                |dynamic_buffer|::release::<bool8>(move recorded);
+                TarjanWorkOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as summary_of } ->
+                match |dynamic_buffer|::allocate::<RawCallEdge>(8u64) {
+                    |dynamic_buffer|::CreateOutcome::<RawCallEdge>::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move summary_of);
+                        |dynamic_buffer|::release::<u32>(move owners);
+                        |dynamic_buffer|::release::<u32>(move node_of);
+                        |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                        |dynamic_buffer|::release::<bool8>(move recorded);
+                        TarjanWorkOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::<RawCallEdge>::Ok { buffer as raw_edges } ->
+                        match |dynamic_buffer|::allocate::<u32>(8u64) {
+                            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                |dynamic_buffer|::release::<RawCallEdge>(move raw_edges);
+                                |dynamic_buffer|::release::<u32>(move summary_of);
+                                |dynamic_buffer|::release::<u32>(move owners);
+                                |dynamic_buffer|::release::<u32>(move node_of);
+                                |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                                |dynamic_buffer|::release::<bool8>(move recorded);
+                                TarjanWorkOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as csr_offsets } ->
+                                match |dynamic_buffer|::allocate::<u32>(8u64) {
+                                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move csr_offsets);
+                                        |dynamic_buffer|::release::<RawCallEdge>(move raw_edges);
+                                        |dynamic_buffer|::release::<u32>(move summary_of);
+                                        |dynamic_buffer|::release::<u32>(move owners);
+                                        |dynamic_buffer|::release::<u32>(move node_of);
+                                        |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                                        |dynamic_buffer|::release::<bool8>(move recorded);
+                                        TarjanWorkOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as csr_cursors } ->
+                                        tarjan_work_create_part3(
+                                            move recorded,
+                                            move filtered_ranked,
+                                            move node_of,
+                                            move owners,
+                                            move summary_of,
+                                            move raw_edges,
+                                            move csr_offsets,
+                                            move csr_cursors
+                                        )
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine tarjan_work_create_part3(
+        recorded: |dynamic_buffer|::DynamicBuffer<bool8>,
+        filtered_ranked: |dynamic_buffer|::DynamicBuffer<u32>,
+        node_of: |dynamic_buffer|::DynamicBuffer<u32>,
+        owners: |dynamic_buffer|::DynamicBuffer<u32>,
+        summary_of: |dynamic_buffer|::DynamicBuffer<u32>,
+        raw_edges: |dynamic_buffer|::DynamicBuffer<RawCallEdge>,
+        csr_offsets: |dynamic_buffer|::DynamicBuffer<u32>,
+        csr_cursors: |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> TarjanWorkOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: TarjanWorkOutcome = match |dynamic_buffer|::allocate::<u32>(8u64) {
+            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                |dynamic_buffer|::release::<u32>(move csr_cursors);
+                |dynamic_buffer|::release::<u32>(move csr_offsets);
+                |dynamic_buffer|::release::<RawCallEdge>(move raw_edges);
+                |dynamic_buffer|::release::<u32>(move summary_of);
+                |dynamic_buffer|::release::<u32>(move owners);
+                |dynamic_buffer|::release::<u32>(move node_of);
+                |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                |dynamic_buffer|::release::<bool8>(move recorded);
+                TarjanWorkOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as csr_targets } ->
+                match |dynamic_buffer|::allocate::<u32>(8u64) {
+                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move csr_targets);
+                        |dynamic_buffer|::release::<u32>(move csr_cursors);
+                        |dynamic_buffer|::release::<u32>(move csr_offsets);
+                        |dynamic_buffer|::release::<RawCallEdge>(move raw_edges);
+                        |dynamic_buffer|::release::<u32>(move summary_of);
+                        |dynamic_buffer|::release::<u32>(move owners);
+                        |dynamic_buffer|::release::<u32>(move node_of);
+                        |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                        |dynamic_buffer|::release::<bool8>(move recorded);
+                        TarjanWorkOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as csr_ordinals } ->
+                        match |dynamic_buffer|::allocate::<u32>(8u64) {
+                            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move csr_ordinals);
+                                |dynamic_buffer|::release::<u32>(move csr_targets);
+                                |dynamic_buffer|::release::<u32>(move csr_cursors);
+                                |dynamic_buffer|::release::<u32>(move csr_offsets);
+                                |dynamic_buffer|::release::<RawCallEdge>(move raw_edges);
+                                |dynamic_buffer|::release::<u32>(move summary_of);
+                                |dynamic_buffer|::release::<u32>(move owners);
+                                |dynamic_buffer|::release::<u32>(move node_of);
+                                |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                                |dynamic_buffer|::release::<bool8>(move recorded);
+                                TarjanWorkOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as disc } ->
+                                match |dynamic_buffer|::allocate::<u32>(8u64) {
+                                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move disc);
+                                        |dynamic_buffer|::release::<u32>(move csr_ordinals);
+                                        |dynamic_buffer|::release::<u32>(move csr_targets);
+                                        |dynamic_buffer|::release::<u32>(move csr_cursors);
+                                        |dynamic_buffer|::release::<u32>(move csr_offsets);
+                                        |dynamic_buffer|::release::<RawCallEdge>(move raw_edges);
+                                        |dynamic_buffer|::release::<u32>(move summary_of);
+                                        |dynamic_buffer|::release::<u32>(move owners);
+                                        |dynamic_buffer|::release::<u32>(move node_of);
+                                        |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                                        |dynamic_buffer|::release::<bool8>(move recorded);
+                                        TarjanWorkOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as low } ->
+                                        tarjan_work_create_part4(
+                                            move recorded,
+                                            move filtered_ranked,
+                                            move node_of,
+                                            move owners,
+                                            move summary_of,
+                                            move raw_edges,
+                                            move csr_offsets,
+                                            move csr_cursors,
+                                            move csr_targets,
+                                            move csr_ordinals,
+                                            move disc,
+                                            move low
+                                        )
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine tarjan_work_create_part4(
+        recorded: |dynamic_buffer|::DynamicBuffer<bool8>,
+        filtered_ranked: |dynamic_buffer|::DynamicBuffer<u32>,
+        node_of: |dynamic_buffer|::DynamicBuffer<u32>,
+        owners: |dynamic_buffer|::DynamicBuffer<u32>,
+        summary_of: |dynamic_buffer|::DynamicBuffer<u32>,
+        raw_edges: |dynamic_buffer|::DynamicBuffer<RawCallEdge>,
+        csr_offsets: |dynamic_buffer|::DynamicBuffer<u32>,
+        csr_cursors: |dynamic_buffer|::DynamicBuffer<u32>,
+        csr_targets: |dynamic_buffer|::DynamicBuffer<u32>,
+        csr_ordinals: |dynamic_buffer|::DynamicBuffer<u32>,
+        disc: |dynamic_buffer|::DynamicBuffer<u32>,
+        low: |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> TarjanWorkOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: TarjanWorkOutcome = match |dynamic_buffer|::allocate::<bool8>(8u64) {
+            |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> {
+                |dynamic_buffer|::release::<u32>(move low);
+                |dynamic_buffer|::release::<u32>(move disc);
+                |dynamic_buffer|::release::<u32>(move csr_ordinals);
+                |dynamic_buffer|::release::<u32>(move csr_targets);
+                |dynamic_buffer|::release::<u32>(move csr_cursors);
+                |dynamic_buffer|::release::<u32>(move csr_offsets);
+                |dynamic_buffer|::release::<RawCallEdge>(move raw_edges);
+                |dynamic_buffer|::release::<u32>(move summary_of);
+                |dynamic_buffer|::release::<u32>(move owners);
+                |dynamic_buffer|::release::<u32>(move node_of);
+                |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                |dynamic_buffer|::release::<bool8>(move recorded);
+                TarjanWorkOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as on_stack } ->
+                match |dynamic_buffer|::allocate::<u32>(8u64) {
+                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                        |dynamic_buffer|::release::<bool8>(move on_stack);
+                        |dynamic_buffer|::release::<u32>(move low);
+                        |dynamic_buffer|::release::<u32>(move disc);
+                        |dynamic_buffer|::release::<u32>(move csr_ordinals);
+                        |dynamic_buffer|::release::<u32>(move csr_targets);
+                        |dynamic_buffer|::release::<u32>(move csr_cursors);
+                        |dynamic_buffer|::release::<u32>(move csr_offsets);
+                        |dynamic_buffer|::release::<RawCallEdge>(move raw_edges);
+                        |dynamic_buffer|::release::<u32>(move summary_of);
+                        |dynamic_buffer|::release::<u32>(move owners);
+                        |dynamic_buffer|::release::<u32>(move node_of);
+                        |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                        |dynamic_buffer|::release::<bool8>(move recorded);
+                        TarjanWorkOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as tarjan_stack } ->
+                        match |dynamic_buffer|::allocate::<TarjanFrame>(8u64) {
+                            |dynamic_buffer|::CreateOutcome::<TarjanFrame>::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move tarjan_stack);
+                                |dynamic_buffer|::release::<bool8>(move on_stack);
+                                |dynamic_buffer|::release::<u32>(move low);
+                                |dynamic_buffer|::release::<u32>(move disc);
+                                |dynamic_buffer|::release::<u32>(move csr_ordinals);
+                                |dynamic_buffer|::release::<u32>(move csr_targets);
+                                |dynamic_buffer|::release::<u32>(move csr_cursors);
+                                |dynamic_buffer|::release::<u32>(move csr_offsets);
+                                |dynamic_buffer|::release::<RawCallEdge>(move raw_edges);
+                                |dynamic_buffer|::release::<u32>(move summary_of);
+                                |dynamic_buffer|::release::<u32>(move owners);
+                                |dynamic_buffer|::release::<u32>(move node_of);
+                                |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                                |dynamic_buffer|::release::<bool8>(move recorded);
+                                TarjanWorkOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::<TarjanFrame>::Ok { buffer as call_stack } ->
+                                match |dynamic_buffer|::allocate::<u32>(8u64) {
+                                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                        |dynamic_buffer|::release::<TarjanFrame>(move call_stack);
+                                        |dynamic_buffer|::release::<u32>(move tarjan_stack);
+                                        |dynamic_buffer|::release::<bool8>(move on_stack);
+                                        |dynamic_buffer|::release::<u32>(move low);
+                                        |dynamic_buffer|::release::<u32>(move disc);
+                                        |dynamic_buffer|::release::<u32>(move csr_ordinals);
+                                        |dynamic_buffer|::release::<u32>(move csr_targets);
+                                        |dynamic_buffer|::release::<u32>(move csr_cursors);
+                                        |dynamic_buffer|::release::<u32>(move csr_offsets);
+                                        |dynamic_buffer|::release::<RawCallEdge>(move raw_edges);
+                                        |dynamic_buffer|::release::<u32>(move summary_of);
+                                        |dynamic_buffer|::release::<u32>(move owners);
+                                        |dynamic_buffer|::release::<u32>(move node_of);
+                                        |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                                        |dynamic_buffer|::release::<bool8>(move recorded);
+                                        TarjanWorkOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as component_nodes } ->
+                                        match |dynamic_buffer|::allocate::<bool8>(8u64) {
+                                            |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> {
+                                                |dynamic_buffer|::release::<u32>(move component_nodes);
+                                                |dynamic_buffer|::release::<TarjanFrame>(move call_stack);
+                                                |dynamic_buffer|::release::<u32>(move tarjan_stack);
+                                                |dynamic_buffer|::release::<bool8>(move on_stack);
+                                                |dynamic_buffer|::release::<u32>(move low);
+                                                |dynamic_buffer|::release::<u32>(move disc);
+                                                |dynamic_buffer|::release::<u32>(move csr_ordinals);
+                                                |dynamic_buffer|::release::<u32>(move csr_targets);
+                                                |dynamic_buffer|::release::<u32>(move csr_cursors);
+                                                |dynamic_buffer|::release::<u32>(move csr_offsets);
+                                                |dynamic_buffer|::release::<RawCallEdge>(move raw_edges);
+                                                |dynamic_buffer|::release::<u32>(move summary_of);
+                                                |dynamic_buffer|::release::<u32>(move owners);
+                                                |dynamic_buffer|::release::<u32>(move node_of);
+                                                |dynamic_buffer|::release::<u32>(move filtered_ranked);
+                                                |dynamic_buffer|::release::<bool8>(move recorded);
+                                                TarjanWorkOutcome::Failed
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as internal_mark } ->
+                                                TarjanWorkOutcome::Ok {
+                                                    work: TarjanWork {
+                                                        recorded: move recorded,
+                                                        filtered_ranked: move filtered_ranked,
+                                                        node_of: move node_of,
+                                                        owners: move owners,
+                                                        summary_of: move summary_of,
+                                                        raw_edges: move raw_edges,
+                                                        csr_offsets: move csr_offsets,
+                                                        csr_cursors: move csr_cursors,
+                                                        csr_targets: move csr_targets,
+                                                        csr_ordinals: move csr_ordinals,
+                                                        disc: move disc,
+                                                        low: move low,
+                                                        on_stack: move on_stack,
+                                                        tarjan_stack: move tarjan_stack,
+                                                        call_stack: move call_stack,
+                                                        component_nodes: move component_nodes,
+                                                        internal_mark: move internal_mark
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+machine tarjan_work_release(
+    work: TarjanWork
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        recorded,
+        filtered_ranked,
+        node_of,
+        owners,
+        summary_of,
+        raw_edges,
+        csr_offsets,
+        csr_cursors,
+        csr_targets,
+        csr_ordinals,
+        disc,
+        low,
+        on_stack,
+        tarjan_stack,
+        call_stack,
+        component_nodes,
+        internal_mark
+    } = move work;
+    |dynamic_buffer|::release::<bool8>(move internal_mark);
+    |dynamic_buffer|::release::<u32>(move component_nodes);
+    |dynamic_buffer|::release::<TarjanFrame>(move call_stack);
+    |dynamic_buffer|::release::<u32>(move tarjan_stack);
+    |dynamic_buffer|::release::<bool8>(move on_stack);
+    |dynamic_buffer|::release::<u32>(move low);
+    |dynamic_buffer|::release::<u32>(move disc);
+    |dynamic_buffer|::release::<u32>(move csr_ordinals);
+    |dynamic_buffer|::release::<u32>(move csr_targets);
+    |dynamic_buffer|::release::<u32>(move csr_cursors);
+    |dynamic_buffer|::release::<u32>(move csr_offsets);
+    |dynamic_buffer|::release::<RawCallEdge>(move raw_edges);
+    |dynamic_buffer|::release::<u32>(move summary_of);
+    |dynamic_buffer|::release::<u32>(move owners);
+    |dynamic_buffer|::release::<u32>(move node_of);
+    |dynamic_buffer|::release::<u32>(move filtered_ranked);
+    |dynamic_buffer|::release::<bool8>(move recorded);
+}
+
+machine fill_u32_slice(
+    destination: @mutable [u32],
+    fill_value: u32,
+    cursor: u64
+)
+    requires cursor <= destination.length
+    terminates by destination.length - cursor
+{
+    match cursor < destination.length {
+        false -> {},
+        true -> {
+            destination[cursor] = fill_value;
+            fill_u32_slice(destination, fill_value, cursor + 1u64)
+        }
+    };
+}
+
+// Records Tarjan-SCC recursive call evidence for `ranked_decls[..ranked_count]`
+// into `scope`. Existing components are preserved unchanged.
+public machine record_ranked_calls(
+    scope: @mutable RankedCallScope,
+    ranked_decls: @[u32],
+    ranked_count: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let decl_slots: u64 = (scope.declaration_count as u64) +| 1u64;
+    let outcome: u8 = match {
+        ranked_count > ranked_decls.length -> RANKED_CALLS_ERR_INVALID_DECL,
+        decl_slots == 0u64 -> RANKED_CALLS_ERR_CAPACITY,
+        _ ->
+            match tarjan_work_create(decl_slots) {
+                TarjanWorkOutcome::Failed -> RANKED_CALLS_ERR_CAPACITY,
+                TarjanWorkOutcome::Ok { work as created } -> {
+                    mutable work: TarjanWork = move created;
+                    let status: u8 = run_record_ranked_calls(scope, ranked_decls, ranked_count, decl_slots, @mutable work);
+                    tarjan_work_release(move work);
+                    status
+                }
+            }
+    };
+    outcome
+}
+
+machine run_record_ranked_calls(
+    scope: @mutable RankedCallScope,
+    ranked_decls: @[u32],
+    ranked_count: u64,
+    decl_slots: u64,
+    work: @mutable TarjanWork
+) -> u8
+    requires ranked_count <= ranked_decls.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let marked_status: u8 = mark_existing_components(
+        |dynamic_buffer|::as_slice::<ProofCheckedRecursiveComponent>(@scope.recursive_components),
+        |dynamic_buffer|::as_slice::<u32>(@scope.recursive_members),
+        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable work.recorded),
+        0u64
+    );
+    let outcome: u8 = match marked_status != RANKED_CALLS_OK {
+        true -> marked_status,
+        false -> {
+            fill_u32_slice(|dynamic_buffer|::as_mut_slice::<u32>(@mutable work.node_of), NODE_ABSENT, 0u64);
+            let filter_status: u8 = filter_unrecorded_ranked(ranked_decls, ranked_count, decl_slots, work, 0u64);
+            match {
+                filter_status != RANKED_CALLS_OK -> filter_status,
+                work.filtered_ranked.length == 0u64 -> RANKED_CALLS_OK,
+                _ -> run_ranked_graph_stage(scope, decl_slots, work)
+            }
+        }
+    };
+    outcome
+
+    machine mark_existing_components(
+        components: @[ProofCheckedRecursiveComponent],
+        members: @[u32],
+        recorded: @mutable [bool8],
+        comp_idx: u64
+    ) -> u8
+        requires comp_idx <= components.length
+        terminates by components.length - comp_idx
+    {
+        let status: u8 = match comp_idx == components.length {
+            true -> RANKED_CALLS_OK,
+            false -> {
+                let comp: ProofCheckedRecursiveComponent = components[comp_idx];
+                let start: u64 = comp.members_start as u64;
+                let count: u64 = comp.members_len as u64;
+                match start > members.length || count > members.length - start {
+                    true -> RANKED_CALLS_ERR_INVALID_MEMBER_SPAN,
+                    false -> {
+                        let mem_status: u8 = mark_member_span(@members[start..start + count], recorded, 0u64);
+                        match mem_status != RANKED_CALLS_OK {
+                            true -> mem_status,
+                            false -> mark_existing_components(components, members, recorded, comp_idx + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        status
+    }
+
+    machine mark_member_span(
+        span: @[u32],
+        recorded: @mutable [bool8],
+        idx: u64
+    ) -> u8
+        requires idx <= span.length
+        terminates by span.length - idx
+    {
+        let status: u8 = match idx == span.length {
+            true -> RANKED_CALLS_OK,
+            false -> {
+                let decl: u64 = span[idx] as u64;
+                match decl == 0u64 || decl >= recorded.length {
+                    true -> RANKED_CALLS_ERR_INVALID_DECL,
+                    false -> {
+                        recorded[decl] = true;
+                        mark_member_span(span, recorded, idx + 1u64)
+                    }
+                }
+            }
+        };
+        status
+    }
+
+    machine filter_unrecorded_ranked(
+        ranked_decls: @[u32],
+        ranked_count: u64,
+        decl_slots: u64,
+        work: @mutable TarjanWork,
+        idx: u64
+    ) -> u8
+        requires ranked_count <= ranked_decls.length && idx <= ranked_count
+        terminates by ranked_count - idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let status: u8 = match idx == ranked_count {
+            true -> RANKED_CALLS_OK,
+            false -> {
+                let decl: u32 = ranked_decls[idx];
+                let decl_u64: u64 = decl as u64;
+                let rec_slice: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@work.recorded);
+                let node_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.node_of);
+                match decl == 0u32 || decl_u64 >= decl_slots || decl_u64 >= rec_slice.length || decl_u64 >= node_slice.length {
+                    true -> RANKED_CALLS_ERR_INVALID_DECL,
+                    false ->
+                        match rec_slice[decl_u64] || node_slice[decl_u64] != NODE_ABSENT {
+                            true -> filter_unrecorded_ranked(ranked_decls, ranked_count, decl_slots, work, idx + 1u64),
+                            false ->
+                                match work.filtered_ranked.length >= 4294967295u64 {
+                                    true -> RANKED_CALLS_ERR_CAPACITY,
+                                    false -> {
+                                        let node_id: u32 = work.filtered_ranked.length as u32;
+                                        match |dynamic_buffer|::push_in_place::<u32>(@mutable work.filtered_ranked, decl) {
+                                            false -> RANKED_CALLS_ERR_CAPACITY,
+                                            true -> {
+                                                let node_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.node_of);
+                                                node_mut[decl_u64] = node_id;
+                                                filter_unrecorded_ranked(ranked_decls, ranked_count, decl_slots, work, idx + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        };
+        status
+    }
+}
+
+machine run_ranked_graph_stage(
+    scope: @mutable RankedCallScope,
+    decl_slots: u64,
+    work: @mutable TarjanWork
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let node_count: u64 = work.filtered_ranked.length;
+    let owner_status: u8 = populate_owners(
+        |dynamic_buffer|::as_slice::<PlanMachineRow>(@scope.plan_machines),
+        |dynamic_buffer|::as_slice::<u32>(@scope.plan_symbols),
+        |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.owners),
+        0u64
+    );
+    let outcome: u8 = match {
+        owner_status != RANKED_CALLS_OK -> owner_status,
+        !|dynamic_buffer|::resize_fill_in_place::<u32>(@mutable work.summary_of, node_count, NODE_ABSENT) -> RANKED_CALLS_ERR_CAPACITY,
+        _ -> {
+            populate_summaries(
+                |dynamic_buffer|::as_slice::<MachineCallSummaryRow>(@scope.call_summaries),
+                |dynamic_buffer|::as_slice::<u32>(@work.node_of),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.summary_of),
+                0u64
+            );
+            let edge_status: u8 = collect_ranked_edges(scope, work, 0u64, node_count);
+            match {
+                edge_status != RANKED_CALLS_OK -> edge_status,
+                work.raw_edges.length == 0u64 -> RANKED_CALLS_OK,
+                _ -> build_csr_and_run_tarjan(scope, node_count, work)
+            }
+        }
+    };
+    outcome
+
+    machine populate_owners(
+        plan_machines: @[PlanMachineRow],
+        plan_symbols: @[u32],
+        owners: @mutable [u32],
+        row_idx: u64
+    ) -> u8
+        requires row_idx <= plan_machines.length
+        terminates by plan_machines.length - row_idx
+    {
+        let status: u8 = match row_idx == plan_machines.length {
+            true -> RANKED_CALLS_OK,
+            false -> {
+                let row: PlanMachineRow = plan_machines[row_idx];
+                let owner_decl: u32 = row.machine_decl;
+                let owner_u64: u64 = owner_decl as u64;
+                let start: u64 = row.states_start as u64;
+                let count: u64 = row.states_len as u64;
+                match {
+                    owner_decl == 0u32 || owner_u64 >= owners.length -> RANKED_CALLS_ERR_INVALID_DECL,
+                    start > plan_symbols.length || count > plan_symbols.length - start -> RANKED_CALLS_ERR_INVALID_STATE_SPAN,
+                    _ -> {
+                        match owners[owner_u64] == 0u32 {
+                            true -> {
+                                owners[owner_u64] = owner_decl;
+                            },
+                            false -> {}
+                        };
+                        let st_status: u8 = assign_state_owners(@plan_symbols[start..start + count], owner_decl, owners, 0u64);
+                        match st_status != RANKED_CALLS_OK {
+                            true -> st_status,
+                            false -> populate_owners(plan_machines, plan_symbols, owners, row_idx + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        status
+    }
+
+    machine assign_state_owners(
+        states: @[u32],
+        owner_decl: u32,
+        owners: @mutable [u32],
+        idx: u64
+    ) -> u8
+        requires idx <= states.length
+        terminates by states.length - idx
+    {
+        let status: u8 = match idx == states.length {
+            true -> RANKED_CALLS_OK,
+            false -> {
+                let sym: u64 = states[idx] as u64;
+                match sym == 0u64 || sym >= owners.length {
+                    true -> RANKED_CALLS_ERR_INVALID_DECL,
+                    false -> {
+                        match owners[sym] == 0u32 {
+                            true -> {
+                                owners[sym] = owner_decl;
+                            },
+                            false -> {}
+                        };
+                        assign_state_owners(states, owner_decl, owners, idx + 1u64)
+                    }
+                }
+            }
+        };
+        status
+    }
+
+    machine populate_summaries(
+        summaries: @[MachineCallSummaryRow],
+        node_of: @[u32],
+        summary_of: @mutable [u32],
+        row_idx: u64
+    )
+        requires row_idx <= summaries.length
+        terminates by summaries.length - row_idx
+    {
+        match row_idx == summaries.length {
+            true -> {},
+            false -> {
+                let decl_u64: u64 = summaries[row_idx].machine_decl as u64;
+                match decl_u64 < node_of.length {
+                    true -> {
+                        let node_id: u32 = node_of[decl_u64];
+                        let node_u64: u64 = node_id as u64;
+                        match node_id != NODE_ABSENT && node_u64 < summary_of.length && summary_of[node_u64] == NODE_ABSENT && row_idx <= 4294967294u64 {
+                            true -> {
+                                summary_of[node_u64] = row_idx as u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                populate_summaries(summaries, node_of, summary_of, row_idx + 1u64)
+            }
+        };
+    }
+
+    machine collect_ranked_edges(
+        scope: @RankedCallScope,
+        work: @mutable TarjanWork,
+        source_node: u64,
+        node_count: u64
+    ) -> u8
+        requires source_node <= node_count
+        terminates by node_count - source_node
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let status: u8 = match source_node == node_count {
+            true -> RANKED_CALLS_OK,
+            false -> {
+                let summary_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.summary_of);
+                let summary_idx: u32 = match source_node < summary_slice.length {
+                    true -> summary_slice[source_node],
+                    false -> NODE_ABSENT
+                };
+                match summary_idx == NODE_ABSENT {
+                    true -> collect_ranked_edges(scope, work, source_node + 1u64, node_count),
+                    false -> {
+                        let all_summaries: @[MachineCallSummaryRow] = |dynamic_buffer|::as_slice::<MachineCallSummaryRow>(@scope.call_summaries);
+                        let all_callees: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scope.call_callees);
+                        let idx_u64: u64 = summary_idx as u64;
+                        match idx_u64 >= all_summaries.length {
+                            true -> RANKED_CALLS_ERR_INVALID_CALL_SPAN,
+                            false -> {
+                                let row: MachineCallSummaryRow = all_summaries[idx_u64];
+                                let start: u64 = row.calls_start as u64;
+                                let count: u64 = row.calls_len as u64;
+                                match start > all_callees.length || count > all_callees.length - start || source_node > 4294967294u64 {
+                                    true -> RANKED_CALLS_ERR_INVALID_CALL_SPAN,
+                                    false -> {
+                                        let push_status: u8 = scan_summary_calls(@all_callees[start..start + count], source_node as u32, work, 0u64);
+                                        match push_status != RANKED_CALLS_OK {
+                                            true -> push_status,
+                                            false -> collect_ranked_edges(scope, work, source_node + 1u64, node_count)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        status
+    }
+
+    machine scan_summary_calls(
+        callees: @[u32],
+        source_node: u32,
+        work: @mutable TarjanWork,
+        ordinal: u64
+    ) -> u8
+        requires ordinal <= callees.length
+        terminates by callees.length - ordinal
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let status: u8 = match ordinal == callees.length {
+            true -> RANKED_CALLS_OK,
+            false -> {
+                let callee_decl: u64 = callees[ordinal] as u64;
+                let owners_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.owners);
+                let node_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.node_of);
+                let owner_decl: u32 = match callee_decl < owners_slice.length {
+                    true -> owners_slice[callee_decl],
+                    false -> 0u32
+                };
+                let owner_u64: u64 = owner_decl as u64;
+                let target_node: u32 = match owner_decl != 0u32 && owner_u64 < node_slice.length {
+                    true -> node_slice[owner_u64],
+                    false -> NODE_ABSENT
+                };
+                match target_node == NODE_ABSENT {
+                    true -> scan_summary_calls(callees, source_node, work, ordinal + 1u64),
+                    false ->
+                        match ordinal > 4294967295u64 {
+                            true -> RANKED_CALLS_ERR_INVALID_ORDINAL,
+                            false ->
+                                match |dynamic_buffer|::push_in_place::<RawCallEdge>(
+                                        @mutable work.raw_edges,
+                                        RawCallEdge {
+                                            source_node: source_node,
+                                            target_node: target_node,
+                                            call_ordinal: ordinal as u32
+                                        }
+                                    ) {
+                                    false -> RANKED_CALLS_ERR_CAPACITY,
+                                    true -> scan_summary_calls(callees, source_node, work, ordinal + 1u64)
+                                }
+                        }
+                }
+            }
+        };
+        status
+    }
+}
+
+machine build_csr_and_run_tarjan(
+    scope: @mutable RankedCallScope,
+    node_count: u64,
+    work: @mutable TarjanWork
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let edge_count: u64 = work.raw_edges.length;
+    let allocated: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable work.csr_offsets, node_count +| 1u64) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
+        @mutable work.csr_cursors,
+        node_count
+    ) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable work.csr_targets, edge_count) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
+        @mutable work.csr_ordinals,
+        edge_count
+    ) && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable work.disc, node_count, NODE_ABSENT) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
+        @mutable work.low,
+        node_count
+    ) && |dynamic_buffer|::resize_zeroed_in_place::<bool8>(@mutable work.on_stack, node_count) && |dynamic_buffer|::resize_zeroed_in_place::<bool8>(
+        @mutable work.internal_mark,
+        node_count
+    );
+    let outcome: u8 = match !allocated {
+        true -> RANKED_CALLS_ERR_CAPACITY,
+        false -> {
+            count_degrees(|dynamic_buffer|::as_slice::<RawCallEdge>(@work.raw_edges), |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.csr_offsets), 0u64);
+            prefix_sum_offsets(
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.csr_offsets),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.csr_cursors),
+                node_count,
+                0u64,
+                0u32
+            );
+            scatter_edges(
+                |dynamic_buffer|::as_slice::<RawCallEdge>(@work.raw_edges),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.csr_cursors),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.csr_targets),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.csr_ordinals),
+                0u64
+            );
+            run_tarjan_all_roots(scope, work, node_count, 0u64, 0u32)
+        }
+    };
+    outcome
+
+    machine count_degrees(
+        edges: @[RawCallEdge],
+        offsets: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= edges.length
+        terminates by edges.length - idx
+    {
+        match idx == edges.length {
+            true -> {},
+            false -> {
+                let slot: u64 = (edges[idx].source_node as u64) +| 1u64;
+                match slot < offsets.length {
+                    true -> {
+                        offsets[slot] = offsets[slot] +| 1u32;
+                    },
+                    false -> {}
+                };
+                count_degrees(edges, offsets, idx + 1u64)
+            }
+        };
+    }
+
+    machine prefix_sum_offsets(
+        offsets: @mutable [u32],
+        cursors: @mutable [u32],
+        node_count: u64,
+        node_idx: u64,
+        running: u32
+    )
+        requires node_idx <= node_count
+        terminates by node_count - node_idx
+    {
+        match node_idx == node_count {
+            true -> {
+                match node_count < offsets.length {
+                    true -> {
+                        offsets[node_count] = running;
+                    },
+                    false -> {}
+                };
+            },
+            false -> {
+                let next_running: u32 = match node_idx + 1u64 < offsets.length {
+                    true -> running +| offsets[node_idx + 1u64],
+                    false -> running
+                };
+                match node_idx < offsets.length {
+                    true -> {
+                        offsets[node_idx] = running;
+                    },
+                    false -> {}
+                };
+                match node_idx < cursors.length {
+                    true -> {
+                        cursors[node_idx] = running;
+                    },
+                    false -> {}
+                };
+                prefix_sum_offsets(offsets, cursors, node_count, node_idx + 1u64, next_running)
+            }
+        };
+    }
+
+    machine scatter_edges(
+        edges: @[RawCallEdge],
+        cursors: @mutable [u32],
+        targets: @mutable [u32],
+        ordinals: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= edges.length
+        terminates by edges.length - idx
+    {
+        match idx == edges.length {
+            true -> {},
+            false -> {
+                let edge: RawCallEdge = edges[idx];
+                let src: u64 = edge.source_node as u64;
+                match src < cursors.length {
+                    true -> {
+                        let pos: u64 = cursors[src] as u64;
+                        cursors[src] = cursors[src] +| 1u32;
+                        match pos < targets.length && pos < ordinals.length {
+                            true -> {
+                                targets[pos] = edge.target_node;
+                                ordinals[pos] = edge.call_ordinal;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_edges(edges, cursors, targets, ordinals, idx + 1u64)
+            }
+        };
+    }
+
+    machine run_tarjan_all_roots(
+        scope: @mutable RankedCallScope,
+        work: @mutable TarjanWork,
+        node_count: u64,
+        root: u64,
+        next_index: u32
+    ) -> u8
+        requires root <= node_count
+        terminates by node_count - root
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let status: u8 = match root == node_count {
+            true -> RANKED_CALLS_OK,
+            false -> {
+                let disc_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.disc);
+                let visited: bool8 = match root < disc_slice.length {
+                    true -> disc_slice[root] != NODE_ABSENT,
+                    false -> true
+                };
+                match visited || root > 4294967294u64 {
+                    true -> run_tarjan_all_roots(scope, work, node_count, root + 1u64, next_index),
+                    false -> {
+                        let step_res: TarjanRootStep = run_tarjan_from_root(scope, work, root as u32, next_index);
+                        match step_res.status != RANKED_CALLS_OK {
+                            true -> step_res.status,
+                            false -> run_tarjan_all_roots(scope, work, node_count, root + 1u64, step_res.next_index)
+                        }
+                    }
+                }
+            }
+        };
+        status
+    }
+}
+
+data TarjanRootStep [copy] {
+    status: u8;
+    next_index: u32;
+}
+
+machine run_tarjan_from_root(
+    scope: @mutable RankedCallScope,
+    work: @mutable TarjanWork,
+    root_node: u32,
+    initial_index: u32
+) -> TarjanRootStep
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pushed_root: bool8 = push_tarjan_node(work, root_node, initial_index);
+    let outcome: TarjanRootStep = match !pushed_root {
+        true -> TarjanRootStep { status: RANKED_CALLS_ERR_CAPACITY, next_index: initial_index },
+        false -> {
+            let max_steps: u64 = (work.filtered_ranked.length *| 4u64) +| (work.csr_targets.length *| 4u64) +| 16u64;
+            dfs_loop(scope, work, initial_index +| 1u32, max_steps)
+        }
+    };
+    outcome
+
+    machine push_tarjan_node(
+        work: @mutable TarjanWork,
+        node: u32,
+        index_val: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let node_u64: u64 = node as u64;
+        let offsets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.csr_offsets);
+        let edge_start: u32 = match node_u64 < offsets.length {
+            true -> offsets[node_u64],
+            false -> 0u32
+        };
+        let edge_end: u32 = match node_u64 + 1u64 < offsets.length {
+            true -> offsets[node_u64 + 1u64],
+            false -> edge_start
+        };
+        let disc_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.disc);
+        let low_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.low);
+        let on_mut: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable work.on_stack);
+        let marked: bool8 = match node_u64 < disc_mut.length && node_u64 < low_mut.length && node_u64 < on_mut.length {
+            false -> false,
+            true -> {
+                disc_mut[node_u64] = index_val;
+                low_mut[node_u64] = index_val;
+                on_mut[node_u64] = true;
+                true
+            }
+        };
+        let ok: bool8 = match !marked {
+            true -> false,
+            false ->
+                |dynamic_buffer|::push_in_place::<u32>(@mutable work.tarjan_stack, node) && |dynamic_buffer|::push_in_place::<TarjanFrame>(
+                    @mutable work.call_stack,
+                    TarjanFrame { node: node, edge_cursor: edge_start, edge_end: edge_end }
+                )
+        };
+        ok
+    }
+
+    machine dfs_loop(
+        scope: @mutable RankedCallScope,
+        work: @mutable TarjanWork,
+        next_index: u32,
+        fuel: u64
+    ) -> TarjanRootStep
+        terminates by fuel
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: TarjanRootStep = match {
+            work.call_stack.length == 0u64 -> TarjanRootStep { status: RANKED_CALLS_OK, next_index: next_index },
+            fuel == 0u64 -> TarjanRootStep { status: RANKED_CALLS_ERR_CAPACITY, next_index: next_index },
+            _ -> {
+                let top_idx: u64 = work.call_stack.length - 1u64;
+                let frame: TarjanFrame = |dynamic_buffer|::as_slice::<TarjanFrame>(@work.call_stack)[top_idx];
+                match frame.edge_cursor < frame.edge_end {
+                    true -> {
+                        let edge_idx: u64 = frame.edge_cursor as u64;
+                        let call_mut: @mutable [TarjanFrame] = |dynamic_buffer|::as_mut_slice::<TarjanFrame>(@mutable work.call_stack);
+                        call_mut[top_idx].edge_cursor = frame.edge_cursor +| 1u32;
+                        let targets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.csr_targets);
+                        let neighbor: u32 = match edge_idx < targets.length {
+                            true -> targets[edge_idx],
+                            false -> NODE_ABSENT
+                        };
+                        let neighbor_u64: u64 = neighbor as u64;
+                        let disc_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.disc);
+                        let on_slice: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@work.on_stack);
+                        match neighbor == NODE_ABSENT || neighbor_u64 >= disc_slice.length || neighbor_u64 >= on_slice.length {
+                            true -> TarjanRootStep { status: RANKED_CALLS_ERR_CAPACITY, next_index: next_index },
+                            false ->
+                                match disc_slice[neighbor_u64] == NODE_ABSENT {
+                                    true ->
+                                        match push_tarjan_node(work, neighbor, next_index) {
+                                            false -> TarjanRootStep { status: RANKED_CALLS_ERR_CAPACITY, next_index: next_index },
+                                            true -> dfs_loop(scope, work, next_index +| 1u32, fuel - 1u64)
+                                        },
+                                    false -> {
+                                        match on_slice[neighbor_u64] {
+                                            true -> {
+                                                let n_disc: u32 = disc_slice[neighbor_u64];
+                                                let low_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.low);
+                                                let node_u64: u64 = frame.node as u64;
+                                                match node_u64 < low_mut.length && n_disc < low_mut[node_u64] {
+                                                    true -> {
+                                                        low_mut[node_u64] = n_disc;
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                        dfs_loop(scope, work, next_index, fuel - 1u64)
+                                    }
+                                }
+                        }
+                    },
+                    false -> {
+                        |dynamic_buffer|::truncate::<TarjanFrame>(@mutable work.call_stack, top_idx);
+                        let node_u64: u64 = frame.node as u64;
+                        let low_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.low);
+                        let disc_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.disc);
+                        match node_u64 >= low_slice.length || node_u64 >= disc_slice.length {
+                            true -> TarjanRootStep { status: RANKED_CALLS_ERR_CAPACITY, next_index: next_index },
+                            false -> {
+                                let node_low: u32 = low_slice[node_u64];
+                                let node_disc: u32 = disc_slice[node_u64];
+                                // Propagate child's low-link to parent on DFS return.
+                                match work.call_stack.length > 0u64 {
+                                    true -> {
+                                        let parent_node: u64 = |dynamic_buffer|::as_slice::<TarjanFrame>(@work.call_stack)[work.call_stack.length - 1u64].node as u64;
+                                        let low_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.low);
+                                        match parent_node < low_mut.length && node_low < low_mut[parent_node] {
+                                            true -> {
+                                                low_mut[parent_node] = node_low;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                let emit_status: u8 = match node_low == node_disc {
+                                    false -> RANKED_CALLS_OK,
+                                    true -> pop_and_emit_scc(scope, work, frame.node)
+                                };
+                                match emit_status != RANKED_CALLS_OK {
+                                    true -> TarjanRootStep { status: emit_status, next_index: next_index },
+                                    false -> dfs_loop(scope, work, next_index, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine pop_and_emit_scc(
+    scope: @mutable RankedCallScope,
+    work: @mutable TarjanWork,
+    root_node: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u32>(@mutable work.component_nodes);
+    let popped_ok: bool8 = pop_loop(work, root_node, work.tarjan_stack.length);
+    let outcome: u8 = match !popped_ok {
+        true -> RANKED_CALLS_ERR_CAPACITY,
+        false -> {
+            let comp_len: u64 = work.component_nodes.length;
+            let is_cyclic: bool8 = match {
+                comp_len > 1u64 -> true,
+                comp_len == 1u64 -> has_self_loop(work, root_node),
+                _ -> false
+            };
+            match !is_cyclic {
+                true -> RANKED_CALLS_OK,
+                false -> emit_cyclic_scc(scope, work, comp_len)
+            }
+        }
+    };
+    outcome
+
+    machine pop_loop(
+        work: @mutable TarjanWork,
+        root_node: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match work.tarjan_stack.length == 0u64 || remaining == 0u64 {
+            true -> false,
+            false -> {
+                let top_pos: u64 = work.tarjan_stack.length - 1u64;
+                let popped: u32 = |dynamic_buffer|::as_slice::<u32>(@work.tarjan_stack)[top_pos];
+                |dynamic_buffer|::truncate::<u32>(@mutable work.tarjan_stack, top_pos);
+                let popped_u64: u64 = popped as u64;
+                let on_mut: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable work.on_stack);
+                match popped_u64 < on_mut.length {
+                    true -> {
+                        on_mut[popped_u64] = false;
+                    },
+                    false -> {}
+                };
+                match |dynamic_buffer|::push_in_place::<u32>(@mutable work.component_nodes, popped) {
+                    false -> false,
+                    true ->
+                        match popped == root_node {
+                            true -> true,
+                            false -> pop_loop(work, root_node, remaining - 1u64)
+                        }
+                }
+            }
+        };
+        ok
+    }
+
+    machine has_self_loop(
+        work: @TarjanWork,
+        node: u32
+    ) -> bool8 {
+        let offsets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.csr_offsets);
+        let targets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.csr_targets);
+        let node_u64: u64 = node as u64;
+        let outcome: bool8 = match node_u64 + 1u64 < offsets.length {
+            false -> false,
+            true -> {
+                let start: u64 = offsets[node_u64] as u64;
+                let end: u64 = offsets[node_u64 + 1u64] as u64;
+                match start <= end && end <= targets.length {
+                    true -> scan_self(targets, node, start, end),
+                    false -> false
+                }
+            }
+        };
+        outcome
+
+        machine scan_self(
+            targets: @[u32],
+            node: u32,
+            cursor: u64,
+            end: u64
+        ) -> bool8
+            requires cursor <= end && end <= targets.length
+            terminates by end - cursor
+        {
+            let found: bool8 = match cursor == end {
+                true -> false,
+                false ->
+                    match targets[cursor] == node {
+                        true -> true,
+                        false -> scan_self(targets, node, cursor + 1u64, end)
+                    }
+            };
+            found
+        }
+    }
+
+    machine emit_cyclic_scc(
+        scope: @mutable RankedCallScope,
+        work: @mutable TarjanWork,
+        comp_len: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        set_internal_marks(
+            |dynamic_buffer|::as_slice::<u32>(@work.component_nodes),
+            |dynamic_buffer|::as_mut_slice::<bool8>(@mutable work.internal_mark),
+            true,
+            0u64
+        );
+        let members_start_u64: u64 = scope.recursive_members.length;
+        let calls_start_u64: u64 = scope.recursive_calls.length;
+        let mem_ok: bool8 = append_members(scope, work, comp_len, 0u64);
+        let calls_ok: bool8 = match mem_ok {
+            true -> append_calls(scope, work, comp_len, 0u64),
+            false -> false
+        };
+        set_internal_marks(
+            |dynamic_buffer|::as_slice::<u32>(@work.component_nodes),
+            |dynamic_buffer|::as_mut_slice::<bool8>(@mutable work.internal_mark),
+            false,
+            0u64
+        );
+        let members_end_u64: u64 = scope.recursive_members.length;
+        let calls_end_u64: u64 = scope.recursive_calls.length;
+        let status: u8 = match !calls_ok || members_start_u64 > 4294967295u64 || calls_start_u64 > 4294967295u64 || members_end_u64 > 4294967295u64
+                || calls_end_u64 > 4294967295u64 {
+            true -> RANKED_CALLS_ERR_CAPACITY,
+            false -> {
+                let members_start: u32 = members_start_u64 as u32;
+                let calls_start: u32 = calls_start_u64 as u32;
+                let members_end: u32 = members_end_u64 as u32;
+                let calls_end: u32 = calls_end_u64 as u32;
+                let comp_row: ProofCheckedRecursiveComponent = ProofCheckedRecursiveComponent {
+                    members_start: members_start,
+                    members_len: members_end -| members_start,
+                    calls_start: calls_start,
+                    calls_len: calls_end -| calls_start
+                };
+                match |dynamic_buffer|::push_in_place::<ProofCheckedRecursiveComponent>(@mutable scope.recursive_components, comp_row) {
+                    true -> RANKED_CALLS_OK,
+                    false -> RANKED_CALLS_ERR_CAPACITY
+                }
+            }
+        };
+        status
+    }
+
+    machine set_internal_marks(
+        nodes: @[u32],
+        marks: @mutable [bool8],
+        flag: bool8,
+        idx: u64
+    )
+        requires idx <= nodes.length
+        terminates by nodes.length - idx
+    {
+        match idx == nodes.length {
+            true -> {},
+            false -> {
+                let node_u64: u64 = nodes[idx] as u64;
+                match node_u64 < marks.length {
+                    true -> {
+                        marks[node_u64] = flag;
+                    },
+                    false -> {}
+                };
+                set_internal_marks(nodes, marks, flag, idx + 1u64)
+            }
+        };
+    }
+
+    machine append_members(
+        scope: @mutable RankedCallScope,
+        work: @TarjanWork,
+        comp_len: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= comp_len
+        terminates by comp_len - idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match idx == comp_len {
+            true -> true,
+            false -> {
+                let nodes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.component_nodes);
+                let ranked: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.filtered_ranked);
+                let node_u64: u64 = match idx < nodes.length {
+                    true -> nodes[idx] as u64,
+                    false -> ranked.length
+                };
+                match node_u64 >= ranked.length {
+                    true -> false,
+                    false ->
+                        match |dynamic_buffer|::push_in_place::<u32>(@mutable scope.recursive_members, ranked[node_u64]) {
+                            false -> false,
+                            true -> append_members(scope, work, comp_len, idx + 1u64)
+                        }
+                }
+            }
+        };
+        ok
+    }
+
+    machine append_calls(
+        scope: @mutable RankedCallScope,
+        work: @TarjanWork,
+        comp_len: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= comp_len
+        terminates by comp_len - idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match idx == comp_len {
+            true -> true,
+            false -> {
+                let nodes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.component_nodes);
+                let offsets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.csr_offsets);
+                let src_u64: u64 = match idx < nodes.length {
+                    true -> nodes[idx] as u64,
+                    false -> offsets.length
+                };
+                match src_u64 >= offsets.length || offsets.length - src_u64 <= 1u64 {
+                    true -> false,
+                    false -> {
+                        let start: u64 = offsets[src_u64] as u64;
+                        let end: u64 = offsets[src_u64 + 1u64] as u64;
+                        match start > end {
+                            true -> false,
+                            false ->
+                                match append_node_internal_edges(scope, work, src_u64, start, end) {
+                                    false -> false,
+                                    true -> append_calls(scope, work, comp_len, idx + 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine append_node_internal_edges(
+        scope: @mutable RankedCallScope,
+        work: @TarjanWork,
+        src_u64: u64,
+        cursor: u64,
+        end: u64
+    ) -> bool8
+        requires cursor <= end
+        terminates by end - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match cursor == end {
+            true -> true,
+            false -> {
+                let targets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.csr_targets);
+                let ordinals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.csr_ordinals);
+                let marks: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@work.internal_mark);
+                let ranked: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work.filtered_ranked);
+                match cursor >= targets.length || cursor >= ordinals.length || src_u64 >= ranked.length {
+                    true -> false,
+                    false -> {
+                        let target_u64: u64 = targets[cursor] as u64;
+                        let is_internal: bool8 = match target_u64 < marks.length && target_u64 < ranked.length {
+                            true -> marks[target_u64],
+                            false -> false
+                        };
+                        match !is_internal {
+                            true -> append_node_internal_edges(scope, work, src_u64, cursor + 1u64, end),
+                            false -> {
+                                let rec_call: ProofCheckedRecursiveCall = ProofCheckedRecursiveCall {
+                                    caller: ranked[src_u64],
+                                    call_ordinal: ordinals[cursor],
+                                    callee: ranked[target_u64]
+                                };
+                                match |dynamic_buffer|::push_in_place::<ProofCheckedRecursiveCall>(@mutable scope.recursive_calls, rec_call) {
+                                    false -> false,
+                                    true -> append_node_internal_edges(scope, work, src_u64, cursor + 1u64, end)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}

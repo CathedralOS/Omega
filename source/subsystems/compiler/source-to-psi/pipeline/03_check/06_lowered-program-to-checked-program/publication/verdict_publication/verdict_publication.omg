@@ -14,7 +14,9 @@ public const VERDICT_REJECTED: u64 = 1u64;
 public const VERDICT_INCOMPLETE: u64 = 2u64;
 public const VERDICT_LAWS: u64 = 3u64;
 public const VERDICT_UNPROVED_LAWS: u64 = 4u64;
-public const VERDICT_FALLBACK: u64 = 5u64;
+public const VERDICT_UNSUPPORTED: u64 = 5u64;
+// Legacy alias retained until Wave 3A updates external callers.
+public const VERDICT_FALLBACK: u64 = VERDICT_UNSUPPORTED;
 public const VERDICT_ELAB_UNPROVED: u64 = 6u64;
 public const VERDICT_ELAB_CONFLICT: u64 = 7u64;
 public const VERDICT_ELAB_DEFECT: u64 = 8u64;
@@ -303,22 +305,22 @@ public machine merge_uniform_arg_slot(
     has_arg: bool8,
     incoming_value_id: u64
 ) -> UniformArgSlot {
-    let outcome: UniformArgSlot = match current_slot.
-    state == UNIFORM_ARG_NON_UNIFORM {
-        true -> current_slot, false -> match has_arg {
-            false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 },
-            true ->
-                match current_slot.state == UNIFORM_ARG_UNSEEN {
-                    true -> UniformArgSlot { state: UNIFORM_ARG_SINGLE, value_id: incoming_value_id },
-                    false ->
-                        match current_slot.state == UNIFORM_ARG_SINGLE && current_slot.value_id == incoming_value_id {
-                            true -> current_slot,
-                            false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
-                        }
-                }
-        }
-    }
-    ;
+    let outcome: UniformArgSlot = match current_slot.state == UNIFORM_ARG_NON_UNIFORM {
+        true -> current_slot,
+        false ->
+            match has_arg {
+                false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 },
+                true ->
+                    match current_slot.state == UNIFORM_ARG_UNSEEN {
+                        true -> UniformArgSlot { state: UNIFORM_ARG_SINGLE, value_id: incoming_value_id },
+                        false ->
+                            match current_slot.state == UNIFORM_ARG_SINGLE && current_slot.value_id == incoming_value_id {
+                                true -> current_slot,
+                                false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
+                            }
+                    }
+            }
+    };
     outcome
 }
 
@@ -710,21 +712,18 @@ machine join_uniform_arg_slots(
     current_slot: UniformArgSlot,
     incoming_slot: UniformArgSlot
 ) -> UniformArgSlot {
-    let outcome: UniformArgSlot = match incoming_slot.
-    state == UNIFORM_ARG_UNSEEN {
-        true -> match current_slot.
-        state <= UNIFORM_ARG_NON_UNIFORM {
-            true -> current_slot, false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
-        }
-        , false -> match incoming_slot.
-        state == UNIFORM_ARG_SINGLE {
-            true -> merge_uniform_arg_slot(current_slot, true, incoming_slot.value_id), false -> UniformArgSlot {
-                state: UNIFORM_ARG_NON_UNIFORM,
-                value_id: 0u64
+    let outcome: UniformArgSlot = match incoming_slot.state == UNIFORM_ARG_UNSEEN {
+        true ->
+            match current_slot.state <= UNIFORM_ARG_NON_UNIFORM {
+                true -> current_slot,
+                false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
+            },
+        false ->
+            match incoming_slot.state == UNIFORM_ARG_SINGLE {
+                true -> merge_uniform_arg_slot(current_slot, true, incoming_slot.value_id),
+                false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1175,13 +1174,11 @@ public machine insert_reported_diagnostic_key(
     message_id: u64
 ) -> bool8 {
     let key_hash: u64 = hash_reported_diagnostic_key(source_id, span_start, span_end, message_id);
-    let entry_limit: u64 = match
-    state.entry_count <= entries.length {
-        true -> state.entry_count, false -> entries.length
-    }
-    ;
-    let already_present: bool8 = match
-    state.using_open_slots && slots.length > 0u64 {
+    let entry_limit: u64 = match state.entry_count <= entries.length {
+        true -> state.entry_count,
+        false -> entries.length
+    };
+    let already_present: bool8 = match state.using_open_slots && slots.length > 0u64 {
         true -> {
             let start_slot: u64 = key_hash % slots.length;
             contains_reported_diag_open_step(
@@ -1197,9 +1194,9 @@ public machine insert_reported_diagnostic_key(
                 span_end,
                 message_id
             )
-        }, false -> contains_reported_diag_inline_step(0u64, entry_limit, @entries[..], key_hash, source_id, span_start, span_end, message_id)
-    }
-    ;
+        },
+        false -> contains_reported_diag_inline_step(0u64, entry_limit, @entries[..], key_hash, source_id, span_start, span_end, message_id)
+    };
     let outcome: bool8 = match already_present {
         true -> false,
         false -> {
@@ -1393,4 +1390,85 @@ public machine collect_sccp_reader_blocks_ascending(
     ensures result <= out_blocks.length
 {
     collect_sccp_words_step(words, 0u64, out_blocks, 0u64)
+}
+
+// ============================================================================
+// Clean zero-opt Pass-1 publication gate (`publication.rs::judge_publication`)
+// ============================================================================
+
+public const ADVISORY_REQUEST_DISCARD: u8 = 0u8;
+public const ADVISORY_REQUEST_DEFERRED: u8 = 1u8;
+public const ADVISORY_REQUEST_EAGER: u8 = 2u8;
+
+public data PassOnePublicationRequest [copy] {
+    verdict_count: u64;
+    witness_start_idx: u64;
+    witness_count: u64;
+    advisory_mode: u8;
+}
+
+public data PassOnePublicationOutcome [copy] {
+    accepted: bool8;
+    witness_only_failure: bool8;
+    failing_witness_count: u64;
+    advisories_len: u64;
+    math_carriers_len: u64;
+    math_status: u64;
+}
+
+// Single-pass zero-opt publication judgment: evaluates Pass-1 verdicts, isolates
+// witness-only failures on rejection, aggregates deduplicated advisories only
+// when requested (`ADVISORY_REQUEST_EAGER`), and publishes mathematical carriers
+// fail-closed on conflict or capacity exhaustion.
+public machine judge_publication_pass_one(
+    request: PassOnePublicationRequest,
+    verdicts: @[RouteVerdictSummary],
+    part_advisories: @[|advisories_and_math|::DiagnosticSummary],
+    math_carriers: @[|advisories_and_math|::MathCarrierRow],
+    out_advisories: @mutable [|advisories_and_math|::DiagnosticSummary],
+    out_math: @mutable [|advisories_and_math|::MathCarrierRow],
+    out_failing_witnesses: @mutable [u64]
+) -> PassOnePublicationOutcome {
+    let valid_mode: bool8 = request.advisory_mode == ADVISORY_REQUEST_DISCARD || request.advisory_mode == ADVISORY_REQUEST_DEFERRED || request.advisory_mode == ADVISORY_REQUEST_EAGER;
+    let decision: PublicationDecision = match valid_mode && request.verdict_count <= verdicts.length {
+        false ->
+            PublicationDecision {
+                accepted: false,
+                has_root: false,
+                additional_count: 0u64,
+                has_signature: false,
+                total_diagnostics: 1u64,
+                defect_count: 1u64,
+                witness_only_failure: false,
+                failing_witness_count: 0u64
+            },
+        true -> accept_compilation_judgment(@verdicts[..request.verdict_count], request.witness_start_idx, request.witness_count, out_failing_witnesses)
+    };
+    let outcome: PassOnePublicationOutcome = match !decision.accepted {
+        true ->
+            PassOnePublicationOutcome {
+                accepted: false,
+                witness_only_failure: decision.witness_only_failure,
+                failing_witness_count: decision.failing_witness_count,
+                advisories_len: 0u64,
+                math_carriers_len: 0u64,
+                math_status: |advisories_and_math|::MATH_OK
+            },
+        false -> {
+            let adv_len: u64 = match request.advisory_mode == ADVISORY_REQUEST_EAGER {
+                true -> |advisories_and_math|::append_part_advisories(part_advisories, out_advisories, 0u64),
+                false -> 0u64
+            };
+            let math_res: |advisories_and_math|::MathPublishResult = |advisories_and_math|::publish_mathematical_carriers(math_carriers, out_math, 0u64);
+            PassOnePublicationOutcome {
+                accepted: math_res.status == |advisories_and_math|::MATH_OK,
+                witness_only_failure: false,
+                failing_witness_count: 0u64,
+                advisories_len: adv_len,
+                math_carriers_len: math_res.total_len,
+                math_status: math_res.status
+            }
+        }
+    };
+    outcome
 }

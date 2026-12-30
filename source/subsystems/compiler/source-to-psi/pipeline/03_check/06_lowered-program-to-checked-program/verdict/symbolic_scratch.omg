@@ -1,0 +1,526 @@
+// Two-tier ZII `DynamicBuffer`-backed `SymbolicCheckScratch` for streaming
+// Stage 06 checking (`P1-6` `#1074` + `P1-4` `#1078`).
+//
+// Replaces the legacy `MachineCheckWorkspace` monolith with two strictly
+// separated memory lifetimes:
+// - Tier 1 (`CrossWaveAccumulatorScratch`): O(total machines + call/wait edges)
+//   accumulators that survive across all 279 streaming waves (`calls`, ranked
+//   `progress_edges`, `sync_wait_edges`, `machine_summaries`,
+//   `callback_delegations`, and encapsulated wave counters).
+// - Tier 2 (`PerMachineRecycledScratch`): O(single machine) recycled arenas
+//   cleared between machines with `#30362` high-water trims so one giant
+//   machine never pins RAM across later waves.
+//
+// Zero `MAX_*` fixed-capacity caps, zero bare fixed arrays, zero `Unsafe`.
+
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {stage06_verdict_checks}/verdict.omg as s6_verdict;
+use {stage06_verdict_checks}/verdict_bridge.omg as bridge;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// `#30362` high-water trim thresholds for Tier-2 per-machine scratch buffers.
+public const SCRATCH_RETAINED_EXACT_TRIM: u64 = 16384u64;
+public const SCRATCH_RETAINED_MAP_SLOT_TRIM: u64 = 512u64;
+public const SCRATCH_RETAINED_VEC_TRIM: u64 = 1024u64;
+
+public data RankedProgressRecord [copy] {
+    global_instruction_slot: u64;
+    caller_id: u32;
+    callee_id: u32;
+    component_id: u32;
+}
+
+public data SyncWaitEdgeRecord [copy] {
+    caller_machine: u32;
+    callee_machine: u32;
+    wait_kind: u8;
+    token_class: u32;
+}
+
+public data CallbackDelegationRecord [copy] {
+    machine_slot: u32;
+    callback_symbol: u32;
+    target_service_id: u32;
+}
+
+public data MachineCrossWaveSummary [copy] {
+    direct_unsafe_atoms: u8;
+    transitive_unsafe_atoms: u8;
+    termination_kind: u8;
+    checked: bool8;
+    crashes_mask: u32;
+    reaches_ceiling_id: u32;
+}
+
+// Tier 1: cross-wave accumulators (O(total machines + edges), survives all waves).
+public data CrossWaveAccumulatorScratch [linear] {
+    used: bool8;
+    active: bool8;
+    floor_only: bool8;
+    wave_count: u64;
+    next_machine: u64;
+    next_instruction: u64;
+    proof_index_expansion_terms: u64;
+    calls: |dynamic_buffer|::DynamicBuffer<|cverdict|::CheckedCall>;
+    progress_edges: |dynamic_buffer|::DynamicBuffer<RankedProgressRecord>;
+    sync_wait_edges: |dynamic_buffer|::DynamicBuffer<SyncWaitEdgeRecord>;
+    callback_delegations: |dynamic_buffer|::DynamicBuffer<CallbackDelegationRecord>;
+    machine_summaries: |dynamic_buffer|::DynamicBuffer<MachineCrossWaveSummary>;
+}
+
+// Tier 2: per-machine recycled scratch (O(single machine), reset + trimmed per machine).
+public data PerMachineRecycledScratch [linear] {
+    scratch_epoch: u64;
+    high_water_trims: u64;
+    slot_hints: |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>;
+    cfg_worklist: |dynamic_buffer|::DynamicBuffer<u32>;
+    dom_parent: |dynamic_buffer|::DynamicBuffer<u32>;
+    rpo_order: |dynamic_buffer|::DynamicBuffer<u32>;
+    machine_unproved: |dynamic_buffer|::DynamicBuffer<|s6_verdict|::UnprovedObligation>;
+}
+
+public data SymbolicCheckScratch [linear] {
+    cross_wave: CrossWaveAccumulatorScratch;
+    per_machine: PerMachineRecycledScratch;
+}
+
+public data SymbolicCheckScratchCreateOutcome {
+    case Ok(scratch: SymbolicCheckScratch);
+    case Failed;
+}
+
+data CrossWaveCreateOutcome {
+    case Ok(cross_wave: CrossWaveAccumulatorScratch);
+    case Failed;
+}
+
+data PerMachineCreateOutcome {
+    case Ok(per_machine: PerMachineRecycledScratch);
+    case Failed;
+}
+
+public machine symbolic_check_scratch_create(
+) -> SymbolicCheckScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SymbolicCheckScratchCreateOutcome = match cross_wave_create() {
+        CrossWaveCreateOutcome::Failed -> SymbolicCheckScratchCreateOutcome::Failed,
+        CrossWaveCreateOutcome::Ok { cross_wave } ->
+            match per_machine_create() {
+                PerMachineCreateOutcome::Failed -> {
+                    cross_wave_release(move cross_wave);
+                    SymbolicCheckScratchCreateOutcome::Failed
+                },
+                PerMachineCreateOutcome::Ok { per_machine } ->
+                    SymbolicCheckScratchCreateOutcome::Ok {
+                        scratch: SymbolicCheckScratch { cross_wave: move cross_wave, per_machine: move per_machine }
+                    }
+            }
+    };
+    outcome
+
+    machine cross_wave_create(
+    ) -> CrossWaveCreateOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res: CrossWaveCreateOutcome = match |dynamic_buffer|::allocate::<|cverdict|::CheckedCall>(16u64) {
+            |dynamic_buffer|::CreateOutcome::<|cverdict|::CheckedCall>::Failed -> CrossWaveCreateOutcome::Failed,
+            |dynamic_buffer|::CreateOutcome::<|cverdict|::CheckedCall>::Ok { buffer as calls } ->
+                match |dynamic_buffer|::allocate::<RankedProgressRecord>(8u64) {
+                    |dynamic_buffer|::CreateOutcome::<RankedProgressRecord>::Failed -> {
+                        |dynamic_buffer|::release::<|cverdict|::CheckedCall>(move calls);
+                        CrossWaveCreateOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::<RankedProgressRecord>::Ok { buffer as progress_edges } ->
+                        match |dynamic_buffer|::allocate::<SyncWaitEdgeRecord>(8u64) {
+                            |dynamic_buffer|::CreateOutcome::<SyncWaitEdgeRecord>::Failed -> {
+                                |dynamic_buffer|::release::<RankedProgressRecord>(move progress_edges);
+                                |dynamic_buffer|::release::<|cverdict|::CheckedCall>(move calls);
+                                CrossWaveCreateOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::<SyncWaitEdgeRecord>::Ok { buffer as sync_wait_edges } ->
+                                match |dynamic_buffer|::allocate::<CallbackDelegationRecord>(8u64) {
+                                    |dynamic_buffer|::CreateOutcome::<CallbackDelegationRecord>::Failed -> {
+                                        |dynamic_buffer|::release::<SyncWaitEdgeRecord>(move sync_wait_edges);
+                                        |dynamic_buffer|::release::<RankedProgressRecord>(move progress_edges);
+                                        |dynamic_buffer|::release::<|cverdict|::CheckedCall>(move calls);
+                                        CrossWaveCreateOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::<CallbackDelegationRecord>::Ok { buffer as callback_delegations } ->
+                                        match |dynamic_buffer|::allocate::<MachineCrossWaveSummary>(16u64) {
+                                            |dynamic_buffer|::CreateOutcome::<MachineCrossWaveSummary>::Failed -> {
+                                                |dynamic_buffer|::release::<CallbackDelegationRecord>(move callback_delegations);
+                                                |dynamic_buffer|::release::<SyncWaitEdgeRecord>(move sync_wait_edges);
+                                                |dynamic_buffer|::release::<RankedProgressRecord>(move progress_edges);
+                                                |dynamic_buffer|::release::<|cverdict|::CheckedCall>(move calls);
+                                                CrossWaveCreateOutcome::Failed
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::<MachineCrossWaveSummary>::Ok { buffer as machine_summaries } ->
+                                                CrossWaveCreateOutcome::Ok {
+                                                    cross_wave: CrossWaveAccumulatorScratch {
+                                                        used: false,
+                                                        active: false,
+                                                        floor_only: false,
+                                                        wave_count: 0u64,
+                                                        next_machine: 0u64,
+                                                        next_instruction: 0u64,
+                                                        proof_index_expansion_terms: 0u64,
+                                                        calls: move calls,
+                                                        progress_edges: move progress_edges,
+                                                        sync_wait_edges: move sync_wait_edges,
+                                                        callback_delegations: move callback_delegations,
+                                                        machine_summaries: move machine_summaries
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        res
+    }
+
+    machine per_machine_create(
+    ) -> PerMachineCreateOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res: PerMachineCreateOutcome = match |dynamic_buffer|::allocate::<|bridge|::WaveSlotHintRow>(16u64) {
+            |dynamic_buffer|::CreateOutcome::<|bridge|::WaveSlotHintRow>::Failed -> PerMachineCreateOutcome::Failed,
+            |dynamic_buffer|::CreateOutcome::<|bridge|::WaveSlotHintRow>::Ok { buffer as slot_hints } ->
+                match |dynamic_buffer|::allocate::<u32>(16u64) {
+                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                        |dynamic_buffer|::release::<|bridge|::WaveSlotHintRow>(move slot_hints);
+                        PerMachineCreateOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as cfg_worklist } ->
+                        match |dynamic_buffer|::allocate::<u32>(16u64) {
+                            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move cfg_worklist);
+                                |dynamic_buffer|::release::<|bridge|::WaveSlotHintRow>(move slot_hints);
+                                PerMachineCreateOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as dom_parent } ->
+                                match |dynamic_buffer|::allocate::<u32>(16u64) {
+                                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move dom_parent);
+                                        |dynamic_buffer|::release::<u32>(move cfg_worklist);
+                                        |dynamic_buffer|::release::<|bridge|::WaveSlotHintRow>(move slot_hints);
+                                        PerMachineCreateOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as rpo_order } ->
+                                        match |dynamic_buffer|::allocate::<|s6_verdict|::UnprovedObligation>(8u64) {
+                                            |dynamic_buffer|::CreateOutcome::<|s6_verdict|::UnprovedObligation>::Failed -> {
+                                                |dynamic_buffer|::release::<u32>(move rpo_order);
+                                                |dynamic_buffer|::release::<u32>(move dom_parent);
+                                                |dynamic_buffer|::release::<u32>(move cfg_worklist);
+                                                |dynamic_buffer|::release::<|bridge|::WaveSlotHintRow>(move slot_hints);
+                                                PerMachineCreateOutcome::Failed
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::<|s6_verdict|::UnprovedObligation>::Ok { buffer as machine_unproved } ->
+                                                PerMachineCreateOutcome::Ok {
+                                                    per_machine: PerMachineRecycledScratch {
+                                                        scratch_epoch: 0u64,
+                                                        high_water_trims: 0u64,
+                                                        slot_hints: move slot_hints,
+                                                        cfg_worklist: move cfg_worklist,
+                                                        dom_parent: move dom_parent,
+                                                        rpo_order: move rpo_order,
+                                                        machine_unproved: move machine_unproved
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        res
+    }
+}
+
+machine cross_wave_release(
+    cross_wave: CrossWaveAccumulatorScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        used as _,
+        active as _,
+        floor_only as _,
+        wave_count as _,
+        next_machine as _,
+        next_instruction as _,
+        proof_index_expansion_terms as _,
+        calls,
+        progress_edges,
+        sync_wait_edges,
+        callback_delegations,
+        machine_summaries
+    } = move cross_wave;
+    |dynamic_buffer|::release::<MachineCrossWaveSummary>(move machine_summaries);
+    |dynamic_buffer|::release::<CallbackDelegationRecord>(move callback_delegations);
+    |dynamic_buffer|::release::<SyncWaitEdgeRecord>(move sync_wait_edges);
+    |dynamic_buffer|::release::<RankedProgressRecord>(move progress_edges);
+    |dynamic_buffer|::release::<|cverdict|::CheckedCall>(move calls);
+}
+
+machine per_machine_release(
+    per_machine: PerMachineRecycledScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        scratch_epoch as _,
+        high_water_trims as _,
+        slot_hints,
+        cfg_worklist,
+        dom_parent,
+        rpo_order,
+        machine_unproved
+    } = move per_machine;
+    |dynamic_buffer|::release::<|s6_verdict|::UnprovedObligation>(move machine_unproved);
+    |dynamic_buffer|::release::<u32>(move rpo_order);
+    |dynamic_buffer|::release::<u32>(move dom_parent);
+    |dynamic_buffer|::release::<u32>(move cfg_worklist);
+    |dynamic_buffer|::release::<|bridge|::WaveSlotHintRow>(move slot_hints);
+}
+
+public machine symbolic_check_scratch_release(
+    scratch: SymbolicCheckScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { cross_wave, per_machine } = move scratch;
+    per_machine_release(move per_machine);
+    cross_wave_release(move cross_wave);
+}
+
+// Encapsulated accessors matching `P1-4` `#1078` so callers never reach into
+// internal scratch fields directly.
+public machine set_floor_only(
+    scratch: @mutable SymbolicCheckScratch,
+    floor_only: bool8
+)
+    reaches none
+{
+    scratch.cross_wave.floor_only = floor_only;
+}
+
+public machine is_floor_only(
+    scratch: @SymbolicCheckScratch
+) -> bool8
+    reaches none
+{
+    scratch.cross_wave.floor_only
+}
+
+public machine checked_instruction_count(
+    scratch: @SymbolicCheckScratch
+) -> u64
+    reaches none
+{
+    scratch.cross_wave.next_instruction
+}
+
+// Begins a fresh multi-wave session. Refuses double-use on an active/used scratch
+// unless explicitly reset via `symbolic_check_scratch_reset_session`.
+public machine symbolic_check_scratch_begin_session(
+    scratch: @mutable SymbolicCheckScratch,
+    total_machines: u64,
+    index_expansion_terms: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match scratch.cross_wave.used || scratch.cross_wave.active || index_expansion_terms == 0u64 {
+        true -> false,
+        false -> {
+            |dynamic_buffer|::clear::<|cverdict|::CheckedCall>(@mutable scratch.cross_wave.calls);
+            |dynamic_buffer|::clear::<RankedProgressRecord>(@mutable scratch.cross_wave.progress_edges);
+            |dynamic_buffer|::clear::<SyncWaitEdgeRecord>(@mutable scratch.cross_wave.sync_wait_edges);
+            |dynamic_buffer|::clear::<CallbackDelegationRecord>(@mutable scratch.cross_wave.callback_delegations);
+            match |dynamic_buffer|::resize_zeroed_in_place::<MachineCrossWaveSummary>(@mutable scratch.cross_wave.machine_summaries, total_machines) {
+                false -> false,
+                true -> {
+                    scratch.cross_wave.used = true;
+                    scratch.cross_wave.active = true;
+                    scratch.cross_wave.wave_count = total_machines;
+                    scratch.cross_wave.next_machine = 0u64;
+                    scratch.cross_wave.next_instruction = 0u64;
+                    scratch.cross_wave.proof_index_expansion_terms = index_expansion_terms;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_check_scratch_reset_session(
+    scratch: @mutable SymbolicCheckScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    scratch.cross_wave.used = false;
+    scratch.cross_wave.active = false;
+    scratch.cross_wave.wave_count = 0u64;
+    scratch.cross_wave.next_machine = 0u64;
+    scratch.cross_wave.next_instruction = 0u64;
+    |dynamic_buffer|::clear::<|cverdict|::CheckedCall>(@mutable scratch.cross_wave.calls);
+    |dynamic_buffer|::clear::<RankedProgressRecord>(@mutable scratch.cross_wave.progress_edges);
+    |dynamic_buffer|::clear::<SyncWaitEdgeRecord>(@mutable scratch.cross_wave.sync_wait_edges);
+    |dynamic_buffer|::clear::<CallbackDelegationRecord>(@mutable scratch.cross_wave.callback_delegations);
+    |dynamic_buffer|::clear::<MachineCrossWaveSummary>(@mutable scratch.cross_wave.machine_summaries);
+    symbolic_check_scratch_reset_machine(scratch);
+}
+
+// O(1) Tier-2 per-machine reset with `#30362` high-water trimming: if any
+// Tier-2 buffer grew beyond its trim threshold on an outlier machine, replace
+// it with a fresh small buffer so peak RSS stays bounded across all 279 waves.
+machine trim_u32_buffer_if_oversized(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    trim_threshold: u64,
+    retained_capacity: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u32>(slot);
+    let trimmed: bool8 = match |dynamic_buffer|::capacity::<u32>(slot) > trim_threshold {
+        false -> false,
+        true ->
+            match |dynamic_buffer|::allocate::<u32>(retained_capacity) {
+                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as replacement } -> {
+                    let previous: |dynamic_buffer|::DynamicBuffer<u32> = move $slot;
+                    $slot = move replacement;
+                    |dynamic_buffer|::release::<u32>(move previous);
+                    true
+                }
+            }
+    };
+    trimmed
+}
+
+machine trim_hint_buffer_if_oversized(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow>,
+    trim_threshold: u64,
+    retained_capacity: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|bridge|::WaveSlotHintRow>(slot);
+    let trimmed: bool8 = match |dynamic_buffer|::capacity::<|bridge|::WaveSlotHintRow>(slot) > trim_threshold {
+        false -> false,
+        true ->
+            match |dynamic_buffer|::allocate::<|bridge|::WaveSlotHintRow>(retained_capacity) {
+                |dynamic_buffer|::CreateOutcome::<|bridge|::WaveSlotHintRow>::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::<|bridge|::WaveSlotHintRow>::Ok { buffer as replacement } -> {
+                    let previous: |dynamic_buffer|::DynamicBuffer<|bridge|::WaveSlotHintRow> = move $slot;
+                    $slot = move replacement;
+                    |dynamic_buffer|::release::<|bridge|::WaveSlotHintRow>(move previous);
+                    true
+                }
+            }
+    };
+    trimmed
+}
+
+public machine symbolic_check_scratch_reset_machine(
+    scratch: @mutable SymbolicCheckScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    scratch.per_machine.scratch_epoch = scratch.per_machine.scratch_epoch +| 1u64;
+    |dynamic_buffer|::clear::<|s6_verdict|::UnprovedObligation>(@mutable scratch.per_machine.machine_unproved);
+    let t0: bool8 = trim_hint_buffer_if_oversized(@mutable scratch.per_machine.slot_hints, SCRATCH_RETAINED_VEC_TRIM, 64u64);
+    let t1: bool8 = trim_u32_buffer_if_oversized(@mutable scratch.per_machine.cfg_worklist, SCRATCH_RETAINED_VEC_TRIM, 64u64);
+    let t2: bool8 = trim_u32_buffer_if_oversized(@mutable scratch.per_machine.dom_parent, SCRATCH_RETAINED_VEC_TRIM, 64u64);
+    let t3: bool8 = trim_u32_buffer_if_oversized(@mutable scratch.per_machine.rpo_order, SCRATCH_RETAINED_VEC_TRIM, 64u64);
+    match t0 || t1 || t2 || t3 {
+        true -> {
+            scratch.per_machine.high_water_trims = scratch.per_machine.high_water_trims +| 1u64;
+        },
+        false -> {}
+    };
+}
+
+// Advances Tier-1 wave cursors after checking machines `[start..wave_end_machine)`.
+public machine symbolic_check_scratch_advance_wave(
+    scratch: @mutable SymbolicCheckScratch,
+    wave_end_machine: u64,
+    wave_inst_count: u64
+) -> bool8
+    reaches none
+{
+    let valid: bool8 = scratch.cross_wave.active && wave_end_machine >= scratch.cross_wave.next_machine && wave_end_machine <= scratch.cross_wave.wave_count;
+    let outcome: bool8 = match !valid {
+        true -> false,
+        false -> {
+            scratch.cross_wave.next_machine = wave_end_machine;
+            scratch.cross_wave.next_instruction = scratch.cross_wave.next_instruction +| wave_inst_count;
+            true
+        }
+    };
+    outcome
+}
+
+public machine symbolic_check_scratch_end_waves(
+    scratch: @mutable SymbolicCheckScratch
+) -> bool8
+    reaches none
+{
+    let complete: bool8 = scratch.cross_wave.active && scratch.cross_wave.next_machine == scratch.cross_wave.wave_count;
+    scratch.cross_wave.active = false;
+    complete
+}
+
+public machine symbolic_check_scratch_push_call(
+    scratch: @mutable SymbolicCheckScratch,
+    caller_slot: u32,
+    callee_slot: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<|cverdict|::CheckedCall>(
+        @mutable scratch.cross_wave.calls,
+        |cverdict|::CheckedCall { caller_slot: caller_slot, callee_slot: callee_slot }
+    )
+}
+
+public machine symbolic_check_scratch_push_progress(
+    scratch: @mutable SymbolicCheckScratch,
+    wave_local_inst_slot: u64,
+    caller_id: u32,
+    callee_id: u32,
+    component_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let global_slot: u64 = scratch.cross_wave.next_instruction +| wave_local_inst_slot;
+    |dynamic_buffer|::push_in_place::<RankedProgressRecord>(
+        @mutable scratch.cross_wave.progress_edges,
+        RankedProgressRecord {
+            global_instruction_slot: global_slot,
+            caller_id: caller_id,
+            callee_id: callee_id,
+            component_id: component_id
+        }
+    )
+}
+
+public machine symbolic_check_scratch_record_machine_summary(
+    scratch: @mutable SymbolicCheckScratch,
+    machine_slot: u64,
+    summary: MachineCrossWaveSummary
+) -> bool8
+    reaches none
+{
+    let slice: @mutable [MachineCrossWaveSummary] = |dynamic_buffer|::as_mut_slice::<MachineCrossWaveSummary>(@mutable scratch.cross_wave.machine_summaries);
+    let outcome: bool8 = match machine_slot < slice.length {
+        false -> false,
+        true -> {
+            slice[machine_slot] = summary;
+            true
+        }
+    };
+    outcome
+}

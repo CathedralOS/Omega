@@ -1,12 +1,14 @@
 // Positive and fail-closed negative twin tests for Stage 06 Pass 2
 // proof-preserving invalidation (1:1 mirror of Rust PR `#29854`).
 
+use {system}/virtual_memory/virtual_memory.omg;
 use optimization.omg;
 use pass_two_proof_preservation.omg;
 
 public trait Stage06PassTwoProofPreservationTests {
     machine run()
-        crashes? Trap;
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory;
 }
 
 machine expect_true(
@@ -301,7 +303,9 @@ machine classify_with_scratch(
     term_edits: @[|pass_two_proof_preservation|::TerminatorEditSummary],
     before_args: @[u32],
     after_args: @[u32]
-) -> |pass_two_proof_preservation|::DetailedChange {
+) -> |pass_two_proof_preservation|::DetailedChange
+    reaches |virtual_memory|::OsPageMemory
+{
     mutable unwrap_scratch: [|pass_two_proof_preservation|::BooleanUnwrapEdge; 14];
     mutable substitution_scratch: [|pass_two_proof_preservation|::ValueSubstitution; 8];
     mutable target_param_scratch: [|pass_two_proof_preservation|::TargetParamSubstitution; 8];
@@ -335,7 +339,9 @@ machine classify_terminator_case(
     term_edit: |pass_two_proof_preservation|::TerminatorEditSummary,
     before_args: @[u32],
     after_args: @[u32]
-) -> |pass_two_proof_preservation|::DetailedChange {
+) -> |pass_two_proof_preservation|::DetailedChange
+    reaches |virtual_memory|::OsPageMemory
+{
     let empty_obligations: [|pass_two_proof_preservation|::ObligationRefRow; 0] = [];
     let empty_ops: [|pass_two_proof_preservation|::ProofPreservationOp; 0] = [];
     let term_edits: [|pass_two_proof_preservation|::TerminatorEditSummary; 1] = [term_edit];
@@ -364,7 +370,9 @@ machine classify_single_op_case(
     before_op: |pass_two_proof_preservation|::ProofPreservationOp,
     after_op: |pass_two_proof_preservation|::ProofPreservationOp,
     term_edits: @[|pass_two_proof_preservation|::TerminatorEditSummary]
-) -> |pass_two_proof_preservation|::DetailedChange {
+) -> |pass_two_proof_preservation|::DetailedChange
+    reaches |virtual_memory|::OsPageMemory
+{
     let before_ops: [|pass_two_proof_preservation|::ProofPreservationOp; 1] = [before_op];
     let after_ops: [|pass_two_proof_preservation|::ProofPreservationOp; 1] = [after_op];
     let empty_edge_args: [u32; 0] = [];
@@ -391,6 +399,7 @@ machine classify_single_op_case(
 public machine test_boolean_unwrap_preserves_proofs_and_tampered_polarity_fails_closed()
     satisfies Stage06PassTwoProofPreservationTests::run
     crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
 {
     let bool_descriptor: |optimization|::TypeDescriptor = plain_bool_descriptor();
     let u64_descriptor: |optimization|::TypeDescriptor = plain_u64_descriptor();
@@ -514,6 +523,7 @@ public machine test_boolean_unwrap_preserves_proofs_and_tampered_polarity_fails_
 public machine test_dominating_gvn_substitution_and_fail_closed_twins()
     satisfies Stage06PassTwoProofPreservationTests::run
     crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
 {
     let u64_descriptor: |optimization|::TypeDescriptor = plain_u64_descriptor();
     mutable values: [|pass_two_proof_preservation|::ScalarValueRow; 8];
@@ -637,6 +647,7 @@ public machine test_dominating_gvn_substitution_and_fail_closed_twins()
 public machine test_dead_pure_scalar_fold_with_crash_terminator_twins()
     satisfies Stage06PassTwoProofPreservationTests::run
     crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
 {
     let u64_descriptor: |optimization|::TypeDescriptor = plain_u64_descriptor();
     mutable values: [|pass_two_proof_preservation|::ScalarValueRow; 3];
@@ -783,6 +794,7 @@ public machine test_dead_pure_scalar_fold_with_crash_terminator_twins()
 public machine test_copy_identities_and_qualified_target_fail_closed_twins()
     satisfies Stage06PassTwoProofPreservationTests::run
     crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
 {
     let u64_descriptor: |optimization|::TypeDescriptor = plain_u64_descriptor();
     let qualified_descriptor: |optimization|::TypeDescriptor = qualified_u64_descriptor();
