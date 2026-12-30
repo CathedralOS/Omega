@@ -17,6 +17,7 @@ use codecs/layout/place_set.omg as sets;
 use codecs/machines/packed_selectors.omg as packed;
 use codecs/machines/scalar_machine_body.omg as body;
 use codecs/machines/scalar/admission/scalar_leaf_checks.omg as leaf_checks;
+use codecs/machines/scalar/storage/scalar_byte_views.omg as views;
 use codecs/machines/scalar/tests/scalar_test_support.omg as support;
 
 public trait ScalarExtendedOpsTests {
@@ -1361,6 +1362,181 @@ machine init_pending_byte_view_place(
         },
         false -> {}
     };
+}
+
+// Exercise the decoded boundary together with the framed result clause.
+// Both fields are u64 so a type or range match alone cannot establish length.
+public machine test_resident_slice_length_requires_the_runtime_count()
+    satisfies ScalarExtendedOpsTests::run
+    crashes? Trap
+{
+    check_projection(false);
+    check_projection(true);
+
+    machine check_projection(
+        writable: bool8
+    )
+        crashes? Trap
+    {
+        mutable store: |support|::OperandDecodeStore;
+        mutable locals: |homes|::Locals;
+        init_live_place(@mutable locals, 1, 50, |tags|::MULTIPLICITY_LINEAR);
+        locals.slots[0].count = 2;
+        locals.parameter_fields = 2;
+        locals.member_count = 2;
+        locals.members[0] = |homes|::Member { id: 1, width: 1, next: 1, .. };
+        locals.members[1] = |homes|::Member { id: 2, first: 1, width: 1, next: 2, .. };
+        let count_type: |body|::ScalarType = |body|::unsigned_type(64);
+        locals.scalars[0] = |body|::scalar_type_to_wire(count_type);
+        locals.scalars[1] = locals.scalars[0];
+        store.layout.fields[0] = count_type;
+        store.layout.fields[1] = count_type;
+        store.layout.field_count = 2;
+        locals.readable_parameters = |sets|::single(1);
+        locals.writable_parameters = |sets|::set(locals.writable_parameters, 1, writable);
+        init_pending_byte_view_place(@mutable locals, @mutable store.layout, 2, 2, 41, 60, writable);
+        locals.count = 3;
+        locals.result_place = 3;
+        let access: u8 = match writable {
+            true -> |tags|::ACCESS_MUTABLE_BORROW,
+            false -> |tags|::ACCESS_SHARED_BORROW
+        };
+        store.layout.parameters.span.count = 1;
+        store.records.count = 1;
+        store.record_rows[0].place = 1;
+        store.record_rows[0].count = 2;
+        store.record_rows[0].storage = 50;
+        store.record_rows[0].access = access;
+        let intrinsic: u8 = match writable {
+            true -> |body|::CORE_RESIDENT_OP_BORROW_SLICE_MUT,
+            false -> |body|::CORE_RESIDENT_OP_BORROW_SLICE
+        };
+        let site: |body|::CallSite = |body|::CallSite {
+            boundary: 701,
+            location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 41 },
+            external: |body|::ExternalCall::CoreResident { operation: intrinsic },
+            ..
+        };
+        mutable wire: [u8; 112];
+        let size: u64 = write_boundary_slice_call_wire(@mutable wire[..], 701, 5, 1, 1, access, 0, 0);
+        let multiplicity: u8 = match writable {
+            true -> |tags|::MULTIPLICITY_AFFINE,
+            false -> |tags|::MULTIPLICITY_UNRESTRICTED
+        };
+        let produced: |results|::DecodeOperationResult = |support|::decoded_result(2, 60, multiplicity);
+        mutable operations: [|body|::ScalarOperation; 3];
+        operations[0].kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+        operations[0].left = 1;
+        operations[0].constant = 1;
+        operations[0].result = |body|::ScalarValue { id: 2, scalar_type: count_type };
+        operations[1] = operations[0];
+        operations[1].result.id = 5;
+        operations[1].constant = 0;
+        operations[2] = |support|::kind_operation(41, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+        operations[2].argument_start = 3;
+        mutable position: |cursor|::Cursor;
+        |support|::require_true(size <= wire.length && |support|::read_operands_at(
+            @wire[..size],
+            @mutable position,
+            @mutable store,
+            @mutable operations[2],
+            site,
+            @mutable locals,
+            @produced,
+            true
+        ));
+
+        // Clause 1, Equal(Field(1, [2]), ByteSequenceLength(3)).
+        mutable clause: [u8; 62];
+        clause[0] = 1;
+        clause[8] = 1;
+        clause[12] = 4;
+        clause[13] = 1;
+        clause[17] = 35;
+        clause[18] = 1;
+        clause[26] = 1;
+        clause[30] = |paths|::SEG_FIELD;
+        clause[31] = 2;
+        clause[39] = 2;
+        clause[40] = 64;
+        clause[42] = 1;
+        clause[46] = 36;
+        clause[47] = 3;
+        clause[59] = 2;
+        clause[60] = 64;
+        |support|::require_true(verified(@locals, @store, @operations[..], @clause[..]));
+        // A claim matching only the fifth (witness) operand is insufficient.
+        clause[31] = 1;
+        |support|::require_true(!verified(@locals, @store, @operations[..], @clause[..]));
+        clause[31] = 2;
+        operations[0].kind = |body|::INTEGER_CONSTANT;
+        |support|::require_true(!verified(@locals, @store, @operations[..], @clause[..]));
+        operations[0].kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+        match writable {
+            true -> {
+                let witness: |body|::ScalarOperation = operations[1];
+                operations[1].kind = |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
+                operations[1].constant = 1;
+                |support|::require_true(!verified(@locals, @store, @operations[..], @clause[..]));
+                operations[1] = witness;
+            },
+            false -> {}
+        };
+        let call: |body|::ScalarOperation = operations[2];
+        operations[2].external = |body|::ExternalCall::None;
+        operations[2].callee = 77;
+        |support|::require_true(!verified(@locals, @store, @operations[..], @clause[..]));
+        // Even with a matching length, neither call establishes ASCII.
+        mutable ascii: [u8; 37];
+        ascii[0] = 1;
+        ascii[8] = 1;
+        ascii[12] = 4;
+        ascii[13] = 1;
+        ascii[17] = 2;
+        ascii[18] = 1;
+        ascii[19] = 1;
+        ascii[23] = 39;
+        ascii[24] = 4;
+        ascii[25] = 3;
+        locals.slots[1].view_predicates = 4;
+        |support|::require_true(!verified(@locals, @store, @operations[..], @ascii[..]));
+        operations[2] = call;
+        |support|::require_true(!verified(@locals, @store, @operations[..], @ascii[..]));
+    }
+
+    machine verified(
+        locals: @|homes|::Locals,
+        store: @|support|::OperandDecodeStore,
+        operations: @[|body|::ScalarOperation],
+        clause: @[u8]
+    ) -> bool8 {
+        mutable table: |body|::ScalarBlocks;
+        table.records.count = store.records.count;
+        mutable blocks: [|body|::ScalarBlock; 1];
+        blocks[0].id = 1;
+        blocks[0].exit = |body|::ScalarExit::ReturnStructural { edge: 1, source: 2 };
+        mutable machine_body: |body|::ScalarBodyResult;
+        machine_body.layout = store.layout;
+        machine_body.entry_block = 1;
+        machine_body.block_count = 1;
+        machine_body.operation_count = operations.length;
+        machine_body.record_result.view = true;
+        machine_body.record_result.storage = 60;
+        machine_body.result_bound.count = 1;
+        mutable position: |cursor|::Cursor;
+        |views|::result_predicates(
+            clause,
+            @mutable position,
+            locals,
+            @mutable table,
+            @blocks[..],
+            @store.record_rows[..],
+            @store.runtime_rows[..],
+            operations,
+            @mutable machine_body,
+            1
+        ) && position.offset == clause.length && |views|::returned_views(locals, @table, @blocks[..], @store.record_rows[..], @machine_body)
+    }
 }
 
 public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_closed_twins()
