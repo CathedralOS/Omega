@@ -44,16 +44,37 @@ pub(super) fn evaluate_all_constants(
     index: &DeclarationIndex,
     prepared: &mut PreparedSideTable,
 ) {
-    for &record in &index.consts {
-        let _ = evaluate_const_symbol(
-            syntax,
-            dense_index,
-            resolved,
-            typed,
-            index,
-            prepared,
-            record.symbol_id,
-        );
+    let inputs = IndexedPreparationInputs {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        index,
+    };
+    // A shared symbol must select the same initializer as a dependency
+    // lookup. Unique declarations already carry the selected record.
+    for declarations in index
+        .consts
+        .chunk_by(|left, right| left.symbol_id == right.symbol_id)
+    {
+        let record = declarations[0];
+        match prepared.const_eval_state(record.symbol_id) {
+            ConstEvalState::Evaluated => continue,
+            ConstEvalState::Unvisited if declarations.len() == 1 => {
+                evaluate_initializer(inputs, prepared, record);
+            }
+            ConstEvalState::InProgress | ConstEvalState::Unvisited => {
+                evaluate_const_symbol(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index,
+                    prepared,
+                    record.symbol_id,
+                );
+            }
+        }
     }
 }
 
@@ -87,8 +108,7 @@ pub(super) fn evaluate_const_symbol(
     }
 
     let record = index.const_by_symbol(symbol_id)?;
-    prepared.set_const_eval_state(symbol_id, ConstEvalState::InProgress);
-    let value_id = evaluate_const_expression(
+    evaluate_initializer(
         IndexedPreparationInputs {
             syntax,
             dense_index,
@@ -97,10 +117,18 @@ pub(super) fn evaluate_const_symbol(
             index,
         },
         prepared,
-        record.initializer,
-        true,
-        symbol_id,
-    );
+        record,
+    )
+}
+
+fn evaluate_initializer(
+    inputs: IndexedPreparationInputs<'_>,
+    prepared: &mut PreparedSideTable,
+    record: ConstDeclRecord,
+) -> Option<ConstValueId> {
+    let symbol_id = record.symbol_id;
+    prepared.set_const_eval_state(symbol_id, ConstEvalState::InProgress);
+    let value_id = evaluate_const_expression(inputs, prepared, record.initializer, true, symbol_id);
     prepared.set_const_eval_state(symbol_id, ConstEvalState::Evaluated);
     if let Some(value_id) = value_id {
         prepared.record_symbol_const(symbol_id, value_id);
@@ -1142,7 +1170,7 @@ fn body_child_const_id(
     if local >= spec_count {
         return None;
     }
-    ConstValueId::new(folded_consts[local as usize])
+    ConstValueId::new(*folded_consts.get(local as usize)?)
 }
 
 pub(super) const LOCAL_CONST_TAG: u32 = 0x8000_0000;

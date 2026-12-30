@@ -1326,13 +1326,11 @@ pub(super) fn prepare_domain_predicates(
     index: &DeclarationIndex,
     prepared: &mut PreparedSideTable,
 ) {
-    for (_, &item_handle) in index.domains.iter() {
+    for (_, &(item_handle, symbol)) in index.domains.iter() {
         let Item::Domain(domain) = syntax.items.item(item_handle) else {
             continue;
         };
-        let domain_symbol_id = resolved
-            .item_symbol(dense_index, item_handle)
-            .map_or(NONE_SENTINEL, |symbol| symbol.raw());
+        let domain_symbol_id = symbol.map_or(NONE_SENTINEL, SymbolId::raw);
 
         // Validate that non-alias domain declarations have a resolved carrier type.
         if domain.alias.is_none() && domain.target_type.is_valid() {

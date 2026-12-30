@@ -579,7 +579,7 @@ fn prepare_indexed(
                 typed,
                 index: &index,
             },
-            &mut prepared,
+            &mut CallTable::Commit(&mut prepared, &mut worklist),
             StaticCallArguments {
                 arguments: explicit_static_arguments,
                 call_slot: Some(slot),
@@ -591,7 +591,8 @@ fn prepare_indexed(
                 owner_symbol_id: constant_symbol,
             },
             &mut const_call_type_args,
-        );
+        )
+        .expect("committing static arguments permits writes");
         if const_call_type_args.len() == callee_template.generic_param_count {
             let existing_count = prepared.specialization_count();
             if let Some(spec_id) = prepared.register_specialization(

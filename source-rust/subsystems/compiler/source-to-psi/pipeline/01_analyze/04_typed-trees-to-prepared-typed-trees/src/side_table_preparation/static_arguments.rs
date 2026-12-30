@@ -132,7 +132,7 @@ pub(super) fn build_spec_const_env(
 
 pub(super) fn evaluate_static_const_arg(
     inputs: IndexedPreparationInputs<'_>,
-    prepared: &mut PreparedSideTable,
+    prepared: &mut CallTable<'_>,
     static_argument: &StaticMachineArgument,
     spec_const_env: &[(SymbolId, ConstValueId)],
     owner_symbol_id: u32,
@@ -150,7 +150,7 @@ pub(super) fn evaluate_static_const_arg(
     {
         return evaluate_const_expression_in_env(
             inputs,
-            prepared,
+            prepared.write()?,
             *expr,
             ConstEvalContext {
                 require_const: false,
@@ -162,15 +162,15 @@ pub(super) fn evaluate_static_const_arg(
             let slot = dense_index.type_reference_slot(static_argument.type_reference)?;
             let argument = typed.type_reference_type(slot)?;
             let value = typed.type_pool.const_u64_value(argument)?;
-            Some(prepared.push_const_value(PreparedConstValue::Uint(value)))
+            prepared.scalar(PreparedConstValue::Uint(value))
         });
     }
     if let Some(const_literal) = &static_argument.const_literal {
         if let Some(unsigned_val) = const_literal.value_u64() {
-            return Some(prepared.push_const_value(PreparedConstValue::Uint(unsigned_val)));
+            return prepared.scalar(PreparedConstValue::Uint(unsigned_val));
         }
         if let Some(signed_val) = const_literal.value_i64() {
-            return Some(prepared.push_const_value(PreparedConstValue::Int(signed_val)));
+            return prepared.scalar(PreparedConstValue::Int(signed_val));
         }
     }
     let symbol = inputs
@@ -186,7 +186,7 @@ pub(super) fn evaluate_static_const_arg(
 /// Fails closed with `PrepareRefusalKind::ConformanceMismatch` on any evaluated mismatch.
 pub(super) fn validate_applied_conformance_const_arguments(
     inputs: IndexedPreparationInputs<'_>,
-    prepared: &mut PreparedSideTable,
+    prepared: &mut CallTable<'_>,
     callee_machine: &Machine,
     static_arguments: &[StaticMachineArgument],
     call_type_arguments: &[u32],
@@ -257,7 +257,7 @@ pub(super) fn validate_applied_conformance_const_arguments(
                 .catalog()
                 .conformances
                 .iter()
-                .find_map(|(_, &item_handle)| {
+                .find_map(|(_, &(item_handle, _))| {
                     let Item::Conformance(conf) = syntax.items.item(item_handle) else {
                         return None;
                     };
@@ -293,7 +293,7 @@ pub(super) fn validate_applied_conformance_const_arguments(
                 }
                 TypeReferenceNode::ConstExpression(expr) => evaluate_const_expression_in_env(
                     inputs,
-                    prepared,
+                    prepared.write()?,
                     *expr,
                     ConstEvalContext {
                         require_const: false,
@@ -333,7 +333,7 @@ pub(super) fn validate_applied_conformance_const_arguments(
                 }
                 TypeReferenceNode::ConstExpression(expr) => evaluate_const_expression_in_env(
                     inputs,
-                    prepared,
+                    prepared.write()?,
                     *expr,
                     ConstEvalContext {
                         require_const: false,
@@ -367,11 +367,11 @@ pub(super) fn validate_applied_conformance_const_arguments(
 
 pub(super) fn collect_static_call_args(
     inputs: IndexedPreparationInputs<'_>,
-    prepared: &mut PreparedSideTable,
+    prepared: &mut CallTable<'_>,
     call: StaticCallArguments<'_>,
     scope: ActiveSpecializationScope<'_>,
     out: &mut Vec<u32>,
-) {
+) -> Option<()> {
     let IndexedPreparationInputs {
         syntax,
         dense_index,
@@ -453,7 +453,7 @@ pub(super) fn collect_static_call_args(
                 out.push(descriptor.raw());
             } else {
                 let span = name.source_span().span;
-                prepared.record_refusal(PrepareRefusal {
+                prepared.write()?.record_refusal(PrepareRefusal {
                     kind: PrepareRefusalKind::InvalidHandle,
                     span_start: span.start as u64,
                     span_end: span.end as u64,
@@ -547,7 +547,7 @@ pub(super) fn collect_static_call_args(
                     }),
                 TypeReferenceNode::ConstExpression(expr) => evaluate_const_expression_in_env(
                     inputs,
-                    prepared,
+                    prepared.write()?,
                     *expr,
                     ConstEvalContext {
                         require_const: false,
@@ -722,10 +722,10 @@ pub(super) fn collect_static_call_args(
             // Encode constant integer static arguments via `encode_spec_const_value` so
             // they never collide with `TypeId` slots and decode cleanly in Stage 05.
             if let Some(unsigned_val) = const_literal.value_u64() {
-                let const_id = prepared.push_const_value(PreparedConstValue::Uint(unsigned_val));
+                let const_id = prepared.scalar(PreparedConstValue::Uint(unsigned_val))?;
                 out.push(encode_spec_const_value(const_id));
             } else if let Some(signed_val) = const_literal.value_i64() {
-                let const_id = prepared.push_const_value(PreparedConstValue::Int(signed_val));
+                let const_id = prepared.scalar(PreparedConstValue::Int(signed_val))?;
                 out.push(encode_spec_const_value(const_id));
             } else {
                 out.push(1);
@@ -733,7 +733,7 @@ pub(super) fn collect_static_call_args(
         } else if let Some(last_ident) = static_argument.path.last() {
             let name = last_ident.as_str(syntax);
             if static_argument.path.len() == 1 && matches!(name, "true" | "false") {
-                let constant = prepared.push_const_value(PreparedConstValue::Bool(name == "true"));
+                let constant = prepared.scalar(PreparedConstValue::Bool(name == "true"))?;
                 out.push(encode_spec_const_value(constant));
             } else if let Some(symbol) = selected
                 && let Some(&(_, const_id)) = spec_const_env
@@ -760,7 +760,7 @@ pub(super) fn collect_static_call_args(
                     out.push(argument);
                 } else {
                     let span = last_ident.source_span().span;
-                    prepared.record_refusal(PrepareRefusal {
+                    prepared.write()?.record_refusal(PrepareRefusal {
                         kind: PrepareRefusalKind::InvalidHandle,
                         span_start: span.start as u64,
                         span_end: span.end as u64,
@@ -770,7 +770,7 @@ pub(super) fn collect_static_call_args(
                 }
             } else {
                 let span = last_ident.source_span().span;
-                prepared.record_refusal(PrepareRefusal {
+                prepared.write()?.record_refusal(PrepareRefusal {
                     kind: PrepareRefusalKind::InvalidHandle,
                     span_start: span.start as u64,
                     span_end: span.end as u64,
@@ -796,7 +796,7 @@ pub(super) fn collect_static_call_args(
             if let Some(argument) = argument {
                 out.push(argument);
             } else {
-                prepared.record_refusal(PrepareRefusal {
+                prepared.write()?.record_refusal(PrepareRefusal {
                     kind: PrepareRefusalKind::InvalidHandle,
                     span_start: 0,
                     span_end: 0,
@@ -806,12 +806,13 @@ pub(super) fn collect_static_call_args(
             }
         }
     }
+    Some(())
 }
 
 fn resolve_named_const_static_arg(
     inputs: IndexedPreparationInputs<'_>,
     selected: Option<SymbolId>,
-    prepared: &mut PreparedSideTable,
+    prepared: &mut CallTable<'_>,
 ) -> Option<ConstValueId> {
     let declaration = selected?;
     if let Some(constant) = prepared.symbol_const_id(declaration.raw()) {
@@ -828,10 +829,10 @@ fn resolve_named_const_static_arg(
         };
         if let ExpressionNode::Integer(lit) = syntax.expressions.expression(const_def.value()) {
             if let Some(unsigned_val) = lit.value_u64() {
-                return Some(prepared.push_const_value(PreparedConstValue::Uint(unsigned_val)));
+                return prepared.scalar(PreparedConstValue::Uint(unsigned_val));
             }
             if let Some(signed_val) = lit.value_i64() {
-                return Some(prepared.push_const_value(PreparedConstValue::Int(signed_val)));
+                return prepared.scalar(PreparedConstValue::Int(signed_val));
             }
         }
     }
@@ -1244,7 +1245,7 @@ pub(super) fn infer_domain_const_index_from_call(
     resolved: &ResolvedSideTable,
     typed: &TypedSideTable,
     index: &DeclarationIndex,
-    prepared: &mut PreparedSideTable,
+    prepared: &mut CallTable<'_>,
     caller_machine: &Machine,
     callee_machine: &Machine,
     parameter_index: usize,
@@ -1330,8 +1331,7 @@ pub(super) fn infer_domain_const_index_from_call(
                     None
                 };
                 if let Some(unsigned_value) = val_u64 {
-                    let const_id =
-                        prepared.push_const_value(PreparedConstValue::Uint(unsigned_value));
+                    let const_id = prepared.scalar(PreparedConstValue::Uint(unsigned_value))?;
                     return Some(encode_spec_const_value(const_id));
                 }
             }
@@ -1347,7 +1347,7 @@ pub(super) fn infer_generic_argument_from_call(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     typed: &TypedSideTable,
-    prepared: &mut PreparedSideTable,
+    prepared: &mut CallTable<'_>,
     callee_machine: &Machine,
     parameter_index: usize,
     argument_handles: &[ExpressionHandle],
@@ -1428,7 +1428,7 @@ pub(super) fn named_const_index(
 pub(super) fn infer_generic_argument_from_requires_equations(
     syntax: &SyntaxTrees,
     typed: &TypedSideTable,
-    prepared: &mut PreparedSideTable,
+    prepared: &mut CallTable<'_>,
     callee_machine: &Machine,
     target_param_name: &str,
     inferred_call_arguments: &[u32],
@@ -1542,9 +1542,9 @@ pub(super) fn infer_generic_argument_from_requires_equations(
                                         && arg0.path[0].as_str(syntax) == target_param_name
                                 };
                                 if matches_target {
-                                    let const_id = prepared.push_const_value(
-                                        PreparedConstValue::Uint(u64::from(row.data_second)),
-                                    );
+                                    let const_id = prepared.scalar(PreparedConstValue::Uint(
+                                        u64::from(row.data_second),
+                                    ))?;
                                     return Some(encode_spec_const_value(const_id));
                                 }
                             } else if row.kind == TypeKind::GenericInstance {
@@ -1569,14 +1569,12 @@ pub(super) fn infer_generic_argument_from_requires_equations(
                                                     .and_then(|tid| {
                                                         typed.type_pool.const_u64_value(tid)
                                                     })
-                                                    .map(|const_value| {
-                                                        encode_spec_const_value(
-                                                            prepared.push_const_value(
-                                                                PreparedConstValue::Uint(
-                                                                    const_value,
-                                                                ),
-                                                            ),
-                                                        )
+                                                    .and_then(|const_value| {
+                                                        prepared
+                                                            .scalar(PreparedConstValue::Uint(
+                                                                const_value,
+                                                            ))
+                                                            .map(encode_spec_const_value)
                                                     })
                                                     .unwrap_or(found);
                                                 return Some(found);
@@ -1589,12 +1587,12 @@ pub(super) fn infer_generic_argument_from_requires_equations(
                                                 .and_then(|tid| {
                                                     typed.type_pool.const_u64_value(tid)
                                                 })
-                                                .map(|const_value| {
-                                                    encode_spec_const_value(
-                                                        prepared.push_const_value(
-                                                            PreparedConstValue::Uint(const_value),
-                                                        ),
-                                                    )
+                                                .and_then(|const_value| {
+                                                    prepared
+                                                        .scalar(PreparedConstValue::Uint(
+                                                            const_value,
+                                                        ))
+                                                        .map(encode_spec_const_value)
                                                 })
                                                 .unwrap_or(actual_arg);
                                             return Some(found);
@@ -1636,7 +1634,7 @@ pub(super) fn infer_generic_argument_from_requires_equations(
 pub(super) fn unify_type_param_from_reference(
     syntax: &SyntaxTrees,
     typed: &TypedSideTable,
-    prepared: &mut PreparedSideTable,
+    prepared: &mut CallTable<'_>,
     target_param_name: &str,
     type_reference: TypeReferenceHandle,
     actual_type_id: u32,
@@ -1761,7 +1759,7 @@ pub(super) fn unify_type_param_from_reference(
                 && let Some(actual_tid) = TypeId::new(actual_type_id)
                 && let FixedArrayExtent::Literal(extent) = typed.type_pool.array_extent(actual_tid)
             {
-                let const_id = prepared.push_const_value(PreparedConstValue::Uint(extent));
+                let const_id = prepared.scalar(PreparedConstValue::Uint(extent))?;
                 return Some(encode_spec_const_value(const_id));
             }
             None
@@ -1782,8 +1780,8 @@ pub(super) fn unify_type_param_from_reference(
                         TypeReferenceNode::Named(id) if id.as_str(syntax) == target_param_name
                     )
                 {
-                    let const_id = prepared
-                        .push_const_value(PreparedConstValue::Uint(u64::from(row.data_second)));
+                    let const_id =
+                        prepared.scalar(PreparedConstValue::Uint(u64::from(row.data_second)))?;
                     return Some(encode_spec_const_value(const_id));
                 }
                 return None;

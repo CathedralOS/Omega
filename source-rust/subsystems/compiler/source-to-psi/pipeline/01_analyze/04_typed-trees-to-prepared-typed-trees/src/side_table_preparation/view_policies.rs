@@ -33,15 +33,11 @@ pub(super) fn settle(
     prepared: &mut PreparedSideTable,
 ) {
     let syntax = input.syntax;
-    for (_, &handle) in index.conformances.iter() {
+    for (_, &(handle, symbol)) in index.conformances.iter() {
         let Item::Conformance(item) = syntax.items.item(handle) else {
             continue;
         };
-        let Some(symbol) = input
-            .resolved
-            .item_symbol(input.dense_index, handle)
-            .map(SymbolId::raw)
-        else {
+        let Some(symbol) = symbol.map(SymbolId::raw) else {
             continue;
         };
         if item.alias.is_none() || !item.type_parameters.is_empty() {
@@ -88,11 +84,11 @@ pub(super) fn settle(
     if prepared.view_layouts.is_empty() || prepared.access_policies.is_empty() {
         return;
     }
-    for (_, &handle) in index.domains.iter() {
+    for (_, &(handle, symbol)) in index.domains.iter() {
         if let Item::Domain(domain) = syntax.items.item(handle)
             && let Some(argument) = domain.access_policy.as_deref()
             && argument.application.is_none()
-            && let Some(symbol) = input.resolved.item_symbol(input.dense_index, handle)
+            && let Some(symbol) = symbol
             && let Some(policy) = input
                 .resolved
                 .static_argument_symbol(input.dense_index, argument)
