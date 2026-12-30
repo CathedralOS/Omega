@@ -352,269 +352,131 @@ fn may_bound_integer(proposition: &Proposition) -> bool {
     }
 }
 
-fn known_may_bound_integer(assumptions: &[&Proposition], axioms: &[&Proposition]) -> bool {
-    assumptions.iter().any(|prop| may_bound_integer(prop))
-        || axioms.iter().any(|prop| may_bound_integer(prop))
-}
-
-/// Returns direct literal bounds `(lower, upper)` for `target` without building
-/// a full `Prover` when every integer-relevant proposition in `assumptions` and
-/// `axioms` is a simple direct literal comparison against `target` (or an
-/// unrelated non-integer fact), with no disjunctions, implications, integer math,
-/// aliases, or arithmetic expressions that could yield tighter derived bounds.
-fn direct_simple_literal_bounds(
-    target: ValueId,
+// Only conjunctions contribute unconditional comparisons. An alias, a guard
+// choice or a computed expression naming this value may still tighten an
+// endpoint. A singleton, including a carrier endpoint, is already exact.
+#[derive(Clone, Copy)]
+struct DirectInterval {
     integer: semantic_vocabulary::IntegerType,
-    assumptions: &[&Proposition],
-    axioms: &[&Proposition],
-) -> Option<LiteralBoundPair> {
-    direct_simple_literal_bounds_inner(target, integer, assumptions, axioms, false)
+    lower: semantic_vocabulary::IntegerValue,
+    upper: semantic_vocabulary::IntegerValue,
+    open: bool,
 }
 
-fn proposition_mentions_any_value(proposition: &Proposition, targets: &[ValueId]) -> bool {
-    proposition.any_value_id(|value| targets.binary_search(&value).is_ok())
+impl DirectInterval {
+    fn new(integer: semantic_vocabulary::IntegerType) -> Option<Self> {
+        Some(Self {
+            integer,
+            lower: integer.minimum_value()?,
+            upper: integer.maximum_value()?,
+            open: false,
+        })
+    }
+
+    fn record(
+        &mut self,
+        value: semantic_vocabulary::IntegerValue,
+        lower: bool,
+        strict: bool,
+    ) -> Option<()> {
+        use semantic_vocabulary::IntegerValue::{Signed, Unsigned};
+        use std::cmp::Ordering;
+        let endpoint = match (strict, lower, value) {
+            (false, _, literal) => literal,
+            (true, true, Signed(number)) => Signed(number.checked_add(1)?),
+            (true, false, Signed(number)) => Signed(number.checked_sub(1)?),
+            (true, true, Unsigned(number)) => Unsigned(number.checked_add(1)?),
+            (true, false, Unsigned(number)) => Unsigned(number.checked_sub(1)?),
+        };
+        if !self.integer.admits(endpoint) {
+            return None;
+        }
+        if lower {
+            if self.integer.compare(endpoint, self.lower)? == Ordering::Greater {
+                self.lower = endpoint;
+            }
+        } else if self.integer.compare(endpoint, self.upper)? == Ordering::Less {
+            self.upper = endpoint;
+        }
+        Some(())
+    }
+
+    fn closed(self) -> Option<LiteralBoundPair> {
+        if (self.open && self.lower != self.upper)
+            || self.integer.compare(self.lower, self.upper)? == std::cmp::Ordering::Greater
+        {
+            return None;
+        }
+        Some((
+            (self.lower != self.integer.minimum_value()?).then_some(self.lower),
+            (self.upper != self.integer.maximum_value()?).then_some(self.upper),
+        ))
+    }
 }
 
-/// Collect `target` and its direct arithmetic/equality predecessors present in
-/// `assumptions` and `axioms` (bounded fixpoint) so we can detect whether any
-/// disjunction/implication in the narrowed component actually references them.
-fn relevant_predecessor_values(
-    target: ValueId,
+// Index the narrowed facts once for all arguments. Each subsequent interval
+// query is a single lookup. Never descend through an implication or choice.
+fn direct_intervals(
+    arguments: &[ValueId],
+    tables: &MachineTables,
     assumptions: &[&Proposition],
     axioms: &[&Proposition],
-) -> Vec<ValueId> {
-    let mut relevant = vec![target];
-    // Walk up to 4 hops of direct equalities/arithmetic definitions so derived
-    // counters (`next == prev + 1`) stay linked to disjunctions over `prev`.
-    let mut additions = Vec::new();
-    for _hop in 0..4 {
-        additions.clear();
-        for &prop in assumptions.iter().chain(axioms.iter()) {
-            let Proposition::Equal(left, right) = prop else {
+) -> arena::FlatFnvMap<u64, DirectInterval> {
+    let mut intervals = arena::FlatFnvMap::with_capacity(arguments.len());
+    for &argument in arguments {
+        if let Some(ScalarType::Integer(integer)) =
+            tables.values.get(argument).map(|row| row.scalar_type)
+            && let Some(interval) = DirectInterval::new(integer)
+        {
+            intervals.insert(argument.get(), interval);
+        }
+    }
+    let mut pending = Vec::new();
+    for &fact in assumptions.iter().chain(axioms) {
+        pending.push(fact);
+        while let Some(part) = pending.pop() {
+            if let Proposition::Conjunction(parts) = part {
+                pending.extend(parts);
                 continue;
-            };
-            let defined_on_left =
-                matches!(left, ScalarTerm::Value { id, .. } if relevant.binary_search(id).is_ok());
-            let defined_on_right =
-                matches!(right, ScalarTerm::Value { id, .. } if relevant.binary_search(id).is_ok());
-            if defined_on_left {
-                let _ = right.visit_value_ids(|id| {
-                    if relevant.binary_search(&id).is_err() {
-                        additions.push(id);
+            }
+            if !may_bound_integer(part) {
+                continue;
+            }
+            if let Proposition::Equal(left, right)
+            | Proposition::LessThan(left, right)
+            | Proposition::LessOrEqual(left, right) = part
+            {
+                let lower = matches!(left, ScalarTerm::Integer { .. });
+                let (subject, literal) = if lower { (right, left) } else { (left, right) };
+                if let (
+                    ScalarTerm::Value { id, scalar_type },
+                    ScalarTerm::Integer {
+                        scalar_type: integer,
+                        value,
+                    },
+                ) = (subject, literal)
+                    && let Some(interval) = intervals.get_mut(id.get())
+                    && interval.integer == *integer
+                    && *scalar_type == ScalarType::Integer(*integer)
+                {
+                    let strict = matches!(part, Proposition::LessThan(..));
+                    if interval.record(*value, lower, strict).is_none()
+                        || (matches!(part, Proposition::Equal(..))
+                            && interval.record(*value, !lower, false).is_none())
+                    {
+                        interval.open = true;
                     }
-                    true
-                });
-            }
-            if defined_on_right {
-                let _ = left.visit_value_ids(|id| {
-                    if relevant.binary_search(&id).is_err() {
-                        additions.push(id);
-                    }
-                    true
-                });
-            }
-        }
-        if additions.is_empty() {
-            break;
-        }
-        relevant.extend_from_slice(&additions);
-        relevant.sort_unstable();
-        relevant.dedup();
-    }
-    relevant
-}
-
-fn component_disjunction_mentions_relevant(
-    target: ValueId,
-    assumptions: &[&Proposition],
-    axioms: &[&Proposition],
-) -> bool {
-    let relevant = relevant_predecessor_values(target, assumptions, axioms);
-    assumptions.iter().chain(axioms.iter()).any(|prop| {
-        (matches!(
-            prop,
-            Proposition::Falsehood | Proposition::Disjunction(_) | Proposition::Implication { .. }
-        ) || proposition_contains_disjunction(prop))
-            && (matches!(prop, Proposition::Falsehood)
-                || proposition_mentions_any_value(prop, &relevant))
-    })
-}
-
-fn direct_simple_literal_bounds_ignoring_unrelated(
-    target: ValueId,
-    integer: semantic_vocabulary::IntegerType,
-    assumptions: &[&Proposition],
-    axioms: &[&Proposition],
-) -> Option<LiteralBoundPair> {
-    direct_simple_literal_bounds_inner(target, integer, assumptions, axioms, true)
-}
-
-fn direct_simple_literal_bounds_inner(
-    target: ValueId,
-    integer: semantic_vocabulary::IntegerType,
-    assumptions: &[&Proposition],
-    axioms: &[&Proposition],
-    ignore_unrelated: bool,
-) -> Option<LiteralBoundPair> {
-    let min_val = integer.minimum_value()?;
-    let max_val = integer.maximum_value()?;
-    let mut lower: Option<semantic_vocabulary::IntegerValue> = None;
-    let mut upper: Option<semantic_vocabulary::IntegerValue> = None;
-    let mut tighten_lower = |candidate: semantic_vocabulary::IntegerValue| -> bool {
-        if !integer.admits(candidate) {
-            return false;
-        }
-        lower = match lower {
-            None => Some(candidate),
-            Some(existing) => match integer.compare(candidate, existing) {
-                Some(std::cmp::Ordering::Greater) => Some(candidate),
-                Some(_) => Some(existing),
-                None => return false,
-            },
-        };
-        true
-    };
-    let mut tighten_upper = |candidate: semantic_vocabulary::IntegerValue| -> bool {
-        if !integer.admits(candidate) {
-            return false;
-        }
-        upper = match upper {
-            None => Some(candidate),
-            Some(existing) => match integer.compare(candidate, existing) {
-                Some(std::cmp::Ordering::Less) => Some(candidate),
-                Some(_) => Some(existing),
-                None => return false,
-            },
-        };
-        true
-    };
-    let mut stack: Vec<&Proposition> = Vec::with_capacity(assumptions.len() + axioms.len());
-    stack.extend(assumptions.iter().copied());
-    stack.extend(axioms.iter().copied());
-    while let Some(prop) = stack.pop() {
-        match prop {
-            Proposition::Truth
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => {}
-            Proposition::Conjunction(parts) => {
-                stack.extend(parts.iter());
-            }
-            Proposition::Equal(left, right)
-                if !scalar_term_mentions_integer(left) && !scalar_term_mentions_integer(right) => {}
-            other if ignore_unrelated && !other.any_value_id(|value| value == target) => {}
-            Proposition::Equal(
-                ScalarTerm::Value { id: lhs, .. },
-                ScalarTerm::Integer {
-                    scalar_type: lit_ty,
-                    value: lit_val,
-                },
-            )
-            | Proposition::Equal(
-                ScalarTerm::Integer {
-                    scalar_type: lit_ty,
-                    value: lit_val,
-                },
-                ScalarTerm::Value { id: lhs, .. },
-            ) if *lhs == target && *lit_ty == integer => {
-                if !tighten_lower(*lit_val) || !tighten_upper(*lit_val) {
-                    return None;
+                    continue;
                 }
             }
-            Proposition::LessOrEqual(
-                ScalarTerm::Value { id: lhs, .. },
-                ScalarTerm::Integer {
-                    scalar_type: lit_ty,
-                    value: lit_val,
-                },
-            ) if *lhs == target && *lit_ty == integer => {
-                if !tighten_upper(*lit_val) {
-                    return None;
+            part.visit_value_ids(|value| {
+                if let Some(interval) = intervals.get_mut(value.get()) {
+                    interval.open = true;
                 }
-            }
-            Proposition::LessOrEqual(
-                ScalarTerm::Integer {
-                    scalar_type: lit_ty,
-                    value: lit_val,
-                },
-                ScalarTerm::Value { id: rhs, .. },
-            ) if *rhs == target && *lit_ty == integer => {
-                if !tighten_lower(*lit_val) {
-                    return None;
-                }
-            }
-            Proposition::LessThan(
-                ScalarTerm::Value { id: lhs, .. },
-                ScalarTerm::Integer {
-                    scalar_type: lit_ty,
-                    value: lit_val,
-                },
-            ) if *lhs == target && *lit_ty == integer => {
-                let stepped = match *lit_val {
-                    semantic_vocabulary::IntegerValue::Signed(v) => {
-                        semantic_vocabulary::IntegerValue::Signed(v.checked_sub(1)?)
-                    }
-                    semantic_vocabulary::IntegerValue::Unsigned(v) => {
-                        semantic_vocabulary::IntegerValue::Unsigned(v.checked_sub(1)?)
-                    }
-                };
-                if !tighten_upper(stepped) {
-                    return None;
-                }
-            }
-            Proposition::LessThan(
-                ScalarTerm::Integer {
-                    scalar_type: lit_ty,
-                    value: lit_val,
-                },
-                ScalarTerm::Value { id: rhs, .. },
-            ) if *rhs == target && *lit_ty == integer => {
-                let stepped = match *lit_val {
-                    semantic_vocabulary::IntegerValue::Signed(v) => {
-                        semantic_vocabulary::IntegerValue::Signed(v.checked_add(1)?)
-                    }
-                    semantic_vocabulary::IntegerValue::Unsigned(v) => {
-                        semantic_vocabulary::IntegerValue::Unsigned(v.checked_add(1)?)
-                    }
-                };
-                if !tighten_lower(stepped) {
-                    return None;
-                }
-            }
-            Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::Disjunction(_)
-            | Proposition::Implication { .. }
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::Falsehood => return None,
+            });
         }
     }
-    if let (Some(lo), Some(hi)) = (lower, upper)
-        && integer.compare(lo, hi) == Some(std::cmp::Ordering::Greater)
-    {
-        return None;
-    }
-    let filtered_low =
-        lower.filter(|&lo| integer.compare(lo, min_val) != Some(std::cmp::Ordering::Equal));
-    let filtered_high =
-        upper.filter(|&hi| integer.compare(hi, max_val) != Some(std::cmp::Ordering::Equal));
-    Some((filtered_low, filtered_high))
+    intervals
 }
 
 fn proposition_contains_disjunction(proposition: &Proposition) -> bool {
@@ -673,6 +535,7 @@ pub(super) fn argument_bounds(
     edge: EdgeId,
     at_edge: ProgramPoint,
     arguments: &[ValueId],
+    used: Option<&crate::places::InlineBitset>,
     activity: &mut crate::ProofSearchActivity,
 ) -> Vec<Proposition> {
     let mut bounds = Vec::new();
@@ -685,6 +548,9 @@ pub(super) fn argument_bounds(
         let ScalarType::Integer(expected_int) = parameter.scalar_type else {
             continue;
         };
+        if used.is_some_and(|values| !values.contains(parameter.id.get() as usize)) {
+            continue;
+        }
         int_param_count += 1;
         if seen.get(argument).is_some() {
             continue;
@@ -746,81 +612,19 @@ pub(super) fn argument_bounds(
             at_edge,
             combined,
         ) {
-            if !known_may_bound_integer(&known.assumptions, &known.axioms) {
-                for &argument in combined {
-                    seen.insert(argument, (None, None));
+            let intervals = direct_intervals(combined, tables, &known.assumptions, &known.axioms);
+            let mut unresolved = Vec::new();
+            for &argument in combined {
+                if let Some(bounds) = intervals
+                    .get(argument.get())
+                    .and_then(|interval| interval.closed())
+                {
+                    seen.insert(argument, bounds);
+                } else {
+                    unresolved.push(argument);
                 }
-            } else {
-                let mut unresolved: Vec<ValueId> = Vec::new();
-                let mut exact_resolved: Vec<bool> = vec![false; combined.len()];
-                for prop in known.assumptions.iter().chain(known.axioms.iter()) {
-                    let exact_pair = match prop {
-                        Proposition::Equal(
-                            ScalarTerm::Value {
-                                id: lhs,
-                                scalar_type: ScalarType::Integer(val_ty),
-                            },
-                            ScalarTerm::Integer {
-                                scalar_type: lit_ty,
-                                value: lit_val,
-                            },
-                        )
-                        | Proposition::Equal(
-                            ScalarTerm::Integer {
-                                scalar_type: lit_ty,
-                                value: lit_val,
-                            },
-                            ScalarTerm::Value {
-                                id: lhs,
-                                scalar_type: ScalarType::Integer(val_ty),
-                            },
-                        ) if val_ty == lit_ty && val_ty.admits(*lit_val) => {
-                            Some((*lhs, *val_ty, *lit_val))
-                        }
-                        Proposition::Truth
-                        | Proposition::Falsehood
-                        | Proposition::Atom(_)
-                        | Proposition::CpuSupports(_)
-                        | Proposition::Equal(..)
-                        | Proposition::LessThan(..)
-                        | Proposition::LessOrEqual(..)
-                        | Proposition::IntegerMathEqual(..)
-                        | Proposition::IntegerMathLessThan(..)
-                        | Proposition::IntegerMathLessOrEqual(..)
-                        | Proposition::IeeeFloatComparison { .. }
-                        | Proposition::ScalarIeeeFloatComparison { .. }
-                        | Proposition::StructuralCaseMembership { .. }
-                        | Proposition::Conjunction(_)
-                        | Proposition::Disjunction(_)
-                        | Proposition::Implication { .. }
-                        | Proposition::ContentConservation(_)
-                        | Proposition::FloatIntegerConversion(_)
-                        | Proposition::IeeeFloatIntegerExact { .. }
-                        | Proposition::IntegerIeeeFloatExact { .. }
-                        | Proposition::DeclarationIdentity(_)
-                        | Proposition::IsMere(_)
-                        | Proposition::Squash(_)
-                        | Proposition::Boxed(_)
-                        | Proposition::Universal { .. }
-                        | Proposition::PortWritten { .. }
-                        | Proposition::ModelSpecificWritten { .. } => None,
-                    };
-                    if let Some((arg_id, int_ty, exact)) = exact_pair
-                        && let Some(pos) = combined.iter().position(|&cand| cand == arg_id)
-                        && !exact_resolved[pos]
-                    {
-                        exact_resolved[pos] = true;
-                        let low = int_ty.minimum_value().and_then(|min| {
-                            (int_ty.compare(exact, min) != Some(std::cmp::Ordering::Equal))
-                                .then_some(exact)
-                        });
-                        let high = int_ty.maximum_value().and_then(|max| {
-                            (int_ty.compare(exact, max) != Some(std::cmp::Ordering::Equal))
-                                .then_some(exact)
-                        });
-                        seen.insert(arg_id, (low, high));
-                    }
-                }
+            }
+            if unresolved.len() >= 2 && known.assumptions.len() <= 256 {
                 let has_disjunction_or_implication = known
                     .assumptions
                     .iter()
@@ -834,56 +638,6 @@ pub(super) fn argument_bounds(
                         ) || proposition_contains_disjunction(prop)
                     });
                 if !has_disjunction_or_implication {
-                    for (pos, &argument) in combined.iter().enumerate() {
-                        if exact_resolved[pos] {
-                            continue;
-                        }
-                        let Some(ScalarType::Integer(int_ty)) =
-                            tables.values.get(argument).map(|row| row.scalar_type)
-                        else {
-                            unresolved.push(argument);
-                            continue;
-                        };
-                        if let Some(simple) = direct_simple_literal_bounds_ignoring_unrelated(
-                            argument,
-                            int_ty,
-                            &known.assumptions,
-                            &known.axioms,
-                        ) {
-                            seen.insert(argument, simple);
-                        } else {
-                            unresolved.push(argument);
-                        }
-                    }
-                } else {
-                    for (pos, &argument) in combined.iter().enumerate() {
-                        if exact_resolved[pos] {
-                            continue;
-                        }
-                        if let Some(ScalarType::Integer(int_ty)) =
-                            tables.values.get(argument).map(|row| row.scalar_type)
-                            && let Some(simple) = direct_simple_literal_bounds_ignoring_unrelated(
-                                argument,
-                                int_ty,
-                                &known.assumptions,
-                                &known.axioms,
-                            )
-                            && !component_disjunction_mentions_relevant(
-                                argument,
-                                &known.assumptions,
-                                &known.axioms,
-                            )
-                        {
-                            seen.insert(argument, simple);
-                        } else {
-                            unresolved.push(argument);
-                        }
-                    }
-                }
-                if unresolved.len() >= 2
-                    && known.assumptions.len() <= 256
-                    && !has_disjunction_or_implication
-                {
                     let mut prover = crate::prove::Prover::from_slice(
                         context,
                         crate::prove::PropositionSlice::Borrowed(&known.assumptions),
@@ -904,6 +658,9 @@ pub(super) fn argument_bounds(
         let ScalarType::Integer(integer) = parameter.scalar_type else {
             continue;
         };
+        if used.is_some_and(|values| !values.contains(parameter.id.get() as usize)) {
+            continue;
+        }
         let subject = ScalarTerm::value(parameter.id, parameter.scalar_type);
         let literal = |value| ScalarTerm::Integer {
             scalar_type: integer,
@@ -923,84 +680,13 @@ pub(super) fn argument_bounds(
                 seen.insert(*argument, (None, None));
                 continue;
             };
-            if !known_may_bound_integer(&known.assumptions, &known.axioms) {
-                seen.insert(*argument, (None, None));
-                continue;
-            }
-            let direct_exact = known
-                .assumptions
-                .iter()
-                .chain(known.axioms.iter())
-                .find_map(|prop| match prop {
-                    Proposition::Equal(
-                        ScalarTerm::Value { id: lhs, .. },
-                        ScalarTerm::Integer {
-                            scalar_type: lit_ty,
-                            value: lit_val,
-                        },
-                    )
-                    | Proposition::Equal(
-                        ScalarTerm::Integer {
-                            scalar_type: lit_ty,
-                            value: lit_val,
-                        },
-                        ScalarTerm::Value { id: lhs, .. },
-                    ) if *lhs == *argument && *lit_ty == integer && integer.admits(*lit_val) => {
-                        Some(*lit_val)
-                    }
-                    Proposition::Truth
-                    | Proposition::Falsehood
-                    | Proposition::Atom(_)
-                    | Proposition::CpuSupports(_)
-                    | Proposition::Equal(..)
-                    | Proposition::LessThan(..)
-                    | Proposition::LessOrEqual(..)
-                    | Proposition::IntegerMathEqual(..)
-                    | Proposition::IntegerMathLessThan(..)
-                    | Proposition::IntegerMathLessOrEqual(..)
-                    | Proposition::IeeeFloatComparison { .. }
-                    | Proposition::ScalarIeeeFloatComparison { .. }
-                    | Proposition::StructuralCaseMembership { .. }
-                    | Proposition::Conjunction(_)
-                    | Proposition::Disjunction(_)
-                    | Proposition::Implication { .. }
-                    | Proposition::ContentConservation(_)
-                    | Proposition::FloatIntegerConversion(_)
-                    | Proposition::IeeeFloatIntegerExact { .. }
-                    | Proposition::IntegerIeeeFloatExact { .. }
-                    | Proposition::DeclarationIdentity(_)
-                    | Proposition::IsMere(_)
-                    | Proposition::Squash(_)
-                    | Proposition::Boxed(_)
-                    | Proposition::Universal { .. }
-                    | Proposition::PortWritten { .. }
-                    | Proposition::ModelSpecificWritten { .. } => None,
-                });
-            let computed = if let Some(exact) = direct_exact {
-                let low = integer.minimum_value().and_then(|min| {
-                    (integer.compare(exact, min) != Some(std::cmp::Ordering::Equal))
-                        .then_some(exact)
-                });
-                let high = integer.maximum_value().and_then(|max| {
-                    (integer.compare(exact, max) != Some(std::cmp::Ordering::Equal))
-                        .then_some(exact)
-                });
-                (low, high)
-            } else if let Some(simple) =
-                direct_simple_literal_bounds(*argument, integer, &known.assumptions, &known.axioms)
+            let intervals =
+                direct_intervals(&[*argument], tables, &known.assumptions, &known.axioms);
+            let computed = if let Some(bounds) = intervals
+                .get(argument.get())
+                .and_then(|interval| interval.closed())
             {
-                simple
-            } else if let Some(simple) = direct_simple_literal_bounds_ignoring_unrelated(
-                *argument,
-                integer,
-                &known.assumptions,
-                &known.axioms,
-            ) && !component_disjunction_mentions_relevant(
-                *argument,
-                &known.assumptions,
-                &known.axioms,
-            ) {
-                simple
+                bounds
             } else {
                 let mut prover = crate::prove::Prover::from_slice(
                     context,
@@ -1024,4 +710,27 @@ pub(super) fn argument_bounds(
         }
     }
     bounds
+}
+
+#[cfg(test)]
+mod interval_tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue::Unsigned};
+
+    #[test]
+    fn related_choice_requires_search_until_both_endpoints_agree() {
+        let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let mut interval = DirectInterval::new(integer).unwrap();
+        interval.record(Unsigned(10), false, true).unwrap();
+        assert_eq!(interval.closed(), Some((None, Some(Unsigned(9)))));
+        interval.open = true;
+        assert_eq!(interval.closed(), None);
+        interval.record(Unsigned(8), true, true).unwrap();
+        assert_eq!(
+            interval.closed(),
+            Some((Some(Unsigned(9)), Some(Unsigned(9))))
+        );
+        interval.record(Unsigned(10), true, false).unwrap();
+        assert_eq!(interval.closed(), None);
+    }
 }

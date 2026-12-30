@@ -790,6 +790,19 @@ pub(super) fn describe(
             )
         });
     let acyclic = !graph.in_cycle(join.id)?;
+    let boolean_join = acyclic
+        && join.parameters.len() == 1
+        && join.parameters[0].scalar_type == ScalarType::Boolean
+        // Only an immediate branch keeps this definition in scope. An inner
+        // result forwarded to an outer diamond must carry its alternatives
+        // across the merge, where the inner guard no longer dominates.
+        && matches!(&join.terminator, terminal_psi::Terminator::Conditional {condition,..}
+            if *condition == join.parameters[0].id)
+        && join.structural_parameters.is_empty()
+        && snapshot_bindings.is_empty()
+        && entry_reads.is_empty()
+        && !fixed_values.is_empty();
+    let mut direct_boolean_binding = false;
     for binding in scalar_bindings.chain(snapshot_bindings) {
         // A dominating argument keeps its exact identity even if substituting
         // definitions would expand the arithmetic. Later proofs can cite its
@@ -799,6 +812,7 @@ pub(super) fn describe(
             && defined != binding
         {
             if in_binding_scope(&defined) {
+                direct_boolean_binding |= boolean_join;
                 parts.push(defined);
             }
             // A cyclic parameter is rebound. Its expanded arrival describes
@@ -809,6 +823,7 @@ pub(super) fn describe(
             }
         }
         if in_binding_scope(&binding) {
+            direct_boolean_binding |= boolean_join;
             parts.push(binding);
         }
     }
@@ -881,6 +896,38 @@ pub(super) fn describe(
                             continue;
                         }
                         if !part.any_value_id(|value| fixed_values.binary_search(&value).is_ok()) {
+                            continue;
+                        }
+                        // The guard and binding already connect the result to this
+                        // dominating choice. Copying it into each arm doubles a chain.
+                        // Keep the first choice that exposes scalar facts (e.g.
+                        // two integer alternatives needed beyond a field read).
+                        // Only later links through another visible Boolean join
+                        // would duplicate an already available definition.
+                        if direct_boolean_binding
+                            && matches!(part, Proposition::Disjunction(_))
+                            && part.any_value_id(|value| {
+                                fixed_values.binary_search(&value).is_err()
+                                    && tables.values.get(value).is_some_and(|row| {
+                                        row.scalar_type == ScalarType::Boolean
+                                            && matches!(
+                                                row.origin,
+                                                ValueOrigin::BlockParameter { .. }
+                                            )
+                                    })
+                                    && available_value(
+                                        lowered,
+                                        tables,
+                                        dominating_bindings,
+                                        join.id,
+                                        value,
+                                    )
+                            })
+                            && fixed.iter().all(|guard| {
+                                matches!(guard, Proposition::Equal(_, ScalarTerm::Boolean(_)))
+                                    && in_scope_fast(guard)
+                            })
+                        {
                             continue;
                         }
                         if let Ok(denotation) = definitions.denotation(part)
