@@ -1,4 +1,4 @@
-// Standalone Omega compiler request (OCREQ V1) and outcome frame (OCOUT V1)
+// Standalone Omega compiler request (v1; wire magic "OCREQ\x01\x00\x00") and outcome frame (OCOUT V1)
 // tables, structural decoder (phases 0, 1, 2, and 6), bounded publication
 // arithmetic, and canonical failure-frame encoder matching
 // `wiki/spec/build/compiler_request.md` and `bootstrap/omega/compiler/request/`.
@@ -6,16 +6,16 @@
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 
-public const OCREQ_INT32_MAX: u64 = 2147483647u64;
-public const OCREQ_HEADER_BYTES: u64 = 16u64;
-public const OCREQ_COMMITMENT_BYTES: u64 = 32u64;
-public const OCREQ_LINEAGE_DIGEST_BYTES: u64 = 32u64;
+public const COMPILER_REQUEST_INT32_MAX: u64 = 2147483647u64;
+public const COMPILER_REQUEST_HEADER_BYTES: u64 = 16u64;
+public const COMPILER_REQUEST_COMMITMENT_BYTES: u64 = 32u64;
+public const COMPILER_REQUEST_LINEAGE_DIGEST_BYTES: u64 = 32u64;
 public const OCOUT_BASE_FRAME_BYTES: u64 = 40u64;
 public const OCOUT_SOURCE_FRAME_BYTES: u64 = 48u64;
 
-public const OCREQ_SUBJECT_LIMIT_BYTES: u64 = 201326592u64;
-public const OCREQ_INVOCATION_LIMIT_BYTES: u64 = 1048576u64;
-public const OCREQ_STAGING_LIMIT_BYTES: u64 = OCREQ_HEADER_BYTES + OCREQ_SUBJECT_LIMIT_BYTES + OCREQ_INVOCATION_LIMIT_BYTES;
+public const COMPILER_REQUEST_SUBJECT_LIMIT_BYTES: u64 = 201326592u64;
+public const COMPILER_REQUEST_INVOCATION_LIMIT_BYTES: u64 = 1048576u64;
+public const COMPILER_REQUEST_STAGING_LIMIT_BYTES: u64 = COMPILER_REQUEST_HEADER_BYTES + COMPILER_REQUEST_SUBJECT_LIMIT_BYTES + COMPILER_REQUEST_INVOCATION_LIMIT_BYTES;
 
 public const HALT_COMPLETE: u8 = 0u8;
 public const HALT_REJECT: u8 = 1u8;
@@ -160,9 +160,9 @@ public machine clamp_public_u64(
 ) -> u64
     reaches none
 {
-    transition exact_quantity <= OCREQ_INT32_MAX {
+    transition exact_quantity <= COMPILER_REQUEST_INT32_MAX {
         true -> exact_quantity,
-        _ -> OCREQ_INT32_MAX
+        _ -> COMPILER_REQUEST_INT32_MAX
     }
 }
 
@@ -173,12 +173,12 @@ public machine saturating_public_sum(
 ) -> u64
     reaches none
 {
-    let outcome: u64 = match left_quantity >= OCREQ_INT32_MAX {
-        true -> OCREQ_INT32_MAX,
+    let outcome: u64 = match left_quantity >= COMPILER_REQUEST_INT32_MAX {
+        true -> COMPILER_REQUEST_INT32_MAX,
         _ ->
-            match right_quantity <= OCREQ_INT32_MAX - left_quantity {
+            match right_quantity <= COMPILER_REQUEST_INT32_MAX - left_quantity {
                 true -> left_quantity + right_quantity,
-                _ -> OCREQ_INT32_MAX
+                _ -> COMPILER_REQUEST_INT32_MAX
             }
     };
     outcome
@@ -240,7 +240,7 @@ public machine scalar_resource_default_limit(
     reaches none
 {
     transition resource_code {
-        1u32 -> OCREQ_SUBJECT_LIMIT_BYTES,
+        1u32 -> COMPILER_REQUEST_SUBJECT_LIMIT_BYTES,
         2u32 -> 1048576u64,
         3u32 -> 4096u64,
         4u32 -> 4096u64,
@@ -265,7 +265,7 @@ public machine scalar_resource_default_limit(
         23u32 -> 0u64,
         24u32 -> 0u64,
         25u32 -> 0u64,
-        26u32 -> OCREQ_STAGING_LIMIT_BYTES,
+        26u32 -> COMPILER_REQUEST_STAGING_LIMIT_BYTES,
         27u32 -> 128u64,
         28u32 -> 65536u64,
         29u32 -> 4096u64,
@@ -294,7 +294,7 @@ public machine scalar_resource_limit_allowed(
         _ ->
             match resource_code {
                 37u32 -> selected_limit == 100000u64 || selected_limit == 8192u64,
-                38u32 -> selected_limit >= 1u64 && selected_limit < OCREQ_INT32_MAX,
+                38u32 -> selected_limit >= 1u64 && selected_limit < COMPILER_REQUEST_INT32_MAX,
                 _ -> selected_limit == scalar_resource_default_limit(resource_code)
             }
     };
@@ -367,14 +367,15 @@ machine write_le_u64_public(
     byte_offset: u64,
     field_value: u64
 )
-    requires output.length >= 8u64 && byte_offset <= output.length - 8u64 && field_value <= OCREQ_INT32_MAX
+    requires output.length >= 8u64 && byte_offset <= output.length - 8u64 && field_value <= COMPILER_REQUEST_INT32_MAX
     reaches none
 {
     write_le_u32(output, byte_offset, field_value as u32);
     write_le_u32(output, byte_offset + 4u64, 0u32);
 }
 
-const OCREQ_IDENTITY: [u8; 8] = [79u8, 67u8, 82u8, 69u8, 81u8, 1u8, 0u8, 0u8];
+// Wire magic "OCREQ\x01\x00\x00" preserved verbatim for protocol compatibility.
+const COMPILER_REQUEST_MAGIC_BYTES: [u8; 8] = [79u8, 67u8, 82u8, 69u8, 81u8, 1u8, 0u8, 0u8];
 
 machine check_identity_prefix(
     request_bytes: @[u8],
@@ -386,7 +387,7 @@ machine check_identity_prefix(
 {
     transition {
         byte_index == 8 || byte_index >= request_bytes.length -> byte_index,
-        request_bytes[byte_index] != OCREQ_IDENTITY[byte_index] -> byte_index,
+        request_bytes[byte_index] != COMPILER_REQUEST_MAGIC_BYTES[byte_index] -> byte_index,
         _ -> check_identity_prefix(request_bytes, byte_index + 1)
     }
 }
@@ -407,9 +408,9 @@ machine envelope_reject(
     }
 }
 
-// Phase 0: OCREQ V1 outer framing (identity, reserved bytes, high bits,
+// Phase 0: compiler request v1 outer framing (identity, reserved bytes, high bits,
 // subtraction-dominated extents, and exact end).
-public machine frame_ocreq(
+public machine frame_compiler_request(
     request_bytes: @[u8]
 ) -> RequestEnvelope
     reaches none
@@ -419,16 +420,16 @@ public machine frame_ocreq(
     let identity_result: u64 = check_identity_prefix(request_bytes, 0u64);
     let outcome: RequestEnvelope = match {
         identity_result < 8 -> envelope_reject(identity_result),
-        request_bytes.length < OCREQ_HEADER_BYTES -> envelope_reject(request_bytes.length),
+        request_bytes.length < COMPILER_REQUEST_HEADER_BYTES -> envelope_reject(request_bytes.length),
         request_bytes[11] >= 128 -> envelope_reject(8),
         request_bytes[15] >= 128 -> envelope_reject(12),
         _ -> {
             let subject_length: u64 = read_le_u32(request_bytes, 8) as u64;
             let invocation_length: u64 = read_le_u32(request_bytes, 12) as u64;
-            match subject_length <= request_bytes.length - OCREQ_HEADER_BYTES {
+            match subject_length <= request_bytes.length - COMPILER_REQUEST_HEADER_BYTES {
                 false -> envelope_reject(8),
                 true -> {
-                    let subject_end: u64 = OCREQ_HEADER_BYTES + subject_length;
+                    let subject_end: u64 = COMPILER_REQUEST_HEADER_BYTES + subject_length;
                     let remaining: u64 = request_bytes.length - subject_end;
                     match {
                         invocation_length > remaining -> envelope_reject(12),
@@ -437,7 +438,7 @@ public machine frame_ocreq(
                             RequestEnvelope {
                                 complete: true,
                                 error_offset: 0,
-                                subject_start: OCREQ_HEADER_BYTES,
+                                subject_start: COMPILER_REQUEST_HEADER_BYTES,
                                 subject_end: subject_end,
                                 invocation_start: subject_end,
                                 invocation_end: request_bytes.length
@@ -464,14 +465,14 @@ public machine check_envelope_capacities(
                 true -> envelope.subject_end - envelope.subject_start,
                 _ -> 0u64
             };
-            match subject_length > OCREQ_SUBJECT_LIMIT_BYTES {
+            match subject_length > COMPILER_REQUEST_SUBJECT_LIMIT_BYTES {
                 true -> 1u32,
                 _ -> {
                     let invocation_length: u64 = match envelope.invocation_end >= envelope.invocation_start {
                         true -> envelope.invocation_end - envelope.invocation_start,
                         _ -> 0u64
                     };
-                    match invocation_length > OCREQ_INVOCATION_LIMIT_BYTES {
+                    match invocation_length > COMPILER_REQUEST_INVOCATION_LIMIT_BYTES {
                         true -> 2u32,
                         _ -> 0u32
                     }
@@ -744,7 +745,7 @@ machine decode_lineage_body(
         1u32 -> take_bytes(request_bytes, after_family),
         2u32 -> decode_lineage_git(request_bytes, after_family),
         _ -> {
-            let after_digest: CursorState = take_fixed(after_family, OCREQ_LINEAGE_DIGEST_BYTES);
+            let after_digest: CursorState = take_fixed(after_family, COMPILER_REQUEST_LINEAGE_DIGEST_BYTES);
             let after_path: CursorState = take_bytes(request_bytes, after_digest);
             match after_path.ok && family_tag <= 255u32 {
                 true -> {
@@ -982,9 +983,9 @@ public machine read_package_header(
     let owner_kind: u32 = after_owner.value;
     let after_build: CursorState = take_tag(request_bytes, after_owner, BUILD_LOCAL, BUILD_DEFAULT);
     let build_kind: u32 = after_build.value;
-    let after_core: CursorState = take_fixed(after_build, OCREQ_COMMITMENT_BYTES);
+    let after_core: CursorState = take_fixed(after_build, COMPILER_REQUEST_COMMITMENT_BYTES);
     let after_default: CursorState = match after_core.ok && build_kind == BUILD_DEFAULT {
-        true -> take_fixed(after_core, OCREQ_COMMITMENT_BYTES),
+        true -> take_fixed(after_core, COMPILER_REQUEST_COMMITMENT_BYTES),
         _ -> after_core
     };
     mutable origin: PackageOrigin = PackageOrigin::Anonymous;
@@ -1157,7 +1158,7 @@ machine walk_admission_rows(
 {
     let outcome: CursorState = match remaining_admissions > 0u64 && state.ok {
         true -> {
-            // OCREQ V1 assigns no admission kinds; empty range [1, 0] rejects every row.
+            // Compiler request v1 assigns no admission kinds; empty range [1, 0] rejects every row.
             let after_kind: CursorState = take_tag(request_bytes, state, 1u32, 0u32);
             let after_data: CursorState = take_bytes(request_bytes, after_kind);
             walk_admission_rows(request_bytes, after_data, remaining_admissions - 1u64)
@@ -1231,7 +1232,7 @@ machine read_invocation(
         true -> walk_admission_rows(request_bytes, after_admission_count, admission_count as u64),
         _ -> after_admission_count
     };
-    let after_commitment: CursorState = take_fixed(after_admissions, OCREQ_COMMITMENT_BYTES);
+    let after_commitment: CursorState = take_fixed(after_admissions, COMPILER_REQUEST_COMMITMENT_BYTES);
     transition {
         !after_commitment.ok -> structure_malformed(after_commitment.malformed_offset),
         after_commitment.cursor != after_commitment.section_end -> structure_malformed(after_commitment.cursor),
@@ -1250,21 +1251,21 @@ machine read_invocation(
     }
 }
 
-// Decode and validate OCREQ V1 phases 0 (framing), 1 (declared extents),
+// Decode and validate compiler request v1 phases 0 (framing), 1 (declared extents),
 // 2 (subject field/tag structure), and 6 (invocation field/tag structure).
-public machine check_ocreq_structure(
+public machine check_compiler_request_structure(
     request_bytes: @[u8]
 ) -> RequestStructureResult
     reaches none
 {
-    let envelope: RequestEnvelope = frame_ocreq(request_bytes);
+    let envelope: RequestEnvelope = frame_compiler_request(request_bytes);
     let outcome: RequestStructureResult = match envelope.complete {
         false -> structure_malformed(envelope.error_offset),
         _ -> {
             let capacity_code: u32 = check_envelope_capacities(envelope);
             match capacity_code {
-                1u32 -> structure_capacity_refusal(1u32, 8u64, OCREQ_SUBJECT_LIMIT_BYTES, envelope.subject_end - envelope.subject_start),
-                2u32 -> structure_capacity_refusal(2u32, 12u64, OCREQ_INVOCATION_LIMIT_BYTES, envelope.invocation_end - envelope.invocation_start),
+                1u32 -> structure_capacity_refusal(1u32, 8u64, COMPILER_REQUEST_SUBJECT_LIMIT_BYTES, envelope.subject_end - envelope.subject_start),
+                2u32 -> structure_capacity_refusal(2u32, 12u64, COMPILER_REQUEST_INVOCATION_LIMIT_BYTES, envelope.invocation_end - envelope.invocation_start),
                 _ -> {
                     let subject_start_state: CursorState = CursorState {
                         ok: true,
@@ -1341,13 +1342,13 @@ public machine encode_ocout_frame(
         3u8 -> internal_code_space(outcome_code) == coordinate_space,
         _ -> false
     };
-    let coordinate_valid: bool8 = primary_coordinate <= OCREQ_INT32_MAX && (coordinate_space != SPACE_NONE || primary_coordinate == 0u64);
+    let coordinate_valid: bool8 = primary_coordinate <= COMPILER_REQUEST_INT32_MAX && (coordinate_space != SPACE_NONE || primary_coordinate == 0u64);
     let scalars_valid: bool8 = match outcome_tag == HALT_INCOMPLETE {
-        true -> selected_limit < OCREQ_INT32_MAX && requested_amount <= OCREQ_INT32_MAX,
+        true -> selected_limit < COMPILER_REQUEST_INT32_MAX && requested_amount <= COMPILER_REQUEST_INT32_MAX,
         _ -> selected_limit == 0u64 && requested_amount == 0u64
     };
-    let ordinals_valid: bool8 = (package_ordinal as u64) <= OCREQ_INT32_MAX && (unit_ordinal as u64) <= OCREQ_INT32_MAX && (coordinate_space == SPACE_CANONICAL_SOURCE
-        || (package_ordinal == 0u32 && unit_ordinal == 0u32));
+    let ordinals_valid: bool8 = (package_ordinal as u64) <= COMPILER_REQUEST_INT32_MAX && (unit_ordinal as u64) <= COMPILER_REQUEST_INT32_MAX
+        && (coordinate_space == SPACE_CANONICAL_SOURCE || (package_ordinal == 0u32 && unit_ordinal == 0u32));
     let frame_length: u64 = match coordinate_space == SPACE_CANONICAL_SOURCE {
         true -> OCOUT_SOURCE_FRAME_BYTES,
         _ -> OCOUT_BASE_FRAME_BYTES
@@ -1394,6 +1395,7 @@ public machine subject_commitment(
     reaches none
 {
     mutable hasher: |blake3|::Hasher = |blake3|::init();
+    // Wire domain tag "omega.ocreq.subject.blake3.v1" preserved verbatim for protocol compatibility.
     |blake3|::update_slice(@mutable hasher, "omega.ocreq.subject.blake3.v1");
     |blake3|::update_byte(@mutable hasher, 0u8);
     |blake3|::update_slice(@mutable hasher, subject);
@@ -1414,12 +1416,12 @@ public machine check_commitment(
     reaches none
 {
     let outcome: Binding = match {
-        !structure.complete || structure.subject_end < OCREQ_HEADER_BYTES || structure.subject_end > bytes.length ->
-            Binding::Mismatch { offset: OCREQ_HEADER_BYTES },
+        !structure.complete || structure.subject_end < COMPILER_REQUEST_HEADER_BYTES || structure.subject_end > bytes.length ->
+            Binding::Mismatch { offset: COMPILER_REQUEST_HEADER_BYTES },
         structure.commitment_start < structure.subject_end || structure.commitment_start > bytes.length -> Binding::Mismatch { offset: structure.subject_end },
-        bytes.length - structure.commitment_start != OCREQ_COMMITMENT_BYTES -> Binding::Mismatch { offset: structure.commitment_start },
+        bytes.length - structure.commitment_start != COMPILER_REQUEST_COMMITMENT_BYTES -> Binding::Mismatch { offset: structure.commitment_start },
         _ -> {
-            let digest: [u8; 32] = subject_commitment(@bytes[OCREQ_HEADER_BYTES..structure.subject_end]);
+            let digest: [u8; 32] = subject_commitment(@bytes[COMPILER_REQUEST_HEADER_BYTES..structure.subject_end]);
             compare_commitment(bytes, structure.commitment_start, @digest[..], 0)
         }
     };

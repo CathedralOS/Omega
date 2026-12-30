@@ -557,7 +557,7 @@ machine append_pkg_row_test(
     append_u32_le_test(buffer, append_u32_le_test_result_2, 0u64)
 }
 
-public machine test_ocreq_structured_lineage_and_phase3_ordering(
+public machine test_compiler_request_structured_lineage_and_phase3_ordering(
     buffers: @mutable EditTestBufs
 )
     satisfies DependencyDeclarationsEditTests::run
@@ -565,35 +565,50 @@ public machine test_ocreq_structured_lineage_and_phase3_ordering(
 {
     let name: [u8; 7] = "program";
     mutable wire_key: [u8; 32];
-    mutable lin_buf: [u8; 512];
+    mutable lineage_buffer: [u8; 512];
 
     // 1. GitHub (tag 0): matches direct helper and spec golden vector.
-    let gh_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 0u8);
-    let gh_c2: u64 = append_framed_test(@mutable lin_buf, gh_c1, "example");
-    let gh_len: u64 = append_framed_test(@mutable lin_buf, gh_c2, "pkg");
-    let ok_gh: bool8 = |identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..gh_len], @mutable wire_key);
-    let dir_gh: [u8; 32] = |identity|::package_key_identity_github(@mutable buffers.hasher, @name[..], "example", "pkg");
-    require_true(ok_gh && slice_eq(@wire_key[..], @dir_gh[..]));
+    let github_tag_end: u64 = append_u8_test(@mutable lineage_buffer, 0u64, 0u8);
+    let github_owner_end: u64 = append_framed_test(@mutable lineage_buffer, github_tag_end, "example");
+    let github_length: u64 = append_framed_test(@mutable lineage_buffer, github_owner_end, "pkg");
+    let github_ok: bool8 = |identity|::package_key_identity_from_compiler_request_lineage(
+        @mutable buffers.hasher,
+        @name[..],
+        @lineage_buffer[0u64..github_length],
+        @mutable wire_key
+    );
+    let direct_github: [u8; 32] = |identity|::package_key_identity_github(@mutable buffers.hasher, @name[..], "example", "pkg");
+    require_true(github_ok && slice_eq(@wire_key[..], @direct_github[..]));
 
     // 2. GitLab (tag 1): matches direct helper.
-    let gl_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 1u8);
-    let gl_len: u64 = append_framed_test(@mutable lin_buf, gl_c1, "org/pkg");
-    let ok_gl: bool8 = |identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..gl_len], @mutable wire_key);
-    let dir_gl: [u8; 32] = |identity|::package_key_identity_gitlab(@mutable buffers.hasher, @name[..], "org/pkg");
-    require_true(ok_gl && slice_eq(@wire_key[..], @dir_gl[..]));
+    let gitlab_tag_end: u64 = append_u8_test(@mutable lineage_buffer, 0u64, 1u8);
+    let gitlab_length: u64 = append_framed_test(@mutable lineage_buffer, gitlab_tag_end, "org/pkg");
+    let gitlab_ok: bool8 = |identity|::package_key_identity_from_compiler_request_lineage(
+        @mutable buffers.hasher,
+        @name[..],
+        @lineage_buffer[0u64..gitlab_length],
+        @mutable wire_key
+    );
+    let direct_gitlab: [u8; 32] = |identity|::package_key_identity_gitlab(@mutable buffers.hasher, @name[..], "org/pkg");
+    require_true(gitlab_ok && slice_eq(@wire_key[..], @direct_gitlab[..]));
 
     // 3. Git ssh-url with user and port 2222 (tag 2): matches direct helper and spec golden vector.
-    let gs_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 2u8);
-    let gs_c2: u64 = append_u8_test(@mutable lin_buf, gs_c1, 1u8);
-    let gs_c3: u64 = append_u8_test(@mutable lin_buf, gs_c2, 1u8);
-    let gs_c4: u64 = append_framed_test(@mutable lin_buf, gs_c3, "git");
-    let gs_c5: u64 = append_framed_test(@mutable lin_buf, gs_c4, "git.example");
-    let gs_c6: u64 = append_u8_test(@mutable lin_buf, gs_c5, 1u8);
-    let gs_c7: u64 = append_u8_test(@mutable lin_buf, gs_c6, 174u8);
-    let gs_c8: u64 = append_u8_test(@mutable lin_buf, gs_c7, 8u8);
-    let gs_len: u64 = append_framed_test(@mutable lin_buf, gs_c8, "org/pkg");
-    let ok_gs: bool8 = |identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..gs_len], @mutable wire_key);
-    let dir_gs: [u8; 32] = |identity|::package_key_identity_git(
+    let git_ssh_tag_end: u64 = append_u8_test(@mutable lineage_buffer, 0u64, 2u8);
+    let git_ssh_transport_end: u64 = append_u8_test(@mutable lineage_buffer, git_ssh_tag_end, 1u8);
+    let git_ssh_has_user_end: u64 = append_u8_test(@mutable lineage_buffer, git_ssh_transport_end, 1u8);
+    let git_ssh_user_end: u64 = append_framed_test(@mutable lineage_buffer, git_ssh_has_user_end, "git");
+    let git_ssh_host_end: u64 = append_framed_test(@mutable lineage_buffer, git_ssh_user_end, "git.example");
+    let git_ssh_has_port_end: u64 = append_u8_test(@mutable lineage_buffer, git_ssh_host_end, 1u8);
+    let git_ssh_port_low_end: u64 = append_u8_test(@mutable lineage_buffer, git_ssh_has_port_end, 174u8);
+    let git_ssh_port_high_end: u64 = append_u8_test(@mutable lineage_buffer, git_ssh_port_low_end, 8u8);
+    let git_ssh_length: u64 = append_framed_test(@mutable lineage_buffer, git_ssh_port_high_end, "org/pkg");
+    let git_ssh_ok: bool8 = |identity|::package_key_identity_from_compiler_request_lineage(
+        @mutable buffers.hasher,
+        @name[..],
+        @lineage_buffer[0u64..git_ssh_length],
+        @mutable wire_key
+    );
+    let direct_git_ssh: [u8; 32] = |identity|::package_key_identity_git(
         @mutable buffers.hasher,
         @name[..],
         "ssh-url",
@@ -604,119 +619,158 @@ public machine test_ocreq_structured_lineage_and_phase3_ordering(
         "2222",
         "org/pkg"
     );
-    require_true(ok_gs && slice_eq(@wire_key[..], @dir_gs[..]));
+    require_true(git_ssh_ok && slice_eq(@wire_key[..], @direct_git_ssh[..]));
 
     // 4. Workspace (tag 3), ExternalLocal (tag 4), Bundled (tag 5).
     let raw_digest: [u8; 32] = [
         0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8,
         27u8, 28u8, 29u8, 30u8, 31u8
     ];
-    let ws_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 3u8);
-    let ws_c2: u64 = append_raw_loop_test(@mutable lin_buf, ws_c1, @raw_digest[..], 0u64);
-    let ws_len: u64 = append_framed_test(@mutable lin_buf, ws_c2, "member");
-    let ok_ws: bool8 = |identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..ws_len], @mutable wire_key);
-    let dir_ws: [u8; 32] = |identity|::package_key_identity_workspace(@mutable buffers.hasher, @name[..], raw_digest, "member");
-    require_true(ok_ws && slice_eq(@wire_key[..], @dir_ws[..]));
+    let workspace_tag_end: u64 = append_u8_test(@mutable lineage_buffer, 0u64, 3u8);
+    let workspace_digest_end: u64 = append_raw_loop_test(@mutable lineage_buffer, workspace_tag_end, @raw_digest[..], 0u64);
+    let workspace_length: u64 = append_framed_test(@mutable lineage_buffer, workspace_digest_end, "member");
+    let workspace_ok: bool8 = |identity|::package_key_identity_from_compiler_request_lineage(
+        @mutable buffers.hasher,
+        @name[..],
+        @lineage_buffer[0u64..workspace_length],
+        @mutable wire_key
+    );
+    let direct_workspace: [u8; 32] = |identity|::package_key_identity_workspace(@mutable buffers.hasher, @name[..], raw_digest, "member");
+    require_true(workspace_ok && slice_eq(@wire_key[..], @direct_workspace[..]));
 
-    let ex_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 4u8);
-    let ex_c2: u64 = append_raw_loop_test(@mutable lin_buf, ex_c1, @raw_digest[..], 0u64);
-    let ex_len: u64 = append_framed_test(@mutable lin_buf, ex_c2, "/example/pkg");
-    let ok_ex: bool8 = |identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..ex_len], @mutable wire_key);
-    let dir_ex: [u8; 32] = |identity|::package_key_identity_external_local(@mutable buffers.hasher, @name[..], @raw_digest[..], "/example/pkg");
-    require_true(ok_ex && slice_eq(@wire_key[..], @dir_ex[..]));
+    let external_tag_end: u64 = append_u8_test(@mutable lineage_buffer, 0u64, 4u8);
+    let external_digest_end: u64 = append_raw_loop_test(@mutable lineage_buffer, external_tag_end, @raw_digest[..], 0u64);
+    let external_length: u64 = append_framed_test(@mutable lineage_buffer, external_digest_end, "/example/pkg");
+    let external_ok: bool8 = |identity|::package_key_identity_from_compiler_request_lineage(
+        @mutable buffers.hasher,
+        @name[..],
+        @lineage_buffer[0u64..external_length],
+        @mutable wire_key
+    );
+    let direct_external: [u8; 32] = |identity|::package_key_identity_external_local(@mutable buffers.hasher, @name[..], @raw_digest[..], "/example/pkg");
+    require_true(external_ok && slice_eq(@wire_key[..], @direct_external[..]));
 
-    let bn_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 5u8);
-    let bn_c2: u64 = append_raw_loop_test(@mutable lin_buf, bn_c1, @raw_digest[..], 0u64);
-    let bn_len: u64 = append_framed_test(@mutable lin_buf, bn_c2, "system");
-    let ok_bn: bool8 = |identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..bn_len], @mutable wire_key);
-    let dir_bn: [u8; 32] = |identity|::package_key_identity_bundled(@mutable buffers.hasher, @name[..], raw_digest, "system");
-    require_true(ok_bn && slice_eq(@wire_key[..], @dir_bn[..]));
+    let bundled_tag_end: u64 = append_u8_test(@mutable lineage_buffer, 0u64, 5u8);
+    let bundled_digest_end: u64 = append_raw_loop_test(@mutable lineage_buffer, bundled_tag_end, @raw_digest[..], 0u64);
+    let bundled_length: u64 = append_framed_test(@mutable lineage_buffer, bundled_digest_end, "system");
+    let bundled_ok: bool8 = |identity|::package_key_identity_from_compiler_request_lineage(
+        @mutable buffers.hasher,
+        @name[..],
+        @lineage_buffer[0u64..bundled_length],
+        @mutable wire_key
+    );
+    let direct_bundled: [u8; 32] = |identity|::package_key_identity_bundled(@mutable buffers.hasher, @name[..], raw_digest, "system");
+    require_true(bundled_ok && slice_eq(@wire_key[..], @direct_bundled[..]));
 
     // 5. Reject retired two-tag origin text and non-canonical spellings.
     let retired: [u8; 4] = [1u8, 0u8, 0u8, 0u8];
-    require_true(!|identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @retired[..], @mutable wire_key));
-    let bad_gh_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 0u8);
-    let bad_gh_c2: u64 = append_framed_test(@mutable lin_buf, bad_gh_c1, "Example");
-    let bad_gh_length: u64 = append_framed_test(@mutable lin_buf, bad_gh_c2, "pkg");
-    require_true(!|identity|::package_key_identity_from_ocreq_lineage(@mutable buffers.hasher, @name[..], @lin_buf[0u64..bad_gh_length], @mutable wire_key));
+    require_true(!|identity|::package_key_identity_from_compiler_request_lineage(@mutable buffers.hasher, @name[..], @retired[..], @mutable wire_key));
+    let bad_github_tag_end: u64 = append_u8_test(@mutable lineage_buffer, 0u64, 0u8);
+    let bad_github_owner_end: u64 = append_framed_test(@mutable lineage_buffer, bad_github_tag_end, "Example");
+    let bad_github_length: u64 = append_framed_test(@mutable lineage_buffer, bad_github_owner_end, "pkg");
+    require_true(!|identity|::package_key_identity_from_compiler_request_lineage(
+        @mutable buffers.hasher,
+        @name[..],
+        @lineage_buffer[0u64..bad_github_length],
+        @mutable wire_key
+    ));
 
     // 6. Phase 3: changed resolution (same key, different instance), changed lineage,
     // strict ordering, misordered rejection, and duplicate key rejection.
     mutable keys: [[u8; 32]; 2];
     mutable other: [[u8; 32]; 1];
-    mutable subj_a: [u8; 512];
-    mutable subj_b: [u8; 512];
-    let lin_gh_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 0u8);
-    let lin_gh_c2: u64 = append_framed_test(@mutable lin_buf, lin_gh_c1, "example");
-    let lin_gh_length: u64 = append_framed_test(@mutable lin_buf, lin_gh_c2, "pkg");
+    mutable subject_first: [u8; 512];
+    mutable subject_second: [u8; 512];
+    let phase3_github_tag_end: u64 = append_u8_test(@mutable lineage_buffer, 0u64, 0u8);
+    let phase3_github_owner_end: u64 = append_framed_test(@mutable lineage_buffer, phase3_github_tag_end, "example");
+    let phase3_github_length: u64 = append_framed_test(@mutable lineage_buffer, phase3_github_owner_end, "pkg");
 
-    let append_u32_le_test_result: u64 = append_u32_le_test(@mutable subj_a, 0u64, 1u64);
-    let sa_end: u64 = append_pkg_row_test(@mutable subj_a, append_u32_le_test_result, @name[..], @lin_buf[0u64..lin_gh_length], "rev1", "tree1", "cnt1");
-    let append_u32_le_test_result_2: u64 = append_u32_le_test(@mutable subj_b, 0u64, 1u64);
-    let sb_end: u64 = append_pkg_row_test(@mutable subj_b, append_u32_le_test_result_2, @name[..], @lin_buf[0u64..lin_gh_length], "rev2", "tree2", "cnt2");
-    let result_a: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+    let first_count_end: u64 = append_u32_le_test(@mutable subject_first, 0u64, 1u64);
+    let subject_first_end: u64 = append_pkg_row_test(
+        @mutable subject_first,
+        first_count_end,
+        @name[..],
+        @lineage_buffer[0u64..phase3_github_length],
+        "rev1",
+        "tree1",
+        "cnt1"
+    );
+    let second_count_end: u64 = append_u32_le_test(@mutable subject_second, 0u64, 1u64);
+    let subject_second_end: u64 = append_pkg_row_test(
+        @mutable subject_second,
+        second_count_end,
+        @name[..],
+        @lineage_buffer[0u64..phase3_github_length],
+        "rev2",
+        "tree2",
+        "cnt2"
+    );
+    let result_first: |identity|::Phase3Outcome = |identity|::validate_compiler_request_package_identities_phase3(
         @mutable buffers.hasher,
-        @subj_a[0u64..sa_end],
+        @subject_first[0u64..subject_first_end],
         0u64,
-        sa_end,
+        subject_first_end,
         @mutable keys[..]
     );
-    let result_b: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+    let result_second: |identity|::Phase3Outcome = |identity|::validate_compiler_request_package_identities_phase3(
         @mutable buffers.hasher,
-        @subj_b[0u64..sb_end],
+        @subject_second[0u64..subject_second_end],
         0u64,
-        sb_end,
+        subject_second_end,
         @mutable other[..]
     );
-    require_true(result_a.complete && result_b.complete && result_a.named_count == 1 && result_b.named_count == 1 && slice_eq(@keys[0][..], @other[0][..]));
+    require_true(result_first.complete && result_second.complete && result_first.named_count == 1 && result_second.named_count == 1 && slice_eq(
+        @keys[0][..],
+        @other[0][..]
+    ));
 
     // Two packages: GitHub key (0x42..) < Git SSH key (0xf4..).
-    mutable lin_ssh: [u8; 512];
-    let append_u8_test_result: u64 = append_u8_test(@mutable lin_ssh, 0u64, 2u8);
-    let append_u8_test_result_2: u64 = append_u8_test(@mutable lin_ssh, append_u8_test_result, 1u8);
-    let append_u8_test_result_3: u64 = append_u8_test(@mutable lin_ssh, append_u8_test_result_2, 1u8);
-    let append_framed_test_result: u64 = append_framed_test(@mutable lin_ssh, append_u8_test_result_3, "git");
-    let append_framed_test_result_2: u64 = append_framed_test(@mutable lin_ssh, append_framed_test_result, "git.example");
-    let append_u8_test_result_4: u64 = append_u8_test(@mutable lin_ssh, append_framed_test_result_2, 1u8);
-    let append_u8_test_result_5: u64 = append_u8_test(@mutable lin_ssh, append_u8_test_result_4, 174u8);
-    let append_u8_test_result_6: u64 = append_u8_test(@mutable lin_ssh, append_u8_test_result_5, 8u8);
-    let lin_ssh_length: u64 = append_framed_test(@mutable lin_ssh, append_u8_test_result_6, "org/pkg");
+    mutable lineage_ssh: [u8; 512];
+    let ssh_tag_end: u64 = append_u8_test(@mutable lineage_ssh, 0u64, 2u8);
+    let ssh_transport_end: u64 = append_u8_test(@mutable lineage_ssh, ssh_tag_end, 1u8);
+    let ssh_has_user_end: u64 = append_u8_test(@mutable lineage_ssh, ssh_transport_end, 1u8);
+    let ssh_user_end: u64 = append_framed_test(@mutable lineage_ssh, ssh_has_user_end, "git");
+    let ssh_host_end: u64 = append_framed_test(@mutable lineage_ssh, ssh_user_end, "git.example");
+    let ssh_has_port_end: u64 = append_u8_test(@mutable lineage_ssh, ssh_host_end, 1u8);
+    let ssh_port_low_end: u64 = append_u8_test(@mutable lineage_ssh, ssh_has_port_end, 174u8);
+    let ssh_port_high_end: u64 = append_u8_test(@mutable lineage_ssh, ssh_port_low_end, 8u8);
+    let lineage_ssh_length: u64 = append_framed_test(@mutable lineage_ssh, ssh_port_high_end, "org/pkg");
 
     // Strictly ordered (0x42.. then 0xf4..) passes.
-    let append_u32_le_test_result_3: u64 = append_u32_le_test(@mutable subj_a, 0u64, 2u64);
-    let append_package_row_test_result: u64 = append_pkg_row_test(
-        @mutable subj_a,
-        append_u32_le_test_result_3,
+    let ordered_count_end: u64 = append_u32_le_test(@mutable subject_first, 0u64, 2u64);
+    let ordered_first_row_end: u64 = append_pkg_row_test(
+        @mutable subject_first,
+        ordered_count_end,
         @name[..],
-        @lin_buf[0u64..lin_gh_length],
+        @lineage_buffer[0u64..phase3_github_length],
         "r1",
         "t1",
         "c1"
     );
     let ordered_rows_end: u64 = append_pkg_row_test(
-        @mutable subj_a,
-        append_package_row_test_result,
+        @mutable subject_first,
+        ordered_first_row_end,
         @name[..],
-        @lin_ssh[0u64..lin_ssh_length],
+        @lineage_ssh[0u64..lineage_ssh_length],
         "r2",
         "t2",
         "c2"
     );
-    let ordered_rows_result: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+    let ordered_rows_result: |identity|::Phase3Outcome = |identity|::validate_compiler_request_package_identities_phase3(
         @mutable buffers.hasher,
-        @subj_a[0u64..ordered_rows_end],
+        @subject_first[0u64..ordered_rows_end],
         0u64,
         ordered_rows_end,
         @mutable keys[..]
     );
     require_true(ordered_rows_result.complete && ordered_rows_result.package_count == 2u64 && ordered_rows_result.named_count == 2 && slice_eq(
         @keys[0][..],
-        @dir_gh[..]
-    ) && slice_eq(@keys[1][..], @dir_gs[..]));
+        @direct_github[..]
+    ) && slice_eq(@keys[1][..], @direct_git_ssh[..]));
 
-    let short: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+    let short: |identity|::Phase3Outcome = |identity|::validate_compiler_request_package_identities_phase3(
         @mutable buffers.hasher,
-        @subj_a[..ordered_rows_end],
+        @subject_first[..ordered_rows_end],
         0,
         ordered_rows_end,
         @mutable other[..]
@@ -724,46 +778,62 @@ public machine test_ocreq_structured_lineage_and_phase3_ordering(
     require_true(!short.complete && short.named_count == 0);
 
     // Misordered (0xf4.. then 0x42..) rejects at second row start.
-    let append_u32_le_test_result_4: u64 = append_u32_le_test(@mutable subj_b, 0u64, 2u64);
-    let append_package_row_test_result_2: u64 = append_pkg_row_test(
-        @mutable subj_b,
-        append_u32_le_test_result_4,
+    let misordered_count_end: u64 = append_u32_le_test(@mutable subject_second, 0u64, 2u64);
+    let misordered_first_row_end: u64 = append_pkg_row_test(
+        @mutable subject_second,
+        misordered_count_end,
         @name[..],
-        @lin_ssh[0u64..lin_ssh_length],
+        @lineage_ssh[0u64..lineage_ssh_length],
         "r2",
         "t2",
         "c2"
     );
-    let mis_end: u64 = append_pkg_row_test(@mutable subj_b, append_package_row_test_result_2, @name[..], @lin_buf[0u64..lin_gh_length], "r1", "t1", "c1");
-    let mis_result: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
-        @mutable buffers.hasher,
-        @subj_b[0u64..mis_end],
-        0u64,
-        mis_end,
-        @mutable keys[..]
-    );
-    require_true(!mis_result.complete && mis_result.malformed_offset == append_package_row_test_result_2);
-
-    // Duplicate key (same name + lineage, different resolution) rejects at second row start.
-    let append_u32_le_test_result_5: u64 = append_u32_le_test(@mutable subj_b, 0u64, 2u64);
-    let append_package_row_test_result_3: u64 = append_pkg_row_test(
-        @mutable subj_b,
-        append_u32_le_test_result_5,
+    let misordered_end: u64 = append_pkg_row_test(
+        @mutable subject_second,
+        misordered_first_row_end,
         @name[..],
-        @lin_buf[0u64..lin_gh_length],
+        @lineage_buffer[0u64..phase3_github_length],
         "r1",
         "t1",
         "c1"
     );
-    let dup_end: u64 = append_pkg_row_test(@mutable subj_b, append_package_row_test_result_3, @name[..], @lin_buf[0u64..lin_gh_length], "r2", "t2", "c2");
-    let duplicate_result: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+    let misordered_result: |identity|::Phase3Outcome = |identity|::validate_compiler_request_package_identities_phase3(
         @mutable buffers.hasher,
-        @subj_b[0u64..dup_end],
+        @subject_second[0u64..misordered_end],
         0u64,
-        dup_end,
+        misordered_end,
         @mutable keys[..]
     );
-    require_true(!duplicate_result.complete && duplicate_result.malformed_offset == append_package_row_test_result_3);
+    require_true(!misordered_result.complete && misordered_result.malformed_offset == misordered_first_row_end);
+
+    // Duplicate key (same name + lineage, different resolution) rejects at second row start.
+    let duplicate_count_end: u64 = append_u32_le_test(@mutable subject_second, 0u64, 2u64);
+    let duplicate_first_row_end: u64 = append_pkg_row_test(
+        @mutable subject_second,
+        duplicate_count_end,
+        @name[..],
+        @lineage_buffer[0u64..phase3_github_length],
+        "r1",
+        "t1",
+        "c1"
+    );
+    let duplicate_end: u64 = append_pkg_row_test(
+        @mutable subject_second,
+        duplicate_first_row_end,
+        @name[..],
+        @lineage_buffer[0u64..phase3_github_length],
+        "r2",
+        "t2",
+        "c2"
+    );
+    let duplicate_result: |identity|::Phase3Outcome = |identity|::validate_compiler_request_package_identities_phase3(
+        @mutable buffers.hasher,
+        @subject_second[0u64..duplicate_end],
+        0u64,
+        duplicate_end,
+        @mutable keys[..]
+    );
+    require_true(!duplicate_result.complete && duplicate_result.malformed_offset == duplicate_first_row_end);
 }
 
 machine fill_sentinel_edit_buf(
@@ -984,63 +1054,63 @@ public machine test_rendering_layout_atomicity_and_phase3_error_offsets(
     );
     require_true(r_inc_exact.ok && r_inc_exact.len == 67u64);
 
-    // 4. `validate_ocreq_package_identities_phase3`: out-of-range role, snapshot kind, and snapshot exec report exact byte offsets (not 0).
-    mutable lin_buf: [u8; 512];
-    let append_u8_test_result: u64 = append_u8_test(@mutable lin_buf, 0u64, 0u8);
-    let append_framed_test_result: u64 = append_framed_test(@mutable lin_buf, append_u8_test_result, "example");
-    let lin_length: u64 = append_framed_test(@mutable lin_buf, append_framed_test_result, "pkg");
+    // 4. `validate_compiler_request_package_identities_phase3`: out-of-range role, snapshot kind, and snapshot executable flag report exact byte offsets (not 0).
+    mutable lineage_buffer: [u8; 512];
+    let after_lineage_kind: u64 = append_u8_test(@mutable lineage_buffer, 0u64, 0u8);
+    let after_lineage_owner: u64 = append_framed_test(@mutable lineage_buffer, after_lineage_kind, "example");
+    let lineage_length: u64 = append_framed_test(@mutable lineage_buffer, after_lineage_owner, "pkg");
 
-    let core_rev: [u8; 32] = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
-    let def_rev: [u8; 32] = "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
+    let core_revision: [u8; 32] = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+    let default_revision: [u8; 32] = "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
     mutable keys: [[u8; 32]; 1];
-    mutable subj: [u8; 512];
-    let first_parameter: u64 = append_u32_le_test(@mutable subj, 0u64, 1u64);
-    let second_parameter: u64 = append_u32_le_test(@mutable subj, first_parameter, 1u64); // named owner
-    let append_u32_le_test_result: u64 = append_u32_le_test(@mutable subj, second_parameter, 2u64); // 64-byte rev
-    let append_raw_loop_test_result: u64 = append_raw_loop_test(@mutable subj, append_u32_le_test_result, @core_rev[..], 0u64);
-    let append_raw_loop_test_result_2: u64 = append_raw_loop_test(@mutable subj, append_raw_loop_test_result, @def_rev[..], 0u64);
-    let append_framed_test_result_2: u64 = append_framed_test(@mutable subj, append_raw_loop_test_result_2, "program");
-    let append_framed_test_result_3: u64 = append_framed_test(@mutable subj, append_framed_test_result_2, @lin_buf[0u64..lin_length]);
-    let append_framed_test_result_4: u64 = append_framed_test(@mutable subj, append_framed_test_result_3, "r1");
-    let append_framed_test_result_5: u64 = append_framed_test(@mutable subj, append_framed_test_result_4, "t1");
-    let append_framed_test_result_6: u64 = append_framed_test(@mutable subj, append_framed_test_result_5, "c1");
-    let role_off: u64 = append_u32_le_test(@mutable subj, append_framed_test_result_6, 0u64); // empty member span
-    let after_bad_role: u64 = append_u32_le_test(@mutable subj, role_off, 9u64); // invalid role
-    let end_bad_role: u64 = append_u32_le_test(@mutable subj, after_bad_role, 0u64);
-    let result_bad_role: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+    mutable subject_buffer: [u8; 512];
+    let after_package_count: u64 = append_u32_le_test(@mutable subject_buffer, 0u64, 1u64);
+    let after_owner_kind: u64 = append_u32_le_test(@mutable subject_buffer, after_package_count, 1u64); // named owner
+    let after_revision_kind: u64 = append_u32_le_test(@mutable subject_buffer, after_owner_kind, 2u64); // 64-byte revision
+    let after_core_revision: u64 = append_raw_loop_test(@mutable subject_buffer, after_revision_kind, @core_revision[..], 0u64);
+    let after_default_revision: u64 = append_raw_loop_test(@mutable subject_buffer, after_core_revision, @default_revision[..], 0u64);
+    let after_package_name: u64 = append_framed_test(@mutable subject_buffer, after_default_revision, "program");
+    let after_lineage_span: u64 = append_framed_test(@mutable subject_buffer, after_package_name, @lineage_buffer[0u64..lineage_length]);
+    let after_revision_tag: u64 = append_framed_test(@mutable subject_buffer, after_lineage_span, "r1");
+    let after_target_name: u64 = append_framed_test(@mutable subject_buffer, after_revision_tag, "t1");
+    let after_config_name: u64 = append_framed_test(@mutable subject_buffer, after_target_name, "c1");
+    let role_offset: u64 = append_u32_le_test(@mutable subject_buffer, after_config_name, 0u64); // empty member span
+    let after_bad_role: u64 = append_u32_le_test(@mutable subject_buffer, role_offset, 9u64); // invalid role
+    let end_bad_role: u64 = append_u32_le_test(@mutable subject_buffer, after_bad_role, 0u64);
+    let result_bad_role: |identity|::Phase3Outcome = |identity|::validate_compiler_request_package_identities_phase3(
         @mutable buffers.hasher,
-        @subj[0u64..end_bad_role],
+        @subject_buffer[0u64..end_bad_role],
         0u64,
         end_bad_role,
         @mutable keys[..]
     );
-    require_true(!result_bad_role.complete && result_bad_role.malformed_offset == role_off && role_off > 0u64);
+    require_true(!result_bad_role.complete && result_bad_role.malformed_offset == role_offset && role_offset > 0u64);
 
-    // Valid role, 1 snapshot entry with invalid kind = 9 -> reports exact kind_off.
-    let after_ok_role: u64 = append_u32_le_test(@mutable subj, role_off, 2u64);
-    let kind_off: u64 = append_u32_le_test(@mutable subj, after_ok_role, 1u64);
-    let end_bad_kind: u64 = append_u32_le_test(@mutable subj, kind_off, 9u64);
-    let result_bad_kind: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+    // Valid role, 1 snapshot entry with invalid kind = 9 -> reports exact kind_offset.
+    let after_ok_role: u64 = append_u32_le_test(@mutable subject_buffer, role_offset, 2u64);
+    let kind_offset: u64 = append_u32_le_test(@mutable subject_buffer, after_ok_role, 1u64);
+    let end_bad_kind: u64 = append_u32_le_test(@mutable subject_buffer, kind_offset, 9u64);
+    let result_bad_kind: |identity|::Phase3Outcome = |identity|::validate_compiler_request_package_identities_phase3(
         @mutable buffers.hasher,
-        @subj[0u64..end_bad_kind],
+        @subject_buffer[0u64..end_bad_kind],
         0u64,
         end_bad_kind,
         @mutable keys[..]
     );
-    require_true(!result_bad_kind.complete && result_bad_kind.malformed_offset == kind_off && kind_off > 0u64);
+    require_true(!result_bad_kind.complete && result_bad_kind.malformed_offset == kind_offset && kind_offset > 0u64);
 
-    // Valid kind = 2 (file), path "a", invalid exec = 2 -> reports exact exec_off.
-    let after_ok_kind: u64 = append_u32_le_test(@mutable subj, kind_off, 2u64);
-    let exec_off: u64 = append_framed_test(@mutable subj, after_ok_kind, "a");
-    let end_bad_exec: u64 = append_u32_le_test(@mutable subj, exec_off, 2u64);
-    let result_bad_exec: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+    // Valid kind = 2 (file), path "a", invalid executable flag = 2 -> reports exact executable_offset.
+    let after_ok_kind: u64 = append_u32_le_test(@mutable subject_buffer, kind_offset, 2u64);
+    let executable_offset: u64 = append_framed_test(@mutable subject_buffer, after_ok_kind, "a");
+    let end_bad_executable: u64 = append_u32_le_test(@mutable subject_buffer, executable_offset, 2u64);
+    let result_bad_executable: |identity|::Phase3Outcome = |identity|::validate_compiler_request_package_identities_phase3(
         @mutable buffers.hasher,
-        @subj[0u64..end_bad_exec],
+        @subject_buffer[0u64..end_bad_executable],
         0u64,
-        end_bad_exec,
+        end_bad_executable,
         @mutable keys[..]
     );
-    require_true(!result_bad_exec.complete && result_bad_exec.malformed_offset == exec_off && exec_off > 0u64);
+    require_true(!result_bad_executable.complete && result_bad_executable.malformed_offset == executable_offset && executable_offset > 0u64);
 }
 
 machine append_colliding_locals_loop(

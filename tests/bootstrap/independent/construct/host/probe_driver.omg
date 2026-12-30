@@ -272,7 +272,7 @@ machine append_standalone_request_check(
                 let after_request_bytes: |buffer|::BufferGrowOutcome = append_u8_csv(move before_request_bytes, req_bytes, 0u64);
                 let before_mutation_offset: |buffer|::BufferGrowOutcome = append_grow_slice(
                     move after_request_bytes,
-                    "];\n    let valid: |subject|::RequestStructureResult = |subject|::check_ocreq_structure(@request[..]);\n    let bound: |subject|::Binding = |subject|::check_commitment(@request[..], valid);\n    request["
+                    "];\n    let valid: |subject|::RequestStructureResult = |subject|::check_compiler_request_structure(@request[..]);\n    let bound: |subject|::Binding = |subject|::check_commitment(@request[..], valid);\n    request["
                 );
                 let after_flipped_index: |buffer|::BufferGrowOutcome = append_grow_u64(move before_mutation_offset, last_offset);
                 let before_flipped_byte: |buffer|::BufferGrowOutcome = append_grow_slice(move after_flipped_index, "] = ");
@@ -291,7 +291,7 @@ machine append_standalone_request_check(
                 let after_restored_byte: |buffer|::BufferGrowOutcome = append_grow_u64(move before_restored_byte, restored_byte);
                 let before_response_bytes: |buffer|::BufferGrowOutcome = append_grow_slice(
                     move after_restored_byte,
-                    "u8;\n    request[3] = 88u8;\n    let bad: |subject|::RequestStructureResult = |subject|::check_ocreq_structure(@request[..]);\n    mutable response: [u8; 40] = ["
+                    "u8;\n    request[3] = 88u8;\n    let bad: |subject|::RequestStructureResult = |subject|::check_compiler_request_structure(@request[..]);\n    mutable response: [u8; 40] = ["
                 );
                 let after_response_bytes: |buffer|::BufferGrowOutcome = append_repeated_u8_csv(move before_response_bytes, 170u64, 40u64, 0u64);
                 let after_response_encoding: |buffer|::BufferGrowOutcome = append_grow_slice(

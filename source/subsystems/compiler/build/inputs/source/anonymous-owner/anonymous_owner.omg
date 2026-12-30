@@ -415,7 +415,7 @@ public machine derive_anonymous_content_owner(
     }
 }
 
-// OCREQ package prefix. The caller supplies the recomputed named key (one
+// Compiler-request package prefix. The caller supplies the recomputed named key (one
 // row) or an empty slice for the anonymous root, plus independently admitted
 // toolchain revisions. No request-provided digest can substitute for them.
 public const ANON_OWNER_ERR_PROVENANCE: u8 = 9;
