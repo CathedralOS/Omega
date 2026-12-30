@@ -62,6 +62,15 @@ The underscore separates these names from the base-62 local names. Keeping
 the repeated signatures short leaves room for the complete CLI inventory,
 including test files needed only while replaying supplier Builds.
 
+The compiler passes read-only records and arrays by value. Their immutable
+children are shared, so copying a record into a local preserves the snapshot
+even if a later call changes the original. A binding needs a storage slot
+when a statement writes through it, a method uses it as a receiver, or a
+slice borrows its array. For example, a view of `local.bytes` must observe
+a later write to `local.bytes[2]`. The [binding walk](storage/binding_writes.delta)
+checks the whole machine, including nested states, and tracks the declaration
+behind each reference so equally named parameters stay independent.
+
 A stored record emits one private function per field. Its name starts with
 `fld_` and encodes the member's declaration start in base 62. It returns
 the declared type and a path within the checked record. The emitter numbers
