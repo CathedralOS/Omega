@@ -179,7 +179,8 @@ machine bind_value_decl_params_loop(
                 false -> false,
                 true -> {
                     let value: |scalar_values|::ScalarVal = temporary_scalars[index];
-                    let type_ok: bool8 = |scalar_values|::is_supported_scalar_type(declaration.scalar_type) && |scalar_values|::scalar_matches_type(
+                    let type_ok: bool8 = |scalar_values|::is_supported_scalar_type(declaration.scalar_type) && |storage|::scalar_matches_type_vm(
+                        @($interpreter),
                         value,
                         declaration.scalar_type
                     );

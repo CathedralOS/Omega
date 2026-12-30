@@ -27,6 +27,7 @@ use {psi_declaration_encoding}/tags.omg;
 use memory/owned_provider_policy.omg as fixed_image;
 use {terminal_work}/meter.omg;
 use instructions/values.omg as scalar_values;
+use instructions/wide_values.omg;
 use record_requests.omg as requests;
 
 // Match the canonical structural segment window in operation_encoding.omg.
@@ -1095,6 +1096,8 @@ public data InterpreterState [linear] {
     scalars: OptionalBuffer<ScalarSlot>;
     top_frame_dir: OptionalBuffer<FrameDirPair>;
     scalar_top: u64;
+    wide_ints: OptionalBuffer<|wide_values|::WideIntVal>;
+    wide_int_count: u64;
 
     places: OptionalBuffer<PlaceSlot>;
     place_quals: OptionalBuffer<PlaceQualificationSpans>;
@@ -1250,6 +1253,7 @@ public machine create_interpreter_state(
                             field_meta: opt_empty::<FieldMeta>(),
                             frames: move frames,
                             scalars: opt_empty::<ScalarSlot>(),
+                            wide_ints: opt_empty::<|wide_values|::WideIntVal>(),
                             top_frame_dir: opt_empty::<FrameDirPair>(),
                             places: opt_empty::<PlaceSlot>(),
                             place_quals: opt_empty::<PlaceQualificationSpans>(),
@@ -1322,6 +1326,7 @@ public machine release_interpreter_state(
         field_meta,
         frames,
         scalars,
+        wide_ints,
         top_frame_dir,
         places,
         place_quals,
@@ -1392,6 +1397,7 @@ public machine release_interpreter_state(
     opt_release::<PlaceQualificationSpans>(move place_quals);
     opt_release::<PlaceSlot>(move places);
     opt_release::<FrameDirPair>(move top_frame_dir);
+    opt_release::<|wide_values|::WideIntVal>(move wide_ints);
     opt_release::<ScalarSlot>(move scalars);
     |dynamic_buffer|::release::<CallFrame>(move frames);
     opt_release::<FieldMeta>(move field_meta);
@@ -1615,6 +1621,8 @@ public machine reset_interpreter_state(
     vm.array_index_dirty = false;
     vm.frame_depth = 0u64;
     vm.scalar_top = 0u64;
+    vm.wide_int_count = 0u64;
+    opt_clear::<|wide_values|::WideIntVal>(@mutable vm.wide_ints);
     vm.place_top = 0u64;
     vm.cell_count = 0u64;
     vm.cell_indexed_count = 0u64;
@@ -6883,7 +6891,7 @@ public machine apply_zero_initialized_override(
     let meta: @[FieldMeta] = opt_as_slice::<FieldMeta>(@vm.field_meta);
     let outcome: bool8 = match {
         index >= vm.field_map_count || index >= meta.length || position >= tmp_places.length -> false,
-        !fits_zero(meta[index].zero, input.value) -> false,
+        !fits_zero(@($vm), meta[index].zero, input.value) -> false,
         _ -> {
             let root: u64 = tmp_places[position].root_id;
             let path: PathKey = path_append(input.parent, SEG_KIND_FIELD, meta[index].identity as u64);
@@ -6893,6 +6901,7 @@ public machine apply_zero_initialized_override(
     outcome
 
     machine fits_zero(
+        vm: @InterpreterState,
         zero: |scalar_values|::ScalarVal,
         value: |scalar_values|::ScalarVal
     ) -> bool8 {
@@ -6905,6 +6914,8 @@ public machine apply_zero_initialized_override(
                 let canonical: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(value.sign, value.width_bits, value.lo, value.hi);
                 canonical.width_bits == value.width_bits && canonical.lo == value.lo && canonical.hi == value.hi
             },
+            value.tag == |scalar_values|::VAL_WIDE_INT ->
+                value.hi == 0u64 && |scalar_values|::is_wide_only_int_carrier(value.sign, value.width_bits) && wide_resolve_val(vm, value).status == |scalar_values|::ARITH_OK,
             _ -> false
         };
         outcome
@@ -11116,4 +11127,164 @@ public machine catalog_machines_prefix(
     reaches none
 {
     dynamic_buffer_prefix::<|catalog|::MachineEntryRow>(@buffers.machines, count)
+}
+
+// ============================================================================
+// Immutable append-only wide-integer side pool (`VAL_WIDE_INT`, >128-bit & i/u)
+// `lo == 0` is the canonical zero sentinel (zero allocation).
+// `lo >= 1` indexes `vm.wide_ints[lo - 1]`.
+// ============================================================================
+
+public machine wide_intern_val(
+    vm: @mutable InterpreterState,
+    wide: |wide_values|::WideIntVal,
+    qualifications: u64
+) -> |scalar_values|::ArithResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let eff_width: u16 = |wide_values|::effective_wide_width(wide.sign, wide.width_bits);
+    let outcome: |scalar_values|::ArithResult = match {
+        |scalar_values|::is_supported_int_carrier(wide.sign, wide.width_bits) -> {
+            let compact: |scalar_values|::ArithResult = |wide_values|::wide_to_scalar(wide);
+            match compact.status == |scalar_values|::ARITH_OK {
+                true ->
+                    |scalar_values|::ArithResult {
+                        status: |scalar_values|::ARITH_OK,
+                        val: |scalar_values|::with_qualifications(compact.val, qualifications)
+                    },
+                false -> compact
+            }
+        },
+        !|scalar_values|::is_wide_only_int_carrier(wide.sign, eff_width) ->
+            |scalar_values|::ArithResult {
+                status: |scalar_values|::ARITH_UNAVAILABLE,
+                val: |scalar_values|::zero_val()
+            },
+        |wide_values|::wide_is_zero(@wide.limbs) ->
+            |scalar_values|::ArithResult {
+                status: |scalar_values|::ARITH_OK,
+                val: |scalar_values|::with_qualifications(|scalar_values|::wide_zero_scalar(wide.sign, eff_width), qualifications)
+            },
+        _ -> {
+            let slot: u64 = vm.wide_int_count;
+            match slot >= MAX_U64 {
+                true -> |scalar_values|::ArithResult {
+                        status: |scalar_values|::ARITH_UNAVAILABLE,
+                        val: |scalar_values|::zero_val()
+                    },
+                false -> {
+                    let next_slot: u64 = slot + 1u64;
+                    let stored: |wide_values|::WideIntVal = |wide_values|::WideIntVal {
+                        limbs: wide.limbs,
+                        sign: wide.sign,
+                        width_bits: eff_width,
+                        negative: wide.negative && !|wide_values|::wide_is_zero(@wide.limbs),
+                        qualifications: 0u64
+                    };
+                    match opt_append_at::<|wide_values|::WideIntVal>(@mutable vm.wide_ints, slot, stored) {
+                        false -> |scalar_values|::ArithResult {
+                                status: |scalar_values|::ARITH_UNAVAILABLE,
+                                val: |scalar_values|::zero_val()
+                            },
+                        true -> {
+                            vm.wide_int_count = next_slot;
+                            |scalar_values|::ArithResult {
+                                status: |scalar_values|::ARITH_OK,
+                                val: |scalar_values|::ScalarVal {
+                                    tag: |scalar_values|::VAL_WIDE_INT,
+                                    sign: wide.sign,
+                                    width_bits: eff_width,
+                                    lo: next_slot,
+                                    hi: 0u64,
+                                    qualifications: qualifications
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine wide_resolve_val(
+    vm: @InterpreterState,
+    scalar: |scalar_values|::ScalarVal
+) -> |wide_values|::WideArithResult {
+    let outcome: |wide_values|::WideArithResult = match scalar.tag {
+        |scalar_values|::VAL_INT -> |wide_values|::wide_from_scalar(scalar),
+        |scalar_values|::VAL_WIDE_INT ->
+            match !|scalar_values|::is_wide_only_int_carrier(scalar.sign, scalar.width_bits) {
+                true -> |wide_values|::WideArithResult {
+                        status: |scalar_values|::ARITH_ERR,
+                        val: |wide_values|::wide_zero(0u8, 0u16)
+                    },
+                false ->
+                    match scalar.lo == 0u64 {
+                        true ->
+                            |wide_values|::WideArithResult {
+                                status: |scalar_values|::ARITH_OK,
+                                val: |wide_values|::wide_zero(scalar.sign, scalar.width_bits)
+                            },
+                        false -> {
+                            let idx: u64 = scalar.lo - 1u64;
+                            let pool: @[|wide_values|::WideIntVal] = opt_as_slice::<|wide_values|::WideIntVal>(@vm.wide_ints);
+                            match idx < vm.wide_int_count && idx < pool.length {
+                                false -> |wide_values|::WideArithResult {
+                                        status: |scalar_values|::ARITH_ERR,
+                                        val: |wide_values|::wide_zero(0u8, 0u16)
+                                    },
+                                true -> {
+                                    let entry: |wide_values|::WideIntVal = pool[idx];
+                                    match entry.sign == scalar.sign && entry.width_bits == scalar.width_bits && |wide_values|::wide_value_admitted(entry) {
+                                        false -> |wide_values|::WideArithResult {
+                                                status: |scalar_values|::ARITH_ERR,
+                                                val: |wide_values|::wide_zero(0u8, 0u16)
+                                            },
+                                        true -> |wide_values|::WideArithResult { status: |scalar_values|::ARITH_OK, val: entry }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            },
+        _ -> |wide_values|::WideArithResult {
+                status: |scalar_values|::ARITH_ERR,
+                val: |wide_values|::wide_zero(0u8, 0u16)
+            }
+    };
+    outcome
+}
+
+public machine scalar_matches_type_vm(
+    vm: @InterpreterState,
+    value: |scalar_values|::ScalarVal,
+    ty: |places|::ScalarTypeWire
+) -> bool8 {
+    let outcome: bool8 = match value.tag == |scalar_values|::VAL_WIDE_INT {
+        false -> |scalar_values|::scalar_matches_type(value, ty),
+        true -> {
+            let base_ok: bool8 = ty.tag == |places|::SCALAR_INTEGER && |scalar_values|::is_wide_only_int_carrier(ty.sub_tag, ty.width_bits) && value.sign == ty.sub_tag
+                && value.width_bits == ty.width_bits;
+            match base_ok {
+                false -> false,
+                true -> wide_resolve_val(vm, value).status == |scalar_values|::ARITH_OK
+            }
+        }
+    };
+    outcome
+}
+
+public machine entry_wide_int(
+    vm: @InterpreterState
+) -> |wide_values|::WideArithResult {
+    let outcome: |wide_values|::WideArithResult = match vm.entry_result {
+        EntryResult::Scalar { value } -> wide_resolve_val(vm, value),
+        _ -> |wide_values|::WideArithResult {
+                status: |scalar_values|::ARITH_ERR,
+                val: |wide_values|::wide_zero(0u8, 0u16)
+            }
+    };
+    outcome
 }

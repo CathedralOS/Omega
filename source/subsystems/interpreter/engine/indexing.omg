@@ -311,14 +311,22 @@ machine read_block_fast_params(
                 true -> |callable|::decode_value_declaration(@mutable reader, semantic),
                 false -> |callable|::ScalarDeclaration { status: |codec|::CODEC_OK, .. }
             };
+            let first_not_wide: bool8 = first_declaration.scalar_type.tag != |places|::SCALAR_INTEGER || !|scalar_values|::is_wide_only_int_carrier(
+                first_declaration.scalar_type.sub_tag,
+                first_declaration.scalar_type.width_bits
+            );
             let first_declaration_valid: bool8 = scalar_parameter_count.value < 1u32 || (first_declaration.status == |codec|::CODEC_OK && first_declaration.qualifications == 0u64
-                && |scalar_values|::is_supported_scalar_type(first_declaration.scalar_type));
+                && |scalar_values|::is_supported_scalar_type(first_declaration.scalar_type) && first_not_wide);
             let second_declaration: |callable|::ScalarDeclaration = match first_declaration_valid && scalar_parameter_count.value >= 2u32 {
                 true -> |callable|::decode_value_declaration(@mutable reader, semantic),
                 false -> |callable|::ScalarDeclaration { status: |codec|::CODEC_OK, .. }
             };
+            let second_not_wide: bool8 = second_declaration.scalar_type.tag != |places|::SCALAR_INTEGER || !|scalar_values|::is_wide_only_int_carrier(
+                second_declaration.scalar_type.sub_tag,
+                second_declaration.scalar_type.width_bits
+            );
             let second_declaration_valid: bool8 = first_declaration_valid && (scalar_parameter_count.value < 2u32 || (second_declaration.status == |codec|::CODEC_OK
-                && second_declaration.qualifications == 0u64 && |scalar_values|::is_supported_scalar_type(second_declaration.scalar_type)));
+                && second_declaration.qualifications == 0u64 && |scalar_values|::is_supported_scalar_type(second_declaration.scalar_type) && second_not_wide));
             let skip_declarations_status: u8 = match second_declaration_valid {
                 true -> |machine_body|::skip_value_declarations(@mutable reader, semantic),
                 false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
@@ -1015,7 +1023,7 @@ machine decode_fast_op(
         site.qualification_start != 0 -> none,
         // Compact field loads have no slot for the result qualifications.
         site.scalar.qualifications != 0 && (tag == 38 || tag == 47 || tag == 89) -> none,
-        tag == 1u8 && scalar_result_id != 0u64 && |scalar_values|::is_supported_scalar_type(scalar_result_type) -> {
+        tag == 1u8 && scalar_result_id != 0u64 && scalar_result_type.tag == |places|::SCALAR_INTEGER && |scalar_values|::is_supported_int_carrier(scalar_result_type.sub_tag, scalar_result_type.width_bits) -> {
             let st_r: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
             match st_r.status == |codec|::CODEC_OK && (st_r.value == 1u8 || st_r.value == 2u8) {
                 false -> none,
@@ -1058,7 +1066,7 @@ machine decode_fast_op(
                     }
             }
         },
-        scalar_result_id != 0u64 && ((tag >= 3u8 && tag <= 8u8) || (tag >= 10u8 && tag <= 18u8) || (tag >= 22u8 && tag <= 32u8)) -> {
+        scalar_result_id != 0u64 && (scalar_result_type.tag != |places|::SCALAR_INTEGER || !|scalar_values|::is_wide_only_int_carrier(scalar_result_type.sub_tag, scalar_result_type.width_bits)) && ((tag >= 3u8 && tag <= 8u8) || (tag >= 10u8 && tag <= 18u8) || (tag >= 22u8 && tag <= 32u8)) -> {
             let la: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
             let ra: |wire|::ReadU64Result = match la.status == |codec|::CODEC_OK {
                 true -> |wire|::read_id(@mutable reader, semantic),
@@ -3054,13 +3062,18 @@ machine zero_field_scalar(
 machine zero_scalar_for_type(
     value: |places|::ScalarTypeWire
 ) -> |scalar_values|::ScalarVal {
-    transition value.tag {
+    let outcome: |scalar_values|::ScalarVal = match value.tag {
         |places|::SCALAR_BOOLEAN -> |scalar_values|::bool_val_from_type(value, false),
         |places|::SCALAR_BOOLEAN_BITS -> |scalar_values|::bool_val_from_type(value, false),
-        |places|::SCALAR_INTEGER -> |scalar_values|::int_val_from_type(value, 0, 0),
+        |places|::SCALAR_INTEGER ->
+            match |scalar_values|::is_wide_only_int_carrier(value.sub_tag, value.width_bits) {
+                true -> |scalar_values|::wide_zero_scalar(value.sub_tag, value.width_bits),
+                false -> |scalar_values|::int_val_from_type(value, 0, 0)
+            },
         |places|::SCALAR_IEEE_FLOAT -> float_zero(value.sub_tag),
         _ -> |scalar_values|::zero_val()
-    }
+    };
+    outcome
 }
 
 machine float_zero(

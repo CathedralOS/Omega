@@ -1080,10 +1080,13 @@ public machine test_wide_fixed_and_unbounded_integers_twins()
     let not_neg1: |wide_values|::WideArithResult = |wide_values|::wide_bitwise(neg_one_i192, neg_one_i192, signed, 192u16, 3u8);
     require_ok(not_neg1.status == |scalar_values|::ARITH_OK && |wide_values|::wide_is_zero(@not_neg1.val.limbs));
 
-    // UnboundedSigned & UnboundedUnsigned across 600 bits + 1024-bit fail-closed Unavailable
+    // UnboundedSigned & UnboundedUnsigned across 600 bits (via widening + exact multiplication) + 1024-bit fail-closed Unavailable
     let one_unb_u: |wide_values|::WideIntVal = |wide_values|::wide_from_u64(unb_u, 0u16, 1u64).val;
-    let sh300: |wide_values|::WideIntVal = |wide_values|::wide_from_u64(unb_u, 0u16, 300u64).val;
-    let pow300: |wide_values|::WideArithResult = |wide_values|::wide_shift(one_unb_u, sh300, unb_u, 0u16, false, false);
+    let one_u512: |wide_values|::WideIntVal = |wide_values|::wide_from_u64(unsigned, 512u16, 1u64).val;
+    let sh300_u64: |wide_values|::WideIntVal = |wide_values|::wide_from_u64(unsigned, 64u16, 300u64).val;
+    let pow300_fixed: |wide_values|::WideArithResult = |wide_values|::wide_shift(one_u512, sh300_u64, unsigned, 512u16, false, false);
+    require_ok(pow300_fixed.status == |scalar_values|::ARITH_OK);
+    let pow300: |wide_values|::WideArithResult = |wide_values|::wide_widen(pow300_fixed.val, unb_u, 0u16);
     require_ok(pow300.status == |scalar_values|::ARITH_OK);
     let pow600: |wide_values|::WideArithResult = |wide_values|::wide_mul(pow300.val, pow300.val, unb_u, 0u16, 2u8);
     require_ok(pow600.status == |scalar_values|::ARITH_OK && pow600.val.limbs[9u64] == 16777216u64);
@@ -1091,19 +1094,34 @@ public machine test_wide_fixed_and_unbounded_integers_twins()
     require_ok(|wide_values|::wide_mul(pow600.val, pow600.val, unb_u, 0u16, 2u8).status == |scalar_values|::ARITH_UNAVAILABLE);
     // UnboundedUnsigned subtraction going negative -> ARITH_TRAP
     require_ok(|wide_values|::wide_sub(one_unb_u, pow300.val, unb_u, 0u16, 2u8).status == |scalar_values|::ARITH_TRAP);
-    // Wrapping mode on unbounded -> ARITH_ERR
+    // Wrapping mode, bitwise, and shifts on unbounded (plus unbounded shift counts) -> ARITH_ERR (Rust oracle parity)
     require_ok(|wide_values|::wide_add(one_unb_u, one_unb_u, unb_u, 0u16, 0u8).status == |scalar_values|::ARITH_ERR);
-    // UnboundedSigned floor right shift: -100 >> 3 == -13
+    require_ok(|wide_values|::wide_bitwise(one_unb_u, one_unb_u, unb_u, 0u16, 0u8).status == |scalar_values|::ARITH_ERR);
+    require_ok(|wide_values|::wide_shift(one_unb_u, sh300_u64, unb_u, 0u16, false, false).status == |scalar_values|::ARITH_ERR);
+    let three_unb_u: |wide_values|::WideIntVal = |wide_values|::wide_from_u64(unb_u, 0u16, 3u64).val;
+    require_ok(|wide_values|::wide_shift(one_u512, three_unb_u, unsigned, 512u16, false, false).status == |scalar_values|::ARITH_ERR);
     let neg100: |wide_values|::WideIntVal = |wide_values|::wide_from_i64(unb_s, 0u16, -100i64).val;
-    let three_u: |wide_values|::WideIntVal = |wide_values|::wide_from_u64(unb_u, 0u16, 3u64).val;
-    let shr_neg: |wide_values|::WideArithResult = |wide_values|::wide_shift(neg100, three_u, unb_s, 0u16, true, false);
-    require_ok(shr_neg.status == |scalar_values|::ARITH_OK && shr_neg.val.negative && shr_neg.val.limbs[0u64] == 13u64);
+    require_ok(|wide_values|::wide_shift(neg100, sh300_u64, unb_s, 0u16, true, false).status == |scalar_values|::ARITH_ERR);
+    // Mismatched operand carrier and Address provenance exclusion -> ARITH_ERR
+    require_ok(|wide_values|::wide_add(one_u256, one_i192, unsigned, 256u16, 2u8).status == |scalar_values|::ARITH_ERR);
+    let addr_val: |wide_values|::WideIntVal = |wide_values|::wide_from_u64(|places|::INT_WIRE_ADDRESS, 64u16, 16u64).val;
+    require_ok(|wide_values|::wide_compare_checked(addr_val, one_u256).status == |scalar_values|::ARITH_ERR);
+    require_ok(|wide_values|::wide_compare_checked(one_u256, neg_one_i192).status == |scalar_values|::ARITH_OK && |wide_values|::wide_compare_checked(
+        one_u256,
+        neg_one_i192
+    ).ordering == 2u8);
 
-    // Exact conversion positive & fail-closed negative twins + ScalarVal round-trip
+    // Widen vs exact conversion positive & fail-closed negative twins + ScalarVal round-trip
     require_ok(|wide_values|::wide_convert_exact(pow192.val, signed, 192u16).status == |scalar_values|::ARITH_TRAP);
     require_ok(|wide_values|::wide_convert_exact(neg_one_i192, unsigned, 256u16).status == |scalar_values|::ARITH_TRAP);
-    let widened: |wide_values|::WideArithResult = |wide_values|::wide_convert_exact(i192_min, signed, 256u16);
+    require_ok(|wide_values|::wide_convert_exact(addr_val, unb_u, 0u16).status == |scalar_values|::ARITH_ERR);
+    require_ok(|wide_values|::wide_widen(one_u256, unsigned, 128u16).status == |scalar_values|::ARITH_ERR);
+    require_ok(|wide_values|::wide_widen(one_u256, unsigned, 256u16).status == |scalar_values|::ARITH_ERR);
+    let widened: |wide_values|::WideArithResult = |wide_values|::wide_widen(i192_min, signed, 256u16);
     require_ok(widened.status == |scalar_values|::ARITH_OK && |wide_values|::wide_eq(widened.val, i192_min));
+    let from_neg128: |wide_values|::WideArithResult = |wide_values|::wide_from_i128_u128(unb_s, 0u16, true, 18446744073709551611u64, 18446744073709551615u64);
+    require_ok(from_neg128.status == |scalar_values|::ARITH_OK && from_neg128.val.negative && from_neg128.val.limbs[0u64] == 5u64);
+    require_ok(|wide_values|::wide_from_i128_u128(unb_u, 0u16, true, 18446744073709551611u64, 18446744073709551615u64).status == |scalar_values|::ARITH_ERR);
     let s128: |scalar_values|::ScalarVal = |scalar_values|::normalize_int(signed, 128u16, 0u64, 9223372036854775808u64);
     let w128: |wide_values|::WideArithResult = |wide_values|::wide_from_scalar(s128);
     require_ok(w128.status == |scalar_values|::ARITH_OK && w128.val.negative && w128.val.limbs[1u64] == 9223372036854775808u64);
