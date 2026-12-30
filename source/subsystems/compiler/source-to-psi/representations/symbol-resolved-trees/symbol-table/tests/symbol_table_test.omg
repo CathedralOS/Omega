@@ -4,6 +4,7 @@ use {omega}/language/core/collections/slice.omg;
 // Unit & parity tests for `resolved_syntax_side_table.omg`, `boundary_primitives.omg`,
 // `source_selection.omg`, and `storage.omg`.
 
+use imported_interfaces.omg as imported;
 use resolved_syntax_side_table.omg as side;
 use boundary_primitives.omg as primitives;
 use {compiler_foundation}/language-core/bundled_files.omg as files;
@@ -1403,4 +1404,122 @@ public machine test_trait_parent_member_lookup_and_unique_boundary_owner_twins()
             }
         };
     }
+}
+
+public machine test_imported_interface_columns_grow_lookup_and_reset()
+    satisfies SymbolTableTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move resolved_init;
+            |side|::init_side_table(@mutable resolved);
+            require_true(resolved.imported_interfaces.length == 0u64);
+            require_true(resolved.imported_bindings.length == 0u64);
+            require_true(resolved.imported_machines.length == 0u64);
+
+            require_true(|side|::reserve_imported_interface_columns(@mutable resolved, 2u64, 2u64, 1u64));
+            let digest: [u8; 32] = [
+                1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8,
+                26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8
+            ];
+            let header: |imported|::ImportedInterfaceHeader = |imported|::ImportedInterfaceHeader {
+                package_id: 91u64,
+                program_fingerprint: digest,
+                abi_hash: digest,
+                content_sha256: digest,
+                decl_start: 0u64,
+                decl_count: 2u64,
+                machine_start: 0u64,
+                machine_count: 1u64
+            };
+            require_true(|side|::push_imported_interface(@mutable resolved, header));
+            require_true(|side|::push_imported_binding(
+                @mutable resolved,
+                |imported|::ImportedSymbolBinding {
+                    symbol: 100u32,
+                    interface_index: 0u32,
+                    decl_id: 10u64,
+                    kind: |imported|::IMPORTED_DECL_KIND_DATA,
+                    abi_hash: 0x1010u64
+                }
+            ));
+            require_true(|side|::push_imported_binding(
+                @mutable resolved,
+                |imported|::ImportedSymbolBinding {
+                    symbol: 105u32,
+                    interface_index: 0u32,
+                    decl_id: 20u64,
+                    kind: |imported|::IMPORTED_DECL_KIND_MACHINE,
+                    abi_hash: 0x2020u64
+                }
+            ));
+            require_true(|side|::push_imported_machine(
+                @mutable resolved,
+                |imported|::ResolvedImportedMachine {
+                    symbol: 105u32,
+                    interface_index: 0u32,
+                    summary: |imported|::ImportedMachineSummary {
+                        decl_id: 20u64,
+                        reaches_mask: 0u64,
+                        write_frame: 0u64,
+                        ret_lo: 0i64,
+                        ret_hi: 512i64,
+                        abi_hash: 0x2020u64,
+                        crashes_mask: 0u32,
+                        flags: 1u32,
+                        frame_bytes: 32u32,
+                        code_offset: 64u32,
+                        content_sha256: digest
+                    }
+                }
+            ));
+
+            require_true(resolved.imported_interfaces.length == 1u64);
+            require_true(resolved.imported_bindings.length == 2u64);
+            require_true(resolved.imported_machines.length == 1u64);
+
+            let binding_hit: |imported|::ImportedLookupResult = |side|::lookup_imported_symbol(@resolved, 105u32);
+            let bindings: @[|imported|::ImportedSymbolBinding] = |side|::imported_bindings_slice(@resolved);
+            match binding_hit.found && binding_hit.index < bindings.length {
+                true -> require_true(bindings[binding_hit.index].decl_id == 20u64 && bindings[binding_hit.index].abi_hash == 0x2020u64),
+                false -> {
+                    crash Trap;
+                }
+            };
+
+            let machine_hit: |imported|::ImportedLookupResult = |side|::lookup_imported_machine_summary(@resolved, 105u32);
+            let machines: @[|imported|::ResolvedImportedMachine] = |side|::imported_machines_slice(@resolved);
+            match machine_hit.found && machine_hit.index < machines.length {
+                true -> require_true(machines[machine_hit.index].summary.ret_hi == 512i64),
+                false -> {
+                    crash Trap;
+                }
+            };
+
+            let missing_hit: |imported|::ImportedLookupResult = |side|::lookup_imported_symbol(@resolved, 104u32);
+            require_true(!missing_hit.found);
+            let missing_machine: |imported|::ImportedLookupResult = |side|::lookup_imported_machine_summary(@resolved, 100u32);
+            require_true(!missing_machine.found);
+
+            // Reset paths must clear all three imported columns to zero cleanly.
+            |side|::init_side_table(@mutable resolved);
+            require_true(resolved.imported_interfaces.length == 0u64);
+            require_true(resolved.imported_bindings.length == 0u64);
+            require_true(resolved.imported_machines.length == 0u64);
+            require_true(!|side|::lookup_imported_symbol(@resolved, 105u32).found);
+
+            // Verify kind mapping exhaustiveness and fail-closed unknown tag.
+            require_true(|side|::imported_decl_kind_to_symbol_kind(|imported|::IMPORTED_DECL_KIND_DATA) == |side|::KIND_DATA);
+            require_true(|side|::imported_decl_kind_to_symbol_kind(|imported|::IMPORTED_DECL_KIND_MACHINE) == |side|::KIND_MACHINE);
+            require_true(|side|::imported_decl_kind_to_symbol_kind(|imported|::IMPORTED_DECL_KIND_PROPOSITION) == |side|::KIND_PROPOSITION);
+            require_true(|side|::imported_decl_kind_to_symbol_kind(255u8) == |side|::KIND_ROOT);
+
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
 }

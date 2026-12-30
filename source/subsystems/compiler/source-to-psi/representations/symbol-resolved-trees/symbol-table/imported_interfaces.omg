@@ -5,9 +5,6 @@
 // (`source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/side_table.rs`).
 // All collections operate on caller-owned slices with zero fixed hard caps and
 // O(log K) binary search over symbol-sorted bindings.
-
-use resolved_syntax_side_table.omg;
-
 // Strongly-typed public declaration kinds projected from a verified Section 6
 // `.psi` (`PSISUM\0\0`) interface summary into Stage 02.
 public const IMPORTED_DECL_KIND_DATA: u8 = 1u8;
@@ -77,6 +74,15 @@ public data ResolvedImportedMachine [copy] {
     summary: ImportedMachineSummary;
 }
 
+// Zero-copy view over pre-verified upstream modular `.psi` Section 6
+// (`PSISUM\0\0` + `PSIALN\0\0`) interface summaries supplied to Stage 02.
+public data ImportedInterfaceView<'rows> [copy] {
+    interfaces: @'rows [ImportedInterfaceHeader];
+    declarations: @'rows [ImportedPublicDeclaration];
+    name_bytes: @'rows [u8];
+    machines: @'rows [ImportedMachineSummary];
+}
+
 public data ImportedLookupResult [copy] {
     found: bool8;
     index: u64;
@@ -125,23 +131,6 @@ public machine imported_decl_kind_valid(
     reaches none
 {
     kind >= IMPORTED_DECL_KIND_DATA && kind <= IMPORTED_DECL_KIND_PROPOSITION
-}
-
-public machine imported_decl_kind_to_symbol_kind(
-    kind: u8
-) -> u8
-    reaches none
-{
-    transition {
-        kind == IMPORTED_DECL_KIND_DATA -> |resolved_syntax_side_table|::KIND_DATA,
-        kind == IMPORTED_DECL_KIND_MACHINE -> |resolved_syntax_side_table|::KIND_MACHINE,
-        kind == IMPORTED_DECL_KIND_TRAIT -> |resolved_syntax_side_table|::KIND_TRAIT,
-        kind == IMPORTED_DECL_KIND_CONFORMANCE -> |resolved_syntax_side_table|::KIND_CONFORMANCE,
-        kind == IMPORTED_DECL_KIND_DOMAIN -> |resolved_syntax_side_table|::KIND_DOMAIN,
-        kind == IMPORTED_DECL_KIND_CONST -> |resolved_syntax_side_table|::KIND_CONSTANT,
-        kind == IMPORTED_DECL_KIND_PROPOSITION -> |resolved_syntax_side_table|::KIND_PROPOSITION,
-        _ -> |resolved_syntax_side_table|::KIND_ROOT
-    }
 }
 
 // O(log K) binary search for an imported Section 6 public declaration binding

@@ -1,5 +1,6 @@
 // Positive and negative twin tests for Stage 02 imported Section 6 interface
-// loading (`imported_interface_loader.omg` + `imported_interfaces.omg`).
+// loading (`imported_interface_loader.omg` + `imported_interfaces.omg` +
+// `resolved_syntax_side_table.omg`).
 
 use prelude/imported_interface_loader.omg as loader;
 use resolve_syntax.omg as resolver;
@@ -17,36 +18,37 @@ machine require_ok(
     crashes? Trap
     ensures condition
 {
-    transition condition {
+    match condition {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine make_digest(
     seed: u8
 ) -> [u8; 32]
-    requires seed >= 1u8 && seed <= 200u8
+    reaches none
 {
     mutable output_buffer: [u8; 32] = |imported_interfaces|::bytes32_zero();
-    fill_loop(@mutable output_buffer, seed, 0u64);
+    fill_bytes(@mutable output_buffer[..], 0u64, seed);
     output_buffer
 
-    machine fill_loop(
-        out: @mutable [u8; 32],
-        seed: u8,
-        byte_index: u64
+    machine fill_bytes(
+        destination: @mutable [u8],
+        byte_index: u64,
+        seed: u8
     )
-        requires seed >= 1u8 && seed <= 200u8 && byte_index <= 32u64
+        reaches none
+        requires destination.length == 32u64 && byte_index <= 32u64
         terminates by 32u64 - byte_index
     {
         match byte_index < 32u64 {
             false -> {},
             true -> {
-                out[byte_index] = seed + (byte_index as u8);
-                fill_loop(out, seed, byte_index + 1u64)
+                destination[byte_index] = seed +| (byte_index as u8) +| 1u8;
+                fill_bytes(destination, byte_index + 1u64, seed)
             }
         };
     }
@@ -55,26 +57,26 @@ machine make_digest(
 machine sample_machine(
     decl_id: u64,
     abi_hash: u64,
-    digest_seed: u8
+    seed: u8
 ) -> |imported_interfaces|::ImportedMachineSummary
-    requires digest_seed >= 1u8 && digest_seed <= 200u8
+    reaches none
 {
     |imported_interfaces|::ImportedMachineSummary {
         decl_id: decl_id,
-        reaches_mask: 5u64,
-        write_frame: 3u64,
+        reaches_mask: 0u64,
+        write_frame: 0u64,
         ret_lo: 0i64,
         ret_hi: 1024i64,
         abi_hash: abi_hash,
-        crashes_mask: 1u32,
-        flags: 11u32,
+        crashes_mask: 0u32,
+        flags: 1u32,
         frame_bytes: 64u32,
         code_offset: 128u32,
-        content_sha256: make_digest(digest_seed)
+        content_sha256: make_digest(seed)
     }
 }
 
-public machine test_positive_imported_interface_roundtrip_and_binary_lookup()
+public machine test_positive_imported_interface_resolution()
     satisfies ImportedInterfaceLoaderTests::run
     crashes? Trap
 {
@@ -85,7 +87,6 @@ public machine test_positive_imported_interface_roundtrip_and_binary_lookup()
         |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
             mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_init;
             |resolver|::init_side_table(@mutable resolved);
-            require_ok(|resolver|::is_ok(@resolved));
 
             let names: [u8; 20] = "Accumulatorcompute_0";
             let declarations: [|imported_interfaces|::ImportedPublicDeclaration; 2] = [
@@ -114,70 +115,107 @@ public machine test_positive_imported_interface_roundtrip_and_binary_lookup()
                 sample_machine(20u64, 0x2222u64, 29u8)
             ];
             let interfaces: [|imported_interfaces|::ImportedInterfaceHeader; 1] = [|imported_interfaces|::ImportedInterfaceHeader { package_id: 77u64, program_fingerprint: make_digest(11u8), abi_hash: make_digest(22u8), content_sha256: make_digest(33u8), decl_start: 0u64, decl_count: 2u64, machine_start: 0u64, machine_count: 2u64 }];
-            mutable bound_flags: [bool8; 4] = [false, false, false, false];
-            mutable out_bindings: [|imported_interfaces|::ImportedSymbolBinding; 4];
-            mutable out_machines: [|imported_interfaces|::ResolvedImportedMachine; 4];
 
             let outcome: |loader|::ImportedInterfaceLoadResult = |loader|::resolve_imported_interfaces_into_side_table(
                 @mutable resolved,
                 @interfaces[..],
                 @declarations[..],
                 @names[..],
-                @machines[..],
-                @mutable bound_flags[..],
-                @mutable out_bindings[..],
-                @mutable out_machines[..]
+                @machines[..]
             );
             require_ok(outcome.ok);
             require_ok(|resolver|::is_ok(@resolved));
             require_ok(outcome.interfaces_loaded == 1u64);
             require_ok(outcome.bindings_written == 2u64);
             require_ok(outcome.machines_written == 2u64);
+            require_ok(resolved.imported_interfaces.length == 1u64);
+            require_ok(resolved.imported_bindings.length == 2u64);
+            require_ok(resolved.imported_machines.length == 2u64);
+
+            let stored_headers: @[|imported_interfaces|::ImportedInterfaceHeader] = |resolved_syntax_side_table|::imported_interfaces_slice(@resolved);
+            require_ok(stored_headers.length == 1u64 && stored_headers[0u64].package_id == 77u64);
 
             // Imported names must resolve directly under ROOT_SYMBOL in Stage 02.
-            let acc_name_id: u32 = |resolver|::lookup_name_id(@resolved.names, "Accumulator");
-            let comp_name_id: u32 = |resolver|::lookup_name_id(@resolved.names, "compute_0");
-            require_ok(acc_name_id != 0u32 && comp_name_id != 0u32);
-            let acc_symbol: u32 = |resolver|::lookup_lexical(
+            let accumulator_name_id: u32 = |resolver|::lookup_name_id(@resolved.names, "Accumulator");
+            let compute_name_id: u32 = |resolver|::lookup_name_id(@resolved.names, "compute_0");
+            require_ok(accumulator_name_id != 0u32 && compute_name_id != 0u32);
+            let accumulator_symbol: u32 = |resolver|::lookup_lexical(
                 @resolved,
                 |resolved_syntax_side_table|::ROOT_SYMBOL,
-                acc_name_id,
+                accumulator_name_id,
                 |resolved_syntax_side_table|::NS_TYPE
             );
-            let comp_symbol: u32 = |resolver|::lookup_lexical(
+            let compute_symbol: u32 = |resolver|::lookup_lexical(
                 @resolved,
                 |resolved_syntax_side_table|::ROOT_SYMBOL,
-                comp_name_id,
+                compute_name_id,
                 |resolved_syntax_side_table|::NS_VALUE
             );
-            require_ok(acc_symbol != |resolved_syntax_side_table|::SYMBOL_NONE);
-            require_ok(comp_symbol != |resolved_syntax_side_table|::SYMBOL_NONE);
+            require_ok(accumulator_symbol != |resolved_syntax_side_table|::SYMBOL_NONE);
+            require_ok(compute_symbol != |resolved_syntax_side_table|::SYMBOL_NONE);
 
-            // O(log K) lookup of imported bindings and machine summaries by SymbolId.
-            let acc_hit: |imported_interfaces|::ImportedLookupResult = |imported_interfaces|::lookup_imported_symbol(@out_bindings[0u64..2u64], acc_symbol);
-            require_ok(acc_hit.found && acc_hit.index < 4u64);
-            require_ok(out_bindings[acc_hit.index].decl_id == 10u64);
-            require_ok(out_bindings[acc_hit.index].kind == |imported_interfaces|::IMPORTED_DECL_KIND_DATA);
+            // O(log K) lookup of imported bindings and machine summaries directly on ResolvedSyntaxSideTable.
+            let bindings: @[|imported_interfaces|::ImportedSymbolBinding] = |resolved_syntax_side_table|::imported_bindings_slice(@resolved);
+            let resolved_machines: @[|imported_interfaces|::ResolvedImportedMachine] = |resolved_syntax_side_table|::imported_machines_slice(@resolved);
 
-            let comp_hit: |imported_interfaces|::ImportedLookupResult = |imported_interfaces|::lookup_imported_symbol(@out_bindings[0u64..2u64], comp_symbol);
-            require_ok(comp_hit.found && comp_hit.index < 4u64);
-            require_ok(out_bindings[comp_hit.index].decl_id == 20u64);
-            require_ok(out_bindings[comp_hit.index].abi_hash == 0x2222u64);
-
-            let comp_mach_hit: |imported_interfaces|::ImportedLookupResult = |imported_interfaces|::lookup_imported_machine_summary(
-                @out_machines[0u64..2u64],
-                comp_symbol
+            let accumulator_hit: |imported_interfaces|::ImportedLookupResult = |resolved_syntax_side_table|::lookup_imported_symbol(
+                @resolved,
+                accumulator_symbol
             );
-            require_ok(comp_mach_hit.found && comp_mach_hit.index < 4u64);
-            require_ok(out_machines[comp_mach_hit.index].summary.decl_id == 20u64);
-            require_ok(out_machines[comp_mach_hit.index].summary.ret_hi == 1024i64);
+            require_ok(accumulator_hit.found && accumulator_hit.index < bindings.length);
+            require_ok(bindings[accumulator_hit.index].decl_id == 10u64);
+            require_ok(bindings[accumulator_hit.index].kind == |imported_interfaces|::IMPORTED_DECL_KIND_DATA);
+
+            let compute_hit: |imported_interfaces|::ImportedLookupResult = |resolved_syntax_side_table|::lookup_imported_symbol(@resolved, compute_symbol);
+            require_ok(compute_hit.found && compute_hit.index < bindings.length);
+            require_ok(bindings[compute_hit.index].decl_id == 20u64);
+            require_ok(bindings[compute_hit.index].abi_hash == 0x2222u64);
+
+            let compute_machine_hit: |imported_interfaces|::ImportedLookupResult = |resolved_syntax_side_table|::lookup_imported_machine_summary(
+                @resolved,
+                compute_symbol
+            );
+            require_ok(compute_machine_hit.found && compute_machine_hit.index < resolved_machines.length);
+            require_ok(resolved_machines[compute_machine_hit.index].summary.decl_id == 20u64);
+            require_ok(resolved_machines[compute_machine_hit.index].summary.ret_hi == 1024i64);
 
             // Missing symbol lookup must return found == false.
-            let imported_lookup_result: |imported_interfaces|::ImportedLookupResult = |imported_interfaces|::lookup_imported_symbol(
-                @out_bindings[0u64..2u64],
+            let missing_lookup: |imported_interfaces|::ImportedLookupResult = |resolved_syntax_side_table|::lookup_imported_symbol(
+                @resolved,
                 |resolved_syntax_side_table|::ROOT_SYMBOL
             );
-            require_ok(!imported_lookup_result.found);
+            require_ok(!missing_lookup.found);
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}
+
+public machine test_positive_empty_imported_interfaces_noop()
+    satisfies ImportedInterfaceLoaderTests::run
+    crashes? Trap
+{
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_init;
+            |resolver|::init_side_table(@mutable resolved);
+            let before_symbols: u32 = resolved.symbol_count;
+            let no_interfaces: [|imported_interfaces|::ImportedInterfaceHeader; 0] = [];
+            let no_declarations: [|imported_interfaces|::ImportedPublicDeclaration; 0] = [];
+            let no_machines: [|imported_interfaces|::ImportedMachineSummary; 0] = [];
+            let outcome: |loader|::ImportedInterfaceLoadResult = |loader|::resolve_imported_interfaces_into_side_table(
+                @mutable resolved,
+                @no_interfaces[..],
+                @no_declarations[..],
+                "",
+                @no_machines[..]
+            );
+            require_ok(outcome.ok && |resolver|::is_ok(@resolved));
+            require_ok(outcome.interfaces_loaded == 0u64 && outcome.bindings_written == 0u64 && outcome.machines_written == 0u64);
+            require_ok(resolved.symbol_count == before_symbols);
+            require_ok(resolved.imported_interfaces.length == 0u64 && resolved.imported_bindings.length == 0u64 && resolved.imported_machines.length == 0u64);
             |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
         }
     };
@@ -199,24 +237,19 @@ public machine test_negative_zero_commitments_refused()
             let machines: [|imported_interfaces|::ImportedMachineSummary; 1] = [sample_machine(1u64, 1u64, 5u8)];
             // Zero abi_hash must fail closed with REFUSAL_INVALID_IMPORTED_INTERFACE.
             let bad_interfaces: [|imported_interfaces|::ImportedInterfaceHeader; 1] = [|imported_interfaces|::ImportedInterfaceHeader { package_id: 1u64, program_fingerprint: make_digest(1u8), abi_hash: |imported_interfaces|::bytes32_zero(), content_sha256: make_digest(2u8), decl_start: 0u64, decl_count: 1u64, machine_start: 0u64, machine_count: 1u64 }];
-            mutable bound_flags: [bool8; 2] = [false, false];
-            mutable out_bindings: [|imported_interfaces|::ImportedSymbolBinding; 2];
-            mutable out_machines: [|imported_interfaces|::ResolvedImportedMachine; 2];
 
             let outcome: |loader|::ImportedInterfaceLoadResult = |loader|::resolve_imported_interfaces_into_side_table(
                 @mutable resolved,
                 @bad_interfaces[..],
                 @declarations[..],
                 @names[..],
-                @machines[..],
-                @mutable bound_flags[..],
-                @mutable out_bindings[..],
-                @mutable out_machines[..]
+                @machines[..]
             );
             require_ok(!outcome.ok);
             require_ok(!|resolver|::is_ok(@resolved));
             require_ok(outcome.refusal_kind == |resolved_syntax_side_table|::REFUSAL_INVALID_IMPORTED_INTERFACE);
             require_ok(resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_INVALID_IMPORTED_INTERFACE);
+            require_ok(resolved.imported_interfaces.length == 0u64 && resolved.imported_bindings.length == 0u64 && resolved.imported_machines.length == 0u64);
             |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
         }
     };
@@ -253,23 +286,18 @@ public machine test_negative_non_canonical_decl_ids_and_empty_name_refused()
         |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
         },
-        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_a_init } -> {
-            mutable resolved_a: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_a_init;
-            |resolver|::init_side_table(@mutable resolved_a);
-            mutable bound_flags: [bool8; 2] = [false, false];
-            mutable out_bindings: [|imported_interfaces|::ImportedSymbolBinding; 4];
-            mutable out_machines: [|imported_interfaces|::ResolvedImportedMachine; 4];
-            let res_a: |loader|::ImportedInterfaceLoadResult = |loader|::resolve_imported_interfaces_into_side_table(
-                @mutable resolved_a,
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_first_init } -> {
+            mutable resolved_first: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_first_init;
+            |resolver|::init_side_table(@mutable resolved_first);
+            let unsorted_outcome: |loader|::ImportedInterfaceLoadResult = |loader|::resolve_imported_interfaces_into_side_table(
+                @mutable resolved_first,
                 @interfaces[..],
                 @unsorted_declarations[..],
                 @names[..],
-                @machines[..],
-                @mutable bound_flags[..],
-                @mutable out_bindings[..],
-                @mutable out_machines[..]
+                @machines[..]
             );
-            require_ok(!res_a.ok && res_a.refusal_kind == |resolved_syntax_side_table|::REFUSAL_INVALID_IMPORTED_INTERFACE);
+            require_ok(!unsorted_outcome.ok && unsorted_outcome.refusal_kind == |resolved_syntax_side_table|::REFUSAL_INVALID_IMPORTED_INTERFACE);
+            require_ok(resolved_first.imported_interfaces.length == 0u64 && resolved_first.imported_bindings.length == 0u64);
 
             // 2. Empty declaration name (name_len == 0) must fail closed.
             let empty_name_declarations: [|imported_interfaces|::ImportedPublicDeclaration; 2] = [
@@ -292,26 +320,25 @@ public machine test_negative_non_canonical_decl_ids_and_empty_name_refused()
             ];
             match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
                 |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved_first);
                     crash Trap;
                 },
-                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_b_init } -> {
-                    mutable resolved_b: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_b_init;
-                    |resolver|::init_side_table(@mutable resolved_b);
-                    let res_b: |loader|::ImportedInterfaceLoadResult = |loader|::resolve_imported_interfaces_into_side_table(
-                        @mutable resolved_b,
+                |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_second_init } -> {
+                    mutable resolved_second: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move resolved_second_init;
+                    |resolver|::init_side_table(@mutable resolved_second);
+                    let empty_name_outcome: |loader|::ImportedInterfaceLoadResult = |loader|::resolve_imported_interfaces_into_side_table(
+                        @mutable resolved_second,
                         @interfaces[..],
                         @empty_name_declarations[..],
                         @names[..],
-                        @machines[..],
-                        @mutable bound_flags[..],
-                        @mutable out_bindings[..],
-                        @mutable out_machines[..]
+                        @machines[..]
                     );
-                    require_ok(!res_b.ok && res_b.refusal_kind == |resolved_syntax_side_table|::REFUSAL_INVALID_IMPORTED_INTERFACE);
-                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved_b);
+                    require_ok(!empty_name_outcome.ok && empty_name_outcome.refusal_kind == |resolved_syntax_side_table|::REFUSAL_INVALID_IMPORTED_INTERFACE);
+                    require_ok(resolved_second.imported_interfaces.length == 0u64 && resolved_second.imported_bindings.length == 0u64);
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved_second);
                 }
             };
-            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved_a);
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved_first);
         }
     };
 }
@@ -331,21 +358,16 @@ public machine test_negative_zero_machine_digest_refused()
             let declarations: [|imported_interfaces|::ImportedPublicDeclaration; 1] = [|imported_interfaces|::ImportedPublicDeclaration { decl_id: 5u64, kind: |imported_interfaces|::IMPORTED_DECL_KIND_MACHINE, name_start: 0u64, name_len: 4u64, flags: 1u32, abi_hash: 99u64 }];
             let bad_machines: [|imported_interfaces|::ImportedMachineSummary; 1] = [|imported_interfaces|::ImportedMachineSummary { decl_id: 5u64, reaches_mask: 0u64, write_frame: 0u64, ret_lo: 0i64, ret_hi: 10i64, abi_hash: 99u64, crashes_mask: 0u32, flags: 1u32, frame_bytes: 0u32, code_offset: 0u32, content_sha256: |imported_interfaces|::bytes32_zero() }];
             let interfaces: [|imported_interfaces|::ImportedInterfaceHeader; 1] = [|imported_interfaces|::ImportedInterfaceHeader { package_id: 3u64, program_fingerprint: make_digest(1u8), abi_hash: make_digest(2u8), content_sha256: make_digest(3u8), decl_start: 0u64, decl_count: 1u64, machine_start: 0u64, machine_count: 1u64 }];
-            mutable bound_flags: [bool8; 2] = [false, false];
-            mutable out_bindings: [|imported_interfaces|::ImportedSymbolBinding; 2];
-            mutable out_machines: [|imported_interfaces|::ResolvedImportedMachine; 2];
 
             let outcome: |loader|::ImportedInterfaceLoadResult = |loader|::resolve_imported_interfaces_into_side_table(
                 @mutable resolved,
                 @interfaces[..],
                 @declarations[..],
                 @names[..],
-                @bad_machines[..],
-                @mutable bound_flags[..],
-                @mutable out_bindings[..],
-                @mutable out_machines[..]
+                @bad_machines[..]
             );
             require_ok(!outcome.ok && outcome.refusal_kind == |resolved_syntax_side_table|::REFUSAL_INVALID_IMPORTED_INTERFACE);
+            require_ok(resolved.imported_interfaces.length == 0u64 && resolved.imported_bindings.length == 0u64 && resolved.imported_machines.length == 0u64);
             |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
         }
     };
