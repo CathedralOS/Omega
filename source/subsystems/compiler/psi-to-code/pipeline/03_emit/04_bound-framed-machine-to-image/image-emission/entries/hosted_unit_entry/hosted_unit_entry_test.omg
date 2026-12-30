@@ -134,34 +134,59 @@ public machine test_surface_stack_and_region_checks()
     let single_regions: [|hosted_unit_entry|::ExecutableRegion; 2] = [
         |hosted_unit_entry|::ExecutableRegion {
             is_compiler_function: true,
+            is_import_thunk: false,
             symbol_id: 7u64,
             section_offset: 32u64,
             byte_count: 16u64
         },
         |hosted_unit_entry|::ExecutableRegion {
             is_compiler_function: false,
+            is_import_thunk: true,
             symbol_id: 7u64,
             section_offset: 32u64,
             byte_count: 16u64
         }
     ];
     assert_true(|hosted_unit_entry|::unique_region(@single_regions[..], 7u64, 32u64, 16u64));
+    let single_thunk: |hosted_unit_entry|::U64Result = |hosted_unit_entry|::unique_import_thunk_offset(@single_regions[..], 7u64);
+    assert_true(single_thunk.ok && single_thunk.value == 32u64);
+    assert_true(!|hosted_unit_entry|::unique_import_thunk_offset(@single_regions[..], 8u64).ok);
 
     let dup_regions: [|hosted_unit_entry|::ExecutableRegion; 2] = [
         |hosted_unit_entry|::ExecutableRegion {
             is_compiler_function: true,
+            is_import_thunk: false,
             symbol_id: 7u64,
             section_offset: 32u64,
             byte_count: 16u64
         },
         |hosted_unit_entry|::ExecutableRegion {
             is_compiler_function: true,
+            is_import_thunk: false,
             symbol_id: 7u64,
             section_offset: 32u64,
             byte_count: 16u64
         }
     ];
     assert_true(!|hosted_unit_entry|::unique_region(@dup_regions[..], 7u64, 32u64, 16u64));
+
+    let dup_thunks: [|hosted_unit_entry|::ExecutableRegion; 2] = [
+        |hosted_unit_entry|::ExecutableRegion {
+            is_compiler_function: false,
+            is_import_thunk: true,
+            symbol_id: 9u64,
+            section_offset: 64u64,
+            byte_count: 6u64
+        },
+        |hosted_unit_entry|::ExecutableRegion {
+            is_compiler_function: false,
+            is_import_thunk: true,
+            symbol_id: 9u64,
+            section_offset: 80u64,
+            byte_count: 6u64
+        }
+    ];
+    assert_true(!|hosted_unit_entry|::unique_import_thunk_offset(@dup_thunks[..], 9u64).ok);
 }
 
 public machine test_pe_elf_macho_and_x86_owned_entry_checks()
@@ -295,7 +320,18 @@ public machine test_pe_elf_macho_and_x86_owned_entry_checks()
         0x10000u64,
         0x0ff00u64,
         0x20000u64,
-        parts
+        parts,
+        |hosted_unit_entry|::OptionalAddress::Absent
+    ));
+    // Non-Windows owned entries must reject an extraneous exit thunk address.
+    assert_true(!|hosted_unit_entry|::validate_x86_64_owned_entry_bytes(
+        |target_profile|::PROFILE_MACOS_X64,
+        @shim[..],
+        0x10000u64,
+        0x0ff00u64,
+        0x20000u64,
+        parts,
+        |hosted_unit_entry|::OptionalAddress::Present { address: 0x0ff80u64 }
     ));
     // Tampering a single byte rejects.
     shim[28] = 0x90u8;
@@ -305,7 +341,8 @@ public machine test_pe_elf_macho_and_x86_owned_entry_checks()
         0x10000u64,
         0x0ff00u64,
         0x20000u64,
-        parts
+        parts,
+        |hosted_unit_entry|::OptionalAddress::Absent
     ));
 }
 
@@ -495,9 +532,10 @@ public machine test_loader_entry_matching_all_targets()
         text_address: 0x401000,
         artifact_text_bytes: 32,
         backing: |hosted|::HostedStackBacking::Linux { mapping_bytes: 0 },
-        placement: |hosted_unit_entry|::UnitPlacement::Unallocated
+        placement: |hosted_unit_entry|::UnitPlacement::Unallocated,
+        exit_thunk_symbol: |hosted_unit_entry|::OptionalSymbolId::Absent
     };
-    let regions: [|hosted_unit_entry|::ExecutableRegion; 1] = [|hosted_unit_entry|::ExecutableRegion { is_compiler_function: true, symbol_id: 3, section_offset: 32, byte_count: 16 }];
+    let regions: [|hosted_unit_entry|::ExecutableRegion; 1] = [|hosted_unit_entry|::ExecutableRegion { is_compiler_function: true, is_import_thunk: false, symbol_id: 3, section_offset: 32, byte_count: 16 }];
     let extents: [|recipe|::PrivateRamExtent; 0] = [];
     let finite: |demand|::StackDemandResult = measured_stack(input.profile, 7, 48, false);
     assert_true(|hosted_unit_entry|::validate_unit_shim(input, finite, @regions[..], @extents[..], @elf[128..176], @elf[..]));
@@ -550,7 +588,7 @@ public machine test_loader_entry_matching_all_targets()
     put_u16_le(@mutable elf[..], 270, 0x0f05u16);
     elf[272] = 0x0b;
     let mapped: |demand|::StackDemandResult = measured_stack(input.profile, 7, 8323065, false);
-    let mapped_regions: [|hosted_unit_entry|::ExecutableRegion; 1] = [|hosted_unit_entry|::ExecutableRegion { is_compiler_function: true, symbol_id: 3, section_offset: 32, byte_count: 113 }];
+    let mapped_regions: [|hosted_unit_entry|::ExecutableRegion; 1] = [|hosted_unit_entry|::ExecutableRegion { is_compiler_function: true, is_import_thunk: false, symbol_id: 3, section_offset: 32, byte_count: 113 }];
     assert_true(!|hosted_unit_entry|::validate_unit_shim(input, mapped, @mapped_regions[..], @extents[..], @elf[128..273], @elf[..]));
     input.backing = |hosted|::HostedStackBacking::Linux { mapping_bytes: 8519680 };
     assert_true(|hosted_unit_entry|::validate_unit_shim(input, mapped, @mapped_regions[..], @extents[..], @elf[128..273], @elf[..]));
@@ -576,9 +614,10 @@ public machine test_loader_entry_matching_all_targets()
         text_address: 0x401000,
         artifact_text_bytes: 32,
         backing: |hosted|::HostedStackBacking::Linux { mapping_bytes: 8519680 },
-        placement: |hosted_unit_entry|::UnitPlacement::Unallocated
+        placement: |hosted_unit_entry|::UnitPlacement::Unallocated,
+        exit_thunk_symbol: |hosted_unit_entry|::OptionalSymbolId::Absent
     };
-    let arm_regions: [|hosted_unit_entry|::ExecutableRegion; 1] = [|hosted_unit_entry|::ExecutableRegion { is_compiler_function: true, symbol_id: 3, section_offset: 32, byte_count: 124 }];
+    let arm_regions: [|hosted_unit_entry|::ExecutableRegion; 1] = [|hosted_unit_entry|::ExecutableRegion { is_compiler_function: true, is_import_thunk: false, symbol_id: 3, section_offset: 32, byte_count: 124 }];
     let arm_demand: |demand|::StackDemandResult = measured_stack(arm.profile, 7, 8323073, false);
     assert_true(|hosted_unit_entry|::validate_unit_shim(arm, arm_demand, @arm_regions[..], @extents[..], @elf[128..], @elf[..]));
     elf[264] = 0;
@@ -622,7 +661,8 @@ public machine test_owned_stack_partitions_and_x64_validation()
         16448,
         16384,
         24576,
-        placed.partitions
+        placed.partitions,
+        |hosted_unit_entry|::OptionalAddress::Absent
     ));
     linux_owned_shim[3] = 0;
     assert_true(!|hosted_unit_entry|::validate_x86_64_owned_entry_bytes(
@@ -631,7 +671,8 @@ public machine test_owned_stack_partitions_and_x64_validation()
         16448,
         16384,
         24576,
-        placed.partitions
+        placed.partitions,
+        |hosted_unit_entry|::OptionalAddress::Absent
     ));
 
     linux_owned_shim[3] = 201;
@@ -643,14 +684,23 @@ public machine test_owned_stack_partitions_and_x64_validation()
     // Unsupported target profile must fail closed across stack sizing and entry verification.
     let bad_target_stack: |hosted_unit_entry|::U64Result = |hosted_unit_entry|::compute_owned_stack_bytes(40u64, 99u8);
     assert_true(!bad_target_stack.ok);
-    assert_true(!|hosted_unit_entry|::validate_x86_64_owned_entry_bytes(99u8, @linux_owned_shim[..], 16448u64, 16384u64, 24576u64, placed.partitions));
+    assert_true(!|hosted_unit_entry|::validate_x86_64_owned_entry_bytes(
+        99u8,
+        @linux_owned_shim[..],
+        16448u64,
+        16384u64,
+        24576u64,
+        placed.partitions,
+        |hosted_unit_entry|::OptionalAddress::Absent
+    ));
     assert_true(!|hosted_unit_entry|::validate_x86_64_owned_entry_bytes(
         |target_profile|::PROFILE_LINUX_ARM64,
         @linux_owned_shim[..],
         16448u64,
         16384u64,
         24576u64,
-        placed.partitions
+        placed.partitions,
+        |hosted_unit_entry|::OptionalAddress::Absent
     ));
 }
 
@@ -674,16 +724,17 @@ public machine test_owned_windows_entry_binds_image_body_and_demand()
     // Optional header at 0x58: magic=0x20b, AddressOfEntryPoint at +16 = 0x1010
     put_u16_le(@mutable pe[..], 0x58u64, 0x020bu16);
     put_u32_le(@mutable pe[..], 0x68u64, 0x1010u32);
-    // First section at 0x58 + 24 = 0x70: ".text\0\0\0", VA=0x1000, raw_size=49, raw_ptr=0xc0
+    // First section at 0x58 + 24 = 0x70: ".text\0\0\0", VA=0x1000, raw_size=57 (16 + 41), raw_ptr=0xc0
     pe[0x70] = 46u8;
     pe[0x71] = 116u8;
     pe[0x72] = 101u8;
     pe[0x73] = 120u8;
     pe[0x74] = 116u8;
     put_u32_le(@mutable pe[..], 0x7cu64, 0x1000u32);
-    put_u32_le(@mutable pe[..], 0x80u64, 49u32);
+    put_u32_le(@mutable pe[..], 0x80u64, 57u32);
     put_u32_le(@mutable pe[..], 0x84u64, 0xc0u32);
-    // Save RSP at 0x6010, load 0x6070, reserve shadow space, call 0x4000 and restore.
+    // Save RSP at 0x6010, load 0x6070, reserve shadow space, call 0x4000, restore RSP,
+    // reserve 40-byte call frame on loader stack, zero ECX, and call ExitProcess thunk at 0x4080.
     pe[208] = 72;
     pe[209] = 137;
     pe[210] = 37;
@@ -714,9 +765,15 @@ public machine test_owned_windows_entry_binds_image_body_and_demand()
     pe[235] = 31;
     pe[236] = 0;
     pe[237] = 0;
-    pe[238] = 49;
-    pe[239] = 192;
-    pe[240] = 195;
+    // sub rsp, 40; xor ecx, ecx; call 0x4080 (next_ip = 0x4039, disp = 0x47)
+    pe[238] = 0x48u8;
+    pe[239] = 0x83u8;
+    pe[240] = 0xecu8;
+    pe[241] = 40u8;
+    pe[242] = 0x31u8;
+    pe[243] = 0xc9u8;
+    pe[244] = 0xe8u8;
+    put_u32_le(@mutable pe[..], 245u64, 0x47u32);
 
     let extents: [|recipe|::PrivateRamExtent; 0] = [];
     let input: |hosted_unit_entry|::UnitEntry = |hosted_unit_entry|::UnitEntry {
@@ -740,24 +797,84 @@ public machine test_owned_windows_entry_binds_image_body_and_demand()
                 allocation_offset: 112,
                 end_offset: 112
             }
-        }
+        },
+        exit_thunk_symbol: |hosted_unit_entry|::OptionalSymbolId::Present { symbol_id: 99u64 }
     };
-    let regions: [|hosted_unit_entry|::ExecutableRegion; 1] = [|hosted_unit_entry|::ExecutableRegion { is_compiler_function: true, symbol_id: 3, section_offset: 16, byte_count: 33 }];
+    let regions: [|hosted_unit_entry|::ExecutableRegion; 2] = [
+        |hosted_unit_entry|::ExecutableRegion {
+            is_compiler_function: true,
+            is_import_thunk: false,
+            symbol_id: 3,
+            section_offset: 16,
+            byte_count: 41
+        },
+        |hosted_unit_entry|::ExecutableRegion {
+            is_compiler_function: false,
+            is_import_thunk: true,
+            symbol_id: 99,
+            section_offset: 0x80,
+            byte_count: 6
+        }
+    ];
     let finite: |demand|::StackDemandResult = measured_stack(input.profile, 7, 40, false);
-    assert_true(|hosted_unit_entry|::validate_unit_shim(input, finite, @regions[..], @extents[..], @pe[192..241], @pe[..]));
-    assert_true(!|hosted_unit_entry|::validate_unit_shim(input, measured_stack(input.profile, 7, 64, false), @regions[..], @extents[..], @pe[192..241], @pe[..]));
-    assert_true(!|hosted_unit_entry|::validate_unit_shim(input, measured_stack(input.profile, 7, 40, true), @regions[..], @extents[..], @pe[192..241], @pe[..]));
+    assert_true(|hosted_unit_entry|::validate_unit_shim(input, finite, @regions[..], @extents[..], @pe[192..249], @pe[..]));
+    // Direct x86-64 owned-entry checks: missing or shifted ExitProcess thunk address must fail closed.
+    let win_parts: |storage|::HostedEntryPartitions = |storage|::HostedEntryPartitions {
+        saved_continuation_offset: 16,
+        stack_offset: 32,
+        stack_byte_count: 80,
+        allocation_offset: 112,
+        end_offset: 112
+    };
+    assert_true(|hosted_unit_entry|::validate_x86_64_owned_entry_bytes(
+        |target_profile|::PROFILE_WINDOWS_X64,
+        @pe[208..249],
+        0x4010u64,
+        0x4000u64,
+        0x6000u64,
+        win_parts,
+        |hosted_unit_entry|::OptionalAddress::Present { address: 0x4080u64 }
+    ));
+    assert_true(!|hosted_unit_entry|::validate_x86_64_owned_entry_bytes(
+        |target_profile|::PROFILE_WINDOWS_X64,
+        @pe[208..249],
+        0x4010u64,
+        0x4000u64,
+        0x6000u64,
+        win_parts,
+        |hosted_unit_entry|::OptionalAddress::Absent
+    ));
+    assert_true(!|hosted_unit_entry|::validate_x86_64_owned_entry_bytes(
+        |target_profile|::PROFILE_WINDOWS_X64,
+        @pe[208..249],
+        0x4010u64,
+        0x4000u64,
+        0x6000u64,
+        win_parts,
+        |hosted_unit_entry|::OptionalAddress::Present { address: 0x4084u64 }
+    ));
+    // Missing import thunk region or absent exit_thunk_symbol fails closed.
+    assert_true(!|hosted_unit_entry|::validate_unit_shim(input, finite, @regions[..1], @extents[..], @pe[192..249], @pe[..]));
+    assert_true(!|hosted_unit_entry|::validate_unit_shim(input, measured_stack(input.profile, 7, 64, false), @regions[..], @extents[..], @pe[192..249], @pe[..]));
+    assert_true(!|hosted_unit_entry|::validate_unit_shim(input, measured_stack(input.profile, 7, 40, true), @regions[..], @extents[..], @pe[192..249], @pe[..]));
     mutable wrong: |hosted_unit_entry|::UnitEntry = input;
+    wrong.exit_thunk_symbol = |hosted_unit_entry|::OptionalSymbolId::Absent;
+    assert_true(!|hosted_unit_entry|::validate_unit_shim(wrong, finite, @regions[..], @extents[..], @pe[192..249], @pe[..]));
+    wrong.exit_thunk_symbol = input.exit_thunk_symbol;
     wrong.backing = |hosted|::HostedStackBacking::Loader { reserve: 8388608 };
-    assert_true(!|hosted_unit_entry|::validate_unit_shim(wrong, finite, @regions[..], @extents[..], @pe[192..241], @pe[..]));
+    assert_true(!|hosted_unit_entry|::validate_unit_shim(wrong, finite, @regions[..], @extents[..], @pe[192..249], @pe[..]));
     wrong.backing = |hosted|::HostedStackBacking::Owned {
         layout: |hosted|::HostedStackLayout { stack_byte_count: 80, minimum_end: 97 }
     };
-    assert_true(!|hosted_unit_entry|::validate_unit_shim(wrong, finite, @regions[..], @extents[..], @pe[192..241], @pe[..]));
+    assert_true(!|hosted_unit_entry|::validate_unit_shim(wrong, finite, @regions[..], @extents[..], @pe[192..249], @pe[..]));
+    pe[241] = 32u8;
+    assert_true(!|hosted_unit_entry|::validate_unit_shim(input, finite, @regions[..], @extents[..], @pe[192..249], @pe[..]));
+    pe[241] = 40u8;
     pe[225] = 0;
-    assert_true(!|hosted_unit_entry|::validate_unit_shim(input, finite, @regions[..], @extents[..], @pe[192..241], @pe[..]));
+    assert_true(!|hosted_unit_entry|::validate_unit_shim(input, finite, @regions[..], @extents[..], @pe[192..249], @pe[..]));
 
-    // PE Arm64. The same stack dimensions follow from an 80-byte frame.
+    // PE Arm64. The same stack dimensions follow from an 80-byte frame,
+    // restoring SP from scratch (ldr x10, [x9]; sub sp, x10, #64), zeroing W0, and calling ExitProcess at 0x4080.
     put_u16_le(@mutable pe[..], 0x44, 0xaa64u16);
     put_u32_le(@mutable pe[..], 0x80, 72);
     put_u32_le(@mutable pe[..], 208, 0xd0000009u32);
@@ -770,10 +887,10 @@ public machine test_owned_windows_entry_binds_image_body_and_demand()
     put_u32_le(@mutable pe[..], 236, 0x97fffff5u32);
     put_u32_le(@mutable pe[..], 240, 0xd0000009u32);
     put_u32_le(@mutable pe[..], 244, 0x91004129u32);
-    put_u32_le(@mutable pe[..], 248, 0xa940792au32);
-    put_u32_le(@mutable pe[..], 252, 0x9100015fu32);
+    put_u32_le(@mutable pe[..], 248, 0xf940012au32);
+    put_u32_le(@mutable pe[..], 252, 0xd101015fu32);
     put_u32_le(@mutable pe[..], 256, 0x52800000u32);
-    put_u32_le(@mutable pe[..], 260, 0xd65f03c0u32);
+    put_u32_le(@mutable pe[..], 260, 0x9400000fu32);
 
     let arm: |hosted_unit_entry|::UnitEntry = |hosted_unit_entry|::UnitEntry {
         profile: |target_profile|::PROFILE_WINDOWS_ARM64,
@@ -783,11 +900,42 @@ public machine test_owned_windows_entry_binds_image_body_and_demand()
         text_address: 0x4000,
         artifact_text_bytes: 16,
         backing: input.backing,
-        placement: input.placement
+        placement: input.placement,
+        exit_thunk_symbol: |hosted_unit_entry|::OptionalSymbolId::Present { symbol_id: 99u64 }
     };
-    let arm_regions: [|hosted_unit_entry|::ExecutableRegion; 1] = [|hosted_unit_entry|::ExecutableRegion { is_compiler_function: true, symbol_id: 3, section_offset: 16, byte_count: 56 }];
+    let arm_regions: [|hosted_unit_entry|::ExecutableRegion; 2] = [
+        |hosted_unit_entry|::ExecutableRegion {
+            is_compiler_function: true,
+            is_import_thunk: false,
+            symbol_id: 3,
+            section_offset: 16,
+            byte_count: 56
+        },
+        |hosted_unit_entry|::ExecutableRegion {
+            is_compiler_function: false,
+            is_import_thunk: true,
+            symbol_id: 99,
+            section_offset: 0x80,
+            byte_count: 16
+        }
+    ];
     let arm_demand: |demand|::StackDemandResult = measured_stack(arm.profile, 7, 80, false);
     assert_true(|hosted_unit_entry|::validate_unit_shim(arm, arm_demand, @arm_regions[..], @extents[..], @pe[192..], @pe[..]));
+    // Missing import thunk or wrong BL target must fail closed.
+    assert_true(!|hosted_unit_entry|::validate_unit_shim(arm, arm_demand, @arm_regions[..1], @extents[..], @pe[192..], @pe[..]));
+    put_u32_le(@mutable pe[..], 260, 0x94000010u32);
+    assert_true(!|hosted_unit_entry|::validate_unit_shim(arm, arm_demand, @arm_regions[..], @extents[..], @pe[192..], @pe[..]));
+    // Legacy return-zero tail must be rejected on Windows ARM64.
+    put_u32_le(@mutable pe[..], 248, 0xa940792au32);
+    put_u32_le(@mutable pe[..], 252, 0x9100015fu32);
+    put_u32_le(@mutable pe[..], 256, 0x52800000u32);
+    put_u32_le(@mutable pe[..], 260, 0xd65f03c0u32);
+    assert_true(!|hosted_unit_entry|::validate_unit_shim(arm, arm_demand, @arm_regions[..], @extents[..], @pe[192..], @pe[..]));
+    // Restore valid exit tail and check earlier corruption cases.
+    put_u32_le(@mutable pe[..], 248, 0xf940012au32);
+    put_u32_le(@mutable pe[..], 252, 0xd101015fu32);
+    put_u32_le(@mutable pe[..], 256, 0x52800000u32);
+    put_u32_le(@mutable pe[..], 260, 0x9400000fu32);
     pe[228] = 0;
     assert_true(!|hosted_unit_entry|::validate_unit_shim(arm, arm_demand, @arm_regions[..], @extents[..], @pe[192..], @pe[..]));
     pe[228] = 0x4a;

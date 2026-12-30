@@ -259,16 +259,43 @@ public machine compute_runtime_order(
     outcome
 }
 
+machine has_windows_process_exit(
+    profile: u8
+) -> bool8 {
+    profile == |target_profile|::PROFILE_WINDOWS_X64 || profile == |target_profile|::PROFILE_WINDOWS_ARM64
+}
+
+// A raw PE entry returns from just the primary thread. Even an independent
+// component import can leave loader workers alive after the body returns.
+machine plan_windows_exit(
+    target: u8,
+    operations: @mutable [|recipe|::HostedEntryOperation],
+    operation_count: u64
+) -> EmitStepResult {
+    let after_status: EmitStepResult = match {
+        target == |target_profile|::PROFILE_WINDOWS_X64 -> push_x86_fixed(operations, operation_count, |recipe|::X86_TMPL_WINDOWS_EXIT_STATUS_ZERO),
+        target == |target_profile|::PROFILE_WINDOWS_ARM64 -> push_a64_fixed(operations, operation_count, |recipe|::A64_TMPL_WINDOWS_EXIT_STATUS_ZERO),
+        _ -> EmitStepResult {
+                status: STATUS_UNSUPPORTED_TARGET_OR_MODE,
+                op_count: operation_count
+            }
+    };
+    let outcome: EmitStepResult = match after_status.status == STATUS_OK {
+        false -> after_status,
+        true -> push_call(operations, after_status.op_count, |recipe|::EntrySymbol::Import { index: 0u64 })
+    };
+    outcome
+}
+
 machine plan_loader(
     target: u8,
     arch: u8,
     operations: @mutable [|recipe|::HostedEntryOperation],
     operation_count: u64
 ) -> EmitStepResult {
-    // A foreign call can leave Windows worker threads running. Returning from
-    // the raw PE entry ends only this thread; exit after the body cleans up (#16042).
-    let outcome: EmitStepResult = match target == |target_profile|::PROFILE_WINDOWS_X64 || target == |target_profile|::PROFILE_WINDOWS_ARM64 {
+    let outcome: EmitStepResult = match has_windows_process_exit(target) {
         true -> {
+            // Reuse the aligned call frame for the body and process exit.
             let after_save_loader_frame: EmitStepResult = match target == |target_profile|::PROFILE_WINDOWS_X64 {
                 true -> push_op(operations, operation_count, |recipe|::HostedEntryOperation::X86Stack { bytes: 40u32, release: false }),
                 false -> push_a64_fixed(operations, operation_count, |recipe|::A64_TMPL_SAVE_LOADER_FRAME)
@@ -279,16 +306,7 @@ machine plan_loader(
                     let after_call_body: EmitStepResult = push_call(operations, after_save_loader_frame.op_count, |recipe|::EntrySymbol::Body);
                     match after_call_body.status == STATUS_OK {
                         false -> after_call_body,
-                        true -> {
-                            let r2: EmitStepResult = match target == |target_profile|::PROFILE_WINDOWS_X64 {
-                                true -> push_x86_fixed(operations, after_call_body.op_count, |recipe|::X86_TMPL_WINDOWS_EXIT_STATUS_ZERO),
-                                false -> push_a64_fixed(operations, after_call_body.op_count, |recipe|::A64_TMPL_WINDOWS_EXIT_STATUS_ZERO)
-                            };
-                            match r2.status == STATUS_OK {
-                                false -> r2,
-                                true -> push_call(operations, r2.op_count, |recipe|::EntrySymbol::Import { index: 0u64 })
-                            }
-                        }
+                        true -> plan_windows_exit(target, operations, after_call_body.op_count)
                     }
                 }
             }
@@ -674,13 +692,33 @@ machine plan_aarch64(
                                                                                     );
                                                                                     match r8.status == STATUS_OK {
                                                                                         false -> r8,
-                                                                                        true -> {
-                                                                                            let c_tpl: u8 = match returns_to_loader(target) {
-                                                                                                true -> |recipe|::A64_TMPL_DARWIN_COMPLETE,
-                                                                                                false -> |recipe|::A64_TMPL_LINUX_COMPLETE
-                                                                                            };
-                                                                                            push_a64_fixed(operations, r8.op_count, c_tpl)
-                                                                                        }
+                                                                                        true ->
+                                                                                            match has_windows_process_exit(target) {
+                                                                                                true -> {
+                                                                                                    // SaveStackLink stores the original SP in the first scratch word.
+                                                                                                    let after_restore_stack: EmitStepResult = push_a64_fixed(
+                                                                                                        operations,
+                                                                                                        r8.op_count,
+                                                                                                        |recipe|::A64_TMPL_WINDOWS_RESTORE_OBSERVER_STACK
+                                                                                                    );
+                                                                                                    match after_restore_stack.status == STATUS_OK {
+                                                                                                        false -> after_restore_stack,
+                                                                                                        true ->
+                                                                                                            plan_windows_exit(
+                                                                                                                target,
+                                                                                                                operations,
+                                                                                                                after_restore_stack.op_count
+                                                                                                            )
+                                                                                                    }
+                                                                                                },
+                                                                                                false -> {
+                                                                                                    let completion_template: u8 = match returns_to_loader(target) {
+                                                                                                        true -> |recipe|::A64_TMPL_DARWIN_COMPLETE,
+                                                                                                        false -> |recipe|::A64_TMPL_LINUX_COMPLETE
+                                                                                                    };
+                                                                                                    push_a64_fixed(operations, r8.op_count, completion_template)
+                                                                                                }
+                                                                                            }
                                                                                     }
                                                                                 }
                                                                             }
@@ -2714,13 +2752,28 @@ machine plan_owned_stack_x64(
                                     );
                                     match after_ref_scratch_2.status == STATUS_OK {
                                         false -> after_ref_scratch_2,
-                                        true -> {
-                                            let exit_tpl: u8 = match target == |target_profile|::PROFILE_LINUX_X64 {
-                                                true -> |recipe|::X86_TMPL_LINUX_UNIT_EXIT_ZERO,
-                                                false -> |recipe|::X86_TMPL_RETURN_ZERO
-                                            };
-                                            push_x86_fixed(operations, after_ref_scratch_2.op_count, exit_tpl)
-                                        }
+                                        true ->
+                                            match has_windows_process_exit(target) {
+                                                true -> {
+                                                    // The restored loader stack needs its own aligned Win64 call frame.
+                                                    let after_exit_frame: EmitStepResult = push_op(
+                                                        operations,
+                                                        after_ref_scratch_2.op_count,
+                                                        |recipe|::HostedEntryOperation::X86Stack { bytes: 40u32, release: false }
+                                                    );
+                                                    match after_exit_frame.status == STATUS_OK {
+                                                        false -> after_exit_frame,
+                                                        true -> plan_windows_exit(target, operations, after_exit_frame.op_count)
+                                                    }
+                                                },
+                                                false -> {
+                                                    let exit_template: u8 = match target == |target_profile|::PROFILE_LINUX_X64 {
+                                                        true -> |recipe|::X86_TMPL_LINUX_UNIT_EXIT_ZERO,
+                                                        false -> |recipe|::X86_TMPL_RETURN_ZERO
+                                                    };
+                                                    push_x86_fixed(operations, after_ref_scratch_2.op_count, exit_template)
+                                                }
+                                            }
                                     }
                                 }
                             }
@@ -2842,7 +2895,13 @@ public machine plan_hosted_entry(
                     };
                     let imports: u64 = match mode {
                         |recipe|::HostedEntryMode::LoaderStack { mapping_bytes } ->
-                            match windows {
+                            match has_windows_process_exit(profile) {
+                                true -> 1,
+                                false -> 0
+                            },
+                        |recipe|::HostedEntryMode::LinuxArguments { mapping_bytes } -> 0,
+                        |recipe|::HostedEntryMode::OwnedStack ->
+                            match has_windows_process_exit(profile) {
                                 true -> 1,
                                 false -> 0
                             },
@@ -2850,8 +2909,7 @@ public machine plan_hosted_entry(
                             match windows {
                                 true -> 5,
                                 false -> 0
-                            },
-                        _ -> 0
+                            }
                     };
                     HostedEntryPlanResult {
                         status: STATUS_OK,

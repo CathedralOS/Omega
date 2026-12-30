@@ -14,9 +14,20 @@ public const MAX_U64: u64 = 0xffffffffffffffffu64;
 
 public data ExecutableRegion [copy] {
     is_compiler_function: bool8;
+    is_import_thunk: bool8;
     symbol_id: u64;
     section_offset: u64;
     byte_count: u64;
+}
+
+public data OptionalAddress [copy] {
+    case Absent;
+    case Present(address: u64);
+}
+
+public data OptionalSymbolId [copy] {
+    case Absent;
+    case Present(symbol_id: u64);
 }
 
 public data U64Result [copy] {
@@ -252,7 +263,8 @@ machine unique_region_loop(
                 true -> found == 1u64,
                 false -> {
                     let region: ExecutableRegion = regions[index];
-                    let matches: bool8 = region.is_compiler_function && region.symbol_id == symbol_id && region.section_offset == offset && region.byte_count == byte_count;
+                    let matches: bool8 = region.is_compiler_function && !region.is_import_thunk && region.symbol_id == symbol_id && region.section_offset == offset
+                        && region.byte_count == byte_count;
                     let next_found: u64 = match matches {
                         true -> found + 1u64,
                         false -> found
@@ -271,6 +283,51 @@ public machine unique_region(
     byte_count: u64
 ) -> bool8 {
     unique_region_loop(regions, symbol_id, offset, byte_count, 0u64, 0u64)
+}
+
+// The loader and private-stack checkers must resolve the very same import thunk.
+machine unique_import_thunk_offset_loop(
+    regions: @[ExecutableRegion],
+    symbol_id: u64,
+    index: u64,
+    found_count: u64,
+    found_offset: u64
+) -> U64Result
+    requires index <= regions.length
+    terminates by regions.length - index
+{
+    let outcome: U64Result = match found_count >= 2u64 {
+        true -> U64Result { ok: false, value: 0u64 },
+        false ->
+            match index >= regions.length {
+                true ->
+                    match found_count == 1u64 {
+                        true -> U64Result { ok: true, value: found_offset },
+                        false -> U64Result { ok: false, value: 0u64 }
+                    },
+                false -> {
+                    let region: ExecutableRegion = regions[index];
+                    let matches: bool8 = region.is_import_thunk && !region.is_compiler_function && region.symbol_id == symbol_id;
+                    let next_found_count: u64 = match matches {
+                        true -> found_count + 1u64,
+                        false -> found_count
+                    };
+                    let next_found_offset: u64 = match matches {
+                        true -> region.section_offset,
+                        false -> found_offset
+                    };
+                    unique_import_thunk_offset_loop(regions, symbol_id, index + 1u64, next_found_count, next_found_offset)
+                }
+            }
+    };
+    outcome
+}
+
+public machine unique_import_thunk_offset(
+    regions: @[ExecutableRegion],
+    symbol_id: u64
+) -> U64Result {
+    unique_import_thunk_offset_loop(regions, symbol_id, 0u64, 0u64, 0u64)
 }
 
 machine is_pe_text_name(
@@ -677,10 +734,9 @@ machine macho_scan_sections_loop(
     requires index <= sections
     terminates by sections - index
 {
-    let outcome: MachoTextScan = match !
-    state.ok || index >= sections {
-        true ->
-        state, false -> {
+    let outcome: MachoTextScan = match !state.ok || index >= sections {
+        true -> state,
+        false -> {
             let delta: U64Result = checked_mul_u64(index, 80u64);
             let base: U64Result = checked_add_u64(cursor, 72u64);
             match delta.ok && base.ok {
@@ -723,8 +779,7 @@ machine macho_scan_sections_loop(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -848,15 +903,13 @@ machine macho_scan_commands_loop(
     requires index <= count
     terminates by count - index
 {
-    let outcome: MachoScanState = match !
-    state.ok || index >= count {
-        true ->
-        state, false -> {
+    let outcome: MachoScanState = match !state.ok || index >= count {
+        true -> state,
+        false -> {
             let next_state: MachoScanState = macho_step_command(bytes, commands_end, state);
             macho_scan_commands_loop(bytes, count, commands_end, index + 1u64, next_state)
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -976,25 +1029,61 @@ machine read_rip_relative_pointer(
 machine validate_x86_64_tail(
     target: u8,
     bytes: @[u8],
-    cursor: u64
+    address: u64,
+    cursor: u64,
+    exit_address: OptionalAddress
 ) -> bool8 {
-    let c6: U64Result = match target == |target_profile|::PROFILE_LINUX_X64 {
-        true -> {
-            let linux_tail: [u8; 11] = [
-                0x31u8, 0xffu8, 0xb8u8, 231u8, 0u8, 0u8, 0u8, 0x0fu8, 5u8, 0x0fu8, 0x0bu8
-            ];
-            read_exact_cursor(bytes, cursor, @linux_tail[..])
-        },
+    let is_windows: bool8 = target == |target_profile|::PROFILE_WINDOWS_X64;
+    let has_exit: bool8 = exit_address in OptionalAddress::Present;
+    let outcome: bool8 = match is_windows != has_exit {
+        true -> false,
         false ->
-            match target == |target_profile|::PROFILE_MACOS_X64 || target == |target_profile|::PROFILE_WINDOWS_X64 {
-                true -> {
-                    let ret_tail: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
-                    read_exact_cursor(bytes, cursor, @ret_tail[..])
-                },
-                false -> U64Result { ok: false, value: 0u64 }
+            match target == |target_profile|::PROFILE_WINDOWS_X64 {
+                true ->
+                    match exit_address {
+                        OptionalAddress::Absent -> false,
+                        OptionalAddress::Present { address as exit_target } -> {
+                            // Aligned call frame on the original loader stack, then zero ECX.
+                            let windows_tail: [u8; 6] = [0x48u8, 0x83u8, 0xecu8, 40u8, 0x31u8, 0xc9u8];
+                            let after_tail: U64Result = read_exact_cursor(bytes, cursor, @windows_tail[..]);
+                            match after_tail.ok {
+                                false -> false,
+                                true -> {
+                                    let call_operation: [u8; 1] = [0xe8u8];
+                                    let after_exit_call: U64Result = read_rip_relative_pointer(
+                                        bytes,
+                                        address,
+                                        after_tail.value,
+                                        @call_operation[..],
+                                        exit_target
+                                    );
+                                    after_exit_call.ok && after_exit_call.value == bytes.length
+                                }
+                            }
+                        }
+                    },
+                false -> {
+                    let after_tail: U64Result = match target == |target_profile|::PROFILE_LINUX_X64 {
+                        true -> {
+                            let linux_tail: [u8; 11] = [
+                                0x31u8, 0xffu8, 0xb8u8, 231u8, 0u8, 0u8, 0u8, 0x0fu8, 5u8, 0x0fu8, 0x0bu8
+                            ];
+                            read_exact_cursor(bytes, cursor, @linux_tail[..])
+                        },
+                        false ->
+                            match target == |target_profile|::PROFILE_MACOS_X64 {
+                                true -> {
+                                    let ret_tail: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
+                                    read_exact_cursor(bytes, cursor, @ret_tail[..])
+                                },
+                                false -> U64Result { ok: false, value: 0u64 }
+                            }
+                    };
+                    after_tail.ok && after_tail.value == bytes.length
+                }
             }
     };
-    c6.ok && c6.value == bytes.length
+    outcome
 }
 
 public machine validate_x86_64_owned_entry_bytes(
@@ -1003,7 +1092,8 @@ public machine validate_x86_64_owned_entry_bytes(
     address: u64,
     entry: u64,
     bss: u64,
-    partitions: |storage|::HostedEntryPartitions
+    partitions: |storage|::HostedEntryPartitions,
+    exit_address: OptionalAddress
 ) -> bool8 {
     let continuation: U64Result = checked_add_u64(bss, partitions.saved_continuation_offset);
     let stack_base: U64Result = checked_add_u64(bss, partitions.stack_offset);
@@ -1053,7 +1143,7 @@ public machine validate_x86_64_owned_entry_bytes(
                                                     );
                                                     match c5.ok {
                                                         false -> false,
-                                                        true -> validate_x86_64_tail(target, bytes, c5.value)
+                                                        true -> validate_x86_64_tail(target, bytes, address, c5.value, exit_address)
                                                     }
                                                 }
                                             }
@@ -1086,6 +1176,7 @@ public data UnitEntry [copy] {
     artifact_text_bytes: u64;
     backing: |hosted|::HostedStackBacking;
     placement: UnitPlacement;
+    exit_thunk_symbol: OptionalSymbolId;
 }
 
 machine image_points_to(
@@ -1170,32 +1261,90 @@ machine validate_loader(
 }
 
 // A Windows Arm64 unit saves SP and LR, switches stacks, calls the body,
-// restores the loader continuation, and returns status zero.
+// restores the loader stack from scratch, and exits through its import thunk.
 machine validate_owned_instructions(
     profile: u8,
     shim: @[u8],
     address: u64,
     body: u64,
     bss: u64,
-    partitions: |storage|::HostedEntryPartitions
+    partitions: |storage|::HostedEntryPartitions,
+    exit_address: OptionalAddress
 ) -> bool8 {
     let outcome: bool8 = match {
-        profile == |target_profile|::PROFILE_WINDOWS_X64 -> validate_x86_64_owned_entry_bytes(profile, shim, address, body, bss, partitions),
+        profile == |target_profile|::PROFILE_WINDOWS_X64 -> validate_x86_64_owned_entry_bytes(profile, shim, address, body, bss, partitions, exit_address),
         profile != |target_profile|::PROFILE_WINDOWS_ARM64 || shim.length != 56 || address > MAX_U64 - 56 -> false,
-        _ -> {
-            let locations: |instructions|::ExpectedAddressesResult = |instructions|::expected_addresses(bss, partitions);
-            locations.ok && |instructions|::verify_aarch64_adrp_add(address, u32_at(shim, 0).value, u32_at(shim, 4).value, 9, locations.saved_continuation)
-                && u32_at(shim, 8).value == 0x910003eau32 && u32_at(shim, 12).value == 0xa900792au32 && |instructions|::verify_aarch64_adrp_add(
-                address + 16,
-                u32_at(shim, 16).value,
-                u32_at(shim, 20).value,
-                10,
-                locations.stack_top
-            ) && u32_at(shim, 24).value == 0x9100015fu32 && |instructions|::verify_aarch64_branch26(address + 28, u32_at(shim, 28).value, true, body)
-                && |instructions|::verify_aarch64_adrp_add(address + 32, u32_at(shim, 32).value, u32_at(shim, 36).value, 9, locations.saved_continuation)
-                && u32_at(shim, 40).value == 0xa940792au32 && u32_at(shim, 44).value == 0x9100015fu32 && u32_at(shim, 48).value == 0x52800000u32
-                && u32_at(shim, 52).value == 0xd65f03c0u32
-        }
+        _ ->
+            match exit_address {
+                OptionalAddress::Absent -> false,
+                OptionalAddress::Present { address as exit_target } -> {
+                    let locations: |instructions|::ExpectedAddressesResult = |instructions|::expected_addresses(bss, partitions);
+                    // Recover SP from scratch, reserve the 64-byte Windows call area, zero W0, and call ExitProcess.
+                    locations.ok && |instructions|::verify_aarch64_adrp_add(
+                        address,
+                        u32_at(shim, 0).value,
+                        u32_at(shim, 4).value,
+                        9,
+                        locations.saved_continuation
+                    ) && u32_at(shim, 8).value == 0x910003eau32 && u32_at(shim, 12).value == 0xa900792au32 && |instructions|::verify_aarch64_adrp_add(
+                        address + 16,
+                        u32_at(shim, 16).value,
+                        u32_at(shim, 20).value,
+                        10,
+                        locations.stack_top
+                    ) && u32_at(shim, 24).value == 0x9100015fu32 && |instructions|::verify_aarch64_branch26(address + 28, u32_at(shim, 28).value, true, body)
+                        && |instructions|::verify_aarch64_adrp_add(
+                        address + 32,
+                        u32_at(shim, 32).value,
+                        u32_at(shim, 36).value,
+                        9,
+                        locations.saved_continuation
+                    ) && u32_at(shim, 40).value == 0xf940012au32 && u32_at(shim, 44).value == 0xd101015fu32 && u32_at(shim, 48).value == 0x52800000u32
+                        && |instructions|::verify_aarch64_branch26(address + 52, u32_at(shim, 52).value, true, exit_target)
+                }
+            }
+    };
+    outcome
+}
+
+data ResolvedExitAddress [copy] {
+    ok: bool8;
+    value: OptionalAddress;
+}
+
+machine resolve_owned_exit_address(
+    profile: u8,
+    text_address: u64,
+    exit_thunk_symbol: OptionalSymbolId,
+    regions: @[ExecutableRegion]
+) -> ResolvedExitAddress {
+    let is_windows: bool8 = profile == |target_profile|::PROFILE_WINDOWS_X64 || profile == |target_profile|::PROFILE_WINDOWS_ARM64;
+    let outcome: ResolvedExitAddress = match is_windows {
+        false ->
+            match exit_thunk_symbol {
+                OptionalSymbolId::Absent -> ResolvedExitAddress { ok: true, value: OptionalAddress::Absent },
+                OptionalSymbolId::Present { symbol_id as _ } -> ResolvedExitAddress { ok: false, value: OptionalAddress::Absent }
+            },
+        true ->
+            match exit_thunk_symbol {
+                OptionalSymbolId::Absent -> ResolvedExitAddress { ok: false, value: OptionalAddress::Absent },
+                OptionalSymbolId::Present { symbol_id } -> {
+                    let thunk_offset: U64Result = unique_import_thunk_offset(regions, symbol_id);
+                    match thunk_offset.ok {
+                        false -> ResolvedExitAddress { ok: false, value: OptionalAddress::Absent },
+                        true -> {
+                            let resolved: U64Result = checked_add_u64(text_address, thunk_offset.value);
+                            match resolved.ok {
+                                false -> ResolvedExitAddress { ok: false, value: OptionalAddress::Absent },
+                                true -> ResolvedExitAddress {
+                                        ok: true,
+                                        value: OptionalAddress::Present { address: resolved.value }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
     };
     outcome
 }
@@ -1225,6 +1374,7 @@ public machine validate_unit_shim(
                             let size: U64Result = compute_owned_stack_bytes(measured.known_stack_bytes, profile);
                             let address: U64Result = checked_add_u64(input.text_address, offset);
                             let body: U64Result = checked_add_u64(input.text_address, input.body_offset);
+                            let resolved_exit: ResolvedExitAddress = resolve_owned_exit_address(profile, input.text_address, input.exit_thunk_symbol, regions);
                             mutable unused: [|storage|::PrivateRamPlacement; 0] = [];
                             let placed: |storage|::PlaceResult = |storage|::place_hosted_entry_partitions(
                                 size.value,
@@ -1249,7 +1399,7 @@ public machine validate_unit_shim(
                                 },
                                 _ -> false
                             };
-                            selected && size.ok && address.ok && body.ok && placed.status == |storage|::STATUS_OK && actual.saved_continuation_offset == partitions.saved_continuation_offset
+                            selected && size.ok && address.ok && body.ok && resolved_exit.ok && placed.status == |storage|::STATUS_OK && actual.saved_continuation_offset == partitions.saved_continuation_offset
                                 && actual.stack_offset == partitions.stack_offset && actual.stack_byte_count == partitions.stack_byte_count && actual.allocation_offset == partitions.allocation_offset
                                 && actual.end_offset == partitions.end_offset && |storage|::validate_hosted_entry_partitions(
                                 |demand|::stack_demand_has_finite_ceiling(measured),
@@ -1258,7 +1408,15 @@ public machine validate_unit_shim(
                                 original_bss,
                                 output_bss,
                                 bss_address
-                            ) == |storage|::STATUS_OK && validate_owned_instructions(profile, shim, address.value, body.value, bss_address, partitions)
+                            ) == |storage|::STATUS_OK && validate_owned_instructions(
+                                profile,
+                                shim,
+                                address.value,
+                                body.value,
+                                bss_address,
+                                partitions,
+                                resolved_exit.value
+                            )
                         }
                     }
             }

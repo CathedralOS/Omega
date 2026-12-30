@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+use hosted_entry_test.omg as hosted_entry_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -6,4 +7,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "entry_planning_hosted" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/bound-framed-machine/physical-recipes" }));
+    _ = builder.tests.group::<|hosted_entry_tests|::HostedEntryPlanTests::run, |hosted_entry_tests|::run_hosted_entry_plan_test>();
 }
