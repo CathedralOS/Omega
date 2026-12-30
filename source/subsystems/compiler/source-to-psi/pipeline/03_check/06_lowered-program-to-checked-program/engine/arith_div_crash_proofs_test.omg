@@ -797,3 +797,201 @@ public machine test_call_result_field_lower_bound_sub_twins()
     require_ok(run_call_result_field_lower_sub_case(2u32) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     require_ok(run_call_result_field_lower_sub_case(3u32) == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
+
+// Exercise the subtraction directly, without an intervening slice check.
+data JoinedEnd [copy] {
+    case Scalar;
+    case Length;
+    case BothLengths;
+    case Identity;
+    case Zero;
+    case Wrapping;
+    case MissingOrder;
+    case Guarded;
+    case ReversedGuard;
+    case Reassigned;
+    case Nested;
+    case NestedZero;
+}
+
+machine build_joined_end(
+    program: @mutable |lpir|::LoweredProgram,
+    example: JoinedEnd
+) -> u32
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let number: u32 = |lowered_types|::TYPE_U64;
+    let collection: bool8 = example in JoinedEnd::Length || example in JoinedEnd::BothLengths || example in JoinedEnd::Zero || example in JoinedEnd::Identity;
+    let limit_type: u32 = match collection {
+        false -> number,
+        true -> {
+            let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0, 0);
+            |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice)
+        }
+    };
+    let limit: u32 = |lpir|::append_local(program, 1, limit_type, true, false);
+    let position: u32 = |lpir|::append_local(program, 2, number, true, example in JoinedEnd::Reassigned);
+    let end: u32 = |lpir|::append_local(program, 3, number, false, false);
+    let entry: u32 = |lpir|::append_block(program);
+    let first: u32 = |lpir|::append_block(program);
+    let second: u32 = |lpir|::append_block(program);
+    let nested: bool8 = example in JoinedEnd::Nested || example in JoinedEnd::NestedZero;
+    let inner_first: u32 = match nested {
+        true -> |lpir|::append_block(program),
+        false -> 0
+    };
+    let inner_second: u32 = match nested {
+        true -> |lpir|::append_block(program),
+        false -> 0
+    };
+    let inner_join: u32 = match nested {
+        true -> |lpir|::append_block(program),
+        false -> 0
+    };
+    let join: u32 = |lpir|::append_block(program);
+
+    |lpir|::begin_block_insts(program, entry);
+    let parameter: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, limit_type, limit, 0, 0);
+    let start: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, number, position, 0, 0);
+    let stop: u32 = match collection {
+        true -> |lpir|::append_inst(program, entry, |lpir|::OP_COLLECTION_LENGTH, number, parameter, 0, 0),
+        false -> parameter
+    };
+    let step: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_CONST_UINT, number, 0, 0, 4294967295);
+    let guarded: bool8 = example in JoinedEnd::Guarded || example in JoinedEnd::ReversedGuard;
+    let contracted: bool8 = !guarded && !(example in JoinedEnd::MissingOrder) && !(example in JoinedEnd::Reassigned);
+    let condition: u32 = match {
+        contracted -> {
+            let remaining: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_SUB, number, stop, start, 0);
+            |lpir|::append_inst(program, entry, |lpir|::OP_GT, |lowered_types|::TYPE_BOOL, remaining, step, 0)
+        },
+        guarded -> |lpir|::append_inst(program, entry, |lpir|::OP_LE, |lowered_types|::TYPE_BOOL, start, stop, 0),
+        _ -> |lpir|::append_inst(program, entry, |lpir|::OP_LT, |lowered_types|::TYPE_BOOL, start, step, 0)
+    };
+    |lpir|::set_block_terminator(program, entry, |lpir|::TERM_BRANCH, condition, 0, first, second);
+
+    |lpir|::begin_block_insts(program, first);
+    let base: u32 = |lpir|::append_inst(program, first, |lpir|::OP_LOAD_LOCAL, number, position, 0, 0);
+    let first_end: u32 = match {
+        example in JoinedEnd::BothLengths || example in JoinedEnd::Guarded -> stop,
+        example in JoinedEnd::ReversedGuard || example in JoinedEnd::Reassigned -> base,
+        example in JoinedEnd::Wrapping -> |lpir|::append_inst(program, first, |lpir|::OP_ADD, number, base, stop, 1),
+        _ -> |lpir|::append_inst(program, first, |lpir|::OP_ADD, number, base, step, 0)
+    };
+    |lpir|::set_block_terminator(program, first, |lpir|::TERM_JUMP, first_end, 0, join, 0);
+    |lpir|::begin_block_insts(program, second);
+    let second_exit: u32 = match nested {
+        false -> second,
+        true -> {
+            let before: u32 = |lpir|::append_inst(program, second, |lpir|::OP_LT, |lowered_types|::TYPE_BOOL, start, stop, 0);
+            |lpir|::set_block_terminator(program, second, |lpir|::TERM_BRANCH, before, 0, inner_first, inner_second);
+            |lpir|::begin_block_insts(program, inner_first);
+            let incoming: u32 = match example in JoinedEnd::NestedZero {
+                true -> |lpir|::append_inst(program, inner_first, |lpir|::OP_CONST_UINT, number, 0, 0, 0),
+                false -> |lpir|::append_inst(program, inner_first, |lpir|::OP_LOAD_LOCAL, number, limit, 0, 0)
+            };
+            |lpir|::set_block_terminator(program, inner_first, |lpir|::TERM_JUMP, incoming, 0, inner_join, 0);
+            |lpir|::begin_block_insts(program, inner_second);
+            let same: u32 = |lpir|::append_inst(program, inner_second, |lpir|::OP_LOAD_LOCAL, number, position, 0, 0);
+            |lpir|::set_block_terminator(program, inner_second, |lpir|::TERM_JUMP, same, 0, inner_join, 0);
+            |lpir|::begin_block_insts(program, inner_join);
+            inner_join
+        }
+    };
+    let second_end: u32 = match {
+        nested -> |lpir|::append_inst(program, inner_join, |lpir|::OP_BLOCK_PARAM, number, 0, 0, 0),
+        example in JoinedEnd::Identity || example in JoinedEnd::Guarded || example in JoinedEnd::Reassigned ->
+            |lpir|::append_inst(program, second, |lpir|::OP_LOAD_LOCAL, number, position, 0, 0),
+        example in JoinedEnd::Zero -> |lpir|::append_inst(program, second, |lpir|::OP_CONST_UINT, number, 0, 0, 0),
+        _ -> stop
+    };
+    |lpir|::set_block_terminator(program, second_exit, |lpir|::TERM_JUMP, second_end, 0, join, 0);
+
+    |lpir|::begin_block_insts(program, join);
+    let joined: u32 = |lpir|::append_inst(program, join, |lpir|::OP_BLOCK_PARAM, number, 0, 0, 0);
+    _ = |lpir|::append_inst(program, join, |lpir|::OP_STORE_LOCAL, number, end, joined, 0);
+    match example in JoinedEnd::Reassigned {
+        true -> {
+            _ = |lpir|::append_inst(program, join, |lpir|::OP_STORE_LOCAL, number, position, stop, 0);
+        },
+        false -> {}
+    };
+    let minuend: u32 = |lpir|::append_inst(program, join, |lpir|::OP_LOAD_LOCAL, number, end, 0, 0);
+    let lower: u32 = |lpir|::append_inst(program, join, |lpir|::OP_LOAD_LOCAL, number, position, 0, 0);
+    let difference: u32 = |lpir|::append_inst(program, join, |lpir|::OP_SUB, number, minuend, lower, 0);
+    |lpir|::set_block_terminator(program, join, |lpir|::TERM_RETURN, difference, 0, 0, 0);
+    let count: u32 = program.block_count;
+    _ = |lpir|::append_machine(program, |fixture|::row(1, number, |fixture|::frame(0, 2, 3), |fixture|::block_range(0, entry, count)));
+    match contracted {
+        true -> {
+            require_ok(|lpir|::append_comparison(
+                program,
+                |lpir|::ParameterComparison {
+                    owner: 0,
+                    carrier: number,
+                    left: position,
+                    right: limit,
+                    left_length: false,
+                    right_length: collection,
+                    relation: |lpir|::ParameterRelation::LessOrEqual
+                },
+                1
+            ));
+        },
+        false -> {}
+    };
+    |lpir|::index_local_stores(program);
+    difference
+}
+
+machine check_joined_end(
+    example: JoinedEnd,
+    expected: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    let difference: u32 = build_joined_end(@mutable program, example);
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    let admitted: bool8 = |cverdict|::is_admitted(@verdict);
+    let refused: bool8 = !verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && verdict.refusal.inst_index == difference;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    require_ok(
+        match expected {
+            true -> admitted,
+            false -> refused
+        }
+    )
+}
+
+public machine test_joined_scalar_and_length_subtraction()
+    satisfies ArithDivCrashProofTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    check_joined_end(JoinedEnd::Scalar, true);
+    check_joined_end(JoinedEnd::Length, true);
+    check_joined_end(JoinedEnd::BothLengths, true);
+    check_joined_end(JoinedEnd::Identity, true);
+    check_joined_end(JoinedEnd::Guarded, true);
+    check_joined_end(JoinedEnd::Nested, true);
+}
+
+public machine test_joined_subtraction_requires_every_arm()
+    satisfies ArithDivCrashProofTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    check_joined_end(JoinedEnd::Zero, false);
+    check_joined_end(JoinedEnd::MissingOrder, false);
+    check_joined_end(JoinedEnd::Wrapping, false);
+    check_joined_end(JoinedEnd::ReversedGuard, false);
+    check_joined_end(JoinedEnd::Reassigned, false);
+    check_joined_end(JoinedEnd::NestedZero, false);
+}

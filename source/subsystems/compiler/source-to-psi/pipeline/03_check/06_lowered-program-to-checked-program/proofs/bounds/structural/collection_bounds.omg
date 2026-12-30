@@ -5506,6 +5506,58 @@ machine branch_chain_proves_value_le(
     }
 }
 
+// A stable local can identify another load of an addend. A mutable
+// binding can only match through the original SSA value.
+machine same_addend(
+    program: @|lowered_program|::LoweredProgram,
+    carrier: u32,
+    lower: u32,
+    addend: u32
+) -> bool8 {
+    let local: u32 = |bounds|::stable_local(program, lower);
+    addend != 0u32 && addend <= program.inst_count && (addend as u64) <= program.insts.length && |lowered_program|::insts_at(program, (addend as u64) - 1u64).type_id == carrier
+        && (lower == addend || (local != 0u32 && local == |bounds|::stable_local(program, addend)))
+}
+
+machine exact_unsigned_sum(
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier: u32,
+    source: u32,
+    instruction: |lowered_program|::LoweredInst
+) -> bool8 {
+    let index: u64 = source as u64;
+    instruction.op == |lowered_program|::OP_ADD && instruction.imm_u64 == 0u64 && instruction.type_id == carrier && |types|::type_kind(@facts.pool, carrier) == |types|::TY_KIND_INT
+        && |types|::type_data_a(@facts.pool, carrier) == 0u32 && index != 0u64 && index <= |checks|::exact_arithmetic_proved_len(verdict) && |checks|::exact_arithmetic_proved_at(
+        verdict,
+        index - 1u64
+    )
+}
+
+machine exact_sum_contains(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier: u32,
+    source: u32,
+    lower: u32
+) -> bool8 {
+    let index: u64 = source as u64;
+    let outcome: bool8 = match index == 0u64 || index > program.insts.length || source > program.inst_count {
+        true -> false,
+        false -> {
+            let sum: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index - 1u64);
+            exact_unsigned_sum(facts, verdict, carrier, source, sum) && (same_addend(program, carrier, lower, sum.arg_a) || same_addend(
+                program,
+                carrier,
+                lower,
+                sum.arg_b
+            ))
+        }
+    };
+    outcome
+}
+
 // Each inequality may already hold at the use. For any missing inequality
 // check every incoming jump, keeping arithmetic and branch evidence local.
 data JoinBound [copy] {
@@ -5659,12 +5711,10 @@ machine scalar_join_bound(
             true -> false,
             false -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index - 1u64);
-                let exact_sum: bool8 = instruction.op == |lowered_program|::OP_ADD && instruction.type_id == |types|::TYPE_U64 && instruction.imm_u64 == 0u64
-                    && index <= |checks|::exact_arithmetic_proved_len(verdict) && |checks|::exact_arithmetic_proved_at(verdict, index - 1u64);
                 let is_length: bool8 = is_same_collection_length(program, facts, history, incoming, collection_value, collection_local);
                 match bound {
                     JoinBound::Upper -> {
-                        let sum: u32 = match exact_sum {
+                        let sum: u32 = match exact_unsigned_sum(facts, verdict, |types|::TYPE_U64, source, instruction) {
                             true -> source,
                             false -> 0u32
                         };
@@ -5686,18 +5736,24 @@ machine scalar_join_bound(
                         )
                     },
                     JoinBound::Lower { start, fits_collection } -> {
-                        // An exact unsigned sum is at least either addend. A new
-                        // load of mutable storage cannot reuse the old value.
-                        let local: u32 = |bounds|::stable_local(program, start);
-                        let includes_start: bool8 = exact_sum && (start == instruction.arg_a || start == instruction.arg_b || (local != 0u32 && (local == |bounds|::stable_local(
+                        exact_sum_contains(program, facts, verdict, |types|::TYPE_U64, source, start) || (fits_collection && is_length) || same_window_expr(
                             program,
-                            instruction.arg_a
-                        ) || local == |bounds|::stable_local(program, instruction.arg_b))));
-                        includes_start || (fits_collection && is_length) || same_window_expr(program, facts, history, start, incoming) || start_le_call_result_lower_bound(
-                            program,
+                            facts,
+                            history,
                             start,
-                            source
-                        ) || branch_chain_proves_value_le(program, facts, history, block_start, block_count, predecessor, start, incoming, branches, 4u64)
+                            incoming
+                        ) || start_le_call_result_lower_bound(program, start, source) || branch_chain_proves_value_le(
+                            program,
+                            facts,
+                            history,
+                            block_start,
+                            block_count,
+                            predecessor,
+                            start,
+                            incoming,
+                            branches,
+                            4u64
+                        )
                     }
                 }
             }
