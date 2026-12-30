@@ -3565,16 +3565,17 @@ machine branch_proves_unsigned_ge_rhs(
             true -> |branch_bounds|::operand(program, facts, verdict, other).range,
             false -> |cverdict|::Interval { .. }
         };
-        let strict_inc: i128 = match strict {
-            true -> 1i128,
-            false -> 0i128
+        // A strict lower bound may fall one short. At i128::MIN every
+        // representable bound already meets the mathematical predecessor.
+        let threshold: i128 = match strict {
+            true -> rhs_max -| 1i128,
+            false -> rhs_max
         };
         let ne_zero_ok: bool8 = rhs_max <= 1i128 && not_equal_zero_operation && ((fwd_base && |branch_bounds|::operand(program, facts, verdict, cmp_r).range.known
             && |branch_bounds|::operand(program, facts, verdict, cmp_r).range.minimum == 0i128 && |branch_bounds|::operand(program, facts, verdict, cmp_r).range.maximum == 0i128)
             || (rev_base && |branch_bounds|::operand(program, facts, verdict, cmp_l).range.known && |branch_bounds|::operand(program, facts, verdict, cmp_l).range.minimum == 0i128
             && |branch_bounds|::operand(program, facts, verdict, cmp_l).range.maximum == 0i128));
-        ne_zero_ok || (other != 0u32 && ((other_iv.known && other_iv.minimum >= 0i128 && (other_iv.minimum >= rhs_max || (strict && other_iv.minimum >= rhs_max - 1i128)))
-            || (strict && rhs_max <= 1i128 && other_iv.known && other_iv.minimum + strict_inc >= rhs_max)))
+        ne_zero_ok || (other != 0u32 && other_iv.known && (other_iv.minimum >= 0i128 || (strict && rhs_max <= 1i128)) && other_iv.minimum >= threshold)
     }
 
     machine guard_ge(
