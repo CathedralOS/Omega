@@ -18,10 +18,10 @@ fn selection_identity_matches_the_published_v6_digest() {
             facts.report_fingerprint().to_le_bytes(),
             facts.identity_digest().as_bytes()[..8]
         );
-        for (plan, key) in facts.plans_with_report_fingerprints() {
+        for (index, (plan, key)) in facts.plans_with_report_fingerprints().enumerate() {
             assert_eq!(
                 key.to_le_bytes(),
-                facts.plan_digest_for(plan).as_bytes()[..8]
+                facts.plan_digests()[index].as_bytes()[..8]
             );
             assert_eq!(key, plan.report_fingerprint());
         }
@@ -69,11 +69,11 @@ fn direct_and_settled_joins_preserve_plan_order_and_evidence() {
         SelectedProviderPlanFacts::from_selected_plans((1..=4).rev().map(plan).collect()).unwrap();
     assert_eq!(joined.plans(), together.plans());
     assert_eq!(joined.identity_digest(), together.identity_digest());
-    for (member, key) in joined.plans_with_report_fingerprints() {
+    for (index, (member, key)) in joined.plans_with_report_fingerprints().enumerate() {
         assert_eq!(member.report_fingerprint(), key);
-        assert_eq!(joined.plan_digest_for(member), member.identity_digest());
+        assert_eq!(joined.plan_digests()[index], member.identity_digest());
         assert_eq!(
-            joined.schema_digest_for(member),
+            joined.plan_schema_digests()[index],
             member.schema_identity_digest()
         );
         assert_eq!(joined.plan_by_exact_evidence(key, member), Some(member));

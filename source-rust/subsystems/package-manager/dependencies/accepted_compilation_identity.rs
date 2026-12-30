@@ -3,7 +3,7 @@
 use crate::lock::PackageLockTarget;
 use crate::resolution::graph::{
     CanonicalSourceClosureSubject, CanonicalSourceClosureSubjectLimits,
-    ExactTargetPackageSourceClosure,
+    ExactTargetPackageSourceClosure, ResolvedSourceIdentity,
 };
 
 /// Package review and ordinary builds bind the same compiler and loaded Omega library.
@@ -58,9 +58,8 @@ pub(super) fn require_current_acceptance(
             .get(index)
             .filter(|previous| previous.key() == current.key())
             .or_else(|| {
-                accepted_packages
-                    .iter()
-                    .find(|previous| previous.key() == current.key())
+                ResolvedSourceIdentity::index_in(accepted_packages, current.key())
+                    .map(|position| &accepted_packages[position])
             })
             .ok_or_else(|| {
                 stale(

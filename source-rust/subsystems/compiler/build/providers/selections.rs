@@ -514,18 +514,6 @@ impl SelectedProviderPlanFacts {
             .then_some(index)
     }
 
-    pub fn plan_digest_for(&self, plan: &ProviderPlan) -> ProviderPlanDigest {
-        self.plan_index_of(plan)
-            .map_or_else(|| plan.identity_digest(), |index| self.plan_digests[index])
-    }
-
-    pub fn schema_digest_for(&self, plan: &ProviderPlan) -> ServiceSchemaDigest {
-        self.plan_index_of(plan).map_or_else(
-            || plan.schema_identity_digest(),
-            |index| self.plan_schema_digests[index],
-        )
-    }
-
     pub fn with_direct_boundary_plans(mut self, plans: Vec<ProviderPlan>) -> Result<Self, String> {
         if plans.is_empty() {
             return Ok(self);
@@ -1114,10 +1102,19 @@ impl SelectedProviderPlanFacts {
         &self,
         requirement: &str,
     ) -> Option<(&ProviderPlan, &crate::plans::ProviderPlanRow)> {
+        let (index, row) = self.selected_requirement_coordinate(requirement)?;
+        Some((&self.plans[index], row))
+    }
+
+    /// The plan index addresses the aligned plan, identity and schema columns.
+    pub fn selected_requirement_coordinate(
+        &self,
+        requirement: &str,
+    ) -> Option<(usize, &crate::plans::ProviderPlanRow)> {
         let (target_requirement, target_plan_fingerprint) =
             self.selected_requirement_target(requirement)?;
-        self.plans_with_report_fingerprints()
-            .find_map(|(plan, fingerprint)| {
+        self.plans_with_report_fingerprints().enumerate().find_map(
+            |(index, (plan, fingerprint))| {
                 if let Some(expected_fp) = target_plan_fingerprint
                     && fingerprint != expected_fp
                 {
@@ -1127,8 +1124,9 @@ impl SelectedProviderPlanFacts {
                 plan.rows
                     .iter()
                     .find(|row| row.requirement_identity == target_id)
-                    .map(|row| (plan, row))
-            })
+                    .map(|row| (index, row))
+            },
+        )
     }
 
     pub fn external_requirement_applications(&self) -> &[SelectedExternalRequirementApplication] {
@@ -1733,23 +1731,25 @@ mod installation_tests {
         for (index, plan) in selected.plans().iter().enumerate() {
             assert_eq!(selected.plan_index_of(plan), Some(index));
             assert_eq!(selected.plan_digests()[index], plan.identity_digest());
-            assert_eq!(selected.plan_digest_for(plan), plan.identity_digest());
             assert_eq!(
                 selected.plan_schema_digests()[index],
                 plan.schema_identity_digest()
             );
+        }
+        // Equal external values have independent identities and no selected coordinate.
+        for external in [&first, &distinct_second] {
+            assert_eq!(selected.plan_index_of(external), None);
+            let index = selected
+                .plans()
+                .iter()
+                .position(|member| member == external)
+                .unwrap();
+            assert_eq!(external.identity_digest(), selected.plan_digests()[index]);
             assert_eq!(
-                selected.schema_digest_for(plan),
-                plan.schema_identity_digest()
+                external.schema_identity_digest(),
+                selected.plan_schema_digests()[index]
             );
         }
-        // External references fall back cleanly to recomputing the plan digest.
-        assert_eq!(selected.plan_index_of(&first), None);
-        assert_eq!(selected.plan_digest_for(&first), first.identity_digest());
-        assert_eq!(
-            selected.schema_digest_for(&distinct_second),
-            distinct_second.schema_identity_digest()
-        );
         assert_eq!(
             selected.identity_digest(),
             selected_closure_identity_digest(

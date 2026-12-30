@@ -417,6 +417,13 @@ impl<'a> Reviewer<'a> {
             return Ok(());
         }
         let (selected_plan, selected_row, _) = self.context.selected_requirement(requirement)?;
+        let plan_index = self
+            .context
+            .selected
+            .plan_index_of(selected_plan)
+            .ok_or("reachable requirement lost its selected provider plan")?;
+        let schema = self.context.selected.plan_schema_digests()[plan_index];
+        let provider_plan = self.context.selected.plan_digests()[plan_index];
         if let Some(authority) = self.context.component_authority(boundary)? {
             for leaf in authority.review().leaves() {
                 match leaf.custody() {
@@ -479,12 +486,12 @@ impl<'a> Reviewer<'a> {
                     }
                     terminal_authority_receipts::TerminalAuthorityClosureCustody::ProgramRoot { .. } => {
                         self.admit_leaf(
-                            self.context.selected.schema_digest_for(selected_plan),
+                            schema,
                             requirement,
                             selected_plan
                                 .identities
                                 .text(selected_row.declared_requirement_identity),
-                            self.context.selected.plan_digest_for(selected_plan),
+                            provider_plan,
                             leaf.mechanism(),
                             leaf.origin(),
                         )?;
@@ -498,8 +505,6 @@ impl<'a> Reviewer<'a> {
                 let candidate = self.context.checked_adapter(requirement)?.ok_or_else(|| {
                     format!("checked adapter for `{requirement}` lost its selected role")
                 })?;
-                let schema = self.context.selected.schema_digest_for(selected_plan);
-                let provider_plan = self.context.selected.plan_digest_for(selected_plan);
                 let nested = self
                     .context
                     .graph
@@ -524,11 +529,9 @@ impl<'a> Reviewer<'a> {
                 let mechanism = self
                     .context
                     .exact_mechanism(boundary, &selected_row.binding)?;
-                let schema = self.context.selected.schema_digest_for(selected_plan);
                 let requirement = selected_plan
                     .identities
                     .text(selected_row.requirement_identity);
-                let provider_plan = self.context.selected.plan_digest_for(selected_plan);
                 self.admit_leaf(
                     schema,
                     requirement,

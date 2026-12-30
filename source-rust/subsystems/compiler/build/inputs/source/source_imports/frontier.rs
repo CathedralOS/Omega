@@ -15,101 +15,43 @@ use source_compiler::SourceSyntax;
 use source_compiler::representations::source_inputs::SourceMap;
 use std::path::{Path, PathBuf};
 
-use crate::package::is_indexable_path;
-
-#[inline]
-fn clean_path_starts_with(path: &[u8], root: &[u8]) -> bool {
-    path.starts_with(root)
-        && (path.len() == root.len()
-            || root.len() == 1
-            || path[root.len()] == std::path::MAIN_SEPARATOR as u8)
-}
-
-#[inline]
-fn hash_root_bytes(bytes: &[u8]) -> u32 {
-    const K: u64 = 0x517c_c1b7_2722_0a95;
-    let mut hash = (bytes.len() as u64).wrapping_mul(K);
-    let mut rest = bytes;
-    while rest.len() >= 8 {
-        let word = u64::from_ne_bytes([
-            rest[0], rest[1], rest[2], rest[3], rest[4], rest[5], rest[6], rest[7],
-        ]);
-        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
-        rest = &rest[8..];
-    }
-    if rest.len() >= 4 {
-        let word = u32::from_ne_bytes([rest[0], rest[1], rest[2], rest[3]]) as u64;
-        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
-        rest = &rest[4..];
-    }
-    if rest.len() >= 2 {
-        let word = u16::from_ne_bytes([rest[0], rest[1]]) as u64;
-        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
-        rest = &rest[2..];
-    }
-    if let Some(&tail) = rest.first() {
-        hash = (hash.rotate_left(5) ^ u64::from(tail)).wrapping_mul(K);
-    }
-    hash ^= hash >> 33;
-    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
-    hash ^= hash >> 33;
-    hash as u32
-}
-
-#[inline]
-fn last_separator(bytes: &[u8]) -> Option<usize> {
-    let separator = std::path::MAIN_SEPARATOR as u8;
-    let mut index = bytes.len();
-    while index > 0 {
-        index -= 1;
-        if bytes[index] == separator {
-            return Some(index);
-        }
-    }
-    None
+// Hash and compare using the same component rules, including relative roots,
+// redundant separators, and platform-specific prefixes.
+fn root_hash(path: &Path) -> u32 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    path.hash(&mut hasher);
+    hasher.finish() as u32
 }
 
 #[derive(Clone, Default)]
 struct PackageRootIndex {
-    indexed_len: usize,
-    all_clean: bool,
-    distinct_roots: bool, // Each root names one owner, so an exact lookup finds every owner of a root.
     buckets: Vec<(u32, u32)>,
     sorted_by_root: Vec<u32>,
     sorted_by_lineage: Vec<u32>,
 }
 
 impl PackageRootIndex {
-    fn rebuild(&mut self, roots: &[RegisteredPackageRoot]) {
-        self.indexed_len = roots.len();
-        self.buckets.clear();
-        self.sorted_by_root.clear();
-        self.sorted_by_lineage.clear();
+    fn build(roots: &[RegisteredPackageRoot]) -> Self {
+        let mut index = Self::default();
         if roots.is_empty() {
-            self.all_clean = true;
-            self.distinct_roots = true;
-            return;
+            return index;
         }
-        self.sorted_by_root.extend(
+        index.sorted_by_root.extend(
             (0..roots.len()).map(|index| u32::try_from(index).expect("package roots exceed u32")),
         );
-        self.sorted_by_root.sort_unstable_by(|&left, &right| {
+        index.sorted_by_root.sort_unstable_by(|&left, &right| {
             roots[left as usize].root.cmp(&roots[right as usize].root)
         });
 
-        self.distinct_roots = self
-            .sorted_by_root
-            .windows(2)
-            .all(|pair| roots[pair[0] as usize].root != roots[pair[1] as usize].root);
-
-        self.sorted_by_lineage.extend(
+        index.sorted_by_lineage.extend(
             roots
                 .iter()
                 .enumerate()
                 .filter(|(_, owner)| owner.local_lineage.is_some())
                 .map(|(index, _)| u32::try_from(index).expect("package roots exceed u32")),
         );
-        self.sorted_by_lineage.sort_unstable_by(|&left, &right| {
+        index.sorted_by_lineage.sort_unstable_by(|&left, &right| {
             let left_path = roots[left as usize]
                 .local_lineage
                 .as_ref()
@@ -123,13 +65,6 @@ impl PackageRootIndex {
             left_path.cmp(right_path)
         });
 
-        let all_clean = roots
-            .iter()
-            .all(|owner| is_indexable_path(owner.root.as_os_str().as_encoded_bytes()));
-        self.all_clean = all_clean;
-        if !all_clean {
-            return;
-        }
         let capacity = roots
             .len()
             .saturating_mul(10)
@@ -138,106 +73,62 @@ impl PackageRootIndex {
             .max(8);
         let mask = capacity - 1;
         let mut buckets = vec![(0u32, 0u32); capacity];
-        for (index, owner) in roots.iter().enumerate() {
-            let root_bytes = owner.root.as_os_str().as_encoded_bytes();
-            let hash_low = hash_root_bytes(root_bytes);
+        for (index, owner) in roots.iter().enumerate().rev() {
+            let hash_low = root_hash(&owner.root);
             let one_based = u32::try_from(index + 1).expect("package roots exceed u32");
             let mut slot = (hash_low as usize) & mask;
-            loop {
-                let (stored_hash, existing) = buckets[slot];
-                if existing == 0 {
-                    buckets[slot] = (hash_low, one_based);
-                    break;
-                }
-                if stored_hash == hash_low
-                    && roots[(existing - 1) as usize]
-                        .root
-                        .as_os_str()
-                        .as_encoded_bytes()
-                        == root_bytes
-                {
-                    buckets[slot] = (hash_low, one_based);
-                    break;
-                }
+            // Keep every owner, latest first along the probe chain.
+            while buckets[slot].1 != 0 {
                 slot = (slot + 1) & mask;
             }
+            buckets[slot] = (hash_low, one_based);
         }
-        self.buckets = buckets;
+        index.buckets = buckets;
+        index
     }
 
-    #[inline]
-    fn lookup_exact(&self, roots: &[RegisteredPackageRoot], target: &[u8]) -> Option<usize> {
-        if self.buckets.is_empty() {
-            return None;
-        }
-        let hash_low = hash_root_bytes(target);
-        let mask = self.buckets.len() - 1;
-        let mut slot = (hash_low as usize) & mask;
-        loop {
-            let (stored_hash, one_based) = self.buckets[slot];
-            if one_based == 0 {
+    fn exact_owners<'a>(
+        &'a self,
+        roots: &'a [RegisteredPackageRoot],
+        target: &'a Path,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let hash = root_hash(target);
+        let mask = self.buckets.len().saturating_sub(1);
+        let mut slot = hash as usize & mask;
+        std::iter::from_fn(move || {
+            loop {
+                let &(stored_hash, one_based) = self.buckets.get(slot)?;
+                let index = one_based.checked_sub(1)? as usize;
+                slot = (slot + 1) & mask;
+                if stored_hash == hash && roots[index].root == target {
+                    return Some(index);
+                }
+            }
+        })
+    }
+
+    fn lookup_exact(&self, roots: &[RegisteredPackageRoot], target: &Path) -> Option<usize> {
+        self.exact_owners(roots, target).last()
+    }
+
+    // Walk component prefixes through the empty root, including for absolute
+    // paths where Path::ancestors stops at the filesystem root.
+    fn containing<'a>(
+        &'a self,
+        roots: &'a [RegisteredPackageRoot],
+        path: &'a Path,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let mut components = path.components();
+        let mut finished = false;
+        std::iter::from_fn(move || {
+            if finished {
                 return None;
             }
-            if stored_hash == hash_low {
-                let index = (one_based - 1) as usize;
-                if roots[index].root.as_os_str().as_encoded_bytes() == target {
-                    return Some(index);
-                }
-            }
-            slot = (slot + 1) & mask;
-        }
-    }
-
-    #[inline]
-    fn deepest_match(&self, roots: &[RegisteredPackageRoot], clean_path: &[u8]) -> Option<usize> {
-        self.find_containing(roots, clean_path, |_| true)
-    }
-
-    /// Visits the owners whose roots contain `clean_path`, deepest first, and
-    /// returns the first one `accept` takes.
-    #[inline]
-    fn find_containing(
-        &self,
-        roots: &[RegisteredPackageRoot],
-        clean_path: &[u8],
-        mut accept: impl FnMut(usize) -> bool,
-    ) -> Option<usize> {
-        let mut accepted = |target: &[u8]| {
-            self.lookup_exact(roots, target)
-                .filter(|&index| accept(index))
-        };
-        if let Some(index) = accepted(clean_path) {
-            return Some(index);
-        }
-        #[cfg(windows)]
-        let min_prefix = if clean_path.starts_with(br"\\?\") {
-            7usize
-        } else {
-            3usize
-        };
-        #[cfg(not(windows))]
-        let min_prefix = 1usize;
-
-        let mut end = clean_path.len();
-        while end > min_prefix {
-            let Some(sep) = last_separator(&clean_path[..end]) else {
-                break;
-            };
-            if sep + 1 == min_prefix {
-                if let Some(index) = accepted(&clean_path[..min_prefix]) {
-                    return Some(index);
-                }
-                break;
-            }
-            if sep < min_prefix {
-                break;
-            }
-            if let Some(index) = accepted(&clean_path[..sep]) {
-                return Some(index);
-            }
-            end = sep;
-        }
-        None
+            let prefix = components.as_path();
+            finished = components.next_back().is_none();
+            Some(prefix)
+        })
+        .flat_map(move |prefix| self.exact_owners(roots, prefix))
     }
 }
 
@@ -271,9 +162,11 @@ pub(crate) struct SourceStorage {
     pub(crate) build_library_files: Option<std::sync::Arc<super::files::CoreFiles>>,
     #[record(skip)]
     logical_inventories: crate::source_assembly::SharedLogicalInventories,
-    pub(crate) package_roots: Vec<RegisteredPackageRoot>, // Dense registered source-owner rows; inventories belong to their exact capture.
+    package_roots: Vec<RegisteredPackageRoot>, // Dense registered source-owner rows; inventories belong to their exact capture.
     #[record(skip)]
-    package_root_index: PackageRootIndex,
+    // Decoding restores owner rows without derived state. Rebuild once on
+    // first use after decoding or a root/lineage change.
+    package_root_index: std::sync::OnceLock<PackageRootIndex>,
     core_root: Option<crate::source_assembly::RecordedPath>, // Installed core package used by both standalone and package builds.
     pub installed_roots: InstalledSourceRoots, // Installed import-only sources, disjoint from authored packages.
 }
@@ -457,138 +350,75 @@ impl SourceStorage {
                 .as_ref()
                 .is_some_and(|inventory| inventory.holds_retained(path))
         };
-        let index = &self.package_root_index;
-        let path_bytes = path.as_os_str().as_encoded_bytes();
-        let supplier = if index.indexed_len == roots.len()
-            && index.all_clean
-            && index.distinct_roots
-            && is_indexable_path(path_bytes)
-        {
-            let mut earliest: Option<usize> = None;
-            index.find_containing(roots, path_bytes, |candidate| {
-                if earliest.is_none_or(|first| candidate < first) && holds_retained(candidate) {
-                    earliest = Some(candidate);
-                }
-                false
-            });
-            earliest
-        } else {
-            (0..roots.len()).find(|&candidate| {
-                path.starts_with(&roots[candidate].root) && holds_retained(candidate)
-            })
-        }?;
+        let supplier = self
+            .root_index()
+            .containing(roots, path)
+            .filter(|&index| holds_retained(index))
+            .min()?;
         self.package_roots[supplier]
             .logical_inventory
             .as_mut()?
             .take_retained(path)
     }
 
+    fn root_index(&self) -> &PackageRootIndex {
+        self.package_root_index
+            .get_or_init(|| PackageRootIndex::build(&self.package_roots))
+    }
+
     fn nested_package_roots(&self, root: &Path) -> Vec<PathBuf> {
-        if self.package_root_index.indexed_len == self.package_roots.len() {
-            let roots = &self.package_roots;
-            let sorted_roots = &self.package_root_index.sorted_by_root;
-            let start =
-                sorted_roots.partition_point(|&index| roots[index as usize].root.as_path() < root);
-            let mut nested = Vec::new();
-            let mut matched_indices = Vec::new();
-            let mut parent = None;
-            for &index in &sorted_roots[start..] {
-                let owner = &roots[index as usize];
-                if !owner.root.starts_with(root) {
-                    break;
+        let roots = &self.package_roots;
+        let sorted_roots = &self.root_index().sorted_by_root;
+        let start =
+            sorted_roots.partition_point(|&index| roots[index as usize].root.as_path() < root);
+        let mut nested = Vec::new();
+        let mut parent = None;
+        for &index in &sorted_roots[start..] {
+            let owner = &roots[index as usize];
+            if !owner.root.starts_with(root) {
+                break;
+            }
+            if owner.root == root {
+                if parent.is_none() {
+                    parent = owner.local_lineage.as_ref();
                 }
-                if owner.root == root {
-                    if parent.is_none() {
-                        parent = owner.local_lineage.as_ref();
-                    }
+                continue;
+            }
+            nested.push(owner.root.to_path_buf());
+        }
+        if let Some(parent) = parent {
+            let parent_canonical = parent.canonical_absolute_path();
+            let sorted_lineage = &self.root_index().sorted_by_lineage;
+            let lineage_start = sorted_lineage.partition_point(|&index| {
+                roots[index as usize]
+                    .local_lineage
+                    .as_ref()
+                    .expect("indexed lineage present")
+                    .canonical_absolute_path()
+                    < parent_canonical
+            });
+            for &index in &sorted_lineage[lineage_start..] {
+                let owner = &roots[index as usize];
+                let child = owner
+                    .local_lineage
+                    .as_ref()
+                    .expect("indexed lineage present");
+                let Ok(relative) = child
+                    .canonical_absolute_path()
+                    .strip_prefix(parent_canonical)
+                else {
+                    break;
+                };
+                if relative.as_os_str().is_empty()
+                    || owner.root.starts_with(root)
+                    || parent.source_context() != child.source_context()
+                {
                     continue;
                 }
-                nested.push(owner.root.to_path_buf());
-                matched_indices.push(index);
+                nested.push(root.join(relative));
             }
-            if let Some(parent) = parent {
-                if matched_indices.len() > 1 && !matched_indices.is_sorted() {
-                    matched_indices.sort_unstable();
-                }
-                let parent_canonical = parent.canonical_absolute_path();
-                let sorted_lineage = &self.package_root_index.sorted_by_lineage;
-                let lineage_start = sorted_lineage.partition_point(|&index| {
-                    roots[index as usize]
-                        .local_lineage
-                        .as_ref()
-                        .expect("indexed lineage present")
-                        .canonical_absolute_path()
-                        < parent_canonical
-                });
-                for &index in &sorted_lineage[lineage_start..] {
-                    let owner = &roots[index as usize];
-                    let child = owner
-                        .local_lineage
-                        .as_ref()
-                        .expect("indexed lineage present");
-                    let Ok(relative) = child
-                        .canonical_absolute_path()
-                        .strip_prefix(parent_canonical)
-                    else {
-                        break;
-                    };
-                    if relative.as_os_str().is_empty()
-                        || owner.root == root
-                        || matched_indices.binary_search(&index).is_ok()
-                        || parent.source_context() != child.source_context()
-                    {
-                        continue;
-                    }
-                    nested.push(root.join(relative));
-                }
-            }
-            return nested;
         }
-        let root_bytes = root.as_os_str().as_encoded_bytes();
-        let root_clean = is_indexable_path(root_bytes);
-        let parent = self
-            .package_roots
-            .iter()
-            .find(|owner| {
-                let owner_bytes = owner.root.as_os_str().as_encoded_bytes();
-                if root_clean && is_indexable_path(owner_bytes) {
-                    owner_bytes == root_bytes
-                } else {
-                    owner.root == root
-                }
-            })
-            .and_then(|owner| owner.local_lineage.as_ref());
-        self.package_roots
-            .iter()
-            .filter_map(|owner| {
-                let owner_bytes = owner.root.as_os_str().as_encoded_bytes();
-                let owner_clean = root_clean && is_indexable_path(owner_bytes);
-                if owner_clean {
-                    if owner_bytes == root_bytes {
-                        return None;
-                    }
-                    if clean_path_starts_with(owner_bytes, root_bytes) {
-                        return Some(owner.root.to_path_buf());
-                    }
-                } else {
-                    if owner.root == root {
-                        return None;
-                    }
-                    if owner.root.starts_with(root) {
-                        return Some(owner.root.to_path_buf());
-                    }
-                }
-                let (parent, child) = (parent?, owner.local_lineage.as_ref()?);
-                if parent.source_context() != child.source_context() {
-                    return None;
-                }
-                let relative = child
-                    .canonical_absolute_path()
-                    .strip_prefix(parent.canonical_absolute_path())
-                    .ok()?;
-                (!relative.as_os_str().is_empty()).then(|| root.join(relative))
-            })
-            .collect()
+        nested
     }
 
     /// A named Product checks every declaration owned by its subject, including
@@ -610,15 +440,21 @@ impl SourceStorage {
                 })
                 .map(|file| file.path.to_path_buf()),
         );
-        let inventory = super::logical::owner_inventory(
+        let previous_len = self.package_roots.len();
+        let paths = super::logical::owner_inventory(
             &mut self.package_roots,
             root,
             &self.filesystem,
             &excluded,
             Some(&self.logical_inventories),
             catalogue,
-        )?;
-        Ok(inventory.subject_paths().collect())
+        )
+        .map(|inventory| inventory.subject_paths().collect());
+        // Discovery may append the owner even when inventory capture fails.
+        if previous_len != self.package_roots.len() {
+            self.package_root_index.take();
+        }
+        paths
     }
 
     /// Operator families belong to the owning package. An ordinary declaration
@@ -699,21 +535,7 @@ impl SourceStorage {
         }
 
         let build_owner_prep = |root: PathBuf| -> OwnerPrep {
-            let owner_index = if self.package_root_index.indexed_len == self.package_roots.len()
-                && self.package_root_index.all_clean
-            {
-                let root_bytes = root.as_os_str().as_encoded_bytes();
-                is_indexable_path(root_bytes)
-                    .then(|| {
-                        self.package_root_index
-                            .lookup_exact(&self.package_roots, root_bytes)
-                    })
-                    .flatten()
-            } else {
-                self.package_roots
-                    .iter()
-                    .position(|owner| owner.root == root)
-            };
+            let owner_index = self.root_index().lookup_exact(&self.package_roots, &root);
             let nested = self.nested_package_roots(&root);
             let has_local_inventory = owner_index
                 .is_some_and(|index| self.package_roots[index].logical_inventory.is_some());
@@ -834,8 +656,11 @@ impl SourceStorage {
                 continue;
             }
             let prep = &owner_preps[prep_index];
+            let owner_index = prep
+                .owner_index
+                .unwrap_or_else(|| self.ensure_package_root(&prep.root));
             if let Some(paths) = self.package_roots.operator_family_sources_for_owner(
-                prep.owner_index,
+                Some(owner_index),
                 &prep.root,
                 path,
                 &self.filesystem,
@@ -843,14 +668,9 @@ impl SourceStorage {
                 Some(&self.logical_inventories),
                 catalogue,
             )? {
-                if self.package_root_index.indexed_len != self.package_roots.len() {
-                    self.package_root_index.rebuild(&self.package_roots);
-                }
                 owner_expanded[prep_index] = true;
                 newly_expanded.push(prep.root.clone());
                 discovered.extend(paths.into_iter().map(|found| (found, scope)));
-            } else if self.package_root_index.indexed_len != self.package_roots.len() {
-                self.package_root_index.rebuild(&self.package_roots);
             }
         }
         if !newly_expanded.is_empty() {
@@ -1414,19 +1234,16 @@ impl SourceStorage {
         // Package construction rejects duplicate canonical roots within one
         // graph. Only earlier mounts can overlap this batch. Index those rows
         // without changing capture order or moving their retained inventories.
-        // The root index already lists them in path order.
-        if self.package_root_index.indexed_len != self.package_roots.len() {
-            self.package_root_index.rebuild(&self.package_roots);
-        }
-        let existing = std::mem::take(&mut self.package_root_index.sorted_by_root);
+        let existing = self
+            .package_root_index
+            .take()
+            .unwrap_or_else(|| PackageRootIndex::build(&self.package_roots));
         let roots = &mut self.package_roots;
         roots.reserve(graph.source_owners().size_hint().0);
         for (identity, source) in graph.source_owners() {
             let root = source.source_root.as_ref();
-            let owner = match lookup_sorted_by(&existing, |&index| {
-                roots[index as usize].root.as_path().cmp(root)
-            }) {
-                Some(slot) => &mut roots[existing[slot] as usize],
+            let owner = match existing.lookup_exact(roots, root) {
+                Some(index) => &mut roots[index],
                 None => roots.push_mut(RegisteredPackageRoot::new(root)),
             };
             owner.identity = owner.identity.or(Some(*identity));
@@ -1435,8 +1252,6 @@ impl SourceStorage {
                 owner.local_lineage = Some(lineage.clone());
             }
         }
-        self.package_root_index.sorted_by_root = existing;
-        self.package_root_index.rebuild(&self.package_roots);
     }
 
     pub(crate) fn register_package_root(
@@ -1445,25 +1260,21 @@ impl SourceStorage {
         identity: Option<PackageKeyIdentity>,
         build_files: impl IntoIterator<Item = PathBuf>,
     ) -> &mut RegisteredPackageRoot {
-        // The graph and the selected stages both supply canonical captured paths.
-        let prev_len = self.package_roots.len();
-        let owner_index = self
-            .package_roots
-            .iter()
-            .position(|owner| owner.root == root)
-            .unwrap_or_else(|| {
-                self.package_roots.push(RegisteredPackageRoot::new(root));
-                self.package_roots.len() - 1
-            });
-        self.package_roots[owner_index].identity =
-            self.package_roots[owner_index].identity.or(identity);
-        self.package_roots[owner_index].extend_build_files(build_files);
-        if self.package_roots.len() != prev_len
-            || self.package_root_index.indexed_len != self.package_roots.len()
-        {
-            self.package_root_index.rebuild(&self.package_roots);
+        let owner_index = self.ensure_package_root(root);
+        let owner = &mut self.package_roots[owner_index];
+        owner.identity = owner.identity.or(identity);
+        owner.extend_build_files(build_files);
+        owner
+    }
+
+    fn ensure_package_root(&mut self, root: &Path) -> usize {
+        if let Some(index) = self.root_index().lookup_exact(&self.package_roots, root) {
+            return index;
         }
-        &mut self.package_roots[owner_index]
+        let index = self.package_roots.len();
+        self.package_roots.push(RegisteredPackageRoot::new(root));
+        self.package_root_index.take();
+        index
     }
 
     pub(crate) fn resolve_admit_metadata(
@@ -1563,18 +1374,10 @@ impl SourceStorage {
         if let Some((root, kind)) = self.installed_roots.source_for(path) {
             return (root.to_owned(), None, kind.origin());
         }
-        let path_bytes = path.as_os_str().as_encoded_bytes();
-        let path_clean = is_indexable_path(path_bytes);
-        if let Some(core) = &self.core_root {
-            let core_bytes = core.as_os_str().as_encoded_bytes();
-            let in_core = if path_clean && is_indexable_path(core_bytes) {
-                clean_path_starts_with(path_bytes, core_bytes)
-            } else {
-                path.starts_with(core)
-            };
-            if in_core {
-                return (core.to_path_buf(), None, core_source_origin(core, path));
-            }
+        if let Some(core) = &self.core_root
+            && path.starts_with(core)
+        {
+            return (core.to_path_buf(), None, core_source_origin(core, path));
         }
 
         if origin_override == Some(SourceOrigin::Toolchain)
@@ -1601,35 +1404,11 @@ impl SourceStorage {
             );
         }
 
-        let package = if path_clean
-            && self.package_root_index.indexed_len == self.package_roots.len()
-            && self.package_root_index.all_clean
-        {
-            self.package_root_index
-                .deepest_match(&self.package_roots, path_bytes)
-                .map(|index| &self.package_roots[index])
-        } else if path_clean
-            && self
-                .package_roots
-                .iter()
-                .all(|package| is_indexable_path(package.root.as_os_str().as_encoded_bytes()))
-        {
-            let mut best: Option<(&RegisteredPackageRoot, usize)> = None;
-            for package in &self.package_roots {
-                let root_bytes = package.root.as_os_str().as_encoded_bytes();
-                if clean_path_starts_with(path_bytes, root_bytes)
-                    && best.is_none_or(|(_, best_len)| root_bytes.len() >= best_len)
-                {
-                    best = Some((package, root_bytes.len()));
-                }
-            }
-            best.map(|(package, _)| package)
-        } else {
-            self.package_roots
-                .iter()
-                .filter(|package| path.starts_with(&package.root))
-                .max_by_key(|package| package.root.components().count())
-        };
+        let package = self
+            .root_index()
+            .containing(&self.package_roots, path)
+            .next()
+            .map(|index| &self.package_roots[index]);
         match package {
             Some(package) => (
                 package.root.to_path_buf(),
@@ -2178,23 +1957,36 @@ mod tests {
         ]
         .map(|root| RegisteredPackageRoot::new(&host(root)))
         .into();
-        let mut index = PackageRootIndex::default();
-        index.rebuild(&roots);
-        assert!(index.all_clean && index.distinct_roots);
+        roots.push(RegisteredPackageRoot::new(&host("/work/./")));
+        for root in ["", ".", "./pkg", "pkg//nested/", "../pkg"] {
+            roots.push(RegisteredPackageRoot::new(std::path::Path::new(root)));
+        }
+        let index = PackageRootIndex::build(&roots);
         for file in [
             "/work/app/lib/deep/a.omg",
             "/work/app-two/a.omg",
             "/work/a.omg",
             "/none/a.omg",
-        ] {
-            let file = host(file);
-            let mut visited = Vec::new();
-            let accepted =
-                index.find_containing(&roots, file.as_os_str().as_encoded_bytes(), |candidate| {
-                    visited.push(candidate);
-                    false
-                });
-            assert_eq!(accepted, None);
+            "/work//app/./lib/",
+            "/work/application/a.omg",
+        ]
+        .map(host)
+        .into_iter()
+        .chain(
+            [
+                "./pkg/a.omg",
+                "pkg/nested/a.omg",
+                "../pkg/a.omg",
+                "pkg-two/a.omg",
+                "",
+            ]
+            .map(PathBuf::from),
+        ) {
+            let mut visited: Vec<_> = index.containing(&roots, &file).collect();
+            let deepest = (0..roots.len())
+                .filter(|&candidate| file.starts_with(&roots[candidate].root))
+                .max_by_key(|&candidate| roots[candidate].root.components().count());
+            assert_eq!(visited.first().copied(), deepest, "{}", file.display());
             visited.sort_unstable();
             let containing: Vec<usize> = (0..roots.len())
                 .filter(|&candidate| file.starts_with(&roots[candidate].root))
@@ -2202,10 +1994,63 @@ mod tests {
             assert_eq!(visited, containing, "{}", file.display());
         }
 
-        // Two owners of one root share a lookup slot, so the walk is not used.
-        roots.push(RegisteredPackageRoot::new(&host("/work")));
-        index.rebuild(&roots);
-        assert!(!index.distinct_roots);
+        assert_eq!(index.lookup_exact(&roots, &host("/work")), Some(1));
+    }
+
+    #[test]
+    fn registering_roots_updates_metadata_and_nested_exclusions() {
+        let mut storage = SourceStorage::default();
+        let owner = PathBuf::from("pkg");
+        let child = owner.join("nested");
+        storage.register_package_root(&owner, None, []);
+        assert!(storage.nested_package_roots(&owner).is_empty());
+        storage.register_package_root(&child, None, []);
+        storage.register_package_root(&owner.join("./nested/"), None, []);
+        storage.register_package_root(&PathBuf::from("pkg-two"), None, []);
+        assert_eq!(
+            storage.nested_package_roots(&owner),
+            std::slice::from_ref(&child)
+        );
+        assert_eq!(storage.source_metadata(&child.join("a.omg"), None).0, child);
+        assert_eq!(
+            storage
+                .source_metadata(&owner.join("nested-two/a.omg"), None)
+                .0,
+            owner
+        );
+    }
+
+    #[test]
+    fn nested_roots_project_only_same_context_lineage_across_mounts() {
+        use build_consent::source_acquisition::{ExternalLocalLineage, ExternalSourceContext};
+        let host = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let mut storage = SourceStorage::default();
+        for (mount, relative, context) in [
+            ("app", "", "local"),
+            ("app/direct", "direct", "local"),
+            ("mounted", "nested", "local"),
+            ("foreign", "unrelated", "other"),
+        ] {
+            let canonical = if relative.is_empty() {
+                host.clone()
+            } else {
+                host.join(relative)
+            };
+            let mut owner = super::RegisteredPackageRoot::new(std::path::Path::new(mount));
+            owner.local_lineage = Some(
+                ExternalLocalLineage::from_canonical_path(
+                    canonical.into_os_string().into_string().unwrap(),
+                    ExternalSourceContext::derive(context.as_bytes()),
+                )
+                .unwrap(),
+            );
+            storage.package_roots.push(owner);
+        }
+        let root = PathBuf::from("app");
+        assert_eq!(
+            storage.nested_package_roots(&root),
+            [root.join("direct"), root.join("nested")]
+        );
     }
 
     #[test]
