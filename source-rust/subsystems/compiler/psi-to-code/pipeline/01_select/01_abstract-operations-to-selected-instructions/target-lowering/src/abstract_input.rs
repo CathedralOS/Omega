@@ -123,6 +123,7 @@ pub(crate) fn admit_abstract_body<Workers: optimization_core::function_ranges::F
     selections: &optimization_core::OptimizationSelections,
     budget_per_pass: optimization_core::OptimizationWorkBudget,
     retain_original: bool,
+    layouts: &calling_conventions::terminal_layout::StructuralLayouts<'_>,
 ) -> Result<
     (
         optimization_unit::OptimizedAbstractProgram,
@@ -157,8 +158,14 @@ pub(crate) fn admit_abstract_body<Workers: optimization_core::function_ranges::F
         &mut lowering_facts,
         target,
         selections,
-        take_blocks,
-    )?;
+        layouts,
+    );
+    let source = if take_blocks {
+        optimization_unit::OptimizationPlanSource::Taking(&mut plan)
+    } else {
+        optimization_unit::OptimizationPlanSource::Borrowed(&plan)
+    };
+    unit.finish_abstract_inlining::<Workers>(source, &modified_machines)?;
     if retain_original {
         retain_obligation_origins(&mut plan, &unit, lowering_facts.module())?;
     }
@@ -471,7 +478,7 @@ fn build_unit<Workers: optimization_core::function_ranges::FunctionRanges>(
             product_obligation_census(context.module(), &facts, scoped_seal_count)
         );
     }
-    let unit = optimization_unit::attach_accepted_obligation_facts(seed, facts)?;
+    let unit = seed.attach_obligations_before_refresh(facts)?;
     Ok((unit, index_orders))
 }
 
@@ -561,8 +568,11 @@ struct CheckedObligations {
     index_orders: Vec<SealedIndexOrder>,
 }
 
-fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::FunctionRanges>(
-    unit: &PsiOptimizationUnit,
+fn source_checked_obligation_facts<
+    'unit,
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
+    unit: &'unit PsiOptimizationUnit,
     module: &terminal_psi::TerminalModule,
     seals: &[terminal_codec::ObligationEvidenceSeal],
     machine_scope: Option<&[semantic_vocabulary::MachineId]>,
@@ -575,30 +585,27 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
     let structural_type_index =
         terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(&unit.structural_types);
 
-    let process_function = |function: &optimization_unit::PsiOptimizationFunction,
-                            output: &mut CheckedObligations|
+    type Site = (
+        semantic_vocabulary::OperationId,
+        semantic_vocabulary::ObligationId,
+    );
+    type IndexedNode<'a> = (Site, &'a abstract_operations::AbstractOperation);
+    type Scratch<'a> = (
+        Vec<IndexedNode<'a>>,
+        Vec<IndexedNode<'a>>,
+        Vec<Site>,
+        ObligationCoordinateSet,
+        Option<legalized_operations::native_geometry::NativeGeometry<'a>>,
+    );
+    let process_function = |function: &'unit optimization_unit::PsiOptimizationFunction,
+                            output: &mut CheckedObligations,
+                            scratch: &mut Scratch<'unit>|
      -> Result<(), AbstractInputError> {
-        // Index operation kinds once per function so fact building runs in
-        // O(F log N) instead of rescanning blocks.
-        let mut whole_reps: Vec<(
-            (
-                semantic_vocabulary::OperationId,
-                semantic_vocabulary::ObligationId,
-            ),
-            &abstract_operations::AbstractOperation,
-        )> = Vec::new();
-        let mut receiving_nodes: Vec<(
-            (
-                semantic_vocabulary::OperationId,
-                semantic_vocabulary::ObligationId,
-            ),
-            &abstract_operations::AbstractOperation,
-        )> = Vec::new();
-        let mut window_sites: Vec<(
-            semantic_vocabulary::OperationId,
-            semantic_vocabulary::ObligationId,
-        )> = Vec::new();
-        let mut native_geometry = None;
+        let (whole_reps, receiving_nodes, window_sites, coordinates, native_geometry) = scratch;
+        whole_reps.clear();
+        receiving_nodes.clear();
+        window_sites.clear();
+        coordinates.entries.clear_preserving_slots();
         for block in &function.blocks {
             for operation in block.operations() {
                 match operation {
@@ -624,13 +631,12 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
                         if machine.operation(*psi_operation).is_none() {
                             return Err(missing());
                         }
-                        let physical = native_geometry.get_or_insert_with(|| {
-                            legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
-                                unit.structural_types.as_slice(),
-                                unit.structural_types.storage_inputs(),
-                                target,
-                            ).ok()
-                        }).as_ref().ok_or_else(missing)?;
+                        if native_geometry.is_none() {
+                            *native_geometry = Some(legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
+                                unit.structural_types.as_slice(), unit.structural_types.storage_inputs(), target,
+                            ).map_err(|_| missing())?);
+                        }
+                        let physical = native_geometry.as_ref().ok_or_else(missing)?;
                         let target_window = physical
                             .byte_window_recast(root, &source.path, result.structural_type)
                             .ok_or_else(missing)?;
@@ -792,7 +798,6 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
             receiving_nodes.sort_unstable_by_key(|(key, _)| *key);
         }
 
-        let mut coordinates = ObligationCoordinateSet::default();
         let CheckedObligations {
             facts,
             index_orders,
@@ -1268,8 +1273,9 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
         crate::operation_ranges::<Workers>(unit).into_iter(),
         |range| {
             let mut output = CheckedObligations::default();
+            let mut scratch = Scratch::default();
             for function in &unit.functions[range] {
-                process_function(function, &mut output)?;
+                process_function(function, &mut output, &mut scratch)?;
             }
             Ok::<_, AbstractInputError>(output)
         },
@@ -1287,8 +1293,9 @@ fn source_checked_obligation_facts<Workers: optimization_core::function_ranges::
         if used.load(Ordering::Relaxed) {
             return None;
         }
-        let in_scope =
-            machine_scope.is_none_or(|scope| scope.binary_search(&seals[position].machine).is_ok());
+        let in_scope = machine_scope
+            .iter()
+            .all(|scope| scope.binary_search(&seals[position].machine).is_ok());
         in_scope.then_some(position)
     }) {
         let seal = &seals[position];
