@@ -114,6 +114,7 @@ fn infer<'a>(
     predicates: &mut BlockPredicates<'_>,
 ) -> Checked<Option<crate::KnowledgeIndex>> {
     let mut dom_index: Option<DominanceRowIndex> = None;
+    let mut order_trial = None;
     let mut cached_knowledge: Option<crate::KnowledgeIndex> = None;
     let mut dirty_blocks: Vec<BlockId> = Vec::new();
     let mut dominating_rows = Vec::new();
@@ -320,7 +321,7 @@ fn infer<'a>(
         let predicate = if skip || disjuncts.is_empty() {
             let recurrence = candidate
                 .recurrence
-                .then(|| recurrence_input_invariant(lowered, join))
+                .then(|| recurrence_input_invariant(lowered, join, &mut order_trial))
                 .flatten();
             if recurrence.is_none() && view_extents.is_empty() && monotone_bounds.is_empty() {
                 continue;
@@ -410,6 +411,13 @@ fn infer<'a>(
                 }
             }
         }
+    }
+    // Finish ordinary inference before trying result bounds. They must
+    // neither affect other candidates nor displace existing facts.
+    if let Some((head, bounds)) = order_trial
+        && predicates.try_recurrence_bounds(tables, head, bounds)
+    {
+        dirty_blocks.push(head);
     }
     predicates.finalize_edge_arm_hints();
     Ok(if dirty_blocks.is_empty() {
@@ -1068,6 +1076,105 @@ terminates by remaining
         let mismatched = rewrite_backedge_erased(&|_| ScalarTerm::Boolean(true));
         let refused = crate::judge(Ok(mismatched)).expect_err("type mismatch must refuse");
         assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
+    }
+
+    #[test]
+    fn ranked_cursor_keeps_the_entry_bound_on_each_recursive_edge() {
+        let forward = r#"
+machine entry(bytes: @[u8], cursor: u64) -> u64
+requires cursor <= bytes.length
+ensures cursor <= result, result <= bytes.length
+terminates by bytes.length - cursor
+{
+    transition {
+        cursor == bytes.length -> cursor,
+        bytes[cursor] == 123 -> cursor,
+        bytes[cursor] == 32 -> entry(bytes, bytes.length),
+        _ -> entry(bytes, cursor + 1)
+    }
+}
+"#;
+        let backward = r#"
+machine entry(bytes: @[u8], cursor: u64) -> u64
+requires cursor <= bytes.length
+ensures result <= cursor
+terminates by cursor
+{
+    transition {
+        cursor == 0 -> cursor,
+        bytes[cursor - 1] == 123 -> cursor,
+        bytes[cursor - 1] == 32 -> entry(bytes, 0),
+        _ -> entry(bytes, cursor - 1)
+    }
+}
+"#;
+        let conjunction = forward.replace("result, result", "result && result");
+        for source in [forward, backward, &conjunction] {
+            let verdict = crate::judge(Ok(lower_entry(source))).expect("judge ranked cursor");
+            assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+        }
+
+        // Fuel proves termination independently. Resetting the cursor now
+        // violates the guessed invariant, even though the other edge advances.
+        let reset = r#"
+machine entry(bytes: @[u8], cursor: u64, remaining: u64) -> u64
+requires cursor <= bytes.length
+ensures cursor <= result, result <= bytes.length
+terminates by remaining
+{
+    transition {
+        remaining == 0 || cursor == bytes.length -> cursor,
+        bytes[cursor] == 123 -> cursor,
+        bytes[cursor] == 32 -> entry(bytes, 0, remaining - 1),
+        _ -> entry(bytes, cursor + 1, remaining - 1)
+    }
+}
+"#;
+        // Returning the extent instead is valid despite the reset. Its
+        // proof still needs the forwarded view's original extent.
+        let endpoint = reset.replace("-> cursor,", "-> bytes.length,");
+        let verdict = crate::judge(Ok(lower_entry(&endpoint))).expect("judge reset to endpoint");
+        assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+        for source in [
+            forward.replace("123 -> cursor", "123 -> 0"),
+            forward.replace("cursor <= result", "cursor < result"),
+            reset.to_owned(),
+        ] {
+            let verdict = crate::judge(Ok(lower_entry(&source))).expect("judge invalid cursor");
+            assert!(
+                matches!(
+                    verdict,
+                    RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|row|
+                        matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
+                ),
+                "an invalid cursor bound must fail at the exit: {verdict:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn recurrence_bounds_leave_the_existing_predicate_intact_when_over_budget() {
+        use semantic_vocabulary::{BlockId, Proposition, PropositionId};
+        let mut tables = terminal_check_tables::MachineTables::default();
+        let mut predicates = super::BlockPredicates::new(1, &mut tables);
+        let head = BlockId::new(1).unwrap();
+        let atoms = |start: u64| {
+            Proposition::Conjunction(
+                (start..start + 2500)
+                    .map(|number| Proposition::Atom(PropositionId::new(number).unwrap()))
+                    .collect(),
+            )
+        };
+        let original = atoms(1);
+        let extra = atoms(2501);
+        assert!(proof_admission::check_predicate_evaluation_size([&original]).is_ok());
+        assert!(proof_admission::check_predicate_evaluation_size([&extra]).is_ok());
+        assert!(proof_admission::check_predicate_evaluation_size([&original, &extra]).is_err());
+        let base = tables.propositions.intern(original);
+        let row = predicates.append(&mut tables, head, base);
+        assert!(!predicates.try_recurrence_bounds(&mut tables, head, extra));
+        assert_eq!(tables.knowledge.get(row).unwrap().proposition, base);
     }
 
     #[test]

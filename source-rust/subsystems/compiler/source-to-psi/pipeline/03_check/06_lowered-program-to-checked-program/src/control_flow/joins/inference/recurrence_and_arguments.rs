@@ -6,6 +6,7 @@ use super::*;
 pub(super) fn recurrence_input_invariant(
     machine: &TerminalMachine,
     head: &terminal_psi::Block,
+    order_trial: &mut Option<(BlockId, Proposition)>,
 ) -> Option<Proposition> {
     machine.ranked_scc.as_ref()?;
     let terminal_psi::Terminator::Jump {
@@ -58,8 +59,15 @@ pub(super) fn recurrence_input_invariant(
             ));
         }
     }
+    let integer_result = machine
+        .result
+        .scalar()
+        .filter(|result| matches!(result.scalar_type, ScalarType::Integer(_)))
+        .map(|result| ScalarTerm::value(result.id, result.scalar_type));
+    let mut parts = Vec::new();
+    let mut bounds = Vec::new();
     for clause in &machine.ensures {
-        // Strip reflexive `a == a` call-argument premises before extracting candidate equalities.
+        // Strip reflexive `a == a` call-argument premises before proposing bounds.
         let mut candidate = &clause.proposition;
         while let Proposition::Implication {
             premise,
@@ -102,6 +110,15 @@ pub(super) fn recurrence_input_invariant(
                 break;
             }
             candidate = conclusion;
+        }
+        if let Some(output) = &integer_result {
+            parts.clear();
+            crate::proofs::conjuncts::append(candidate, &mut parts);
+            for &part in &parts {
+                if let Some(bound) = ordered_input_bound(part, output, arguments, head) {
+                    bounds.push(bound);
+                }
+            }
         }
         let Proposition::Equal(left, right) = candidate else {
             continue;
@@ -183,7 +200,47 @@ pub(super) fn recurrence_input_invariant(
             }
         }
     }
+    if !bounds.is_empty() {
+        *order_trial = Some((head.id, connective(bounds, true)));
+    }
     (!candidates.is_empty()).then(|| connective(candidates, true))
+}
+
+/// If the result is bounded by an input, try the same bound on its
+/// loop parameter. This covers jumps to an endpoint or a helper's return
+/// value that arithmetic alone cannot classify. The comparison is non-strict
+/// at entry, and the ordinary arrival check must prove it on every edge.
+fn ordered_input_bound(
+    clause: &Proposition,
+    output: &ScalarTerm,
+    arguments: &[ValueId],
+    head: &terminal_psi::Block,
+) -> Option<Proposition> {
+    let (Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right)) = clause
+    else {
+        return None;
+    };
+    let (input, forward) = if right == output {
+        (left, true)
+    } else if left == output {
+        (right, false)
+    } else {
+        return None;
+    };
+    let ScalarTerm::Value { id, scalar_type } = input else {
+        return None;
+    };
+    let position = arguments.iter().position(|argument| argument == id)?;
+    let current = head.parameters.get(position)?;
+    if current.id == *id || current.scalar_type != *scalar_type {
+        return None;
+    }
+    let parameter = ScalarTerm::value(current.id, current.scalar_type);
+    Some(if forward {
+        Proposition::LessOrEqual(input.clone(), parameter)
+    } else {
+        Proposition::LessOrEqual(parameter, input.clone())
+    })
 }
 
 pub(super) type LiteralBoundPair = (
