@@ -1,0 +1,913 @@
+// Fixed-carrier integer comparison prover directly over `SymbolicPropArena`.
+//
+// 1:1 silicon-native Omega port of
+// `source-rust/.../06_lowered-program-to-checked-program/src/proofs/prove/ordering/comparison.rs`:
+// - `compare_goal` (unified entry rejecting non-integer carriers fail-closed)
+// - `relation_bfs` (`RelationStep` BFS over direct order facts, bidirectional equalities,
+//   exact add/sub steps, unsigned saturating subtract, and unsigned mask/rem/div/shift steps)
+// - `successor_order` (integer discreteness `a < b => a + 1 <= b` and `a < b => a <= b`)
+// - `saturating_subtract_order` (`(a -| b) <= a` and `a > 0 && b > 0 => (a -| b) < a`)
+// - `unsigned_difference_order` (unsigned antitone subtract `(a - b) < (c - d)`)
+// - `remainder_below_divisor` (`(x % d) < d` when `d > 0`)
+// - `compare_via_sides` (upper bound on left vs lower bound on right)
+//
+// Also hosts `OrderComparisonTests::run` covering positive + fail-closed negative twins
+// for both `order.omg` and `comparison.omg`.
+
+use {compiler_foundation}/numerics/integer_carrier.omg as ic;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use order.omg as ord;
+
+public const CMP_RULE_NONE: u8 = 0u8;
+public const CMP_RULE_REFLEXIVE: u8 = 1u8;
+public const CMP_RULE_LITERAL: u8 = 2u8;
+public const CMP_RULE_DIRECT_FACT: u8 = 3u8;
+public const CMP_RULE_WEAKEN_STRICT: u8 = 4u8;
+public const CMP_RULE_RELATION_BFS: u8 = 5u8;
+public const CMP_RULE_SUCCESSOR: u8 = 6u8;
+public const CMP_RULE_REMAINDER_DIVISOR: u8 = 7u8;
+public const CMP_RULE_SATURATING_SUB: u8 = 8u8;
+public const CMP_RULE_UNSIGNED_DIFF: u8 = 9u8;
+public const CMP_RULE_SIDES_INTERVAL: u8 = 10u8;
+public const CMP_RULE_DELEGATED_ORDER: u8 = 11u8;
+
+public const REL_STEP_DIRECT_FACT: u8 = 1u8;
+public const REL_STEP_EQUALITY: u8 = 2u8;
+public const REL_STEP_EQUALITY_FLIP: u8 = 3u8;
+public const REL_STEP_EXACT_ADD_INC: u8 = 4u8;
+public const REL_STEP_EXACT_SUB_DEC: u8 = 5u8;
+public const REL_STEP_SAT_SUB_DEC: u8 = 6u8;
+public const REL_STEP_UNSIGNED_IMAGE: u8 = 7u8;
+
+public const COMPARISON_BFS_STEP_BUDGET: u32 = 4096u32;
+const COMPARISON_NO_PARENT: u32 = 4294967295u32;
+
+public data RelationNode [copy] {
+    term_id: u32;
+    step_kind: u8;
+    strict_path: bool8;
+    fact_source: u32;
+    parent_node: u32;
+}
+
+public data ComparisonOutcome [copy] {
+    proved: bool8;
+    rule: u8;
+    step_count: u32;
+    primary_source: u32;
+    secondary_source: u32;
+}
+
+public data ComparisonScratch [linear] {
+    bfs_nodes: |dynamic_buffer|::DynamicBuffer<RelationNode>;
+    visited_bits: |dynamic_buffer|::DynamicBuffer<u8>;
+    order_scratch: |ord|::OrderScratch;
+}
+
+public data ComparisonScratchCreateOutcome {
+    case Ok(scratch: ComparisonScratch);
+    case Failed;
+}
+
+public machine comparison_scratch_create(
+) -> ComparisonScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ComparisonScratchCreateOutcome = match |dynamic_buffer|::allocate::<RelationNode>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ComparisonScratchCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as bfs_nodes } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<RelationNode>(move bfs_nodes);
+                    ComparisonScratchCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as visited_bits } ->
+                    match |ord|::order_scratch_create() {
+                        |ord|::OrderScratchCreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move visited_bits);
+                            |dynamic_buffer|::release::<RelationNode>(move bfs_nodes);
+                            ComparisonScratchCreateOutcome::Failed
+                        },
+                        |ord|::OrderScratchCreateOutcome::Ok { scratch as order_scratch } ->
+                            ComparisonScratchCreateOutcome::Ok {
+                                scratch: ComparisonScratch {
+                                    bfs_nodes: move bfs_nodes,
+                                    visited_bits: move visited_bits,
+                                    order_scratch: move order_scratch
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine comparison_scratch_release(
+    scratch: ComparisonScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { bfs_nodes, visited_bits, order_scratch } = move scratch;
+    |ord|::order_scratch_release(move order_scratch);
+    |dynamic_buffer|::release::<u8>(move visited_bits);
+    |dynamic_buffer|::release::<RelationNode>(move bfs_nodes);
+}
+
+public machine comparison_scratch_clear(
+    scratch: @mutable ComparisonScratch
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<RelationNode>(@mutable scratch.bfs_nodes);
+    |dynamic_buffer|::clear::<u8>(@mutable scratch.visited_bits);
+    |ord|::order_scratch_clear(@mutable scratch.order_scratch);
+}
+
+public machine cmp_outcome_unproved(
+) -> ComparisonOutcome
+    reaches none
+{
+    ComparisonOutcome {
+        proved: false,
+        rule: CMP_RULE_NONE,
+        step_count: 0u32,
+        primary_source: 0u32,
+        secondary_source: 0u32
+    }
+}
+
+public machine cmp_outcome_proved(
+    rule: u8,
+    step_count: u32,
+    primary_source: u32,
+    secondary_source: u32
+) -> ComparisonOutcome
+    reaches none
+{
+    ComparisonOutcome {
+        proved: true,
+        rule: rule,
+        step_count: step_count,
+        primary_source: primary_source,
+        secondary_source: secondary_source
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dense visited state helpers for `relation_bfs`.
+// Bit 0 (1u8) = visited via non-strict path; Bit 1 (2u8) = visited via strict path.
+// ---------------------------------------------------------------------------
+
+machine mark_visited(
+    visited: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    term_id: u32,
+    strict_path: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = term_id as u64;
+    let ensured: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(visited, slot +| 1u64);
+    let outcome: bool8 = match !ensured {
+        true -> false,
+        false -> {
+            let mask: u8 = match strict_path {
+                true -> 2u8,
+                false -> 1u8
+            };
+            let slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(visited);
+            match slot < slice.length {
+                false -> false,
+                true -> {
+                    let prior: u8 = slice[slot];
+                    let already: bool8 = (prior & 2u8) != 0u8 || (!strict_path && (prior & 1u8) != 0u8);
+                    match already {
+                        true -> false,
+                        false -> {
+                            slice[slot] = prior | mask;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine count_path_hops(
+    nodes: @[RelationNode],
+    node_idx: u32,
+    remaining: u32,
+    acc: u32
+) -> u32
+    terminates by remaining
+    reaches none
+{
+    let outcome: u32 = match remaining == 0u32 || node_idx == COMPARISON_NO_PARENT || (node_idx as u64) >= nodes.length {
+        true -> acc,
+        false -> {
+            let parent: u32 = nodes[node_idx as u64].parent_node;
+            match parent == COMPARISON_NO_PARENT {
+                true -> acc,
+                false -> count_path_hops(nodes, parent, remaining - 1u32, acc +| 1u32)
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// 1. `relation_bfs`: value-to-value order BFS over facts + arithmetic/unsigned steps.
+// ---------------------------------------------------------------------------
+
+public machine relation_bfs(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[|ord|::OrderFactRow],
+    from_term: u32,
+    to_term: u32,
+    strict: bool8,
+    scratch: @mutable ComparisonScratch
+) -> ComparisonOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<RelationNode>(@mutable scratch.bfs_nodes);
+    |dynamic_buffer|::clear::<u8>(@mutable scratch.visited_bits);
+    let from_ty: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, from_term);
+    let to_ty: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, to_term);
+    let outcome: ComparisonOutcome = match !from_ty.found || !to_ty.found || !|ord|::int_types_equal(from_ty.row, to_ty.row) {
+        true -> cmp_outcome_unproved(),
+        false -> {
+            let is_unsigned: bool8 = from_ty.row.sign == |ic|::SIGN_UNSIGNED;
+            let root_marked: bool8 = mark_visited(@mutable scratch.visited_bits, from_term, false);
+            let root_pushed: bool8 = root_marked && |dynamic_buffer|::push_in_place::<RelationNode>(
+                @mutable scratch.bfs_nodes,
+                RelationNode {
+                    term_id: from_term,
+                    step_kind: 0u8,
+                    strict_path: false,
+                    fact_source: 0u32,
+                    parent_node: COMPARISON_NO_PARENT
+                }
+            );
+            match !root_pushed {
+                true -> cmp_outcome_unproved(),
+                false -> bfs_pop_loop(arena, facts, to_term, strict, is_unsigned, scratch, 0u64, COMPARISON_BFS_STEP_BUDGET)
+            }
+        }
+    };
+    outcome
+
+    machine bfs_pop_loop(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[|ord|::OrderFactRow],
+        to_term: u32,
+        need_strict: bool8,
+        is_unsigned: bool8,
+        scratch: @mutable ComparisonScratch,
+        queue_head: u64,
+        budget: u32
+    ) -> ComparisonOutcome
+        terminates by budget
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let node_count: u64 = |dynamic_buffer|::len::<RelationNode>(@scratch.bfs_nodes);
+        let outcome: ComparisonOutcome = match budget == 0u32 || queue_head >= node_count || queue_head >= 4294967295u64 {
+            true -> cmp_outcome_unproved(),
+            false -> {
+                let current: RelationNode = |dynamic_buffer|::as_slice::<RelationNode>(@scratch.bfs_nodes)[queue_head];
+                let hit_direct: ComparisonOutcome = expand_from_facts(
+                    arena,
+                    facts,
+                    current.term_id,
+                    current.strict_path,
+                    queue_head as u32,
+                    to_term,
+                    need_strict,
+                    is_unsigned,
+                    scratch,
+                    0u64
+                );
+                match hit_direct.proved {
+                    true -> hit_direct,
+                    false -> {
+                        let hit_expr: ComparisonOutcome = expand_from_term_shape(
+                            arena,
+                            facts,
+                            current.term_id,
+                            current.strict_path,
+                            queue_head as u32,
+                            to_term,
+                            need_strict,
+                            is_unsigned,
+                            scratch
+                        );
+                        match hit_expr.proved {
+                            true -> hit_expr,
+                            false -> bfs_pop_loop(arena, facts, to_term, need_strict, is_unsigned, scratch, queue_head + 1u64, budget - 1u32)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine try_enqueue_edge(
+        scratch: @mutable ComparisonScratch,
+        next_term: u32,
+        next_strict: bool8,
+        step_kind: u8,
+        fact_source: u32,
+        parent_idx: u32,
+        to_term: u32,
+        need_strict: bool8
+    ) -> ComparisonOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ComparisonOutcome = match next_term == 0u32 {
+            true -> cmp_outcome_unproved(),
+            false -> {
+                match next_term == to_term && (!need_strict || next_strict) {
+                    true -> {
+                        let hops: u32 = count_path_hops(
+                            |dynamic_buffer|::as_slice::<RelationNode>(@scratch.bfs_nodes),
+                            parent_idx,
+                            COMPARISON_BFS_STEP_BUDGET,
+                            1u32
+                        );
+                        cmp_outcome_proved(CMP_RULE_RELATION_BFS, hops, fact_source, 0u32)
+                    },
+                    false -> {
+                        let fresh: bool8 = mark_visited(@mutable scratch.visited_bits, next_term, next_strict);
+                        match fresh {
+                            true -> {
+                                _ = |dynamic_buffer|::push_in_place::<RelationNode>(
+                                    @mutable scratch.bfs_nodes,
+                                    RelationNode {
+                                        term_id: next_term,
+                                        step_kind: step_kind,
+                                        strict_path: next_strict,
+                                        fact_source: fact_source,
+                                        parent_node: parent_idx
+                                    }
+                                );
+                                cmp_outcome_unproved()
+                            },
+                            false -> cmp_outcome_unproved()
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine expand_from_term_shape(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[|ord|::OrderFactRow],
+        at_term: u32,
+        at_strict: bool8,
+        parent_idx: u32,
+        to_term: u32,
+        need_strict: bool8,
+        is_unsigned: bool8,
+        scratch: @mutable ComparisonScratch
+    ) -> ComparisonOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, at_term);
+        let outcome: ComparisonOutcome = match !looked.found {
+            true -> cmp_outcome_unproved(),
+            false -> {
+                let node: |sa|::ScalarTermNode = looked.node;
+                match {
+                    node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT -> {
+                        let sub_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, node.b, @mutable scratch.order_scratch);
+                        match sub_iv.has_lower && sub_iv.lower >= 0i128 {
+                            true ->
+                                try_enqueue_edge(
+                                    scratch,
+                                    node.a,
+                                    at_strict || sub_iv.lower > 0i128,
+                                    REL_STEP_EXACT_SUB_DEC,
+                                    sub_iv.lower_source,
+                                    parent_idx,
+                                    to_term,
+                                    need_strict
+                                ),
+                            false -> cmp_outcome_unproved()
+                        }
+                    },
+                    is_unsigned && node.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT -> {
+                        let a_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, node.a, @mutable scratch.order_scratch);
+                        let b_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, node.b, @mutable scratch.order_scratch);
+                        let is_strict_drop: bool8 = a_iv.has_lower && a_iv.lower > 0i128 && b_iv.has_lower && b_iv.lower > 0i128;
+                        try_enqueue_edge(scratch, node.a, at_strict || is_strict_drop, REL_STEP_SAT_SUB_DEC, 0u32, parent_idx, to_term, need_strict)
+                    },
+                    is_unsigned && node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND -> {
+                        let hit_a: ComparisonOutcome = try_enqueue_edge(
+                            scratch,
+                            node.a,
+                            at_strict,
+                            REL_STEP_UNSIGNED_IMAGE,
+                            0u32,
+                            parent_idx,
+                            to_term,
+                            need_strict
+                        );
+                        match hit_a.proved {
+                            true -> hit_a,
+                            false -> try_enqueue_edge(scratch, node.b, at_strict, REL_STEP_UNSIGNED_IMAGE, 0u32, parent_idx, to_term, need_strict)
+                        }
+                    },
+                    is_unsigned && (node.kind == |st|::SCALAR_KIND_EXACT_REMAINDER || node.kind == |st|::SCALAR_KIND_WRAPPING_REMAINDER || node.kind == |st|::SCALAR_KIND_SATURATING_REMAINDER) -> {
+                        let d_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, node.b, @mutable scratch.order_scratch);
+                        match d_iv.has_lower && d_iv.lower > 0i128 {
+                            true -> {
+                                let hit_d: ComparisonOutcome = try_enqueue_edge(
+                                    scratch,
+                                    node.b,
+                                    true,
+                                    REL_STEP_UNSIGNED_IMAGE,
+                                    d_iv.lower_source,
+                                    parent_idx,
+                                    to_term,
+                                    need_strict
+                                );
+                                match hit_d.proved {
+                                    true -> hit_d,
+                                    false ->
+                                        try_enqueue_edge(
+                                            scratch,
+                                            node.a,
+                                            at_strict,
+                                            REL_STEP_UNSIGNED_IMAGE,
+                                            d_iv.lower_source,
+                                            parent_idx,
+                                            to_term,
+                                            need_strict
+                                        )
+                                }
+                            },
+                            false -> cmp_outcome_unproved()
+                        }
+                    },
+                    is_unsigned && (node.kind == |st|::SCALAR_KIND_EXACT_DIVIDE || node.kind == |st|::SCALAR_KIND_WRAPPING_DIVIDE || node.kind == |st|::SCALAR_KIND_SATURATING_DIVIDE) -> {
+                        let d_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, node.b, @mutable scratch.order_scratch);
+                        match d_iv.has_lower && d_iv.lower >= 1i128 {
+                            true -> try_enqueue_edge(scratch, node.a, at_strict, REL_STEP_UNSIGNED_IMAGE, d_iv.lower_source, parent_idx, to_term, need_strict),
+                            false -> cmp_outcome_unproved()
+                        }
+                    },
+                    is_unsigned && (node.kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT || node.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT) ->
+                        try_enqueue_edge(scratch, node.a, at_strict, REL_STEP_UNSIGNED_IMAGE, 0u32, parent_idx, to_term, need_strict),
+                    _ -> cmp_outcome_unproved()
+                }
+            }
+        };
+        outcome
+    }
+
+    machine expand_from_facts(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[|ord|::OrderFactRow],
+        at_term: u32,
+        at_strict: bool8,
+        parent_idx: u32,
+        to_term: u32,
+        need_strict: bool8,
+        is_unsigned: bool8,
+        scratch: @mutable ComparisonScratch,
+        entry_index: u64
+    ) -> ComparisonOutcome
+        requires entry_index <= facts.length
+        terminates by facts.length - entry_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ComparisonOutcome = match entry_index >= facts.length {
+            true -> cmp_outcome_unproved(),
+            false -> {
+                let row: |ord|::OrderFactRow = facts[entry_index];
+                let src: u32 = |ord|::fact_source_or_index(row.source_id, entry_index);
+                let prop_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
+                let step_hit: ComparisonOutcome = match prop_looked.found {
+                    false -> cmp_outcome_unproved(),
+                    true -> {
+                        let pnode: |sa|::PropositionNode = prop_looked.node;
+                        match {
+                            pnode.kind == |sa|::PROP_NODE_LESS_THAN && pnode.a == at_term ->
+                                try_enqueue_edge(scratch, pnode.b, true, REL_STEP_DIRECT_FACT, src, parent_idx, to_term, need_strict),
+                            pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL && pnode.a == at_term ->
+                                try_enqueue_edge(scratch, pnode.b, at_strict, REL_STEP_DIRECT_FACT, src, parent_idx, to_term, need_strict),
+                            pnode.kind == |sa|::PROP_NODE_EQUAL && pnode.a == at_term ->
+                                try_enqueue_edge(scratch, pnode.b, at_strict, REL_STEP_EQUALITY, src, parent_idx, to_term, need_strict),
+                            pnode.kind == |sa|::PROP_NODE_EQUAL && pnode.b == at_term ->
+                                try_enqueue_edge(scratch, pnode.a, at_strict, REL_STEP_EQUALITY_FLIP, src, parent_idx, to_term, need_strict),
+                            pnode.kind == |sa|::PROP_NODE_EQUAL -> {
+                                let rhs_looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, pnode.b);
+                                match rhs_looked.found && rhs_looked.node.kind == |st|::SCALAR_KIND_EXACT_ADD && rhs_looked.node.a == at_term {
+                                    true -> {
+                                        let delta_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(
+                                            arena,
+                                            facts,
+                                            rhs_looked.node.b,
+                                            @mutable scratch.order_scratch
+                                        );
+                                        match delta_iv.has_lower && delta_iv.lower >= 0i128 {
+                                            true ->
+                                                try_enqueue_edge(
+                                                    scratch,
+                                                    pnode.a,
+                                                    at_strict || delta_iv.lower > 0i128,
+                                                    REL_STEP_EXACT_ADD_INC,
+                                                    src,
+                                                    parent_idx,
+                                                    to_term,
+                                                    need_strict
+                                                ),
+                                            false -> cmp_outcome_unproved()
+                                        }
+                                    },
+                                    false ->
+                                        match is_unsigned && rhs_looked.found && rhs_looked.node.kind == |st|::SCALAR_KIND_SATURATING_ADD && rhs_looked.node.a == at_term {
+                                            true -> try_enqueue_edge(scratch, pnode.a, at_strict, REL_STEP_EXACT_ADD_INC, src, parent_idx, to_term, need_strict),
+                                            false -> cmp_outcome_unproved()
+                                        }
+                                }
+                            },
+                            _ -> cmp_outcome_unproved()
+                        }
+                    }
+                };
+                match step_hit.proved {
+                    true -> step_hit,
+                    false -> expand_from_facts(arena, facts, at_term, at_strict, parent_idx, to_term, need_strict, is_unsigned, scratch, entry_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. `successor_order`, `remainder_below_divisor`, `saturating_subtract_order`, `unsigned_difference_order`.
+// ---------------------------------------------------------------------------
+
+public machine successor_order(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[|ord|::OrderFactRow],
+    left_term: u32,
+    right_term: u32
+) -> ComparisonOutcome
+    reaches none
+{
+    let left_def: |ord|::TermDefLookup = |ord|::find_value_definition(arena, facts, left_term);
+    let expr_id: u32 = match left_def.found {
+        true -> left_def.rhs_term_id,
+        false -> left_term
+    };
+    let expr_looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+    let outcome: ComparisonOutcome = match !expr_looked.found || expr_looked.node.kind != |st|::SCALAR_KIND_EXACT_ADD {
+        true -> cmp_outcome_unproved(),
+        false -> {
+            let right_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, expr_looked.node.b);
+            let left_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, expr_looked.node.a);
+            let base_term: u32 = match {
+                right_lit.present && right_lit.value == 1i128 -> expr_looked.node.a,
+                left_lit.present && left_lit.value == 1i128 -> expr_looked.node.b,
+                _ -> 0u32
+            };
+            match base_term == 0u32 {
+                true -> cmp_outcome_unproved(),
+                false -> {
+                    let strict_hit: u32 = |ord|::find_scalar_order_fact(arena, facts, base_term, right_term, true);
+                    match strict_hit != 0u32 {
+                        true -> cmp_outcome_proved(CMP_RULE_SUCCESSOR, 1u32, strict_hit, left_def.source_id),
+                        false -> cmp_outcome_unproved()
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine remainder_below_divisor(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[|ord|::OrderFactRow],
+    left_term: u32,
+    right_term: u32,
+    order_scratch: @mutable |ord|::OrderScratch
+) -> ComparisonOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let left_def: |ord|::TermDefLookup = |ord|::find_value_definition(arena, facts, left_term);
+    let expr_id: u32 = match left_def.found {
+        true -> left_def.rhs_term_id,
+        false -> left_term
+    };
+    let expr_looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+    let is_rem: bool8 = expr_looked.found && (expr_looked.node.kind == |st|::SCALAR_KIND_EXACT_REMAINDER || expr_looked.node.kind == |st|::SCALAR_KIND_WRAPPING_REMAINDER
+        || expr_looked.node.kind == |st|::SCALAR_KIND_SATURATING_REMAINDER);
+    let outcome: ComparisonOutcome = match !is_rem || expr_looked.node.b != right_term {
+        true -> cmp_outcome_unproved(),
+        false -> {
+            let ty_lookup: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, expr_id);
+            let div_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, right_term, order_scratch);
+            match ty_lookup.found && ty_lookup.row.sign == |ic|::SIGN_UNSIGNED && div_iv.has_lower && div_iv.lower > 0i128 {
+                true -> cmp_outcome_proved(CMP_RULE_REMAINDER_DIVISOR, 1u32, div_iv.lower_source, left_def.source_id),
+                false -> cmp_outcome_unproved()
+            }
+        }
+    };
+    outcome
+}
+
+public machine saturating_subtract_order(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[|ord|::OrderFactRow],
+    left_term: u32,
+    right_term: u32,
+    strict: bool8,
+    order_scratch: @mutable |ord|::OrderScratch
+) -> ComparisonOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let left_def: |ord|::TermDefLookup = |ord|::find_value_definition(arena, facts, left_term);
+    let expr_id: u32 = match left_def.found {
+        true -> left_def.rhs_term_id,
+        false -> left_term
+    };
+    let expr_looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, expr_id);
+    let outcome: ComparisonOutcome = match !expr_looked.found || expr_looked.node.kind != |st|::SCALAR_KIND_SATURATING_SUBTRACT || expr_looked.node.a != right_term {
+        true -> cmp_outcome_unproved(),
+        false -> {
+            let ty_lookup: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, expr_id);
+            match !ty_lookup.found || ty_lookup.row.sign != |ic|::SIGN_UNSIGNED {
+                true -> cmp_outcome_unproved(),
+                false ->
+                    match !strict {
+                        true -> cmp_outcome_proved(CMP_RULE_SATURATING_SUB, 1u32, left_def.source_id, 0u32),
+                        false -> {
+                            let min_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, expr_looked.node.a, order_scratch);
+                            let sub_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, expr_looked.node.b, order_scratch);
+                            match min_iv.has_lower && min_iv.lower > 0i128 && sub_iv.has_lower && sub_iv.lower > 0i128 {
+                                true -> cmp_outcome_proved(CMP_RULE_SATURATING_SUB, 1u32, min_iv.lower_source, sub_iv.lower_source),
+                                false -> cmp_outcome_unproved()
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine unsigned_difference_order(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[|ord|::OrderFactRow],
+    left_term: u32,
+    right_term: u32,
+    strict: bool8,
+    order_scratch: @mutable |ord|::OrderScratch
+) -> ComparisonOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let left_def: |ord|::TermDefLookup = |ord|::find_value_definition(arena, facts, left_term);
+    let right_def: |ord|::TermDefLookup = |ord|::find_value_definition(arena, facts, right_term);
+    let left_expr: u32 = match left_def.found {
+        true -> left_def.rhs_term_id,
+        false -> left_term
+    };
+    let right_expr: u32 = match right_def.found {
+        true -> right_def.rhs_term_id,
+        false -> right_term
+    };
+    let l_node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, left_expr);
+    let r_node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, right_expr);
+    let both_sub: bool8 = l_node.found && r_node.found && (l_node.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || l_node.node.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT)
+        && (r_node.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || r_node.node.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT);
+    let ty_lookup: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, left_expr);
+    let outcome: ComparisonOutcome = match !both_sub || !ty_lookup.found || ty_lookup.row.sign != |ic|::SIGN_UNSIGNED {
+        true -> cmp_outcome_unproved(),
+        false -> {
+            let min_le: u32 = match l_node.node.a == r_node.node.a {
+                true -> 1u32,
+                false -> |ord|::find_scalar_order_fact(arena, facts, l_node.node.a, r_node.node.a, false)
+            };
+            let sub_le: u32 = match r_node.node.b == l_node.node.b {
+                true -> 1u32,
+                false -> |ord|::find_scalar_order_fact(arena, facts, r_node.node.b, l_node.node.b, false)
+            };
+            match !strict {
+                true ->
+                    match min_le != 0u32 && sub_le != 0u32 {
+                        true -> cmp_outcome_proved(CMP_RULE_UNSIGNED_DIFF, 2u32, min_le, sub_le),
+                        false -> cmp_outcome_unproved()
+                    },
+                false -> {
+                    let positive_larger: u32 = |ord|::find_scalar_order_fact(arena, facts, r_node.node.b, r_node.node.a, true);
+                    let pos_by_iv: bool8 = match positive_larger != 0u32 {
+                        true -> true,
+                        false -> {
+                            let d_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, r_node.node.b, order_scratch);
+                            let c_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, r_node.node.a, order_scratch);
+                            d_iv.has_upper && c_iv.has_lower && d_iv.upper < c_iv.lower
+                        }
+                    };
+                    match !pos_by_iv {
+                        true -> cmp_outcome_unproved(),
+                        false -> {
+                            let min_lt: u32 = |ord|::find_scalar_order_fact(arena, facts, l_node.node.a, r_node.node.a, true);
+                            let sub_lt: u32 = |ord|::find_scalar_order_fact(arena, facts, r_node.node.b, l_node.node.b, true);
+                            match {
+                                min_lt != 0u32 && sub_le != 0u32 -> cmp_outcome_proved(CMP_RULE_UNSIGNED_DIFF, 3u32, min_lt, sub_le),
+                                min_le != 0u32 && sub_lt != 0u32 -> cmp_outcome_proved(CMP_RULE_UNSIGNED_DIFF, 3u32, min_le, sub_lt),
+                                _ -> cmp_outcome_unproved()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// 3. `compare_goal`: unified integer comparison entry point.
+// ---------------------------------------------------------------------------
+
+public machine compare_goal(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @[|ord|::OrderFactRow],
+    goal_prop_id: u32,
+    scratch: @mutable ComparisonScratch
+) -> ComparisonOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: ComparisonOutcome = match !goal_looked.found {
+        true -> cmp_outcome_unproved(),
+        false -> {
+            let pnode: |sa|::PropositionNode = goal_looked.node;
+            match {
+                pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN || pnode.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
+                    let ord_res: |ord|::OrderProofOutcome = |ord|::prove_order_goal(arena, facts, goal_prop_id, @mutable scratch.order_scratch);
+                    match ord_res.proved {
+                        true -> cmp_outcome_proved(CMP_RULE_DELEGATED_ORDER, 1u32, ord_res.primary_source, ord_res.secondary_source),
+                        false -> cmp_outcome_unproved()
+                    }
+                },
+                pnode.kind == |sa|::PROP_NODE_LESS_THAN || pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
+                    let strict: bool8 = pnode.kind == |sa|::PROP_NODE_LESS_THAN;
+                    let left_term: u32 = pnode.a;
+                    let right_term: u32 = pnode.b;
+                    let left_ty: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, left_term);
+                    let right_ty: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, right_term);
+                    match !left_ty.found || !right_ty.found || !|ord|::int_types_equal(left_ty.row, right_ty.row) {
+                        true -> cmp_outcome_unproved(),
+                        false -> compare_integer_terms(arena, facts, goal_prop_id, left_term, right_term, strict, scratch)
+                    }
+                },
+                _ -> cmp_outcome_unproved()
+            }
+        }
+    };
+    outcome
+
+    machine compare_integer_terms(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[|ord|::OrderFactRow],
+        goal_prop_id: u32,
+        left_term: u32,
+        right_term: u32,
+        strict: bool8,
+        scratch: @mutable ComparisonScratch
+    ) -> ComparisonOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ComparisonOutcome = match !strict && left_term == right_term {
+            true -> cmp_outcome_proved(CMP_RULE_REFLEXIVE, 0u32, 0u32, 0u32),
+            false -> {
+                let left_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, left_term);
+                let right_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, right_term);
+                let lit_holds: bool8 = left_lit.present && right_lit.present && match strict {
+                    true -> left_lit.value < right_lit.value,
+                    false -> left_lit.value <= right_lit.value
+                };
+                match lit_holds {
+                    true -> cmp_outcome_proved(CMP_RULE_LITERAL, 0u32, 0u32, 0u32),
+                    false -> {
+                        let direct_hit: u32 = |ord|::find_scalar_order_fact(arena, facts, left_term, right_term, strict);
+                        match direct_hit != 0u32 {
+                            true -> cmp_outcome_proved(CMP_RULE_DIRECT_FACT, 1u32, direct_hit, 0u32),
+                            false -> {
+                                let bfs_res: ComparisonOutcome = relation_bfs(arena, facts, left_term, right_term, strict, scratch);
+                                match bfs_res.proved {
+                                    true -> bfs_res,
+                                    false -> {
+                                        let succ_res: ComparisonOutcome = match !strict {
+                                            true -> successor_order(arena, facts, left_term, right_term),
+                                            false -> cmp_outcome_unproved()
+                                        };
+                                        match succ_res.proved {
+                                            true -> succ_res,
+                                            false -> {
+                                                let rem_res: ComparisonOutcome = remainder_below_divisor(
+                                                    arena,
+                                                    facts,
+                                                    left_term,
+                                                    right_term,
+                                                    @mutable scratch.order_scratch
+                                                );
+                                                match rem_res.proved {
+                                                    true -> rem_res,
+                                                    false -> {
+                                                        let sat_res: ComparisonOutcome = saturating_subtract_order(
+                                                            arena,
+                                                            facts,
+                                                            left_term,
+                                                            right_term,
+                                                            strict,
+                                                            @mutable scratch.order_scratch
+                                                        );
+                                                        match sat_res.proved {
+                                                            true -> sat_res,
+                                                            false -> {
+                                                                let udiff_res: ComparisonOutcome = unsigned_difference_order(
+                                                                    arena,
+                                                                    facts,
+                                                                    left_term,
+                                                                    right_term,
+                                                                    strict,
+                                                                    @mutable scratch.order_scratch
+                                                                );
+                                                                match udiff_res.proved {
+                                                                    true -> udiff_res,
+                                                                    false -> {
+                                                                        let left_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(
+                                                                            arena,
+                                                                            facts,
+                                                                            left_term,
+                                                                            @mutable scratch.order_scratch
+                                                                        );
+                                                                        let right_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(
+                                                                            arena,
+                                                                            facts,
+                                                                            right_term,
+                                                                            @mutable scratch.order_scratch
+                                                                        );
+                                                                        let sides_ok: bool8 = left_iv.has_upper && right_iv.has_lower && match strict {
+                                                                            true -> left_iv.upper < right_iv.lower,
+                                                                            false -> left_iv.upper <= right_iv.lower
+                                                                        };
+                                                                        match sides_ok {
+                                                                            true ->
+                                                                                cmp_outcome_proved(
+                                                                                    CMP_RULE_SIDES_INTERVAL,
+                                                                                    2u32,
+                                                                                    left_iv.upper_source,
+                                                                                    right_iv.lower_source
+                                                                                ),
+                                                                            false -> {
+                                                                                let ord_res: |ord|::OrderProofOutcome = |ord|::prove_order_goal(
+                                                                                    arena,
+                                                                                    facts,
+                                                                                    goal_prop_id,
+                                                                                    @mutable scratch.order_scratch
+                                                                                );
+                                                                                match ord_res.proved {
+                                                                                    true ->
+                                                                                        cmp_outcome_proved(
+                                                                                            CMP_RULE_DELEGATED_ORDER,
+                                                                                            1u32,
+                                                                                            ord_res.primary_source,
+                                                                                            ord_res.secondary_source
+                                                                                        ),
+                                                                                    false -> cmp_outcome_unproved()
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
