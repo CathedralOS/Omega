@@ -98,8 +98,14 @@
 
 ; The one sealed Console owns one input position across every invocation.
 ; Output stays in the observation prefix rather than a mutable program root.
+(data EpsilonCompiledAlphabet
+  (ByteLeaves Bytes Bytes Bytes Bytes)
+  (ByteBranches EpsilonCompiledAlphabet EpsilonCompiledAlphabet
+    EpsilonCompiledAlphabet EpsilonCompiledAlphabet))
+
 (data EpsilonRuntimeConsoleInput
-  (EpsilonRuntimeConsoleInputAt Bytes Int))
+  (EpsilonRuntimeConsoleInputAt Bytes Int)
+  (EpsilonCompiledConsole Bytes Int EpsilonCompiledAlphabet))
 
 (data EpsilonRuntimeRootCheckpoints
   (NoEpsilonRuntimeRootCheckpoints)

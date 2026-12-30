@@ -1,0 +1,78 @@
+; A compiled console retains its sealed input and cursor alongside immutable
+; singleton ropes. For long binary output, share one leaf per distinct byte.
+; Each table level consumes two more bits of the checked byte.
+(def epsilon_output_alphabet ((base Int) (stride Int)) EpsilonCompiledAlphabet
+  (if (eq stride 1)
+    (ByteLeaves (bytes_single base) (bytes_single (+ base 1))
+      (bytes_single (+ base 2)) (bytes_single (+ base 3)))
+    (let next Int (/ stride 4)
+      (ByteBranches
+        (epsilon_output_alphabet base next)
+        (epsilon_output_alphabet (+ base stride) next)
+        (epsilon_output_alphabet (+ base (* 2 stride)) next)
+        (epsilon_output_alphabet (+ base (* 3 stride)) next)))))
+
+(def epsilon_output_leaf ((alphabet EpsilonCompiledAlphabet)
+  (value Int) (stride Int)) Bytes
+  (let digit Int (/ value stride)
+    (match alphabet
+      ((ByteLeaves first second third fourth)
+        (if (lt digit 2) (if digit second first) (if (eq digit 2) third fourth)))
+      ((ByteBranches first second third fourth)
+        (epsilon_output_leaf
+          (if (lt digit 2) (if digit second first) (if (eq digit 2) third fourth))
+          (% value stride) (/ stride 4))))))
+
+(def epsilon_append_byte ((value Int) (store EpsilonRuntimeStore)
+  (output Bytes)) EpsilonEvaluatorOutcome
+  (match store
+    ((EpsilonRuntimeStoreState next roots console)
+      (match console
+        ((EpsilonRuntimeConsoleInputAt input cursor)
+          (if (lt (bytes_length output) 256)
+            (EpsilonEvaluatorResultless store (bytes_concat output (bytes_single value)))
+            (epsilon_append_byte value
+              (EpsilonRuntimeStoreState next roots
+                (EpsilonCompiledConsole input cursor (epsilon_output_alphabet 0 64))) output)))
+        ((EpsilonCompiledConsole input cursor alphabet)
+          (EpsilonEvaluatorResultless store
+            (bytes_concat output (epsilon_output_leaf alphabet value 64))))))))
+
+; Advancing the cursor preserves the alphabet. Views snapshot the original
+; input and current offset, independent of later reads and output sharing.
+(def epsilon_evaluator_read_input ((store EpsilonRuntimeStore)
+  (output Bytes)) EpsilonEvaluatorOutcome
+  (match store
+    ((EpsilonRuntimeStoreState next roots console)
+      (match console
+        ((EpsilonRuntimeConsoleInputAt input cursor)
+          (epsilon_compiled_read_at input cursor store output next roots
+            (EpsilonRuntimeConsoleInputAt input (+ cursor 1))))
+        ((EpsilonCompiledConsole input cursor alphabet)
+          (epsilon_compiled_read_at input cursor store output next roots
+            (EpsilonCompiledConsole input (+ cursor 1) alphabet)))))))
+
+(def epsilon_compiled_read_at ((input Bytes) (cursor Int)
+  (store EpsilonRuntimeStore) (output Bytes) (next Int) (roots EpsilonRuntimeRoots)
+  (advanced EpsilonRuntimeConsoleInput)) EpsilonEvaluatorOutcome
+  (if (lt cursor (bytes_length input))
+    (epsilon_evaluator_integer (bytes_get input cursor)
+      (EpsilonRuntimeStoreState next roots advanced) output)
+    (epsilon_evaluator_integer -1 store output)))
+
+(def epsilon_evaluator_remaining_input ((store EpsilonRuntimeStore)
+  (output Bytes)) EpsilonEvaluatorOutcome
+  (match store
+    ((EpsilonRuntimeStoreState next roots console)
+      (match console
+        ((EpsilonRuntimeConsoleInputAt input cursor)
+          (epsilon_compiled_input_view input cursor store output))
+        ((EpsilonCompiledConsole input cursor alphabet)
+          (epsilon_compiled_input_view input cursor store output))))))
+
+(def epsilon_compiled_input_view ((input Bytes) (cursor Int)
+  (store EpsilonRuntimeStore) (output Bytes)) EpsilonEvaluatorOutcome
+  (EpsilonEvaluatorValue
+    (EpsilonRuntimeViewValue (EpsilonRuntimeViewAt
+      (EpsilonRuntimeLiteralBacking input) (EpsilonU8Type 0 0) cursor (bytes_length input)))
+    NoEpsilonRuntimePlace store output))

@@ -196,6 +196,13 @@ invokes that function and encodes the outcome. Both profiles publish the same
 Epsilon exit and trap observations. [Stored entry generation](entry.delta) ·
 [Pure entry](runtime/pure_entry.delta) · [Delta process entry](runtime/main.delta)
 
+Compiled `Console.write_byte` appends a checked byte to the output rope.
+After 256 output bytes, the console shares the 256 possible singleton
+leaves across further writes. Only the concatenation nodes grow with each
+write. Advancing the input cursor preserves the leaves. Existing views
+still refer to the sealed input at their original offsets.
+[Compiled console](runtime/console.delta)
+
 Compiled `Console.write_line` evaluates its argument, then reads the view
 from the resulting store. It uses the interpreter's byte loop for literal
 and borrowed views and appends one LF, including for an empty view.

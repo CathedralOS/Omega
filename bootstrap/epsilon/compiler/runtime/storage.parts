@@ -28,7 +28,7 @@ runtime/fast_children.delta
 runtime/fast_places.delta
 ../language/execution/storage/homes.delta
 ../language/execution/scalars/value_outcomes.delta
-../language/execution/console/input.delta
+runtime/console.delta
 ../language/execution/console/output.delta
 ../language/execution/views/backing.delta
 ../language/execution/projections/field_values.delta

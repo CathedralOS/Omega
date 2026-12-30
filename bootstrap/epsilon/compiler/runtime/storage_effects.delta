@@ -196,5 +196,5 @@
   (output Bytes)) EpsilonEvaluatorOutcome
   (let status Int (epsilon_runtime_integer_store_status (EpsilonU8Type 0 0) value)
     (if (eq status 0)
-      (EpsilonEvaluatorResultless store (bytes_concat output (bytes_single value)))
+      (epsilon_append_byte value store output)
       (if (eq status 5) (EpsilonEvaluatorTrap 5 output) (EpsilonEvaluatorInternal 0)))))
