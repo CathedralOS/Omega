@@ -1,5 +1,17 @@
 use {omega_arena}/epoch_marks.omg;
 use knowledge_index.omg;
+use {compiler_foundation}/numerics/integer_carrier.omg as int_carrier;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/knowledge.omg as lp_know;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use knowledge_index_direct.omg as kid;
+use knowledge_index_symbolic.omg as kis;
 
 public trait KnowledgeIndexTests {
     machine run()
@@ -557,4 +569,1268 @@ public machine test_build_direct_val_rows_dense()
         @mutable cursors[..],
         @mutable out_rows[..]
     ));
+}
+
+public trait SymbolicKnowledgeIndexTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine assert_sym_true(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine slice_has_u32(
+    slice: @[u32],
+    target: u32,
+    entry_index: u64
+) -> bool8
+    requires entry_index <= slice.length
+    reaches none
+    terminates by slice.length - entry_index
+{
+    let out: bool8 = match entry_index < slice.length {
+        false -> false,
+        true ->
+            match slice[entry_index] == target {
+                true -> true,
+                false -> slice_has_u32(slice, target, entry_index + 1u64)
+            }
+    };
+    out
+}
+
+machine intern_u64_types(
+    arena: @mutable |sa|::SymbolicPropArena
+) -> PairU32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let int_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+        arena,
+        |sa|::IntTypeRow {
+            carrier: |scalars|::INT_CARRIER_FIXED,
+            sign: |int_carrier|::SIGN_UNSIGNED,
+            bits: 64u16
+        }
+    );
+    let scalar_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+        arena,
+        |sa|::ScalarTypeRow {
+            kind: |scalars|::SCALAR_TYPE_INTEGER,
+            int_carrier: |scalars|::INT_CARRIER_FIXED,
+            int_sign: |int_carrier|::SIGN_UNSIGNED,
+            float_format: 0u8,
+            int_bits: 64u16,
+            callable_contract_id: 0u64
+        }
+    );
+    assert_sym_true(int_ty != |sa|::SYMBOLIC_NONE && scalar_ty != |sa|::SYMBOLIC_NONE);
+    PairU32 { first: int_ty, second: scalar_ty }
+}
+
+data PairU32 [copy] {
+    first: u32;
+    second: u32;
+}
+
+machine intern_bool8_scalar_type(
+    arena: @mutable |sa|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+        arena,
+        |sa|::ScalarTypeRow {
+            kind: |scalars|::SCALAR_TYPE_BOOLEAN,
+            int_carrier: 0u8,
+            int_sign: 0u8,
+            float_format: 0u8,
+            int_bits: 8u16,
+            callable_contract_id: 0u64
+        }
+    );
+    assert_sym_true(ty != |sa|::SYMBOLIC_NONE);
+    ty
+}
+
+machine intern_f64_scalar_type(
+    arena: @mutable |sa|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+        arena,
+        |sa|::ScalarTypeRow {
+            kind: |scalars|::SCALAR_TYPE_IEEE_FLOAT,
+            int_carrier: 0u8,
+            int_sign: 0u8,
+            float_format: |scalars|::IEEE_FMT_BINARY64,
+            int_bits: 0u16,
+            callable_contract_id: 0u64
+        }
+    );
+    assert_sym_true(ty != |sa|::SYMBOLIC_NONE);
+    ty
+}
+
+machine push_param_value(
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    scalar_type_tag: u8,
+    position: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let id: u32 = |sym_tables|::wave_tables_push_value(
+        tables,
+        |lp_val|::ValueRow {
+            scalar_type: scalar_type_tag,
+            origin: |lp_val|::ValueOrigin {
+                kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+                primary_id: 0u64,
+                secondary_id: position,
+                after_op: 0u64
+            },
+            is_rigid: false,
+            rigid_param: 0u32
+        }
+    );
+    assert_sym_true(id != 0u32);
+    id
+}
+
+machine push_block_param_value(
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    scalar_type_tag: u8,
+    block_id: u64,
+    position: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let id: u32 = |sym_tables|::wave_tables_push_value(
+        tables,
+        |lp_val|::ValueRow {
+            scalar_type: scalar_type_tag,
+            origin: |lp_val|::ValueOrigin {
+                kind: |lp_val|::ORIGIN_BLOCK_PARAMETER,
+                primary_id: block_id,
+                secondary_id: position,
+                after_op: 0u64
+            },
+            is_rigid: false,
+            rigid_param: 0u32
+        }
+    );
+    assert_sym_true(id != 0u32);
+    id
+}
+
+machine push_op_value(
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    scalar_type_tag: u8,
+    op_id: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let id: u32 = |sym_tables|::wave_tables_push_value(
+        tables,
+        |lp_val|::ValueRow {
+            scalar_type: scalar_type_tag,
+            origin: |lp_val|::ValueOrigin {
+                kind: |lp_val|::ORIGIN_OPERATION,
+                primary_id: op_id,
+                secondary_id: 0u64,
+                after_op: 0u64
+            },
+            is_rigid: false,
+            rigid_param: 0u32
+        }
+    );
+    assert_sym_true(id != 0u32);
+    id
+}
+
+machine push_block_inv_row(
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    block_id: u64,
+    prop_id: u32
+) -> u32
+    ensures result != 0u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_prems: [u32; 0] = [];
+    let kid: u32 = |lp_know|::knowledge_table_push(
+        @mutable tables.knowledge,
+        prop_id,
+        |lp_obl|::ProgramPoint {
+            kind: |lp_obl|::PT_BLOCK_ENTRY,
+            primary_id: block_id,
+            action_ordinal: 0u32
+        },
+        |lp_val|::Justification {
+            kind: |lp_val|::JUST_BLOCK_INVARIANT,
+            primary_id: block_id,
+            clause_or_selected: 0u64,
+            holds: true
+        },
+        @empty_prems[..]
+    );
+    assert_sym_true(kid != 0u32);
+    kid
+}
+
+machine push_op_axiom_row(
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    op_id: u64,
+    prop_id: u32
+) -> u32
+    ensures result != 0u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_prems: [u32; 0] = [];
+    let kid: u32 = |lp_know|::knowledge_table_push(
+        @mutable tables.knowledge,
+        prop_id,
+        |lp_obl|::ProgramPoint {
+            kind: |lp_obl|::PT_AFTER_OPERATION,
+            primary_id: op_id,
+            action_ordinal: 0u32
+        },
+        |lp_val|::Justification {
+            kind: |lp_val|::JUST_OPERATION_SEMANTICS,
+            primary_id: op_id,
+            clause_or_selected: 0u64,
+            holds: true
+        },
+        @empty_prems[..]
+    );
+    assert_sym_true(kid != 0u32);
+    kid
+}
+
+public machine test_dominator_tree_csr_and_row_prop_hash()
+    satisfies SymbolicKnowledgeIndexTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |kis|::symbolic_graph_dom_create() {
+        |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+            assert_sym_true(false);
+        },
+        |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as g_init } ->
+            match |sym_tables|::wave_check_tables_create() {
+                |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |kis|::symbolic_graph_dom_release(move g_init);
+                    assert_sym_true(false);
+                },
+                |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as t_init } ->
+                    match |kis|::symbolic_knowledge_index_create() {
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Failed -> {
+                            |sym_tables|::wave_check_tables_release(move t_init);
+                            |kis|::symbolic_graph_dom_release(move g_init);
+                            assert_sym_true(false);
+                        },
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Ok { index as i_init } -> {
+                            mutable graph: |kis|::SymbolicGraphDom = move g_init;
+                            mutable tables: |sym_tables|::WaveCheckTables = move t_init;
+                            mutable index: |kis|::SymbolicKnowledgeIndex = move i_init;
+
+                            // 5-block tree: 0 -> {1, 2}, 1 -> {3, 4}
+                            assert_sym_true(|kis|::symbolic_graph_dom_push_block(@mutable graph, 0u32, 4u32, |kis|::SYM_NO_IDOM, false) == 1u32);
+                            assert_sym_true(|kis|::symbolic_graph_dom_push_block(@mutable graph, 1u32, 3u32, 0u32, false) == 2u32);
+                            assert_sym_true(|kis|::symbolic_graph_dom_push_block(@mutable graph, 4u32, 4u32, 0u32, false) == 3u32);
+                            assert_sym_true(|kis|::symbolic_graph_dom_push_block(@mutable graph, 2u32, 2u32, 1u32, false) == 4u32);
+                            assert_sym_true(|kis|::symbolic_graph_dom_push_block(@mutable graph, 3u32, 3u32, 1u32, false) == 5u32);
+
+                            let atom_a: u32 = |sa|::symbolic_arena_intern_atom(@mutable tables.body_props, 11u64);
+                            let atom_b: u32 = |sa|::symbolic_arena_intern_atom(@mutable tables.body_props, 22u64);
+                            _ = push_block_inv_row(@mutable tables, 1u64, atom_a);
+                            _ = push_block_inv_row(@mutable tables, 2u64, atom_b);
+
+                            let empty_roots: [|kis|::RootPlaceEntry; 0] = [];
+                            assert_sym_true(|kis|::symbolic_knowledge_index_build(@mutable index, @graph, @tables, @empty_roots[..]));
+                            assert_sym_true(!index.dom_tree_csr.built);
+                            assert_sym_true(|kis|::symbolic_knowledge_ensure_dom_tree_csr(@mutable index, @graph));
+                            assert_sym_true(index.dom_tree_csr.built);
+                            // Idempotent cached call
+                            assert_sym_true(|kis|::symbolic_knowledge_ensure_dom_tree_csr(@mutable index, @graph));
+
+                            let roots: @[u32] = |dynamic_buffer|::as_slice::<u32>(@index.dom_tree_csr.roots);
+                            let offsets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@index.dom_tree_csr.offsets);
+                            let children: @[u32] = |dynamic_buffer|::as_slice::<u32>(@index.dom_tree_csr.children);
+                            assert_sym_true(roots.length == 1u64 && roots[0u64] == 0u32);
+                            assert_sym_true(offsets.length == 6u64 && offsets[0u64] == 0u32 && offsets[1u64] == 2u32 && offsets[2u64] == 4u32
+                                && offsets[5u64] == 4u32);
+                            assert_sym_true(children.length == 4u64 && children[0u64] == 1u32 && children[1u64] == 2u32 && children[2u64] == 3u32
+                                && children[3u64] == 4u32);
+
+                            // Lazy `row_prop_hash`: starts 0, caches nonzero odd hash, repeats identically.
+                            let rows_before: @[|kis|::SymbolicIndexedRow] = |dynamic_buffer|::as_slice::<|kis|::SymbolicIndexedRow>(@index.rows);
+                            assert_sym_true(rows_before.length >= 2u64 && rows_before[0u64].prop_hash == 0u64);
+                            let h0_first: u64 = |kis|::symbolic_knowledge_row_prop_hash(@mutable index, @tables.body_props, 0u64);
+                            let h0_second: u64 = |kis|::symbolic_knowledge_row_prop_hash(@mutable index, @tables.body_props, 0u64);
+                            let h1: u64 = |kis|::symbolic_knowledge_row_prop_hash(@mutable index, @tables.body_props, 1u64);
+                            assert_sym_true(h0_first != 0u64 && (h0_first & 1u64) == 1u64 && h0_first == h0_second);
+                            let rows_after: @[|kis|::SymbolicIndexedRow] = |dynamic_buffer|::as_slice::<|kis|::SymbolicIndexedRow>(@index.rows);
+                            assert_sym_true(rows_after.length >= 2u64 && rows_after[0u64].prop_hash == h0_first);
+                            assert_sym_true(h1 != 0u64 && h1 != h0_first);
+                            // Negative twin: out-of-bounds row slot fails closed with 0.
+                            assert_sym_true(|kis|::symbolic_knowledge_row_prop_hash(@mutable index, @tables.body_props, 99u64) == 0u64);
+
+                            |kis|::symbolic_knowledge_index_release(move index);
+                            |sym_tables|::wave_check_tables_release(move tables);
+                            |kis|::symbolic_graph_dom_release(move graph);
+                        }
+                    }
+            }
+    };
+}
+
+public machine test_direct_premise_index_wide_conjunction_and_observation_axioms()
+    satisfies SymbolicKnowledgeIndexTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            assert_sym_true(false);
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as a_init } ->
+            match |kid|::direct_proof_arena_create() {
+                |kid|::DirectProofArenaCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move a_init);
+                    assert_sym_true(false);
+                },
+                |kid|::DirectProofArenaCreateOutcome::Ok { arena as p_init } -> {
+                    mutable prop_arena: |sa|::SymbolicPropArena = move a_init;
+                    mutable proof_arena: |kid|::DirectProofArena = move p_init;
+
+                    let u64_tys: PairU32 = intern_u64_types(@mutable prop_arena);
+                    let f64_ty: u32 = intern_f64_scalar_type(@mutable prop_arena);
+                    let v1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable prop_arena, 1u32, u64_tys.second);
+                    let v2: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable prop_arena, 2u32, u64_tys.second);
+                    let v3: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable prop_arena, 3u32, u64_tys.second);
+                    let f1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable prop_arena, 4u32, f64_ty);
+                    let zero_u64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u64_tys.first, 0u64, false);
+                    let ten_u64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u64_tys.first, 10u64, false);
+                    let twenty_u64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u64_tys.first, 20u64, false);
+
+                    let a1: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 1u64);
+                    let a2: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 2u64);
+                    let a3: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 3u64);
+                    let a4: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 4u64);
+                    let a5: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 5u64);
+                    let a10: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 10u64);
+                    let a20: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 20u64);
+                    let a99: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 99u64);
+                    let eq_12: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_EQUAL, v1, v2);
+                    let eq_21: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_EQUAL, v2, v1);
+                    let eq_33: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_EQUAL, v3, v3);
+                    let eq_f1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_EQUAL, f1, f1);
+                    let truth_p: u32 = |sa|::symbolic_arena_intern_truth(@mutable prop_arena);
+                    let le_10_20: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_LESS_OR_EQUAL, ten_u64, twenty_u64);
+                    let lt_10_20: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_LESS_THAN, ten_u64, twenty_u64);
+                    let lt_20_10: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_LESS_THAN, twenty_u64, ten_u64);
+                    let carrier_0_v1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_LESS_OR_EQUAL, zero_u64, v1);
+                    let le_v1_v1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v1, v1);
+
+                    let nested_pair: [u32; 2] = [a10, eq_12];
+                    let nested_conj: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable prop_arena, @nested_pair[..]);
+
+                    let e0: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 100u64);
+                    let e1: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 101u64);
+                    let e2: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 102u64);
+                    let e3: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 103u64);
+                    let e4: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 104u64);
+                    let e5: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 105u64);
+                    let e6: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 106u64);
+                    let e7: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 107u64);
+                    let e8: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 108u64);
+                    let e9: u32 = |sa|::symbolic_arena_intern_atom(@mutable prop_arena, 109u64);
+                    let wide_parts: [u32; 16] = [
+                        a1,
+                        a2,
+                        a3,
+                        a4,
+                        nested_conj,
+                        a5,
+                        e0,
+                        e1,
+                        e2,
+                        e3,
+                        e4,
+                        e5,
+                        e6,
+                        e7,
+                        e8,
+                        e9
+                    ];
+                    let wide_premise: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable prop_arena, @wide_parts[..]);
+                    let assumptions: [u32; 2] = [wide_premise, a1];
+                    let axioms: [u32; 1] = [a20];
+
+                    // Wide conjunction goal (>= 16 leaves -> triggers DirectPremiseIndex).
+                    let goal_parts: [u32; 20] = [
+                        a1,
+                        a2,
+                        a3,
+                        a10,
+                        eq_21,
+                        eq_33,
+                        a20,
+                        truth_p,
+                        le_10_20,
+                        lt_10_20,
+                        carrier_0_v1,
+                        le_v1_v1,
+                        e0,
+                        e1,
+                        e2,
+                        e3,
+                        e4,
+                        e5,
+                        e6,
+                        e7
+                    ];
+                    let wide_goal: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable prop_arena, @goal_parts[..]);
+
+                    let proof_id: u32 = |kid|::try_direct_proof(@mutable prop_arena, @mutable proof_arena, wide_goal, @assumptions[..], @axioms[..]);
+                    assert_sym_true(proof_id != |kid|::DIRECT_PROOF_NONE);
+                    let root_node: |kid|::DirectProofNodeLookup = |kid|::direct_proof_arena_get(@proof_arena, proof_id);
+                    assert_sym_true(root_node.found && root_node.node.rule_kind == |kid|::DIRECT_RULE_CONJUNCTION_INTRO && root_node.node.arg1 == 20u32);
+                    // Conjuncts 0 and 1 come from the same enclosing `wide_premise` and MUST share one parent proof node ID!
+                    let sub0_id: u32 = |kid|::direct_proof_arena_child_at(@proof_arena, root_node.node, 0u32);
+                    let sub1_id: u32 = |kid|::direct_proof_arena_child_at(@proof_arena, root_node.node, 1u32);
+                    let sub0: |kid|::DirectProofNodeLookup = |kid|::direct_proof_arena_get(@proof_arena, sub0_id);
+                    let sub1: |kid|::DirectProofNodeLookup = |kid|::direct_proof_arena_get(@proof_arena, sub1_id);
+                    assert_sym_true(sub0.found && sub1.found && sub0.node.rule_kind == |kid|::DIRECT_RULE_CONJUNCTION_ELIM && sub1.node.rule_kind == |kid|::DIRECT_RULE_CONJUNCTION_ELIM
+                        && sub0.node.arg0 == sub1.node.arg0);
+
+                    // Negative twin 1: one unproved conjunct fails closed with DIRECT_PROOF_NONE.
+                    let bad_parts: [u32; 16] = [
+                        a1,
+                        a2,
+                        a3,
+                        a4,
+                        a5,
+                        e0,
+                        e1,
+                        e2,
+                        e3,
+                        e4,
+                        e5,
+                        e6,
+                        e7,
+                        e8,
+                        e9,
+                        a99
+                    ];
+                    let bad_goal: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable prop_arena, @bad_parts[..]);
+                    assert_sym_true(|kid|::try_direct_proof(@mutable prop_arena, @mutable proof_arena, bad_goal, @assumptions[..], @axioms[..]) == |kid|::DIRECT_PROOF_NONE);
+
+                    // Negative twin 2: reflexive float equality fails closed (NaN != NaN).
+                    assert_sym_true(|kid|::try_direct_proof(@mutable prop_arena, @mutable proof_arena, eq_f1, @assumptions[..], @axioms[..]) == |kid|::DIRECT_PROOF_NONE);
+
+                    // Negative twin 3: false closed integer relation fails closed.
+                    assert_sym_true(|kid|::try_direct_proof(@mutable prop_arena, @mutable proof_arena, lt_20_10, @assumptions[..], @axioms[..]) == |kid|::DIRECT_PROOF_NONE);
+
+                    // `extra_observation_axioms`: PROJ_ALIGNMENT unsigned read emits `1 <= read` once; PROJ_EXTENT emits 0.
+                    let align_step: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_ALIGNMENT, path_seg_kind: 0u8, payload: 0u64, index_term_id: 0u32 }];
+                    let extent_step: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_EXTENT, path_seg_kind: 0u8, payload: 0u64, index_term_id: 0u32 }];
+                    let align_read: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable prop_arena, 50u64, u64_tys.second, @align_step[..]);
+                    let extent_read: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable prop_arena, 50u64, u64_tys.second, @extent_step[..]);
+                    let align_goal: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_EQUAL, align_read, align_read);
+                    let extent_goal: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable prop_arena, |sa|::PROP_NODE_EQUAL, extent_read, ten_u64);
+                    let one_u64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable prop_arena, u64_tys.first, 1u64, false);
+                    let expected_bound: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                        @mutable prop_arena,
+                        |sa|::PROP_NODE_LESS_OR_EQUAL,
+                        one_u64,
+                        align_read
+                    );
+
+                    let obs_ok: bool8 = verify_obs_axioms_helper(@mutable prop_arena, align_goal, extent_goal, @axioms[..], a20, expected_bound);
+                    assert_sym_true(obs_ok);
+
+                    |kid|::direct_proof_arena_release(move proof_arena);
+                    |sa|::symbolic_arena_release(move prop_arena);
+                }
+            }
+    };
+
+    machine verify_obs_axioms_helper(
+        prop_arena: @mutable |sa|::SymbolicPropArena,
+        align_goal: u32,
+        extent_goal: u32,
+        axioms: @[u32],
+        a20: u32,
+        expected_bound: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let out: bool8 = match |dynamic_buffer|::allocate::<u32>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as obs_init } -> {
+                mutable obs: |dynamic_buffer|::DynamicBuffer<u32> = move obs_init;
+                let ok1: bool8 = |kid|::extra_observation_axioms(prop_arena, align_goal, @mutable obs) && obs.length == 1u64 && |dynamic_buffer|::as_slice::<u32>(@obs)[0u64] == expected_bound;
+                |dynamic_buffer|::clear::<u32>(@mutable obs);
+                let ok2: bool8 = ok1 && |kid|::extra_observation_axioms(prop_arena, extent_goal, @mutable obs) && obs.length == 0u64;
+                let ok3: bool8 = ok2 && |kid|::formed_observation_axioms(prop_arena, align_goal, axioms, @mutable obs);
+                let formed: @[u32] = |dynamic_buffer|::as_slice::<u32>(@obs);
+                let ok4: bool8 = ok3 && formed.length == 2u64 && formed[0u64] == a20 && formed[1u64] == expected_bound;
+                |dynamic_buffer|::release::<u32>(move obs);
+                ok4
+            }
+        };
+        out
+    }
+}
+
+public machine test_case_subject_narrowing_and_invalidated_cpu_supports()
+    satisfies SymbolicKnowledgeIndexTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |kis|::symbolic_graph_dom_create() {
+        |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+            assert_sym_true(false);
+        },
+        |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as g_init } ->
+            match |sym_tables|::wave_check_tables_create() {
+                |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |kis|::symbolic_graph_dom_release(move g_init);
+                    assert_sym_true(false);
+                },
+                |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as t_init } ->
+                    match |kis|::symbolic_knowledge_index_create() {
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Failed -> {
+                            |sym_tables|::wave_check_tables_release(move t_init);
+                            |kis|::symbolic_graph_dom_release(move g_init);
+                            assert_sym_true(false);
+                        },
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Ok { index as i_init } ->
+                            match |kis|::symbolic_narrowing_scratch_create() {
+                                |kis|::SymbolicNarrowingScratchCreateOutcome::Failed -> {
+                                    |kis|::symbolic_knowledge_index_release(move i_init);
+                                    |sym_tables|::wave_check_tables_release(move t_init);
+                                    |kis|::symbolic_graph_dom_release(move g_init);
+                                    assert_sym_true(false);
+                                },
+                                |kis|::SymbolicNarrowingScratchCreateOutcome::Ok { scratch as s_init } -> {
+                                    mutable graph: |kis|::SymbolicGraphDom = move g_init;
+                                    mutable tables: |sym_tables|::WaveCheckTables = move t_init;
+                                    mutable index: |kis|::SymbolicKnowledgeIndex = move i_init;
+                                    mutable scratch: |kis|::SymbolicNarrowingScratch = move s_init;
+
+                                    // 3-block CFG: block 0 -> {1, 2}
+                                    assert_sym_true(|kis|::symbolic_graph_dom_push_block(@mutable graph, 0u32, 2u32, |kis|::SYM_NO_IDOM, false) == 1u32);
+                                    assert_sym_true(|kis|::symbolic_graph_dom_push_block(@mutable graph, 1u32, 1u32, 0u32, false) == 2u32);
+                                    assert_sym_true(|kis|::symbolic_graph_dom_push_block(@mutable graph, 2u32, 2u32, 0u32, false) == 3u32);
+                                    let cfg_off: [u32; 4] = [0u32, 2u32, 2u32, 2u32];
+                                    let cfg_tgt: [u32; 2] = [1u32, 2u32];
+                                    assert_sym_true(|kis|::symbolic_graph_dom_set_cfg_succs(@mutable graph, @cfg_off[..], @cfg_tgt[..]));
+
+                                    let u64_tys: PairU32 = intern_u64_types(@mutable tables.body_props);
+                                    let val_a_id: u32 = push_param_value(@mutable tables, |scalars|::SCALAR_TYPE_INTEGER, 0u64);
+                                    let val_b_id: u32 = push_param_value(@mutable tables, |scalars|::SCALAR_TYPE_INTEGER, 1u64);
+                                    let term_a: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, val_a_id, u64_tys.second);
+                                    let term_b: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, val_b_id, u64_tys.second);
+                                    let c1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, u64_tys.first, 1u64, false);
+                                    let c2: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, u64_tys.first, 2u64, false);
+                                    let c10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, u64_tys.first, 10u64, false);
+                                    let c20: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, u64_tys.first, 20u64, false);
+
+                                    let empty_path: [|sa|::PathSegmentRow; 0] = [];
+                                    let subj_a: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable tables.body_props, 101u64, @empty_path[..]);
+                                    let subj_b: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable tables.body_props, 102u64, @empty_path[..]);
+                                    let case_a1: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable tables.body_props, subj_a, 1u64);
+                                    let case_a2: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable tables.body_props, subj_a, 2u64);
+                                    let case_b1: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable tables.body_props, subj_b, 1u64);
+                                    let case_b2: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable tables.body_props, subj_b, 2u64);
+
+                                    let eq_a1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_EQUAL, term_a, c1);
+                                    let eq_a2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_EQUAL, term_a, c2);
+                                    let eq_b1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_EQUAL, term_b, c10);
+                                    let eq_b2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_EQUAL, term_b, c20);
+
+                                    let arm_a1_p: [u32; 2] = [case_a1, eq_a1];
+                                    let arm_a2_p: [u32; 2] = [case_a2, eq_a2];
+                                    let arms_a: [u32; 2] = [
+                                        |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @arm_a1_p[..]),
+                                        |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @arm_a2_p[..])
+                                    ];
+                                    let inv_a: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable tables.body_props, @arms_a[..]);
+
+                                    let arm_b1_p: [u32; 2] = [case_b1, eq_b1];
+                                    let arm_b2_p: [u32; 2] = [case_b2, eq_b2];
+                                    let arms_b: [u32; 2] = [
+                                        |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @arm_b1_p[..]),
+                                        |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @arm_b2_p[..])
+                                    ];
+                                    let inv_b: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable tables.body_props, @arms_b[..]);
+
+                                    let row_inv_a: u32 = push_block_inv_row(@mutable tables, 1u64, inv_a);
+                                    let row_case_a1: u32 = push_block_inv_row(@mutable tables, 1u64, case_a1);
+                                    let row_case_a2: u32 = push_block_inv_row(@mutable tables, 1u64, case_a2);
+                                    let row_inv_b: u32 = push_block_inv_row(@mutable tables, 1u64, inv_b);
+                                    let row_case_b1: u32 = push_block_inv_row(@mutable tables, 1u64, case_b1);
+
+                                    // Also add a `CpuSupports` row at block 0 entry for invalidation test!
+                                    let cpu_prop: u32 = |sa|::symbolic_arena_intern_cpu_supports(@mutable tables.body_props, 7u32);
+                                    let row_cpu: u32 = push_block_inv_row(@mutable tables, 1u64, cpu_prop);
+
+                                    let empty_roots: [|kis|::RootPlaceEntry; 0] = [];
+                                    assert_sym_true(|kis|::symbolic_knowledge_index_build(@mutable index, @graph, @tables, @empty_roots[..]));
+
+                                    // None of the 5 case-subject rows collapse into `always_kept` (only `row_cpu` does!).
+                                    let ak: @[u32] = |dynamic_buffer|::as_slice::<u32>(@index.always_kept);
+                                    assert_sym_true(!slice_has_u32(ak, row_inv_a - 1u32, 0u64));
+                                    assert_sym_true(!slice_has_u32(ak, row_case_a1 - 1u32, 0u64));
+                                    assert_sym_true(!slice_has_u32(ak, row_case_a2 - 1u32, 0u64));
+                                    assert_sym_true(!slice_has_u32(ak, row_inv_b - 1u32, 0u64));
+                                    assert_sym_true(!slice_has_u32(ak, row_case_b1 - 1u32, 0u64));
+                                    assert_sym_true(slice_has_u32(ak, row_cpu - 1u32, 0u64));
+
+                                    // Narrowing to `val_a == 1` keeps component A (`row_inv_a`, `row_case_a1`, `row_case_a2`) and excludes component B!
+                                    let pt_b1: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                                        primary_id: 2u64,
+                                        action_ordinal: 0u32
+                                    };
+                                    let res_a: |kis|::SymbolicNarrowOutcome = |kis|::symbolic_knowledge_narrow_goal(
+                                        @index,
+                                        @mutable scratch,
+                                        @graph,
+                                        @tables,
+                                        pt_b1,
+                                        eq_a1,
+                                        false
+                                    );
+                                    assert_sym_true(res_a.ok && res_a.is_narrowed);
+                                    let assump_a: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.out_assumption_rows);
+                                    assert_sym_true(slice_has_u32(assump_a, row_inv_a, 0u64));
+                                    assert_sym_true(slice_has_u32(assump_a, row_case_a1, 0u64));
+                                    assert_sym_true(slice_has_u32(assump_a, row_case_a2, 0u64));
+                                    assert_sym_true(!slice_has_u32(assump_a, row_inv_b, 0u64));
+                                    assert_sym_true(!slice_has_u32(assump_a, row_case_b1, 0u64));
+
+                                    // Querying `case_a1` directly keeps both conflicting `subj_a` rows and excludes `subj_b`.
+                                    let res_case: |kis|::SymbolicNarrowOutcome = |kis|::symbolic_knowledge_narrow_goal(
+                                        @index,
+                                        @mutable scratch,
+                                        @graph,
+                                        @tables,
+                                        pt_b1,
+                                        case_a1,
+                                        false
+                                    );
+                                    assert_sym_true(res_case.ok && res_case.is_narrowed);
+                                    let assump_c: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.out_assumption_rows);
+                                    assert_sym_true(slice_has_u32(assump_c, row_case_a1, 0u64) && slice_has_u32(assump_c, row_case_a2, 0u64));
+                                    assert_sym_true(!slice_has_u32(assump_c, row_case_b1, 0u64));
+
+                                    // CPU supports POSITIVE twin: vector control write on unreachable sibling block 2 does NOT invalidate block 1!
+                                    assert_sym_true(|kis|::symbolic_graph_dom_push_vector_write(@mutable graph, 2u32, 1u32));
+                                    assert_sym_true(|kis|::symbolic_knowledge_find_dominating_row(@index, @graph, @tables.body_props, pt_b1, cpu_prop, false) == row_cpu - 1u32);
+
+                                    // CPU supports NEGATIVE twin (fail-closed): vector control write in block 0 (pos 1) intervenes between block 0 entry and block 1 -> EVICTED!
+                                    assert_sym_true(|kis|::symbolic_graph_dom_push_vector_write(@mutable graph, 0u32, 1u32));
+                                    assert_sym_true(|kis|::symbolic_knowledge_find_dominating_row(@index, @graph, @tables.body_props, pt_b1, cpu_prop, false) == |kis|::SYM_NO_DEF);
+                                    // Full narrowing on `cpu_prop` also evicts `row_cpu` via `filter_invalidated_cpu_supports`!
+                                    let res_cpu: |kis|::SymbolicNarrowOutcome = |kis|::symbolic_knowledge_narrow_goal(
+                                        @index,
+                                        @mutable scratch,
+                                        @graph,
+                                        @tables,
+                                        pt_b1,
+                                        cpu_prop,
+                                        false
+                                    );
+                                    assert_sym_true(res_cpu.ok);
+                                    assert_sym_true(!slice_has_u32(|dynamic_buffer|::as_slice::<u32>(@scratch.out_assumption_rows), row_cpu, 0u64));
+                                    // `verify_hint_directly` fails closed whenever `has_vector_control_writes` is true!
+                                    let hint_a: [u32; 1] = [case_a1];
+                                    let empty_ax: [u32; 0] = [];
+                                    assert_sym_true(!|kis|::symbolic_knowledge_verify_hint_directly(
+                                        @index,
+                                        @mutable scratch,
+                                        @graph,
+                                        @tables.body_props,
+                                        pt_b1,
+                                        @hint_a[..],
+                                        @empty_ax[..]
+                                    ));
+
+                                    |kis|::symbolic_narrowing_scratch_release(move scratch);
+                                    |kis|::symbolic_knowledge_index_release(move index);
+                                    |sym_tables|::wave_check_tables_release(move tables);
+                                    |kis|::symbolic_graph_dom_release(move graph);
+                                }
+                            }
+                    }
+            }
+    };
+}
+
+public machine test_directed_join_cones_incremental_push_and_exhaustive_joins()
+    satisfies SymbolicKnowledgeIndexTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |kis|::symbolic_graph_dom_create() {
+        |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+            assert_sym_true(false);
+        },
+        |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as g_init } ->
+            match |sym_tables|::wave_check_tables_create() {
+                |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |kis|::symbolic_graph_dom_release(move g_init);
+                    assert_sym_true(false);
+                },
+                |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as t_init } ->
+                    match |kis|::symbolic_knowledge_index_create() {
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Failed -> {
+                            |sym_tables|::wave_check_tables_release(move t_init);
+                            |kis|::symbolic_graph_dom_release(move g_init);
+                            assert_sym_true(false);
+                        },
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Ok { index as i_init } ->
+                            match |kis|::symbolic_narrowing_scratch_create() {
+                                |kis|::SymbolicNarrowingScratchCreateOutcome::Failed -> {
+                                    |kis|::symbolic_knowledge_index_release(move i_init);
+                                    |sym_tables|::wave_check_tables_release(move t_init);
+                                    |kis|::symbolic_graph_dom_release(move g_init);
+                                    assert_sym_true(false);
+                                },
+                                |kis|::SymbolicNarrowingScratchCreateOutcome::Ok { scratch as s_init } -> {
+                                    mutable graph: |kis|::SymbolicGraphDom = move g_init;
+                                    mutable tables: |sym_tables|::WaveCheckTables = move t_init;
+                                    mutable index: |kis|::SymbolicKnowledgeIndex = move i_init;
+                                    mutable scratch: |kis|::SymbolicNarrowingScratch = move s_init;
+
+                                    // 2 blocks: block 1 (entry) -> block 2 (join, not in cycle).
+                                    assert_sym_true(|kis|::symbolic_graph_dom_push_block(@mutable graph, 0u32, 1u32, |kis|::SYM_NO_IDOM, false) == 1u32);
+                                    assert_sym_true(|kis|::symbolic_graph_dom_push_block(@mutable graph, 1u32, 1u32, 0u32, false) == 2u32);
+                                    let u64_tys: PairU32 = intern_u64_types(@mutable tables.body_props);
+                                    let b8_ty: u32 = intern_bool8_scalar_type(@mutable tables.body_props);
+
+                                    let first_id: u32 = push_param_value(@mutable tables, |scalars|::SCALAR_TYPE_INTEGER, 0u64);
+                                    let second_id: u32 = push_param_value(@mutable tables, |scalars|::SCALAR_TYPE_INTEGER, 1u64);
+                                    let flag_id: u32 = push_param_value(@mutable tables, |scalars|::SCALAR_TYPE_BOOLEAN, 2u64);
+                                    let other_bool_id: u32 = push_param_value(@mutable tables, |scalars|::SCALAR_TYPE_BOOLEAN, 3u64);
+                                    let param_id: u32 = push_block_param_value(@mutable tables, |scalars|::SCALAR_TYPE_INTEGER, 2u64, 0u64);
+                                    let sibling_id: u32 = push_block_param_value(@mutable tables, |scalars|::SCALAR_TYPE_INTEGER, 2u64, 1u64);
+                                    let bool_param_id: u32 = push_block_param_value(@mutable tables, |scalars|::SCALAR_TYPE_BOOLEAN, 2u64, 2u64);
+
+                                    let first_t: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, first_id, u64_tys.second);
+                                    let second_t: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, second_id, u64_tys.second);
+                                    let flag_t: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, flag_id, b8_ty);
+                                    let other_t: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, other_bool_id, b8_ty);
+                                    let param_t: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, param_id, u64_tys.second);
+                                    let sibling_t: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, sibling_id, u64_tys.second);
+                                    let bool_param_t: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, bool_param_id, b8_ty);
+
+                                    let seed: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_EQUAL,
+                                        first_t,
+                                        first_t
+                                    );
+                                    let p_eq_f: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_EQUAL,
+                                        param_t,
+                                        first_t
+                                    );
+                                    let p_eq_s: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_EQUAL,
+                                        param_t,
+                                        second_t
+                                    );
+                                    let choice_arms: [u32; 2] = [p_eq_f, p_eq_s];
+                                    let choice: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable tables.body_props, @choice_arms[..]);
+
+                                    let sib_eq_f: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_EQUAL,
+                                        sibling_t,
+                                        first_t
+                                    );
+                                    let sib_eq_s: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_EQUAL,
+                                        sibling_t,
+                                        second_t
+                                    );
+                                    let sib_arms: [u32; 2] = [sib_eq_f, sib_eq_s];
+                                    let sib_choice: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable tables.body_props, @sib_arms[..]);
+                                    let bound: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_LESS_THAN,
+                                        param_t,
+                                        second_t
+                                    );
+                                    let weak_bound: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_LESS_OR_EQUAL,
+                                        param_t,
+                                        second_t
+                                    );
+
+                                    // 1. Seed initial index with `seed`, then incrementally push `choice` & `sib_choice` (including fresh ValueIds `param`, `sibling`, `second`!).
+                                    _ = push_block_inv_row(@mutable tables, 2u64, seed);
+                                    let empty_roots: [|kis|::RootPlaceEntry; 0] = [];
+                                    assert_sym_true(|kis|::symbolic_knowledge_index_build(@mutable index, @graph, @tables, @empty_roots[..]));
+
+                                    let choice_kid: u32 = push_block_inv_row(@mutable tables, 2u64, choice);
+                                    assert_sym_true(|kis|::symbolic_knowledge_try_push_block_entry_row(
+                                        @mutable index,
+                                        @graph,
+                                        @tables,
+                                        @empty_roots[..],
+                                        2u64,
+                                        choice_kid
+                                    ) == |kis|::SYM_PUSH_OK);
+                                    let sib_kid: u32 = push_block_inv_row(@mutable tables, 2u64, sib_choice);
+                                    assert_sym_true(|kis|::symbolic_knowledge_try_push_block_entry_row(
+                                        @mutable index,
+                                        @graph,
+                                        @tables,
+                                        @empty_roots[..],
+                                        2u64,
+                                        sib_kid
+                                    ) == |kis|::SYM_PUSH_OK);
+
+                                    let pt_j: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                                        primary_id: 2u64,
+                                        action_ordinal: 0u32
+                                    };
+                                    // Directed join cones (#30303): `seed(first)` does NOT pull in unconstrained `choice`!
+                                    let cone_seed1: |kis|::SymbolicNarrowOutcome = |kis|::symbolic_knowledge_narrow_goal(
+                                        @index,
+                                        @mutable scratch,
+                                        @graph,
+                                        @tables,
+                                        pt_j,
+                                        seed,
+                                        true
+                                    );
+                                    assert_sym_true(cone_seed1.ok);
+                                    assert_sym_true(!slice_has_u32(|dynamic_buffer|::as_slice::<u32>(@scratch.out_assumption_rows), choice_kid, 0u64));
+                                    // Querying `choice` pulls in `choice` backward and excludes `sibling`!
+                                    let cone_choice: |kis|::SymbolicNarrowOutcome = |kis|::symbolic_knowledge_narrow_goal(
+                                        @index,
+                                        @mutable scratch,
+                                        @graph,
+                                        @tables,
+                                        pt_j,
+                                        choice,
+                                        true
+                                    );
+                                    assert_sym_true(cone_choice.ok);
+                                    let cc_rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.out_assumption_rows);
+                                    assert_sym_true(slice_has_u32(cc_rows, choice_kid, 0u64) && !slice_has_u32(cc_rows, sib_kid, 0u64));
+
+                                    // Incremental constraint propagation: pushing `param < second` activates `choice` in `seed`'s cone!
+                                    let bound_kid: u32 = push_block_inv_row(@mutable tables, 2u64, bound);
+                                    assert_sym_true(|kis|::symbolic_knowledge_try_push_block_entry_row(
+                                        @mutable index,
+                                        @graph,
+                                        @tables,
+                                        @empty_roots[..],
+                                        2u64,
+                                        bound_kid
+                                    ) == |kis|::SYM_PUSH_OK);
+                                    let cone_seed2: |kis|::SymbolicNarrowOutcome = |kis|::symbolic_knowledge_narrow_goal(
+                                        @index,
+                                        @mutable scratch,
+                                        @graph,
+                                        @tables,
+                                        pt_j,
+                                        seed,
+                                        true
+                                    );
+                                    assert_sym_true(cone_seed2.ok);
+                                    let cs2_rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.out_assumption_rows);
+                                    assert_sym_true(slice_has_u32(cs2_rows, choice_kid, 0u64) && slice_has_u32(cs2_rows, bound_kid, 0u64));
+
+                                    // 2. `find_dominating_proof_for_proposition` (exact + weakened `<` -> `<=`) & `verify_hint_directly` (positive + negative).
+                                    let m_exact: |kis|::SymbolicDirectDomMatch = |kis|::symbolic_knowledge_find_dominating_proof(
+                                        @index,
+                                        @graph,
+                                        @tables.body_props,
+                                        pt_j,
+                                        bound
+                                    );
+                                    assert_sym_true(m_exact.kind == |kis|::SYM_DIRECT_MATCH_EXACT && m_exact.knowledge_id == bound_kid);
+                                    let m_weak: |kis|::SymbolicDirectDomMatch = |kis|::symbolic_knowledge_find_dominating_proof(
+                                        @index,
+                                        @graph,
+                                        @tables.body_props,
+                                        pt_j,
+                                        weak_bound
+                                    );
+                                    assert_sym_true(m_weak.kind == |kis|::SYM_DIRECT_MATCH_WEAKENED && m_weak.knowledge_id == bound_kid);
+                                    let pt_entry: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                                        primary_id: 1u64,
+                                        action_ordinal: 0u32
+                                    };
+                                    // Negative twin: block 2 fact does NOT dominate block 1 entry!
+                                    assert_sym_true(|kis|::symbolic_knowledge_find_dominating_proof(@index, @graph, @tables.body_props, pt_entry, bound).kind == |kis|::SYM_DIRECT_MATCH_NONE);
+
+                                    let good_hints: [u32; 2] = [choice, bound];
+                                    let empty_ax: [u32; 0] = [];
+                                    assert_sym_true(|kis|::symbolic_knowledge_verify_hint_directly(
+                                        @index,
+                                        @mutable scratch,
+                                        @graph,
+                                        @tables.body_props,
+                                        pt_j,
+                                        @good_hints[..],
+                                        @empty_ax[..]
+                                    ));
+                                    let missing_hints: [u32; 1] = [weak_bound];
+                                    assert_sym_true(!|kis|::symbolic_knowledge_verify_hint_directly(
+                                        @index,
+                                        @mutable scratch,
+                                        @graph,
+                                        @tables.body_props,
+                                        pt_j,
+                                        @missing_hints[..],
+                                        @empty_ax[..]
+                                    ));
+
+                                    // 3. Exhaustive byte-bool joins (#30346) â€” positive + fail-closed negative twins!
+                                    let b_false: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable tables.body_props, false);
+                                    let b_true: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable tables.body_props, true);
+                                    let g_false: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_EQUAL,
+                                        flag_t,
+                                        b_false
+                                    );
+                                    let g_true: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_EQUAL,
+                                        flag_t,
+                                        b_true
+                                    );
+                                    let assign_f: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_EQUAL,
+                                        bool_param_t,
+                                        b_false
+                                    );
+                                    let assign_other: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_EQUAL,
+                                        bool_param_t,
+                                        other_t
+                                    );
+                                    let refl_other: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_EQUAL,
+                                        other_t,
+                                        other_t
+                                    );
+                                    let extra_constraint: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_EQUAL,
+                                        other_t,
+                                        b_true
+                                    );
+
+                                    let ba0_p: [u32; 2] = [assign_f, g_false];
+                                    let ba1_p: [u32; 2] = [assign_other, g_true];
+                                    let ba_exh: [u32; 2] = [
+                                        |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @ba0_p[..]),
+                                        |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @ba1_p[..])
+                                    ];
+                                    let bool_exh_prop: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable tables.body_props, @ba_exh[..]);
+                                    let bool_exh_row: |lp_val|::KnowledgeRow = |lp_val|::knowledge_row_make(
+                                        bool_exh_prop,
+                                        pt_j,
+                                        |lp_val|::Justification {
+                                            kind: |lp_val|::JUST_BLOCK_INVARIANT,
+                                            primary_id: 2u64,
+                                            clause_or_selected: 0u64,
+                                            holds: true
+                                        },
+                                        0u32,
+                                        0u32
+                                    );
+                                    assert_sym_true(|kis|::join_definition_symbolic(@graph, @tables, bool_exh_row, @empty_roots[..]) == bool_param_id);
+
+                                    // Extra reflexive equality still allowed; extra non-reflexive conjunct fails closed (0)!
+                                    let ba0_refl_p: [u32; 3] = [assign_f, g_false, refl_other];
+                                    let ba_refl: [u32; 2] = [
+                                        |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @ba0_refl_p[..]),
+                                        ba_exh[1u64]
+                                    ];
+                                    let bool_refl_row: |lp_val|::KnowledgeRow = |lp_val|::knowledge_row_make(
+                                        |sa|::symbolic_arena_intern_disjunction(@mutable tables.body_props, @ba_refl[..]),
+                                        pt_j,
+                                        |lp_val|::Justification {
+                                            kind: |lp_val|::JUST_BLOCK_INVARIANT,
+                                            primary_id: 2u64,
+                                            clause_or_selected: 0u64,
+                                            holds: true
+                                        },
+                                        0u32,
+                                        0u32
+                                    );
+                                    assert_sym_true(|kis|::join_definition_symbolic(@graph, @tables, bool_refl_row, @empty_roots[..]) == bool_param_id);
+
+                                    let ba0_bad_p: [u32; 3] = [assign_f, g_false, extra_constraint];
+                                    let ba_bad: [u32; 2] = [
+                                        |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @ba0_bad_p[..]),
+                                        ba_exh[1u64]
+                                    ];
+                                    let bool_bad_extra_row: |lp_val|::KnowledgeRow = |lp_val|::knowledge_row_make(
+                                        |sa|::symbolic_arena_intern_disjunction(@mutable tables.body_props, @ba_bad[..]),
+                                        pt_j,
+                                        |lp_val|::Justification {
+                                            kind: |lp_val|::JUST_BLOCK_INVARIANT,
+                                            primary_id: 2u64,
+                                            clause_or_selected: 0u64,
+                                            holds: true
+                                        },
+                                        0u32,
+                                        0u32
+                                    );
+                                    assert_sym_true(|kis|::join_definition_symbolic(@graph, @tables, bool_bad_extra_row, @empty_roots[..]) == 0u32);
+
+                                    // Duplicate polarity (false/false) fails closed (0)!
+                                    let ba1_dup_p: [u32; 2] = [assign_other, g_false];
+                                    let ba_dup: [u32; 2] = [
+                                        ba_exh[0u64],
+                                        |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @ba1_dup_p[..])
+                                    ];
+                                    let bool_dup_row: |lp_val|::KnowledgeRow = |lp_val|::knowledge_row_make(
+                                        |sa|::symbolic_arena_intern_disjunction(@mutable tables.body_props, @ba_dup[..]),
+                                        pt_j,
+                                        |lp_val|::Justification {
+                                            kind: |lp_val|::JUST_BLOCK_INVARIANT,
+                                            primary_id: 2u64,
+                                            clause_or_selected: 0u64,
+                                            holds: true
+                                        },
+                                        0u32,
+                                        0u32
+                                    );
+                                    assert_sym_true(|kis|::join_definition_symbolic(@graph, @tables, bool_dup_row, @empty_roots[..]) == 0u32);
+
+                                    // 4. Exhaustive sum-case joins (#30387) â€” 3 declared StorageCase entries on exact_place 777.
+                                    assert_sym_true(|sym_tables|::wave_tables_push_value(
+                                        @mutable tables,
+                                        |lp_val|::ValueRow {
+                                            scalar_type: |scalars|::SCALAR_TYPE_BOOLEAN,
+                                            origin: |lp_val|::ValueOrigin {
+                                                kind: |lp_val|::ORIGIN_STORAGE_CASE,
+                                                primary_id: 777u64,
+                                                secondary_id: 10u64,
+                                                after_op: 0u64
+                                            },
+                                            is_rigid: false,
+                                            rigid_param: 0u32
+                                        }
+                                    ) != 0u32);
+                                    assert_sym_true(|sym_tables|::wave_tables_push_value(
+                                        @mutable tables,
+                                        |lp_val|::ValueRow {
+                                            scalar_type: |scalars|::SCALAR_TYPE_BOOLEAN,
+                                            origin: |lp_val|::ValueOrigin {
+                                                kind: |lp_val|::ORIGIN_STORAGE_CASE,
+                                                primary_id: 777u64,
+                                                secondary_id: 20u64,
+                                                after_op: 0u64
+                                            },
+                                            is_rigid: false,
+                                            rigid_param: 0u32
+                                        }
+                                    ) != 0u32);
+                                    assert_sym_true(|sym_tables|::wave_tables_push_value(
+                                        @mutable tables,
+                                        |lp_val|::ValueRow {
+                                            scalar_type: |scalars|::SCALAR_TYPE_BOOLEAN,
+                                            origin: |lp_val|::ValueOrigin {
+                                                kind: |lp_val|::ORIGIN_STORAGE_CASE,
+                                                primary_id: 777u64,
+                                                secondary_id: 30u64,
+                                                after_op: 0u64
+                                            },
+                                            is_rigid: false,
+                                            rigid_param: 0u32
+                                        }
+                                    ) != 0u32);
+                                    let root_map: [|kis|::RootPlaceEntry; 1] = [|kis|::RootPlaceEntry { root_place_id: 70u64, exact_place_id: 777u64 }];
+                                    let empty_path: [|sa|::PathSegmentRow; 0] = [];
+                                    let sum_subj: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable tables.body_props, 70u64, @empty_path[..]);
+                                    let sc10: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable tables.body_props, sum_subj, 10u64);
+                                    let sc20: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable tables.body_props, sum_subj, 20u64);
+                                    let sc30: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable tables.body_props, sum_subj, 30u64);
+                                    let assign_t: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_EQUAL,
+                                        bool_param_t,
+                                        b_true
+                                    );
+                                    let ca10_p: [u32; 2] = [sc10, assign_t];
+                                    let ca20_p: [u32; 2] = [sc20, assign_f];
+                                    let ca30_p: [u32; 2] = [sc30, assign_f];
+                                    let ca10: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @ca10_p[..]);
+                                    let ca20: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @ca20_p[..]);
+                                    let ca30: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable tables.body_props, @ca30_p[..]);
+
+                                    // Positive: all 3 cases (permuted [30, 10, 20]) -> directed!
+                                    let sum_ok_arms: [u32; 3] = [ca30, ca10, ca20];
+                                    let sum_ok_row: |lp_val|::KnowledgeRow = |lp_val|::knowledge_row_make(
+                                        |sa|::symbolic_arena_intern_disjunction(@mutable tables.body_props, @sum_ok_arms[..]),
+                                        pt_j,
+                                        |lp_val|::Justification {
+                                            kind: |lp_val|::JUST_BLOCK_INVARIANT,
+                                            primary_id: 2u64,
+                                            clause_or_selected: 0u64,
+                                            holds: true
+                                        },
+                                        0u32,
+                                        0u32
+                                    );
+                                    assert_sym_true(|kis|::join_definition_symbolic(@graph, @tables, sum_ok_row, @root_map[..]) == bool_param_id);
+
+                                    // Negative twins: missing case [10, 20] and duplicate [10, 20, 20] fail closed (0)!
+                                    let sum_miss_arms: [u32; 2] = [ca10, ca20];
+                                    let sum_miss_row: |lp_val|::KnowledgeRow = |lp_val|::knowledge_row_make(
+                                        |sa|::symbolic_arena_intern_disjunction(@mutable tables.body_props, @sum_miss_arms[..]),
+                                        pt_j,
+                                        |lp_val|::Justification {
+                                            kind: |lp_val|::JUST_BLOCK_INVARIANT,
+                                            primary_id: 2u64,
+                                            clause_or_selected: 0u64,
+                                            holds: true
+                                        },
+                                        0u32,
+                                        0u32
+                                    );
+                                    assert_sym_true(|kis|::join_definition_symbolic(@graph, @tables, sum_miss_row, @root_map[..]) == 0u32);
+
+                                    let sum_dup_arms: [u32; 3] = [ca10, ca20, ca20];
+                                    let sum_dup_row: |lp_val|::KnowledgeRow = |lp_val|::knowledge_row_make(
+                                        |sa|::symbolic_arena_intern_disjunction(@mutable tables.body_props, @sum_dup_arms[..]),
+                                        pt_j,
+                                        |lp_val|::Justification {
+                                            kind: |lp_val|::JUST_BLOCK_INVARIANT,
+                                            primary_id: 2u64,
+                                            clause_or_selected: 0u64,
+                                            holds: true
+                                        },
+                                        0u32,
+                                        0u32
+                                    );
+                                    assert_sym_true(|kis|::join_definition_symbolic(@graph, @tables, sum_dup_row, @root_map[..]) == 0u32);
+
+                                    // 5. `disconnected_from_last_narrow` linear dead-defining-axiom peel (>= 8 dead op rows peeled to 0!).
+                                    |lp_know|::knowledge_table_clear(@mutable tables.knowledge);
+                                    let one_lit: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, u64_tys.first, 1u64, false);
+                                    let active_goal: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        @mutable tables.body_props,
+                                        |sa|::PROP_NODE_LESS_THAN,
+                                        first_t,
+                                        second_t
+                                    );
+                                    _ = push_block_inv_row(@mutable tables, 1u64, active_goal);
+                                    let dead_base_id: u32 = push_param_value(@mutable tables, |scalars|::SCALAR_TYPE_INTEGER, 9u64);
+                                    let dead_base_t: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, dead_base_id, u64_tys.second);
+                                    push_dead_axiom_chain(@mutable graph, @mutable tables, u64_tys.first, u64_tys.second, one_lit, dead_base_t, 10u64);
+                                    assert_sym_true(|kis|::symbolic_knowledge_index_build(@mutable index, @graph, @tables, @empty_roots[..]));
+                                    let after_op10: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                        kind: |lp_obl|::PT_AFTER_OPERATION,
+                                        primary_id: 10u64,
+                                        action_ordinal: 0u32
+                                    };
+                                    let narrowed_active: |kis|::SymbolicNarrowOutcome = |kis|::symbolic_knowledge_narrow_goal(
+                                        @index,
+                                        @mutable scratch,
+                                        @graph,
+                                        @tables,
+                                        after_op10,
+                                        active_goal,
+                                        false
+                                    );
+                                    assert_sym_true(narrowed_active.ok && narrowed_active.is_narrowed);
+                                    let disc_out: |kis|::SymbolicDisconnectedOutcome = |kis|::symbolic_knowledge_disconnected_from_last_narrow(
+                                        @index,
+                                        @mutable scratch,
+                                        @graph,
+                                        @tables,
+                                        after_op10
+                                    );
+                                    assert_sym_true(disc_out.ok && disc_out.valid && disc_out.disconnected_count == 0u64);
+
+                                    |kis|::symbolic_narrowing_scratch_release(move scratch);
+                                    |kis|::symbolic_knowledge_index_release(move index);
+                                    |sym_tables|::wave_check_tables_release(move tables);
+                                    |kis|::symbolic_graph_dom_release(move graph);
+                                }
+                            }
+                    }
+            }
+    };
+
+    machine push_dead_axiom_chain(
+        graph: @mutable |kis|::SymbolicGraphDom,
+        tables: @mutable |sym_tables|::WaveCheckTables,
+        int_ty: u32,
+        scalar_ty: u32,
+        one_lit: u32,
+        prev_term: u32,
+        remaining: u64
+    )
+        requires remaining <= 10u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let op_id: u32 = |kis|::symbolic_graph_dom_push_op(graph, 0u32, (11u64 - remaining) as u32);
+                assert_sym_true(op_id != 0u32);
+                let val_id: u32 = push_op_value(tables, |scalars|::SCALAR_TYPE_INTEGER, op_id as u64);
+                let val_t: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, val_id, scalar_ty);
+                let add_t: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                    @mutable tables.body_props,
+                    |st|::SCALAR_KIND_WRAPPING_ADD,
+                    prev_term,
+                    one_lit,
+                    int_ty
+                );
+                let eq_p: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_EQUAL, val_t, add_t);
+                _ = push_op_axiom_row(tables, op_id as u64, eq_p);
+                push_dead_axiom_chain(graph, tables, int_ty, scalar_ty, one_lit, val_t, remaining - 1u64)
+            }
+        };
+    }
 }

@@ -1,0 +1,678 @@
+// Positive and fail-closed negative twin unit tests for `discharge/substitution.omg`
+// directly on `W1-1` `SymbolicPropArena` + `WaveCheckTables`.
+
+use {compiler_foundation}/numerics/integer_carrier.omg as int_carrier;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use substitution.omg as subst;
+
+public trait SubstitutionTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool8
+)
+    ensures ok
+    reaches none
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine intern_u64_int_type(
+    arena: @mutable |sa|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |sa|::symbolic_arena_intern_int_type(arena, |sa|::IntTypeRow { carrier: |scalars|::INT_CARRIER_FIXED, sign: |int_carrier|::SIGN_UNSIGNED, bits: 64u16 })
+}
+
+machine intern_u64_scalar_type(
+    arena: @mutable |sa|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |sa|::symbolic_arena_intern_scalar_type(
+        arena,
+        |sa|::ScalarTypeRow {
+            kind: |scalars|::SCALAR_TYPE_INTEGER,
+            int_carrier: |scalars|::INT_CARRIER_FIXED,
+            int_sign: |int_carrier|::SIGN_UNSIGNED,
+            float_format: 0u8,
+            int_bits: 64u16,
+            callable_contract_id: 0u64
+        }
+    )
+}
+
+machine intern_bool_scalar_type(
+    arena: @mutable |sa|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |sa|::symbolic_arena_intern_scalar_type(
+        arena,
+        |sa|::ScalarTypeRow {
+            kind: |scalars|::SCALAR_TYPE_BOOLEAN,
+            int_carrier: 0u8,
+            int_sign: 0u8,
+            float_format: 0u8,
+            int_bits: 0u16,
+            callable_contract_id: 0u64
+        }
+    )
+}
+
+machine intern_f64_scalar_type(
+    arena: @mutable |sa|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |sa|::symbolic_arena_intern_scalar_type(
+        arena,
+        |sa|::ScalarTypeRow {
+            kind: |scalars|::SCALAR_TYPE_IEEE_FLOAT,
+            int_carrier: 0u8,
+            int_sign: 0u8,
+            float_format: |scalars|::IEEE_FMT_BINARY64,
+            int_bits: 0u16,
+            callable_contract_id: 0u64
+        }
+    )
+}
+
+// 1. Positive + negative twins for `result_equation`, `validates_scalar_result_equation`,
+//    and `semantics_refusal_reason`.
+public machine test_result_equation_and_semantics_refusal_twins()
+    satisfies SubstitutionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Unimplemented carrier/width boundaries -> REFUSAL_UNSUPPORTED;
+    // malformed IR / unknown values -> REFUSAL_FOREIGN_IDENTITY.
+    require_true(|subst|::semantics_refusal_reason(|subst|::OP_SEM_ERR_UNRESOLVED_INT_WIDTH) == |subst|::REFUSAL_UNSUPPORTED);
+    require_true(|subst|::semantics_refusal_reason(|subst|::OP_SEM_ERR_EXACT_ARITH_FIXED) == |subst|::REFUSAL_UNSUPPORTED);
+    require_true(|subst|::semantics_refusal_reason(|subst|::OP_SEM_ERR_UNKNOWN_VALUE) == |subst|::REFUSAL_FOREIGN_IDENTITY);
+    require_true(|subst|::semantics_refusal_reason(|subst|::OP_SEM_ERR_TYPE_MISMATCH) == |subst|::REFUSAL_FOREIGN_IDENTITY);
+
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_in } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_in;
+            let u64_int: u32 = intern_u64_int_type(@mutable arena);
+            let u64_ty: u32 = intern_u64_scalar_type(@mutable arena);
+            let bool_ty: u32 = intern_bool_scalar_type(@mutable arena);
+
+            // Positive 1: Trapping add establishes `v3 == ExactAdd(v1, v2)` on its normal successor.
+            let add_spec: |subst|::ScalarOperationSpec = |subst|::ScalarOperationSpec {
+                op_kind: |subst|::SCALAR_OP_TRAPPING_ADD,
+                has_result: true,
+                result_value_id: 3u32,
+                result_scalar_type_id: u64_ty,
+                left_value_id: 1u32,
+                right_value_id: 2u32,
+                left_scalar_type_id: u64_ty,
+                right_scalar_type_id: u64_ty,
+                const_magnitude: 0u64,
+                const_is_negative: false,
+                const_bool: false,
+                const_float_format: 0u8,
+                const_float_bits: 0u64,
+                int_type_id: u64_int,
+                secondary_int_type_id: 0u32,
+                int_type_pair_id: 0u32,
+                alignment_minimum: 0u64,
+                scalar_application_id: 0u64
+            };
+            let add_eq: |subst|::ResultEquationOutcome = |subst|::result_equation(@mutable arena, add_spec);
+            require_true(add_eq.status == |subst|::SUBST_OK && add_eq.has_equation);
+            let eq_node: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, add_eq.prop_id);
+            require_true(eq_node.found && eq_node.node.kind == |sa|::PROP_NODE_EQUAL);
+            let rhs_node: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@arena, eq_node.node.b);
+            require_true(rhs_node.found && rhs_node.node.kind == |st|::SCALAR_KIND_EXACT_ADD);
+
+            // Positive 2: Storage alignment establishes `8 <= v4`.
+            let align_spec: |subst|::ScalarOperationSpec = |subst|::ScalarOperationSpec {
+                op_kind: |subst|::SCALAR_OP_STORAGE_ALIGNMENT,
+                has_result: true,
+                result_value_id: 4u32,
+                result_scalar_type_id: u64_ty,
+                left_value_id: 0u32,
+                right_value_id: 0u32,
+                left_scalar_type_id: 0u32,
+                right_scalar_type_id: 0u32,
+                const_magnitude: 0u64,
+                const_is_negative: false,
+                const_bool: false,
+                const_float_format: 0u8,
+                const_float_bits: 0u64,
+                int_type_id: u64_int,
+                secondary_int_type_id: 0u32,
+                int_type_pair_id: 0u32,
+                alignment_minimum: 8u64,
+                scalar_application_id: 0u64
+            };
+            let align_eq: |subst|::ResultEquationOutcome = |subst|::result_equation(@mutable arena, align_spec);
+            require_true(align_eq.status == |subst|::SUBST_OK && align_eq.has_equation);
+            let align_node: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, align_eq.prop_id);
+            require_true(align_node.found && align_node.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL);
+
+            // Negative twin: mismatched operand type (bool passed to ExactAdd) refuses as ForeignIdentity!
+            let bad_spec: |subst|::ScalarOperationSpec = |subst|::ScalarOperationSpec {
+                op_kind: |subst|::SCALAR_OP_EXACT_ADD,
+                has_result: true,
+                result_value_id: 5u32,
+                result_scalar_type_id: u64_ty,
+                left_value_id: 1u32,
+                right_value_id: 2u32,
+                left_scalar_type_id: bool_ty,
+                right_scalar_type_id: u64_ty,
+                const_magnitude: 0u64,
+                const_is_negative: false,
+                const_bool: false,
+                const_float_format: 0u8,
+                const_float_bits: 0u64,
+                int_type_id: u64_int,
+                secondary_int_type_id: 0u32,
+                int_type_pair_id: 0u32,
+                alignment_minimum: 0u64,
+                scalar_application_id: 0u64
+            };
+            let bad_eq: |subst|::ResultEquationOutcome = |subst|::result_equation(@mutable arena, bad_spec);
+            require_true(bad_eq.status == |subst|::SUBST_REFUSED_FOREIGN && !bad_eq.has_equation && bad_eq.refusal_reason == |subst|::REFUSAL_FOREIGN_IDENTITY);
+
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+// 2. Positive + negative twins for `substitute_goal` (`old(...)` vs current field,
+//    partial disjunction dropping unproved arm, returned guarantee, reflexive premise
+//    stripping, `entry_snapshot_conjuncts`, `storage_conjuncts`, and `entry_goal`).
+public machine test_substitute_goal_old_snapshot_and_returned_guarantee_twins()
+    satisfies SubstitutionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_in } ->
+            match |subst|::subst_bindings_create(|subst|::BINDING_MODE_STORAGE) {
+                |subst|::SubstBindingsCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena_in);
+                    crash Trap;
+                },
+                |subst|::SubstBindingsCreateOutcome::Ok { bindings as bindings_in } -> {
+                    mutable arena: |sa|::SymbolicPropArena = move arena_in;
+                    mutable bindings: |subst|::SubstBindings = move bindings_in;
+                    let u64_int: u32 = intern_u64_int_type(@mutable arena);
+                    let u64_ty: u32 = intern_u64_scalar_type(@mutable arena);
+                    let f64_ty: u32 = intern_f64_scalar_type(@mutable arena);
+
+                    let segs_len: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
+                    let segs_unread: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 2u64 }];
+
+                    // Entry snapshot (`old(s.len)`) vs current (`s.len`) field terms.
+                    let old_len_field: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_INTEGER_FIELD,
+                        |st|::PLACE_VERSION_ENTRY,
+                        0u8,
+                        10u64,
+                        u64_int,
+                        @segs_len[..]
+                    );
+                    let cur_len_field: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_INTEGER_FIELD,
+                        |st|::PLACE_VERSION_CURRENT,
+                        0u8,
+                        10u64,
+                        u64_int,
+                        @segs_len[..]
+                    );
+                    let unread_field: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_INTEGER_FIELD,
+                        |st|::PLACE_VERSION_CURRENT,
+                        0u8,
+                        10u64,
+                        u64_int,
+                        @segs_unread[..]
+                    );
+
+                    let v_old: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 100u32, u64_ty);
+                    let v_cur: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 101u32, u64_ty);
+                    let v_zero: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 0u64, false);
+                    let v_limit: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 64u64, false);
+
+                    // Bind `old(s.len) -> v100`, `cur(s.len) -> v101`; leave `s.unread` unbound!
+                    require_true(|subst|::subst_bindings_add_field(
+                        @mutable bindings,
+                        |st|::PLACE_VERSION_ENTRY,
+                        |st|::SCALAR_KIND_INTEGER_FIELD,
+                        10u64,
+                        @segs_len[..],
+                        u64_ty,
+                        v_old
+                    ));
+                    require_true(|subst|::subst_bindings_add_field(
+                        @mutable bindings,
+                        |st|::PLACE_VERSION_CURRENT,
+                        |st|::SCALAR_KIND_INTEGER_FIELD,
+                        10u64,
+                        @segs_len[..],
+                        u64_ty,
+                        v_cur
+                    ));
+
+                    // Positive 1: `old(s.len) <= s.len` substitutes to `v100 <= v101` (distinct ENTRY vs CURRENT!).
+                    let growth_clause: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_LESS_OR_EQUAL,
+                        old_len_field,
+                        cur_len_field
+                    );
+                    let expected_growth: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_old, v_cur);
+                    let sub_growth: |subst|::SubstPropOutcome = |subst|::substitute_goal(@mutable arena, @bindings, growth_clause);
+                    require_true(sub_growth.status == |subst|::SUBST_OK && sub_growth.prop_id == expected_growth);
+
+                    // Positive 2: `substitute_goal` drops an unproved disjunct (`s.unread < 64`) and keeps the provable one (`old(s.len) <= s.len`).
+                    let unread_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, unread_field, v_limit);
+                    let disj_members: [u32; 2] = [unread_prop, growth_clause];
+                    let disj_goal: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @disj_members[..]);
+                    let sub_disj: |subst|::SubstPropOutcome = |subst|::substitute_goal(@mutable arena, @bindings, disj_goal);
+                    require_true(sub_disj.status == |subst|::SUBST_OK && sub_disj.prop_id == expected_growth);
+
+                    // Negative twin 1: `substitute_goal` on a CONJUNCTION with an unread conjunct MUST fail closed with `SUBST_UNPROVED`!
+                    let conj_members: [u32; 2] = [unread_prop, growth_clause];
+                    let conj_clause: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @conj_members[..]);
+                    let sub_conj_goal: |subst|::SubstPropOutcome = |subst|::substitute_goal(@mutable arena, @bindings, conj_clause);
+                    require_true(sub_conj_goal.status == |subst|::SUBST_UNPROVED);
+
+                    // Positive 3: `returned_guarantee` weakens the unread conjunct out of a conjunction premise soundly,
+                    // AND strips reflexive integer implication premise `(v100 == v100) => (0 < v101)` -> `0 < v101`!
+                    let ret_conj: |subst|::SubstOptionalPropOutcome = |subst|::returned_guarantee(@mutable arena, @bindings, conj_clause);
+                    require_true(ret_conj.status == |subst|::SUBST_OK && ret_conj.has_prop && ret_conj.prop_id == expected_growth);
+
+                    let refl_int: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, old_len_field, old_len_field);
+                    let body_pos: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_zero, cur_len_field);
+                    let impl_int: u32 = |sa|::symbolic_arena_intern_implication(@mutable arena, refl_int, body_pos);
+                    let expected_body: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_zero, v_cur);
+                    let ret_impl: |subst|::SubstOptionalPropOutcome = |subst|::returned_guarantee(@mutable arena, @bindings, impl_int);
+                    require_true(ret_impl.status == |subst|::SUBST_OK && ret_impl.has_prop && ret_impl.prop_id == expected_body);
+
+                    // Negative twin 2: float equality `f == f` is NOT reflexive (NaN != NaN) so `without_reflexive_premises` MUST NOT strip it!
+                    let f_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 200u32, f64_ty);
+                    let refl_float: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, f_val, f_val);
+                    let impl_float: u32 = |sa|::symbolic_arena_intern_implication(@mutable arena, refl_float, expected_body);
+                    require_true(|subst|::without_reflexive_premises(@arena, impl_float) == impl_float);
+
+                    // Negative twin 3: completely unread guarantee returns `SUBST_OK` with `has_prop == false`.
+                    let ret_unread: |subst|::SubstOptionalPropOutcome = |subst|::returned_guarantee(@mutable arena, @bindings, unread_prop);
+                    require_true(ret_unread.status == |subst|::SUBST_OK && !ret_unread.has_prop);
+
+                    // Positive 4: `entry_snapshot_conjuncts` preserves BOTH the substituted observed conjunct AND the unread entry snapshot!
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |subst|::subst_bindings_release(move bindings);
+                            |sa|::symbolic_arena_release(move arena);
+                            crash Trap;
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as out_in } -> {
+                            mutable out_props: |dynamic_buffer|::DynamicBuffer<u32> = move out_in;
+                            let snap_status: u8 = |subst|::entry_snapshot_conjuncts(@mutable arena, @bindings, conj_clause, @mutable out_props);
+                            require_true(snap_status == |subst|::SUBST_OK && out_props.length == 2u64);
+                            let out_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@out_props);
+                            require_true((out_slice[0u64] == expected_growth && out_slice[1u64] == unread_prop) || (out_slice[0u64] == unread_prop
+                                && out_slice[1u64] == expected_growth));
+
+                            // `storage_conjuncts(..., keep_unobserved = false)` drops the unread snapshot cleanly.
+                            let drop_status: u8 = |subst|::storage_conjuncts(@mutable arena, @bindings, conj_clause, false, @mutable out_props);
+                            require_true(drop_status == |subst|::SUBST_OK && out_props.length == 1u64);
+                            require_true(|dynamic_buffer|::as_slice::<u32>(@out_props)[0u64] == expected_growth);
+
+                            // `entry_goal` keeps the unread atomic part verbatim while substituting the readable part!
+                            let eg: |subst|::SubstPropOutcome = |subst|::entry_goal(@mutable arena, @bindings, conj_clause);
+                            require_true(eg.status == |subst|::SUBST_OK);
+                            let eg_node: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, eg.prop_id);
+                            require_true(eg_node.found && eg_node.node.kind == |sa|::PROP_NODE_CONJUNCTION && eg_node.node.b == 2u32);
+
+                            |dynamic_buffer|::release::<u32>(move out_props);
+                        }
+                    };
+
+                    |subst|::subst_bindings_release(move bindings);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            }
+    };
+}
+
+// 3. Positive + negative twins for `ErasedTerms`, `CollectionContractBindings`,
+//    `validate_float_meaning_source`, and `published_normal_guarantees_ok`.
+public machine test_erased_collection_float_source_and_published_twins()
+    satisfies SubstitutionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_in } ->
+            match |subst|::subst_bindings_create(|subst|::BINDING_MODE_STORAGE) {
+                |subst|::SubstBindingsCreateOutcome::Failed -> {
+                    |sym_tables|::wave_check_tables_release(move tables_in);
+                    crash Trap;
+                },
+                |subst|::SubstBindingsCreateOutcome::Ok { bindings as bindings_in } -> {
+                    mutable tables: |sym_tables|::WaveCheckTables = move tables_in;
+                    mutable bindings: |subst|::SubstBindings = move bindings_in;
+                    let u64_int: u32 = intern_u64_int_type(@mutable tables.body_props);
+                    let u64_ty: u32 = intern_u64_scalar_type(@mutable tables.body_props);
+                    let bool_ty: u32 = intern_bool_scalar_type(@mutable tables.body_props);
+                    let f64_ty: u32 = intern_f64_scalar_type(@mutable tables.body_props);
+
+                    // --- A. ErasedTerms + erased_actuals_validate twins ---
+                    let float_lit: u32 = |sa|::symbolic_arena_intern_scalar_float_literal(
+                        @mutable tables.body_props,
+                        |scalars|::IEEE_FMT_BINARY64,
+                        4609434218613702656u64
+                    );
+                    let proof_formals: [|subst|::ErasedProofFormalSpec; 0] = [];
+                    let proof_actuals_ok: [|subst|::ErasedProofActualSpec; 0] = [];
+                    let proof_actuals_extra: [|subst|::ErasedProofActualSpec; 1] = [|subst|::ErasedProofActualSpec { actual_kind: |subst|::PROOF_ACTUAL_INVOCATION_FORMAL }];
+                    let scalar_formals: [|subst|::ErasedScalarFormalSpec; 1] = [|subst|::ErasedScalarFormalSpec { formal_id: 50u32, scalar_type_id: f64_ty }];
+                    let supplied_ok: [u32; 1] = [float_lit];
+
+                    match |dynamic_buffer|::allocate::<|subst|::ErasedTermBindingRow>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |subst|::subst_bindings_release(move bindings);
+                            |sym_tables|::wave_check_tables_release(move tables);
+                            crash Trap;
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as erased_out_in } -> {
+                            mutable erased_out: |dynamic_buffer|::DynamicBuffer<|subst|::ErasedTermBindingRow> = move erased_out_in;
+                            // Positive: float literal admitted as erased scalar proof input.
+                            let ok_st: u8 = |subst|::erased_actuals_validate(
+                                @tables.body_props,
+                                @proof_formals[..],
+                                @proof_actuals_ok[..],
+                                @scalar_formals[..],
+                                @supplied_ok[..],
+                                @mutable erased_out
+                            );
+                            require_true(ok_st == |subst|::SUBST_OK && erased_out.length == 1u64);
+
+                            // Negative twin 1: extra proof argument refuses with SUBST_REFUSED_FOREIGN.
+                            let bad_proof_st: u8 = |subst|::erased_actuals_validate(
+                                @tables.body_props,
+                                @proof_formals[..],
+                                @proof_actuals_extra[..],
+                                @scalar_formals[..],
+                                @supplied_ok[..],
+                                @mutable erased_out
+                            );
+                            require_true(bad_proof_st == |subst|::SUBST_REFUSED_FOREIGN);
+
+                            // Negative twin 2: ENTRY-versioned float field in erased actual refuses!
+                            let field_segs: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
+                            let entry_f_field: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                @mutable tables.body_props,
+                                |st|::SCALAR_KIND_IEEE_FLOAT_FIELD,
+                                |st|::PLACE_VERSION_ENTRY,
+                                |scalars|::IEEE_FMT_BINARY64,
+                                1u64,
+                                0u32,
+                                @field_segs[..]
+                            );
+                            let supplied_bad_entry: [u32; 1] = [entry_f_field];
+                            let bad_entry_st: u8 = |subst|::erased_actuals_validate(
+                                @tables.body_props,
+                                @proof_formals[..],
+                                @proof_actuals_ok[..],
+                                @scalar_formals[..],
+                                @supplied_bad_entry[..],
+                                @mutable erased_out
+                            );
+                            require_true(bad_entry_st == |subst|::SUBST_REFUSED_FOREIGN);
+
+                            |dynamic_buffer|::release::<|subst|::ErasedTermBindingRow>(move erased_out);
+                        }
+                    };
+
+                    // --- B. `validate_float_meaning_source` twins ---
+                    let f_formal: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, 50u32, f64_ty);
+                    let f_exact_goal: u32 = |sa|::symbolic_arena_intern_float_int_exact(@mutable tables.body_props, f_formal, u64_int);
+                    require_true(|subst|::subst_bindings_add_erased(@mutable bindings, 50u32, f64_ty, float_lit));
+                    bindings.enforce_float_source_table = true;
+                    // Negative twin: enforced float source table without admission rule refuses with SUBST_UNPROVED!
+                    let unvalidated_float: |subst|::SubstPropOutcome = |subst|::substitute_goal(@mutable tables.body_props, @bindings, f_exact_goal);
+                    require_true(unvalidated_float.status == |subst|::SUBST_UNPROVED);
+                    // Positive twin: once float source is admitted, substitution succeeds!
+                    require_true(|subst|::subst_bindings_add_float_source_rule(@mutable bindings, float_lit, true, |subst|::SUBST_OK));
+                    let validated_float: |subst|::SubstPropOutcome = |subst|::substitute_goal(@mutable tables.body_props, @bindings, f_exact_goal);
+                    require_true(validated_float.status == |subst|::SUBST_OK);
+                    // Negative twin: non-float integer scalar fails `validate_float_meaning_source` with SUBST_REFUSED_FOREIGN!
+                    let int_term: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, u64_int, 7u64, false);
+                    require_true(|subst|::validate_float_meaning_source(@tables.body_props, @bindings, int_term) == |subst|::SUBST_REFUSED_FOREIGN);
+
+                    // --- C. `CollectionContractBindings` positive + negative twins ---
+                    let v1_id: u32 = |sym_tables|::wave_tables_push_value(
+                        @mutable tables,
+                        |lp_val|::ValueRow {
+                            scalar_type: |scalars|::SCALAR_TYPE_INTEGER,
+                            origin: |lp_val|::ValueOrigin {
+                                kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+                                primary_id: 0u64,
+                                secondary_id: 0u64,
+                                after_op: 0u64
+                            },
+                            is_rigid: false,
+                            rigid_param: 0u32
+                        }
+                    );
+                    let v2_len_id: u32 = |sym_tables|::wave_tables_push_value(
+                        @mutable tables,
+                        |lp_val|::ValueRow {
+                            scalar_type: |scalars|::SCALAR_TYPE_INTEGER,
+                            origin: |lp_val|::ValueOrigin {
+                                kind: |lp_val|::ORIGIN_OPERATION,
+                                primary_id: 1u64,
+                                secondary_id: 0u64,
+                                after_op: 0u64
+                            },
+                            is_rigid: false,
+                            rigid_param: 0u32
+                        }
+                    );
+                    require_true(v1_id == 1u32 && v2_len_id == 2u32);
+                    // Register a place node so `wave_tables_push_collection_contract` validates `collection_place_id = 1`.
+                    let place_id: u64 = |sym_tables|::wave_tables_push_value(
+                        @mutable tables,
+                        |lp_val|::ValueRow {
+                            scalar_type: |scalars|::SCALAR_TYPE_BOOLEAN,
+                            origin: |lp_val|::ValueOrigin {
+                                kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+                                primary_id: 1u64,
+                                secondary_id: 0u64,
+                                after_op: 0u64
+                            },
+                            is_rigid: false,
+                            rigid_param: 0u32
+                        }
+                    ) as u64;
+                    require_true(place_id == 3u64);
+
+                    // Push collection contract directly into `tables.collection_contracts` + `collection_u32_pool`.
+                    require_true(|dynamic_buffer|::push_in_place::<u32>(@mutable tables.collection_u32_pool, v1_id));
+                    require_true(|dynamic_buffer|::push_in_place::<|sym_tables|::CollectionContractRow>(
+                        @mutable tables.collection_contracts,
+                        |sym_tables|::CollectionContractRow {
+                            site_block: 1u32,
+                            site_operation: 1u32,
+                            primitive_kind: 0u8,
+                            has_terminal_obligation: false,
+                            has_collection_length: true,
+                            has_extent: false,
+                            has_result_place: false,
+                            terminal_obligation_id: 0u32,
+                            point: |lp_obl|::ProgramPoint {
+                                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                                primary_id: 1u64,
+                                action_ordinal: 0u32
+                            },
+                            collection_place_id: 1u32,
+                            collection_length_value_id: v2_len_id,
+                            extent_term_id: 0u32,
+                            result_place_id: 0u32,
+                            scalar_actual_start: 0u32,
+                            scalar_actual_len: 1u32,
+                            requires_start: 0u32,
+                            requires_len: 0u32,
+                            ensures_start: 0u32,
+                            ensures_len: 0u32,
+                            requirement_obl_start: 0u32,
+                            requirement_obl_len: 0u32
+                        }
+                    ));
+                    let val_types: [u32; 3] = [u64_ty, u64_ty, bool_ty];
+                    require_true(|subst|::subst_bindings_bind_collection_contract(@mutable bindings, @tables, 0u64, @val_types[..], u64_ty, u64_ty));
+
+                    // Positive: `formal_1 < extent(place 1)` substitutes to `v1 < v2`!
+                    let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+                    let formal_idx: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, 1u32, u64_ty);
+                    let ext_root1: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        @mutable tables.body_props,
+                        |st|::SCALAR_KIND_VIEW_EXTENT,
+                        0u8,
+                        0u8,
+                        1u64,
+                        u64_int,
+                        @empty_segs[..]
+                    );
+                    let bounds_req: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                        @mutable tables.body_props,
+                        |sa|::PROP_NODE_LESS_THAN,
+                        formal_idx,
+                        ext_root1
+                    );
+                    let expected_v1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v1_id, u64_ty);
+                    let expected_v2: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v2_len_id, u64_ty);
+                    let expected_bounds: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                        @mutable tables.body_props,
+                        |sa|::PROP_NODE_LESS_THAN,
+                        expected_v1,
+                        expected_v2
+                    );
+                    let sub_coll: |subst|::SubstPropOutcome = |subst|::substitute_goal(@mutable tables.body_props, @bindings, bounds_req);
+                    require_true(sub_coll.status == |subst|::SUBST_OK && sub_coll.prop_id == expected_bounds);
+
+                    // Negative twins for CollectionContractBindings:
+                    // 1. Extent on root_place != 1 refuses with SUBST_REFUSED_FOREIGN!
+                    let ext_root2: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        @mutable tables.body_props,
+                        |st|::SCALAR_KIND_VIEW_EXTENT,
+                        0u8,
+                        0u8,
+                        2u64,
+                        u64_int,
+                        @empty_segs[..]
+                    );
+                    let bad_ext_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                        @mutable tables.body_props,
+                        |sa|::PROP_NODE_LESS_THAN,
+                        formal_idx,
+                        ext_root2
+                    );
+                    require_true(|subst|::substitute_goal(@mutable tables.body_props, @bindings, bad_ext_prop).status == |subst|::SUBST_REFUSED_FOREIGN);
+                    // 2. Arbitrary storage field projection refuses with SUBST_REFUSED_FOREIGN!
+                    let bad_field: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        @mutable tables.body_props,
+                        |st|::SCALAR_KIND_BOOLEAN_FIELD,
+                        |st|::PLACE_VERSION_CURRENT,
+                        0u8,
+                        1u64,
+                        0u32,
+                        @empty_segs[..]
+                    );
+                    let bad_field_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                        @mutable tables.body_props,
+                        |sa|::PROP_NODE_EQUAL,
+                        bad_field,
+                        bad_field
+                    );
+                    require_true(|subst|::substitute_goal(@mutable tables.body_props, @bindings, bad_field_prop).status == |subst|::SUBST_REFUSED_FOREIGN);
+                    // 3. Sum case inspection refuses with SUBST_REFUSED_FOREIGN!
+                    let subj1: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable tables.body_props, 1u64, @empty_segs[..]);
+                    let bad_case_prop: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable tables.body_props, subj1, 1u64);
+                    require_true(|subst|::substitute_goal(@mutable tables.body_props, @bindings, bad_case_prop).status == |subst|::SUBST_REFUSED_FOREIGN);
+
+                    // --- D. `published_normal_guarantees_ok` positive + negative twins ---
+                    // Vacuous pass with 0 return edges.
+                    let empty_decided: [u8; 0] = [];
+                    let vacuous: |subst|::PublishedGuaranteeOutcome = |subst|::published_normal_guarantees_ok(@tables, 10u64, 0u64, @empty_decided[..]);
+                    require_true(vacuous.ok && vacuous.verified_exit_count == 0u64);
+
+                    // Add one `DEST_RETURN` edge (edge_id = 1) and one `OBL_NORMAL_GUARANTEE` (obl_id = 1).
+                    let empty_disps: [|lp_edges|::Disposition; 0] = [];
+                    let edge_id: u32 = |lp_edges|::edge_table_push(
+                        @mutable tables.edges,
+                        1u32,
+                        |lp_edges|::Destination { kind: |lp_edges|::DEST_RETURN, block_id: 0u64 },
+                        @empty_disps[..],
+                        0u32
+                    );
+                    require_true(edge_id == 1u32);
+                    let obl_id: u32 = |lp_obl|::obligation_table_push(
+                        @mutable tables.obligations,
+                        |lp_obl|::ObligationRow {
+                            kind: |lp_obl|::OBL_NORMAL_GUARANTEE,
+                            primary_id: 1u64,
+                            secondary_id: 0u64,
+                            aux_tag: 0u8,
+                            aux_id: 10u64,
+                            created_at: |lp_obl|::ProgramPoint {
+                                kind: |lp_obl|::PT_EDGE,
+                                primary_id: 1u64,
+                                action_ordinal: 0u32
+                            }
+                        }
+                    );
+                    require_true(obl_id == 1u32);
+
+                    let decided_ok: [u8; 1] = [|subst|::DISCHARGED_PROVED];
+                    let pub_ok: |subst|::PublishedGuaranteeOutcome = |subst|::published_normal_guarantees_ok(@tables, 10u64, 0u64, @decided_ok[..]);
+                    require_true(pub_ok.ok && pub_ok.verified_exit_count == 1u64);
+
+                    // Negative twin: unproved normal guarantee fails closed!
+                    let decided_fail: [u8; 1] = [|subst|::DISCHARGED_REFUSED];
+                    let pub_fail: |subst|::PublishedGuaranteeOutcome = |subst|::published_normal_guarantees_ok(@tables, 10u64, 0u64, @decided_fail[..]);
+                    require_true(!pub_fail.ok && pub_fail.refusal_reason == |subst|::REFUSAL_UNPROVED_RETURN_DOES_NOT_ESTABLISH);
+
+                    |subst|::subst_bindings_release(move bindings);
+                    |sym_tables|::wave_check_tables_release(move tables);
+                }
+            }
+    };
+}
