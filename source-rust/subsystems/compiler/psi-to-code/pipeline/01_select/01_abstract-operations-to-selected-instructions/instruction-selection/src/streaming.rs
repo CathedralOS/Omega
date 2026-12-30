@@ -1773,7 +1773,7 @@ fn prescan_one_legalized_function(
         {
             return Some(direct_m1);
         }
-        blocks.iter().position(|block| block.id == id)
+        blocks.binary_search_by_key(&id, |block| block.id).ok()
     };
     let mut cfg_has_cycle = false;
     if let Some(entry_idx) = find_block(source.entry_block) {

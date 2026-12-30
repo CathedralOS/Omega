@@ -49,7 +49,10 @@ impl FragmentFunctionOrigin {
         {
             return Some(block);
         }
-        self.blocks.iter().find(|block| block.id == id)
+        self.blocks
+            .binary_search_by_key(&id, |block| block.id)
+            .ok()
+            .map(|index| &self.blocks[index])
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -475,10 +475,6 @@ impl KnowledgeIndex {
         for seed_id in seed_ids {
             if let Ok(seed_index) = known.assumption_rows.binary_search(&seed_id) {
                 seed_positions.push(seed_index);
-            } else if let Some(seed_index) =
-                known.assumption_rows.iter().position(|&id| id == seed_id)
-            {
-                seed_positions.push(seed_index);
             }
         }
         Ok(Some((known, seed_positions)))

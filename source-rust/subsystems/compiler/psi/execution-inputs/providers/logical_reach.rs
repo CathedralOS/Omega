@@ -16,9 +16,9 @@ fn defect(detail: String) -> Diagnostic {
     .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid)
 }
 
+// Requires `implementations` to be canonically sorted by `boundary`.
 fn lookup_implementation_boundary(
     implementations: &[CallableBoundaryImplementation],
-    implementations_sorted: bool,
     boundary: BoundaryMachineId,
 ) -> Option<&CallableBoundaryImplementation> {
     if implementations.is_empty() {
@@ -32,9 +32,6 @@ fn lookup_implementation_boundary(
         && row.boundary == boundary
     {
         return Some(row);
-    }
-    if !implementations_sorted {
-        return implementations.iter().find(|row| row.boundary == boundary);
     }
     let first = &implementations[0];
     if boundary <= first.boundary {
@@ -240,18 +237,12 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
             .map_err(defect)?;
         let mut roots = vec![entry];
         let mut boundaries = Vec::new();
-        let implementations_sorted =
-            implementations.len() > 16 && implementations.is_sorted_by_key(|row| row.boundary);
         for root in scalar_roots {
             match root {
                 semantic_vocabulary::TargetMachineCallable::Machine(machine) => roots.push(machine),
                 semantic_vocabulary::TargetMachineCallable::Boundary(boundary) => {
                     boundaries.push(boundary);
-                    if let Some(row) = lookup_implementation_boundary(
-                        implementations,
-                        implementations_sorted,
-                        boundary,
-                    ) {
+                    if let Some(row) = lookup_implementation_boundary(implementations, boundary) {
                         roots.push(row.machine);
                     }
                 }
@@ -797,8 +788,6 @@ fn try_direct_close_roots<'a>(
 
         let has_scalar_apps = !module.scalars.scalar_applications.declarations().is_empty();
         loop {
-            let bindings_sorted =
-                bindings.len() > 1 && bindings.is_sorted_by_key(|row| row.boundary);
             loop {
                 while machine_cursor < machine_queue.len() {
                     let (machine_id, machine_pos) = machine_queue[machine_cursor];
@@ -857,11 +846,9 @@ fn try_direct_close_roots<'a>(
                                 boundary_call_index,
                             ));
                         }
-                        if let Some(bound) = lookup_implementation_boundary(
-                            &bindings,
-                            bindings_sorted,
-                            call.boundary_id,
-                        ) {
+                        if let Some(bound) =
+                            lookup_implementation_boundary(&bindings, call.boundary_id)
+                        {
                             let target_pos = crate::direct_reach::machine_position_in(
                                 &module.machines,
                                 bound.machine,
@@ -939,8 +926,7 @@ fn try_direct_close_roots<'a>(
                     if !call.reachable || call.callable_args.is_empty() {
                         continue;
                     }
-                    if let Some(bound) =
-                        lookup_implementation_boundary(&bindings, bindings_sorted, call.boundary_id)
+                    if let Some(bound) = lookup_implementation_boundary(&bindings, call.boundary_id)
                     {
                         let target_pos = crate::direct_reach::machine_position_in(
                             &module.machines,
@@ -1119,8 +1105,6 @@ fn try_direct_close_roots<'a>(
                     let scalar_roots = graph
                         .scalar_evaluation_roots(&walked_roots, Some(target))
                         .ok()?;
-                    let bindings_sorted =
-                        bindings.len() > 16 && bindings.is_sorted_by_key(|row| row.boundary);
                     let mut discovered_scalar = false;
                     for &root in &scalar_roots {
                         match root {
@@ -1142,11 +1126,9 @@ fn try_direct_close_roots<'a>(
                                     reached.push(boundary);
                                     discovered_scalar = true;
                                 }
-                                if let Some(row) = lookup_implementation_boundary(
-                                    &bindings,
-                                    bindings_sorted,
-                                    boundary,
-                                ) && invoked_machines.insert(row.machine)
+                                if let Some(row) =
+                                    lookup_implementation_boundary(&bindings, boundary)
+                                    && invoked_machines.insert(row.machine)
                                 {
                                     let machine_pos = crate::direct_reach::machine_position_in(
                                         &module.machines,
@@ -1217,8 +1199,7 @@ fn try_direct_close_roots<'a>(
             // re-traversal!). Also propagate any callable arguments passed to newly
             // bound boundaries.
             for row in &next_bindings {
-                if lookup_implementation_boundary(&bindings, bindings_sorted, row.boundary)
-                    .is_none()
+                if lookup_implementation_boundary(&bindings, row.boundary).is_none()
                     && reached_boundaries.contains_raw(row.boundary.get())
                 {
                     let target_pos =
@@ -1513,8 +1494,6 @@ fn close_roots_with_analyses<'a>(
                     .map_err(Clone::clone)?
                     .scalar_roots_for(&walked_roots, Some(target))
                     .map_err(|error| vec![error])?;
-                let bindings_sorted =
-                    bindings.len() > 16 && bindings.is_sorted_by_key(|row| row.boundary);
                 let mut discovered_scalar = false;
                 for root in scalar_roots {
                     match root {
@@ -1531,8 +1510,7 @@ fn close_roots_with_analyses<'a>(
                                 extra_scalar_boundaries.push(boundary);
                                 discovered_scalar = true;
                             }
-                            if let Some(row) =
-                                lookup_implementation_boundary(&bindings, bindings_sorted, boundary)
+                            if let Some(row) = lookup_implementation_boundary(&bindings, boundary)
                                 && !invoked_machines.contains(row.machine)
                                 && !extra_scalar_roots.contains(&row.machine)
                             {

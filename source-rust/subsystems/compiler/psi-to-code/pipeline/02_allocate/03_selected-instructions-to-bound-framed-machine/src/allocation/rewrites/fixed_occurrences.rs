@@ -321,7 +321,17 @@ fn block_index_by_id(
     if direct < blocks.len() && blocks[direct].id == block_id {
         return Some(direct);
     }
-    blocks.iter().position(|block| block.id == block_id)
+    let mut lower_bound = 0usize;
+    let mut upper_bound = blocks.len();
+    while lower_bound < upper_bound {
+        let midpoint = lower_bound + (upper_bound - lower_bound) / 2;
+        match blocks[midpoint].id.cmp(&block_id) {
+            std::cmp::Ordering::Less => lower_bound = midpoint + 1,
+            std::cmp::Ordering::Greater => upper_bound = midpoint,
+            std::cmp::Ordering::Equal => return Some(midpoint),
+        }
+    }
+    None
 }
 
 // CSR index mapping each block index to its slice of `boundary_settlements`

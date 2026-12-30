@@ -385,9 +385,8 @@ impl PsiOptimizationFunction {
         self.block_index(block).map(|index| &mut self.blocks[index])
     }
 
-    // Probe `id - 1` first for the common dense 1-based place numbering before
-    // falling back to a linear scan (unlike `blocks`, `structural_places` is not
-    // required to be sorted by `PlaceId`).
+    // Probe `id - 1` first for the common dense 1-based place numbering;
+    // sparse tables are canonically sorted by `PlaceId`.
     pub fn structural_place(&self, place: PlaceId) -> Option<&StructuralPlaceDeclaration> {
         if let Some(index) = (place.get() as usize).checked_sub(1)
             && let Some(row) = self.structural_places.get(index)
@@ -395,7 +394,10 @@ impl PsiOptimizationFunction {
         {
             return Some(row);
         }
-        self.structural_places.iter().find(|row| row.id == place)
+        self.structural_places
+            .binary_search_by_key(&place, |row| row.id)
+            .ok()
+            .map(|index| &self.structural_places[index])
     }
 
     // Probe `id - 1` first for dense 1-based block IDs; `blocks` is guaranteed

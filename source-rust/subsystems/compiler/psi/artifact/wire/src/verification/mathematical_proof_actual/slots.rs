@@ -66,10 +66,7 @@ fn find_block_by_id(blocks: &[Block], id: semantic_vocabulary::BlockId) -> Optio
     }
     let interior = &blocks[1..last_index];
     let position = interior.partition_point(|block| block.id < id);
-    match interior.get(position) {
-        Some(block) if block.id == id => Some(block),
-        _ => interior.iter().find(|block| block.id == id),
-    }
+    interior.get(position).filter(|block| block.id == id)
 }
 
 pub(crate) struct Slot<'a> {

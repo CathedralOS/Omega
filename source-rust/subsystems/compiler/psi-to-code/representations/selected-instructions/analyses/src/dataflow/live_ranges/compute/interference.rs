@@ -115,7 +115,9 @@ impl<'a> InterferenceView<'a> {
             {
                 Some(index)
             } else {
-                self.rows.iter().position(|row| row.virtual_register == id)
+                self.rows
+                    .binary_search_by_key(&id, |row| row.virtual_register)
+                    .ok()
             }
         };
         let (Some(lower), Some(higher)) = (row_of(pair.lower), row_of(pair.higher)) else {

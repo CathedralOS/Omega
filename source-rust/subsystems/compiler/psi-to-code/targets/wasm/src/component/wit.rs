@@ -418,11 +418,7 @@ pub fn structural_to_wit_type(
             });
             for (idx, fl) in fields.iter().enumerate() {
                 let raw_fname = declaration_fields
-                    .and_then(|dfs| {
-                        dfs.get(idx)
-                            .filter(|f| f.id == fl.id)
-                            .or_else(|| dfs.iter().find(|f| f.id == fl.id))
-                    })
+                    .and_then(|dfs| dfs.get(idx).filter(|f| f.id == fl.id))
                     .and_then(|f| module.identities.text(f.identity))
                     .unwrap_or("field");
                 let mut fname = to_kebab_ident(raw_fname, &format!("f{idx}"));

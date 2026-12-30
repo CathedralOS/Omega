@@ -666,6 +666,9 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
     }
 
     super::structural_places::sort_and_dedup_strict(&mut declared_places);
+    if structural_places.len() > 1 && !structural_places.is_sorted_by_key(|row| row.id) {
+        structural_places.sort_unstable_by_key(|row| row.id);
+    }
     let mut entry_claims = function
         .entry_claims
         .iter()
@@ -2237,6 +2240,9 @@ fn install_inlined_function(
             }
         }
         if !merged.is_empty() {
+            if merged.len() > 1 && !merged.is_sorted_by_key(|row| row.id) {
+                merged.sort_unstable_by_key(|row| row.id);
+            }
             rebuilt.structural_places = Arc::from(merged.as_slice());
         }
     }
