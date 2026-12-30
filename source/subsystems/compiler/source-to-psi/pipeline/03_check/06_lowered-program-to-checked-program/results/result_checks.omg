@@ -4863,8 +4863,38 @@ machine proves_all_result_bool_guards(
                 fwd_nz || rev_nz || (fwd_c && matches_subject(program, facts, left_val, upper)) || (rev_c && matches_subject(program, facts, right_val, upper))
             },
             _ ->
-                (fwd_ord_ok && matches_subject(program, facts, left_val, lower) && matches_subject(program, facts, right_val, upper)) || (rev_ord_ok
-                    && matches_subject(program, facts, right_val, lower) && matches_subject(program, facts, left_val, upper))
+                (fwd_ord_ok && matches_subject(program, facts, left_val, lower) && matches_upper_or_exact_sub(program, facts, verdict, right_val, upper))
+                    || (rev_ord_ok && matches_subject(program, facts, right_val, lower) && matches_upper_or_exact_sub(program, facts, verdict, left_val, upper))
+        };
+        outcome
+    }
+
+    machine matches_upper_or_exact_sub(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        candidate_value: u32,
+        upper_subject: |lowered_program|::GuardSubject
+    ) -> bool8 {
+        let direct_match: bool8 = matches_subject(program, facts, candidate_value, upper_subject);
+        let outcome: bool8 = match direct_match {
+            true -> true,
+            false -> {
+                let subtraction_index: u64 = |branch_bounds|::unwrap_exact_sub(program, facts, verdict, candidate_value, 4u64);
+                match subtraction_index > 0u64 && subtraction_index <= program.insts.length {
+                    false -> false,
+                    true -> {
+                        let subtraction_row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, subtraction_index - 1u64);
+                        let carrier_type: u32 = |branch_bounds|::unwrap_integer_carrier(facts, subtraction_row.type_id as u32);
+                        carrier_type != |lowered_types|::TYPE_NONE && !|scalar_facts|::int_type_is_signed(facts, carrier_type) && matches_subject(
+                            program,
+                            facts,
+                            subtraction_row.arg_a,
+                            upper_subject
+                        )
+                    }
+                }
+            }
         };
         outcome
     }
@@ -5357,6 +5387,357 @@ machine proves_all_result_bool_guards(
         }
     }
 
+    machine is_provably_false_value(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        candidate_value: u32
+    ) -> bool8 {
+        let unwrapped_value: u32 = |branch_bounds|::unique_immutable_init(program, candidate_value);
+        is_false_atom(program, verdict, candidate_value) || (unwrapped_value != 0u32 && is_false_atom(program, verdict, unwrapped_value))
+
+        machine is_false_atom(
+            program: @|lowered_program|::LoweredProgram,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            atom_value: u32
+        ) -> bool8 {
+            let atom_slot: u64 = (atom_value as u64) -| 1u64;
+            let interval_is_false: bool8 = atom_value > 0u32 && atom_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(
+                verdict,
+                atom_slot
+            ) && |cverdict|::value_range_at(verdict, atom_slot).minimum == 0i128 && |cverdict|::value_range_at(verdict, atom_slot).maximum == 0i128;
+            let const_is_false: bool8 = atom_value > 0u32 && atom_slot < program.insts.length && |lowered_program|::insts_at(program, atom_slot).op == |lowered_program|::OP_CONST_BOOL
+                && |lowered_program|::insts_at(program, atom_slot).imm_u64 == 0u64;
+            interval_is_false || const_is_false
+        }
+    }
+
+    machine row_holds_directly(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        block_id: u32,
+        block_local_slot: u64,
+        candidate_value: u32,
+        guard_row: |lowered_program|::ResultBoolGuard,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        limit: u64
+    ) -> bool8
+        requires block_local_slot < workspace.dominators.length && limit <= program.result_bool_guards.length
+    {
+        let positive_limit: u64 = |check_workspace|::dominators_at(workspace, block_local_slot).positive.limit;
+        let negative_limit: u64 = |check_workspace|::dominators_at(workspace, block_local_slot).negative.limit;
+        let raw_branch_limit: u64 = match positive_limit > negative_limit {
+            true -> positive_limit,
+            false -> negative_limit
+        };
+        let branch_limit: u64 = match raw_branch_limit <= workspace.branches.length {
+            true -> raw_branch_limit,
+            false -> workspace.branches.length
+        };
+        call_proves_bool_guard(program, facts, candidate_value, guard_row, limit) || match guard_row.predicate {
+            |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } -> {
+                mutable ordered_work: [u32; 16];
+                ordered_work[0] = candidate_value;
+                upper_prefix == 0u32 && (drain_ordered(
+                    program,
+                    facts,
+                    verdict,
+                    @mutable ordered_work,
+                    true,
+                    lower,
+                    upper,
+                    guard_row.strict,
+                    guard_row.has_const_bound,
+                    guard_row.const_bound,
+                    1u64,
+                    32u64
+                ) || branch_proves_ordered(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    block_local_slot,
+                    lower,
+                    upper,
+                    guard_row.strict,
+                    guard_row.has_const_bound,
+                    guard_row.const_bound,
+                    0u64,
+                    branch_limit
+                ) || (!guard_row.has_const_bound && lower.field == 0u32 && upper.field == 0u32 && proves_plain_ordered(
+                    program,
+                    facts,
+                    workspace,
+                    machine_id,
+                    block_id,
+                    block_local_slot,
+                    guard_row.carrier,
+                    lower,
+                    upper,
+                    guard_row.strict,
+                    verdict
+                )))
+            },
+            |lowered_program|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
+                mutable difference_work: [u32; 16];
+                difference_work[0] = candidate_value;
+                drain_diff(program, facts, verdict, @mutable difference_work, true, value, lower, upper, guard_row.strict, 1u64, 32u64) || branch_proves_diff(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    block_local_slot,
+                    value,
+                    lower,
+                    upper,
+                    guard_row.strict,
+                    0u64,
+                    branch_limit
+                )
+            },
+            |lowered_program|::ScalarGuard::Alternative { .. } -> false,
+            |lowered_program|::ScalarGuard::Affine { .. } -> false,
+            |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> false,
+            |lowered_program|::ScalarGuard::LengthBound { .. } -> false,
+            |lowered_program|::ScalarGuard::Window { .. } -> false,
+            |lowered_program|::ScalarGuard::NotEqual { .. } -> false,
+            |lowered_program|::ScalarGuard::NoWrap { .. } -> false,
+            |lowered_program|::ScalarGuard::LinearRelation { .. } -> false,
+            |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false,
+            |lowered_program|::ScalarGuard::QuotientUpper { .. } -> false
+        }
+    }
+
+    machine push_bool_phi_arms(
+        program: @|lowered_program|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        owner_machine: |lowered_program|::LoweredMachine,
+        phi_value_id: u64,
+        work_values: @mutable [u32; 16],
+        work_blocks: @mutable [u64; 16],
+        work_block_ids: @mutable [u32; 16],
+        work_count: u64,
+        edge_index: u64,
+        edge_end: u64,
+        saw_live: bool8
+    ) -> PhiPushOutcome
+        requires work_count <= 16u64 && edge_index <= edge_end && edge_end <= workspace.pred_sources.length
+        ensures result.next_count <= 16u64
+        terminates by edge_end - edge_index
+    {
+        let outcome: PhiPushOutcome = match edge_index == edge_end {
+            true -> PhiPushOutcome { ok: saw_live, next_count: work_count },
+            false -> {
+                let source_local: u64 = |check_workspace|::pred_sources_at(workspace, edge_index);
+                let absolute_source_block: u64 = (owner_machine.block_start as u64) +| source_local;
+                match {
+                    source_local >= (owner_machine.block_count as u64) || source_local >= workspace.normal_exit.length || absolute_source_block >= program.blocks.length ->
+                        PhiPushOutcome { ok: false, next_count: work_count },
+                    !|check_workspace|::normal_exit_at(workspace, source_local) ->
+                        push_bool_phi_arms(
+                            program,
+                            workspace,
+                            owner_machine,
+                            phi_value_id,
+                            work_values,
+                            work_blocks,
+                            work_block_ids,
+                            work_count,
+                            edge_index + 1u64,
+                            edge_end,
+                            saw_live
+                        ),
+                    _ -> {
+                        let source_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, absolute_source_block);
+                        let source_block_id: u32 = match absolute_source_block < 4294967294u64 {
+                            true -> (absolute_source_block + 1u64) as u32,
+                            false -> 0u32
+                        };
+                        match source_block.terminator_kind != |lowered_program|::TERM_JUMP || source_block.term_val_a == 0u32 || (source_block.term_val_a as u64) >= phi_value_id
+                                || work_count >= 16u64 {
+                            true -> PhiPushOutcome { ok: false, next_count: work_count },
+                            false -> {
+                                work_values[work_count] = source_block.term_val_a;
+                                work_blocks[work_count] = source_local;
+                                work_block_ids[work_count] = source_block_id;
+                                push_bool_phi_arms(
+                                    program,
+                                    workspace,
+                                    owner_machine,
+                                    phi_value_id,
+                                    work_values,
+                                    work_blocks,
+                                    work_block_ids,
+                                    work_count + 1u64,
+                                    edge_index + 1u64,
+                                    edge_end,
+                                    true
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain_bool_phi_worklist(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        owner_machine: |lowered_program|::LoweredMachine,
+        guard_row: |lowered_program|::ResultBoolGuard,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        limit: u64,
+        work_values: @mutable [u32; 16],
+        work_blocks: @mutable [u64; 16],
+        work_block_ids: @mutable [u32; 16],
+        work_count: u64,
+        remaining_fuel: u64
+    ) -> bool8
+        requires work_count <= 16u64 && limit <= program.result_bool_guards.length
+        terminates by remaining_fuel
+    {
+        let outcome: bool8 = match {
+            work_count == 0u64 -> true,
+            remaining_fuel == 0u64 -> false,
+            _ -> {
+                let top_index: u64 = work_count - 1u64;
+                let current_value: u32 = work_values[top_index];
+                let current_block: u64 = work_blocks[top_index];
+                let current_block_id: u32 = work_block_ids[top_index];
+                let arm_discharged: bool8 = is_provably_false_value(program, verdict, current_value) || (current_block < workspace.dominators.length
+                    && row_holds_directly(program, facts, workspace, machine_id, current_block_id, current_block, current_value, guard_row, verdict, limit));
+                match arm_discharged {
+                    true ->
+                        drain_bool_phi_worklist(
+                            program,
+                            facts,
+                            workspace,
+                            machine_id,
+                            owner_machine,
+                            guard_row,
+                            verdict,
+                            limit,
+                            work_values,
+                            work_blocks,
+                            work_block_ids,
+                            top_index,
+                            remaining_fuel - 1u64
+                        ),
+                    false -> {
+                        let unwrapped_value: u32 = |branch_bounds|::unique_immutable_init(program, current_value);
+                        let effective_value: u32 = match unwrapped_value != 0u32 {
+                            true -> unwrapped_value,
+                            false -> current_value
+                        };
+                        let effective_id: u64 = effective_value as u64;
+                        match effective_id == 0u64 || effective_id > program.insts.length || !|check_workspace|::inst_slot_in_window(
+                                workspace,
+                                effective_id - 1u64
+                            ) || |lowered_program|::insts_at(program, effective_id - 1u64).op != |lowered_program|::OP_BLOCK_PARAM {
+                            true -> false,
+                            false -> {
+                                let inst_slot: u64 = effective_id - 1u64;
+                                let def_slot: u64 = |check_workspace|::val_def_block_at(workspace, inst_slot) as u64;
+                                let join_block_id: u64 = (owner_machine.block_start as u64) +| def_slot;
+                                let join_block_slot: u64 = join_block_id -| 1u64;
+                                match def_slot == 0u64 || def_slot >(owner_machine.block_count as u64) || def_slot >= workspace.pred_offsets.length
+                                        || join_block_id == 0u64 || join_block_id > program.blocks.length || join_block_id == (owner_machine.entry_block as u64)
+                                        || (|lowered_program|::blocks_at(program, join_block_slot).inst_start as u64) != inst_slot {
+                                    true -> false,
+                                    false -> {
+                                        let edge_start: u64 = |check_workspace|::pred_offsets_at(workspace, def_slot - 1u64);
+                                        let edge_end: u64 = |check_workspace|::pred_offsets_at(workspace, def_slot);
+                                        match edge_start <= edge_end && edge_end <= workspace.pred_sources.length {
+                                            false -> false,
+                                            true -> {
+                                                let pushed: PhiPushOutcome = push_bool_phi_arms(
+                                                    program,
+                                                    workspace,
+                                                    owner_machine,
+                                                    effective_id,
+                                                    work_values,
+                                                    work_blocks,
+                                                    work_block_ids,
+                                                    top_index,
+                                                    edge_start,
+                                                    edge_end,
+                                                    false
+                                                );
+                                                match pushed.ok {
+                                                    false -> false,
+                                                    true ->
+                                                        drain_bool_phi_worklist(
+                                                            program,
+                                                            facts,
+                                                            workspace,
+                                                            machine_id,
+                                                            owner_machine,
+                                                            guard_row,
+                                                            verdict,
+                                                            limit,
+                                                            work_values,
+                                                            work_blocks,
+                                                            work_block_ids,
+                                                            pushed.next_count,
+                                                            remaining_fuel - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine phi_proves_bool_guard(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        owner_machine: |lowered_program|::LoweredMachine,
+        block_id: u32,
+        block_local_slot: u64,
+        value_id: u32,
+        guard_row: |lowered_program|::ResultBoolGuard,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        limit: u64
+    ) -> bool8
+        requires limit <= program.result_bool_guards.length
+    {
+        mutable work_values: [u32; 16];
+        mutable work_blocks: [u64; 16];
+        mutable work_block_ids: [u32; 16];
+        work_values[0] = value_id;
+        work_blocks[0] = block_local_slot;
+        work_block_ids[0] = block_id;
+        drain_bool_phi_worklist(
+            program,
+            facts,
+            workspace,
+            machine_id,
+            owner_machine,
+            guard_row,
+            verdict,
+            limit,
+            @mutable work_values,
+            @mutable work_blocks,
+            @mutable work_block_ids,
+            1u64,
+            32u64
+        )
+    }
+
     machine check_rows(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -5377,91 +5758,23 @@ machine proves_all_result_bool_guards(
             true -> true,
             false -> {
                 let row: |lowered_program|::ResultBoolGuard = |lowered_program|::result_bool_guards_at(program, index);
-                let positive_limit: u64 = |check_workspace|::dominators_at(workspace, block_local_slot).positive.limit;
-                let neg_limit: u64 = |check_workspace|::dominators_at(workspace, block_local_slot).negative.limit;
-                let raw_br: u64 = match positive_limit > neg_limit {
-                    true -> positive_limit,
-                    false -> neg_limit
-                };
-                let br_limit: u64 = match raw_br <= workspace.branches.length {
-                    true -> raw_br,
-                    false -> workspace.branches.length
-                };
                 let owner_matches: bool8 = match row.row_kind == |lowered_program|::RBG_KIND_BOOL_GUARD && row.owner == owner {
                     false -> true,
                     true ->
-                        call_proves_bool_guard(program, facts, value_id, row, limit) || match row.predicate {
-                            |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } -> {
-                                mutable ord_work: [u32; 16];
-                                ord_work[0] = value_id;
-                                upper_prefix == 0u32 && (drain_ordered(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    @mutable ord_work,
-                                    true,
-                                    lower,
-                                    upper,
-                                    row.strict,
-                                    row.has_const_bound,
-                                    row.const_bound,
-                                    1u64,
-                                    32u64
-                                ) || branch_proves_ordered(
-                                    program,
-                                    facts,
-                                    workspace,
-                                    verdict,
-                                    block_local_slot,
-                                    lower,
-                                    upper,
-                                    row.strict,
-                                    row.has_const_bound,
-                                    row.const_bound,
-                                    0u64,
-                                    br_limit
-                                ) || (!row.has_const_bound && lower.field == 0u32 && upper.field == 0u32 && proves_plain_ordered(
-                                    program,
-                                    facts,
-                                    workspace,
-                                    machine_id,
-                                    block_id,
-                                    block_local_slot,
-                                    row.carrier,
-                                    lower,
-                                    upper,
-                                    row.strict,
-                                    verdict
-                                )))
-                            },
-                            |lowered_program|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
-                                mutable diff_work: [u32; 16];
-                                diff_work[0] = value_id;
-                                drain_diff(program, facts, verdict, @mutable diff_work, true, value, lower, upper, row.strict, 1u64, 32u64) || branch_proves_diff(
-                                    program,
-                                    facts,
-                                    workspace,
-                                    verdict,
-                                    block_local_slot,
-                                    value,
-                                    lower,
-                                    upper,
-                                    row.strict,
-                                    0u64,
-                                    br_limit
-                                )
-                            },
-                            |lowered_program|::ScalarGuard::Alternative { .. } -> false,
-                            |lowered_program|::ScalarGuard::Affine { .. } -> false,
-                            |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> false,
-                            |lowered_program|::ScalarGuard::LengthBound { .. } -> false,
-                            |lowered_program|::ScalarGuard::Window { .. } -> false,
-                            |lowered_program|::ScalarGuard::NotEqual { .. } -> false,
-                            |lowered_program|::ScalarGuard::NoWrap { .. } -> false,
-                            |lowered_program|::ScalarGuard::LinearRelation { .. } -> false,
-                            |lowered_program|::ScalarGuard::SubConstUpper { .. } -> false,
-                            |lowered_program|::ScalarGuard::QuotientUpper { .. } -> false
-                        }
+                        row_holds_directly(program, facts, workspace, machine_id, block_id, block_local_slot, value_id, row, verdict, limit) || (owner < program.machines.length
+                            && phi_proves_bool_guard(
+                            program,
+                            facts,
+                            workspace,
+                            machine_id,
+                            |lowered_program|::machines_at(program, owner),
+                            block_id,
+                            block_local_slot,
+                            value_id,
+                            row,
+                            verdict,
+                            limit
+                        ))
                 };
                 match owner_matches {
                     false -> false,
