@@ -55,16 +55,120 @@ machine records(
     |fixtures|::set_vm_zero_shape(@mutable right.vm, 1, |storage|::ZeroShape { fields_start: 1, fields_end: 3, payload_start: 3,.. });
 }
 
+machine release_prefix(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    operation: u64,
+    place: u64
+) {
+    |fixtures|::write_op_unit_tag(writer, bytes, operation, |structural_operation_encode|::OP_RELEASE_REFERENCE);
+    _ = |wire|::write_id(writer, bytes, place);
+}
+
 machine release_and_return(
     writer: @mutable |wire|::WireWriter,
     bytes: @mutable [u8],
     place: u64
 ) {
-    |fixtures|::write_op_header_unit(writer, bytes, 204);
-    _ = |wire|::write_u8(writer, bytes, |structural_operation_encode|::OP_RELEASE_REFERENCE);
-    _ = |wire|::write_id(writer, bytes, place);
+    release_prefix(writer, bytes, 204, place);
+    _ = |wire|::write_u32(writer, bytes, 0u32);
     |fixtures|::write_op_trailer(writer, bytes);
     |fixtures|::write_return_unit_terminator(writer, bytes, 902);
+}
+
+public machine test_release_distance_counts_only_the_requested_root_in_this_block(
+    buffers: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies ResidentResultTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
+    let bytes: @mutable [u8] = @mutable buffers.semantic[..];
+    release_prefix(@mutable writer, bytes, 202, 8);
+    _ = |wire|::write_u32(@mutable writer, bytes, 0u32);
+    |fixtures|::write_op_trailer(@mutable writer, bytes);
+    let projected: u64 = writer.offset;
+    release_prefix(@mutable writer, bytes, 203, 9);
+    _ = |wire|::write_u32(@mutable writer, bytes, 1u32);
+    _ = |wire|::write_u8(@mutable writer, bytes, |places|::SEG_FIELD);
+    _ = |wire|::write_u32(@mutable writer, bytes, 7u32);
+    |fixtures|::write_op_trailer(@mutable writer, bytes);
+    let root: u64 = writer.offset;
+    release_and_return(@mutable writer, bytes, 9);
+    |fixtures|::require_ok(writer.offset <= bytes.length);
+    let semantic: @[u8] = @bytes[..writer.offset];
+    |fixtures|::require_ok(|resident|::release_distance(semantic, root, 1, 9) == 1);
+    |fixtures|::require_ok(|resident|::release_distance(semantic, projected, 1, 9) == 0);
+    |fixtures|::require_ok(|resident|::release_distance(semantic, 0, 2, 9) == 0);
+    |fixtures|::require_ok(|resident|::release_distance(semantic, 0, 3, 9) == 3);
+    |fixtures|::require_ok(|resident|::release_distance(semantic, 0, 3, 10) == 0);
+}
+
+machine require_no_release(
+    bytes: @[u8],
+    end: u64,
+    remaining: u64
+)
+    crashes? Trap
+{
+    |fixtures|::require_ok(end <= bytes.length);
+    |fixtures|::require_ok(|resident|::release_distance(@bytes[..end], 0, remaining, 9) == 0);
+}
+
+public machine test_release_distance_rejects_incomplete_counts_and_malformed_paths(
+    buffers: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies ResidentResultTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
+    let bytes: @mutable [u8] = @mutable buffers.semantic[..];
+    release_prefix(@mutable writer, bytes, 203, 9);
+    let count: u64 = writer.offset;
+    |fixtures|::write_op_trailer(@mutable writer, bytes);
+    // The old ID-only encoding leaves just the crossing flag after the ID.
+    require_no_release(bytes, writer.offset, 1);
+    writer.offset = count;
+    _ = |wire|::write_u32(@mutable writer, bytes, 0u32);
+    |fixtures|::require_ok(writer.offset > 0);
+    require_no_release(bytes, writer.offset - 1, 1);
+    _ = |wire|::write_u8(@mutable writer, bytes, 255u8);
+    |fixtures|::write_op_trailer(@mutable writer, bytes);
+    require_no_release(bytes, writer.offset, 1);
+
+    // Referent is a decodable structural step but is forbidden on a release.
+    // Even an unrelated invalid projection must stop the scan before the root.
+    writer.offset = 0;
+    release_prefix(@mutable writer, bytes, 203, 8);
+    _ = |wire|::write_u32(@mutable writer, bytes, 1u32);
+    _ = |wire|::write_u8(@mutable writer, bytes, |places|::SEG_REFERENT);
+    |fixtures|::write_op_trailer(@mutable writer, bytes);
+    release_and_return(@mutable writer, bytes, 9);
+    require_no_release(bytes, writer.offset, 2);
+}
+
+public machine test_release_distance_stops_at_crossing_or_redefinition(
+    buffers: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies ResidentResultTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
+    let bytes: @mutable [u8] = @mutable buffers.semantic[..];
+    release_prefix(@mutable writer, bytes, 203, 8);
+    _ = |wire|::write_u32(@mutable writer, bytes, 0u32);
+    _ = |wire|::write_optional_id(@mutable writer, bytes, true, 1);
+    release_and_return(@mutable writer, bytes, 9);
+    require_no_release(bytes, writer.offset, 2);
+    writer.offset = 0;
+    |fixtures|::write_structural_result(@mutable writer, bytes, 203, 9, 22, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, bytes, |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_LOCAL);
+    |fixtures|::write_op_trailer(@mutable writer, bytes);
+    release_and_return(@mutable writer, bytes, 9);
+    require_no_release(bytes, writer.offset, 2);
 }
 
 // Supply the suspended cursor after a response has been consumed. The next

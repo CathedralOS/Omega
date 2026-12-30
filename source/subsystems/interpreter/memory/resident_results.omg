@@ -8,6 +8,7 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
@@ -51,6 +52,34 @@ machine target(
     outcome
 }
 
+// Check the same segment kinds as exec_projected_release_reference. Runtime
+// indices are resolved only when execution reaches the projected release.
+machine valid_release_path(
+    reader: @mutable |wire|::WireReader,
+    payload: @[u8],
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let decoded: bool8 = match {
+        remaining == 0 || remaining > |storage|::CANONICAL_PATH_SEGMENTS -> false,
+        _ -> {
+            let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, payload);
+            match {
+                tag.status != |codec|::CODEC_OK -> false,
+                tag.value == |places|::SEG_FIELD || tag.value == |places|::SEG_FIXED_INDEX || tag.value == |places|::SEG_RUNTIME_INDEX || tag.value == |places|::SEG_CASE ->
+                    |places|::decode_path_segment_with_tag(reader, payload, tag.value).status == |codec|::CODEC_OK,
+                _ -> false
+            }
+        }
+    };
+    transition {
+        remaining == 0 -> reader.offset == payload.length,
+        !decoded -> false,
+        _ -> valid_release_path(reader, payload, remaining - 1)
+    }
+}
+
 // A loan stays in this block and cannot cross a suspension site. Count
 // through the matching root release. Other loans may end in between.
 machine release_distance(
@@ -79,13 +108,16 @@ machine release_distance(
                 match {
                     site.error != |codec|::CODEC_OK || site.crossing || next <= offset || (site.place != 0 && site.place == place) -> 0,
                     site.tag != |structural_operation_encode|::OP_RELEASE_REFERENCE -> scan(semantic, next, remaining - 1, place, prior +| 1),
-                    site.scalar.identity != 0 || site.place != 0 -> 0,
+                    site.scalar.identity != 0 || site.place != 0 || site.payload_end > semantic.length -> 0,
                     _ -> {
+                        let payload: @[u8] = @semantic[..site.payload_end];
                         reader.offset = site.payload_start;
-                        let operand: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+                        let operand: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, payload);
+                        let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, payload);
                         match {
-                            operand.status != |codec|::CODEC_OK || reader.offset != site.payload_end -> 0,
-                            operand.value == place -> prior +| 1,
+                            operand.status != |codec|::CODEC_OK || count.status != |codec|::CODEC_OK -> 0,
+                            !valid_release_path(@mutable reader, payload, count.value as u64) -> 0,
+                            count.value == 0u32 && operand.value == place -> prior +| 1,
                             _ -> scan(semantic, next, remaining - 1, place, prior +| 1)
                         }
                     }
