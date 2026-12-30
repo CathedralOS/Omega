@@ -1,0 +1,544 @@
+// Packed values live in arrays. Addresses remain in general registers and
+// each load, arithmetic operation and store uses the vector register bank.
+use lowered_to_admitted_input.omg as facade;
+use lowering/bridge_tables.omg;
+use lowering/machine_state.omg;
+use lowering/types_and_layouts.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/lowered_types.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {system}/virtual_memory/virtual_memory.omg;
+
+data PackedHome [copy] {
+    address: u64;
+    bytes: u64;
+}
+
+machine operand_home(
+    lowered: @|lowered_ir|::LoweredProgram,
+    state: @|machine_state|::MachineLoweringState,
+    argument: u64
+) -> PackedHome {
+    let value: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, |lowered_ir|::args_at(lowered, argument));
+    let access: u32 = |lowered_types|::type_data_b(@lowered.types.pool, value.type_id);
+    let array: u32 = match {
+        value.kind == |types_and_layouts|::VAL_KIND_STRUCTURAL -> value.type_id,
+        value.kind == |types_and_layouts|::VAL_KIND_REFERENCE && (access == |lowered_types|::REF_ACCESS_SHARED || access == |lowered_types|::REF_ACCESS_MUTABLE) ->
+            |lowered_types|::type_data_a(@lowered.types.pool, value.type_id),
+        _ -> |lowered_types|::TYPE_NONE
+    };
+    let layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(lowered, array, |types_and_layouts|::LAYOUT_RECURSION_LIMIT);
+    let outcome: PackedHome = match layout.ok && |lowered_types|::type_kind(@lowered.types.pool, array) == |lowered_types|::TY_KIND_ARRAY {
+        true -> PackedHome { address: value.reg_a, bytes: layout.byte_size },
+        false -> PackedHome { .. }
+    };
+    outcome
+}
+
+machine emit_vector(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    operation: |abstract_ir|::AdmittedOpInput
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match state.error_code == |bridge_tables|::BRIDGE_OK {
+        true -> {
+            state.error_code = |bridge_tables|::emit_op(tables, operation);
+        },
+        false -> {}
+    };
+}
+
+machine load_vector(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    home: PackedHome,
+    offset: u32
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: u64 = |machine_state|::alloc_reg(state);
+    let operation: u64 = |machine_state|::alloc_psi_op(state);
+    emit_vector(
+        tables,
+        state,
+        |abstract_ir|::AdmittedOpInput {
+            operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+            psi_operation: operation,
+            result_value_id: result,
+            register_class: |abstract_ir|::REG_CLASS_VEC128,
+            left_value_id: home.address,
+            storage_required_access: 1u8,
+            storage_actual_access: 1u8,
+            storage_has_unique_decl: true,
+            storage_byte_offset: offset,
+            storage_access_bytes: 16u8,
+            ..
+        }
+    );
+    result
+}
+
+machine store_vector(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    frame: u64,
+    offset: u32,
+    width: u8,
+    vector: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let operation: u64 = |machine_state|::alloc_psi_op(state);
+    emit_vector(
+        tables,
+        state,
+        |abstract_ir|::AdmittedOpInput {
+            operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+            psi_operation: operation,
+            register_class: |abstract_ir|::REG_CLASS_VEC128,
+            left_value_id: frame,
+            right_value_id: vector,
+            storage_required_access: 2u8,
+            storage_actual_access: 2u8,
+            storage_has_unique_decl: true,
+            storage_byte_offset: offset,
+            storage_access_bytes: width,
+            ..
+        }
+    );
+}
+
+machine compute_vector(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    kind: u8,
+    selector: u8,
+    immediate: u64,
+    left: u64,
+    right: u64,
+    third: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: u64 = |machine_state|::alloc_reg(state);
+    let operation: u64 = |machine_state|::alloc_psi_op(state);
+    emit_vector(
+        tables,
+        state,
+        |abstract_ir|::AdmittedOpInput {
+            operation_kind: kind,
+            auxiliary_kind: selector,
+            psi_operation: operation,
+            result_value_id: result,
+            left_value_id: left,
+            right_value_id: right,
+            third_value_id: third,
+            register_class: |abstract_ir|::REG_CLASS_VEC128,
+            immediate_magnitude: immediate,
+            ..
+        }
+    );
+    result
+}
+
+machine unary(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    selector: u8,
+    source: u64,
+    count: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    compute_vector(tables, state, |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY, selector, count, source, 0u64, 0u64)
+}
+
+machine binary(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    selector: u8,
+    left: u64,
+    right: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    compute_vector(tables, state, |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY, selector, 0u64, left, right, 0u64)
+}
+
+// Zero-extend before the signed word products. Each adjacent pair sums to
+// at most 130050, so every intermediate fits a dword without saturation.
+machine dot_pairs(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    left: u64,
+    right: u64,
+    zero: u64,
+    unpack: u8
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let first: u64 = binary(tables, state, unpack, left, zero);
+    let second: u64 = binary(tables, state, unpack, right, zero);
+    let pairs: u64 = binary(tables, state, 64u8, first, second);
+    let even: u64 = unary(tables, state, 31u8, pairs, 0x88u64);
+    let odd: u64 = unary(tables, state, 31u8, pairs, 0xddu64);
+    binary(tables, state, 8u8, even, odd)
+}
+
+machine dot_bytes(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    left: u64,
+    right: u64,
+    accumulator: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let zero: u64 = binary(tables, state, 10u8, left, left);
+    let low: u64 = dot_pairs(tables, state, left, right, zero, 150u8);
+    let high: u64 = dot_pairs(tables, state, left, right, zero, 151u8);
+    let sums: u64 = binary(tables, state, 31u8, low, high);
+    let outcome: u64 = match accumulator == 0u64 {
+        true -> sums,
+        false -> binary(tables, state, 8u8, sums, accumulator)
+    };
+    outcome
+}
+
+machine fold_right(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    source: u64,
+    shift: u8,
+    count: u64,
+    combine: u8
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let shifted: u64 = unary(tables, state, shift, source, count);
+    binary(tables, state, combine, source, shifted)
+}
+
+machine low_bytes(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    source: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let high: u64 = unary(tables, state, 25u8, source, 56u64);
+    unary(tables, state, 26u8, high, 56u64)
+}
+
+// Compress the eight sign bits in each 64-bit lane to its low byte.
+// A bit at position 8*k moves to k by shifting right by 7*k.
+machine byte_mask(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    source: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let all_bits: u64 = binary(tables, state, 22u8, source, source);
+    let word_ones: u64 = unary(tables, state, 24u8, all_bits, 15u64);
+    let byte_ones: u64 = binary(tables, state, 21u8, word_ones, word_ones);
+    let shifted: u64 = unary(tables, state, 26u8, source, 7u64);
+    let bits: u64 = binary(tables, state, 24u8, shifted, byte_ones);
+    let pairs: u64 = fold_right(tables, state, bits, 26u8, 7u64, 15u8);
+    let nibbles: u64 = fold_right(tables, state, pairs, 26u8, 14u64, 15u8);
+    let bytes: u64 = fold_right(tables, state, nibbles, 26u8, 28u64, 15u8);
+    let masks: u64 = low_bytes(tables, state, bytes);
+    fold_right(tables, state, masks, 30u8, 7u64, 15u8)
+}
+
+machine reduce_vector(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    selector: u8,
+    home: PackedHome
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source: u64 = load_vector(tables, state, home, 0u32);
+    let outcome: u64 = match selector {
+        19u8 -> byte_mask(tables, state, source),
+        85u8 -> {
+            let low: u64 = byte_mask(tables, state, source);
+            let upper: u64 = load_vector(tables, state, home, 16u32);
+            let high: u64 = byte_mask(tables, state, upper);
+            let shifted: u64 = unary(tables, state, 29u8, high, 2u64);
+            binary(tables, state, 15u8, low, shifted)
+        },
+        35u8 -> {
+            let bits: u64 = unary(tables, state, 26u8, source, 63u64);
+            let upper: u64 = unary(tables, state, 30u8, bits, 8u64);
+            let shifted: u64 = unary(tables, state, 25u8, upper, 1u64);
+            binary(tables, state, 15u8, bits, shifted)
+        },
+        44u8 -> {
+            let pairs: u64 = fold_right(tables, state, source, 30u8, 8u64, 35u8);
+            let groups: u64 = fold_right(tables, state, pairs, 30u8, 4u64, 35u8);
+            let halves: u64 = fold_right(tables, state, groups, 30u8, 2u64, 35u8);
+            let maximum: u64 = fold_right(tables, state, halves, 30u8, 1u64, 35u8);
+            low_bytes(tables, state, maximum)
+        },
+        _ -> 0u64
+    };
+    outcome
+}
+
+// Only lane-local operations can be split into two independent vectors.
+// The wire selector for each half names the same operation at 128 bits.
+machine half_selector(
+    kind: u8,
+    selector: u8
+) -> u8 {
+    let outcome: u8 = match {
+        kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY ->
+            match selector {
+                95u8 -> 16u8, // add dwords
+                96u8 -> 18u8,
+                97u8 -> 17u8,
+                100u8 -> 3u8, // add bytes
+                101u8 -> 33u8,
+                102u8 -> 10u8, // xor
+                103u8 -> 24u8,
+                104u8 -> 15u8,
+                105u8 -> 34u8, // unsigned min
+                106u8 -> 35u8,
+                107u8 -> 22u8,
+                131u8 -> 14u8, // shuffle bytes within each half
+                133u8 -> 25u8,
+                134u8 -> 28u8,
+                148u8 -> 67u8, // align within each half
+                _ -> 255u8
+            },
+        kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY ->
+            match selector {
+                38u8 -> 7u8,
+                71u8 -> 33u8,
+                86u8 -> 24u8,
+                _ -> 255u8
+            },
+        _ -> 255u8
+    };
+    outcome
+}
+
+data PackedOperation [copy] {
+    kind: u8;
+    selector: u8;
+    immediate: u64;
+    left: PackedHome;
+    right: PackedHome;
+    third: PackedHome;
+}
+
+machine emit_part(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    frame: u64,
+    operation: @PackedOperation,
+    selector: u8,
+    offset: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let left: u64 = load_vector(tables, state, operation.left, offset);
+    let right: u64 = match operation.right.address != 0u64 {
+        true -> load_vector(tables, state, operation.right, offset),
+        false -> 0u64
+    };
+    let third: u64 = match operation.third.address != 0u64 {
+        true -> load_vector(tables, state, operation.third, offset),
+        false -> 0u64
+    };
+    let dot: bool8 = (operation.kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY && selector == 9u8) || (operation.kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_TERNARY
+        && selector == 4u8);
+    let result: u64 = match dot && tables.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 {
+        true -> dot_bytes(tables, state, left, right, third),
+        false -> compute_vector(tables, state, operation.kind, selector, operation.immediate, left, right, third)
+    };
+    store_vector(tables, state, frame, offset, 16u8, result);
+}
+
+machine copy_part(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    frame: u64,
+    destination: u32,
+    source: PackedHome,
+    offset: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let vector: u64 = load_vector(tables, state, source, offset);
+    store_vector(tables, state, frame, destination, 16u8, vector);
+}
+
+machine emit_packed_result(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    frame: u64,
+    width: u64,
+    operation: @PackedOperation
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selector: u8 = operation.selector;
+    let integer_unary: bool8 = operation.kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY;
+    let integer_binary: bool8 = operation.kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY;
+    let half: u8 = half_selector(operation.kind, selector);
+    let left: PackedHome = operation.left;
+    let right: PackedHome = operation.right;
+    let outcome: u8 = match {
+        integer_unary && (selector == 19u8 || selector == 35u8 || selector == 44u8 || selector == 85u8) -> {
+            let input_width: u64 = match selector == 85u8 {
+                true -> 32u64,
+                false -> 16u64
+            };
+            match width != 4u64 || left.bytes != input_width {
+                true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                false -> {
+                    let result: u64 = reduce_vector(tables, state, selector, left);
+                    store_vector(tables, state, frame, 0u32, 4u8, result);
+                    state.error_code
+                }
+            }
+        },
+        integer_binary && (selector == 122u8 || selector == 160u8) ->
+            match width == 32u64 && left.bytes == 16u64 && right.bytes == 16u64 {
+                true -> {
+                    copy_part(tables, state, frame, 0u32, left, 0u32);
+                    copy_part(tables, state, frame, 16u32, right, 0u32);
+                    state.error_code
+                },
+                false -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
+            },
+        integer_unary && (selector == 68u8 || selector == 69u8 || selector >= 78u8 && selector <= 81u8) ->
+            match width == 16u64 && left.bytes == 32u64 {
+                true -> {
+                    let offset: u32 = match (selector & 1u8) == 0u8 {
+                        true -> 0u32,
+                        false -> 16u32
+                    };
+                    copy_part(tables, state, frame, 0u32, left, offset);
+                    state.error_code
+                },
+                false -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
+            },
+        left.bytes != width || (right.address != 0u64 && right.bytes != width) || (operation.third.address != 0u64 && operation.third.bytes != width) ->
+            |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        // On the hosted little-endian targets a packed byte view changes no bits.
+        integer_unary && (selector == 22u8 || (selector >= 55u8 && selector <= 61u8)) && width == 16u64 -> {
+            copy_part(tables, state, frame, 0u32, left, 0u32);
+            state.error_code
+        },
+        integer_unary && (selector == 72u8 || selector == 74u8 || selector == 75u8 || selector == 83u8 || selector == 84u8 || selector == 87u8) && width == 32u64 -> {
+            copy_part(tables, state, frame, 0u32, left, 0u32);
+            copy_part(tables, state, frame, 16u32, left, 16u32);
+            state.error_code
+        },
+        half != 255u8 && width == 32u64 -> {
+            emit_part(tables, state, frame, operation, half, 0u32);
+            emit_part(tables, state, frame, operation, half, 16u32);
+            state.error_code
+        },
+        half == 255u8 && width == 16u64 -> {
+            emit_part(tables, state, frame, operation, selector, 0u32);
+            state.error_code
+        },
+        _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE
+    };
+    outcome
+}
+
+public machine lower_packed_operation(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let wire_tag: u8 = |lowered_ir|::packed_op_wire_tag(instruction.arg_a);
+    let selector: u8 = |lowered_ir|::packed_op_selector(instruction.arg_a);
+    let arg_count: u64 = |lowered_ir|::packed_op_arg_count(instruction.arg_a);
+    let args_start: u64 = instruction.arg_b as u64;
+    let admit_kind: u8 = match wire_tag {
+        142u8 -> |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY,
+        143u8 -> |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY,
+        148u8 -> |abstract_ir|::ADMIT_OP_PACKED_FLOAT_BINARY,
+        149u8 -> |abstract_ir|::ADMIT_OP_PACKED_FLOAT_TERNARY,
+        153u8 -> |abstract_ir|::ADMIT_OP_PACKED_FLOAT_UNARY,
+        156u8 -> |abstract_ir|::ADMIT_OP_PACKED_INTEGER_TERNARY,
+        _ -> 255u8
+    };
+    let expected_arity: u64 = match admit_kind != 255u8 {
+        true -> |machine_forms|::packed_simd_arity(|abstract_ir|::packed_op_to_machine_opcode(admit_kind)) as u64,
+        false -> 0u64
+    };
+    let outcome: u8 = match {
+        tables.is_alpha_target -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TARGET_OP,
+        admit_kind == 255u8 || expected_arity == 0u64 || arg_count != expected_arity || args_start >(lowered.arg_count as u64) || arg_count >(lowered.arg_count as u64) - args_start ->
+            |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        _ -> {
+            let layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(
+                lowered,
+                instruction.type_id,
+                |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+            );
+            let frame: u64 = |machine_state|::alloc_reg(state);
+            let left: PackedHome = operand_home(lowered, state, args_start);
+            let right: PackedHome = match arg_count >= 2u64 {
+                true -> operand_home(lowered, state, args_start +| 1u64),
+                false -> PackedHome { .. }
+            };
+            let third: PackedHome = match arg_count == 3u64 {
+                true -> operand_home(lowered, state, args_start +| 2u64),
+                false -> PackedHome { .. }
+            };
+            match {
+                !layout.ok || |lowered_types|::type_kind(@lowered.types.pool, instruction.type_id) != |lowered_types|::TY_KIND_ARRAY ->
+                    |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+                left.address == 0u64 || (arg_count >= 2u64 && right.address == 0u64) || (arg_count == 3u64 && third.address == 0u64) || !|machine_forms|::valid_packed_selector(|abstract_ir|::packed_op_to_machine_opcode(admit_kind), selector, instruction.imm_u64) ->
+                    |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                _ -> {
+                    let frame_op: u64 = |machine_state|::alloc_psi_op(state);
+                    let frame_status: u8 = |bridge_tables|::emit_frame_address(tables, frame_op, frame, layout.byte_size);
+                    let operation: PackedOperation = PackedOperation {
+                        kind: admit_kind,
+                        selector: selector,
+                        immediate: instruction.imm_u64,
+                        left: left,
+                        right: right,
+                        third: third
+                    };
+                    let status: u8 = match frame_status == |bridge_tables|::BRIDGE_OK {
+                        true -> emit_packed_result(tables, state, frame, layout.byte_size, @operation),
+                        false -> frame_status
+                    };
+                    match status == |bridge_tables|::BRIDGE_OK {
+                        true -> {
+                            $out_val = |machine_state|::ValueSlot {
+                                kind: |types_and_layouts|::VAL_KIND_STRUCTURAL,
+                                type_id: instruction.type_id,
+                                reg_a: frame,
+                                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                is_mutable_ref: true,
+                                ..
+                            };
+                        },
+                        false -> {}
+                    };
+                    status
+                }
+            }
+        }
+    };
+    outcome
+}

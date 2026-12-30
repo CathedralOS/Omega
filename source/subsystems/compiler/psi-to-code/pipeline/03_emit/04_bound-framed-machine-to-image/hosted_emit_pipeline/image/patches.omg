@@ -4,6 +4,12 @@ use image/text_buffer.omg as text;
 use arm64/arm64_opcodes.omg as opcodes;
 use image/hosted_stack.omg;
 use {backend_image_emission}/image_emission.omg;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
+public data LiteralAddressPatch [copy] {
+    patch_offset: u32;
+    literal_start: u32;
+}
 
 const PATCH_X86_REL32: u8 = 1u8;
 public const PATCH_ARM64_B26: u8 = 2u8;
@@ -418,5 +424,126 @@ public machine apply_call_patches(
             }
         };
         outcome
+    }
+}
+
+// Appends the immutable literal byte pool (16-byte aligned, with a trailing NUL
+// sentinel so zero-length slices at `literal_bytes.length` address mapped memory)
+// at the end of `.text` and resolves all x86-64 RIP-relative `lea reg, [rip + disp32]`
+// literal-address sites. When no literal patches exist, leaves `.text` untouched.
+public machine append_and_patch_literal_pool(
+    text_store: @mutable [u8],
+    code_length: u64,
+    literal_bytes: @[u8],
+    literal_patches: @[LiteralAddressPatch]
+) -> u64 {
+    let outcome: u64 = match literal_patches.length == 0u64 {
+        true -> code_length,
+        false -> {
+            let rem: u64 = code_length & 15u64;
+            let pad: u64 = match rem == 0u64 {
+                true -> 0u64,
+                false -> 16u64 - rem
+            };
+            match code_length > text_store.length || pad > text_store.length - code_length {
+                true -> |text|::INVALID_OFFSET,
+                false -> {
+                    let pool_start: u64 = code_length + pad;
+                    match literal_bytes.length >= text_store.length - pool_start || pool_start > |text|::REL32_SPAN || literal_bytes.length >= |text|::REL32_SPAN - pool_start {
+                        true -> |text|::INVALID_OFFSET,
+                        false -> {
+                            zero_pad(text_store, code_length, pool_start);
+                            copy_literals(text_store, pool_start, literal_bytes, 0u64);
+                            let sentinel: u64 = pool_start + literal_bytes.length;
+                            text_store[sentinel] = 0u8;
+                            match patch_literals(text_store, code_length, pool_start, literal_bytes.length, literal_patches, 0u64) {
+                                true -> sentinel + 1u64,
+                                false -> |text|::INVALID_OFFSET
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine zero_pad(
+        destination: @mutable [u8],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= destination.length
+        terminates by limit - index
+    {
+        match index < limit {
+            true -> {
+                destination[index] = 0u8;
+                zero_pad(destination, index + 1u64, limit)
+            },
+            false -> {}
+        };
+    }
+
+    machine copy_literals(
+        destination: @mutable [u8],
+        pool_start: u64,
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && pool_start <= destination.length && source.length <= destination.length - pool_start
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[pool_start + index] = source[index];
+                copy_literals(destination, pool_start, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine patch_literals(
+        text_store: @mutable [u8],
+        code_length: u64,
+        pool_start: u64,
+        literal_length: u64,
+        patches: @[LiteralAddressPatch],
+        index: u64
+    ) -> bool8
+        requires index <= patches.length
+            && code_length <= text_store.length
+            && pool_start <= text_store.length
+            && literal_length <= text_store.length - pool_start
+        terminates by patches.length - index
+    {
+        let ok: bool8 = match index == patches.length {
+            true -> true,
+            false -> {
+                let patch: LiteralAddressPatch = patches[index];
+                let patch_off: u64 = patch.patch_offset as u64;
+                let lit_start: u64 = patch.literal_start as u64;
+                match {
+                    code_length < 4u64 || patch_off > code_length - 4u64 || lit_start > literal_length -> false,
+                    _ -> {
+                        let target: u64 = pool_start + lit_start;
+                        let next_rip: u64 = patch_off + 4u64;
+                        let fits: bool8 = match target >= next_rip {
+                            true -> target -next_rip <= 2147483647u64,
+                            false -> next_rip - target <= 2147483648u64
+                        };
+                        match !fits {
+                            true -> false,
+                            false -> {
+                                let disp32: u32 = ((target -% next_rip) & 4294967295u64) as u32;
+                                |byte_obs|::store_u32_le(text_store, patch_off, disp32);
+                                patch_literals(text_store, code_length, pool_start, literal_length, patches, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
     }
 }

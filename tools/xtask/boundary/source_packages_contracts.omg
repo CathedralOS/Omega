@@ -293,7 +293,7 @@ machine permits_facade_contracts(
                     reads_any(
                         has_imported,
                         imported,
-                        "|semantic-records/storage/record_layouts.omg|language-core/source_semantics.omg|language-core/byte_predicates.omg|language-core/native_bindings.omg|language-core/intrinsics/float_operations.omg|native_bindings.omg|"
+                        "|graphs/proof_dag_waves.omg|semantic-records/storage/record_layouts.omg|language-core/source_semantics.omg|language-core/byte_predicates.omg|language-core/native_bindings.omg|language-core/intrinsics/float_operations.omg|native_bindings.omg|"
                     ),
                 |byte_buffer|::bytes_equal(input, "psi-to-code/representations/abstract-operations") ->
                     reads_any(has_imported, imported, "|abstract_operation_program.omg|operations/calls.omg|operations/control_flow.omg|"),

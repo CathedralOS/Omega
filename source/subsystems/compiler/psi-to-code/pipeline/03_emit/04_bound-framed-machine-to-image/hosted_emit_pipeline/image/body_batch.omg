@@ -871,8 +871,8 @@ public machine encode_tile(
             _ -> {
                 let instruction: @|bound|::BoundInstructionEntry = @instructions[index];
                 let packed: bool8 = |forms|::packed_memory(instruction.opcode, instruction.memory_width_bytes);
-                let reads_flags: bool8 = x86 && instruction.opcode != |forms|::OP_FRAME_ADDRESS && (packed || (instruction.opcode != |forms|::OP_STORE_MEM
-                    && instruction.opcode != |forms|::OP_LOAD_MEM));
+                let reads_flags: bool8 = x86 && instruction.opcode != |forms|::OP_FRAME_ADDRESS && instruction.opcode != |forms|::OP_LITERAL_ADDRESS
+                    && (packed || (instruction.opcode != |forms|::OP_STORE_MEM && instruction.opcode != |forms|::OP_LOAD_MEM));
                 let live: |flags|::FlagsLivenessStep = match reads_flags && start < events.length && index < events.length - start {
                     true -> |flags|::flags_dead_step(tile.live, events, start + index + 1u64, flags_dead_at_end),
                     false -> |flags|::FlagsLivenessStep { dead: false, cursor: tile.live }
@@ -907,8 +907,8 @@ public machine encode_tile(
                 ));
                 let is_three_gpr_float: bool8 = instruction.opcode == |forms|::OP_SCALAR_FLOAT && |forms|::float_op_is_ternary(instruction.auxiliary_kind);
                 let deferred_ext: bool8 = instruction.register_class == |forms|::REG_CLASS_VEC128 || instruction.opcode == |forms|::OP_CPU_SUPPORTS
-                    || |forms|::is_atomic_opcode(instruction.opcode) || |forms|::is_packed_simd_opcode(instruction.opcode) || |bound|::is_core_resident_memory_opcode(instruction.opcode)
-                    || is_three_gpr_float || instruction.source_third_spill_slot != |bound|::SPILL_SLOT_NONE;
+                    || instruction.opcode == |forms|::OP_LITERAL_ADDRESS || |forms|::is_atomic_opcode(instruction.opcode) || |forms|::is_packed_simd_opcode(instruction.opcode)
+                    || |bound|::is_core_resident_memory_opcode(instruction.opcode) || is_three_gpr_float || instruction.source_third_spill_slot != |bound|::SPILL_SLOT_NONE;
                 let queued: bool8 = match {
                     !transfers -> false,
                     deferred_ext -> deferred(@mutable tile.rows, index),

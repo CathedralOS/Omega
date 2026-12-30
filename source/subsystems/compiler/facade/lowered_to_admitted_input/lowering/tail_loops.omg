@@ -1,0 +1,595 @@
+use lowered_to_admitted_input.omg as facade;
+use lowering/bridge_tables.omg as emit;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Each externally addressable entry keeps its ABI. The body uses a separate
+// bank per member, with simultaneous scalar bindings on every transfer.
+public data Member [copy] {
+    group: u64;
+    next: u64;
+    recursive: bool8;
+    registers: u64;
+    base: u64;
+    labels: u64;
+}
+
+public machine rewrite(
+    tables: @mutable |facade|::AdmittedInputTables,
+    members: @mutable [Member]
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result: u8 = match |emit|::admitted_input_tables_create() {
+        |facade|::AdmittedInputTablesCreateOutcome::Failed -> |emit|::BRIDGE_ERR_ALLOC,
+        |facade|::AdmittedInputTablesCreateOutcome::Ok { tables as raw } -> {
+            mutable output: |facade|::AdmittedInputTables = move raw;
+            output.terminal = tables.terminal;
+            output.proof_bundle_fp = tables.proof_bundle_fp;
+            let live: bool8 = mark_bodies(tables, members, 0u64, tables.ad_fns.length);
+            let status: u8 = match live {
+                true -> functions(@$tables, @mutable output, members, 0u64, tables.ad_fns.length),
+                false -> |emit|::BRIDGE_ERR_INVALID_CFG
+            };
+            let replaced: u8 = match status == |emit|::BRIDGE_OK {
+                false -> status,
+                true -> replace(tables, @output)
+            };
+            |emit|::admitted_input_tables_release(move output);
+            replaced
+        }
+    };
+    result
+}
+
+machine replace(
+    tables: @mutable |facade|::AdmittedInputTables,
+    output: @|facade|::AdmittedInputTables
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |buffer|::clear::<|ir|::AdmittedFunctionInput>(@mutable tables.ad_fns);
+    |buffer|::clear::<|ir|::AdmittedBlockInput>(@mutable tables.ad_blks);
+    |buffer|::clear::<|ir|::AdmittedOpInput>(@mutable tables.ad_ops);
+    |buffer|::clear::<u32>(@mutable tables.ad_args);
+    |buffer|::clear::<|ir|::ScalarBinding>(@mutable tables.ad_bindings);
+    |buffer|::clear::<u32>(@mutable tables.ad_ev_idx);
+    |buffer|::clear::<|ir|::IntegerEvidence>(@mutable tables.ad_ev_rows);
+    tables.next_obligation_id = output.next_obligation_id;
+    let ok: bool8 = |buffer|::extend_from_slice_in_place::<|ir|::AdmittedFunctionInput>(
+        @mutable tables.ad_fns,
+        |buffer|::as_slice::<|ir|::AdmittedFunctionInput>(@output.ad_fns)
+    ) && |buffer|::extend_from_slice_in_place::<|ir|::AdmittedBlockInput>(
+        @mutable tables.ad_blks,
+        |buffer|::as_slice::<|ir|::AdmittedBlockInput>(@output.ad_blks)
+    ) && |buffer|::extend_from_slice_in_place::<|ir|::AdmittedOpInput>(@mutable tables.ad_ops, |buffer|::as_slice::<|ir|::AdmittedOpInput>(@output.ad_ops))
+        && |buffer|::extend_from_slice_in_place::<u32>(@mutable tables.ad_args, |buffer|::as_slice::<u32>(@output.ad_args)) && |buffer|::extend_from_slice_in_place::<|ir|::ScalarBinding>(
+        @mutable tables.ad_bindings,
+        |buffer|::as_slice::<|ir|::ScalarBinding>(@output.ad_bindings)
+    ) && |buffer|::extend_from_slice_in_place::<u32>(@mutable tables.ad_ev_idx, |buffer|::as_slice::<u32>(@output.ad_ev_idx)) && |buffer|::extend_from_slice_in_place::<|ir|::IntegerEvidence>(
+        @mutable tables.ad_ev_rows,
+        |buffer|::as_slice::<|ir|::IntegerEvidence>(@output.ad_ev_rows)
+    );
+    transition ok {
+        true -> |emit|::BRIDGE_OK,
+        false -> |emit|::BRIDGE_ERR_ALLOC
+    }
+}
+
+// Cutting a tail edge may leave an entire chain of join parameters with
+// no predecessor. Visit the remaining successors from each body entry.
+// A nonzero link marks a queued or visited block, including the last one.
+const EMPTY: u64 = 18446744073709551615u64;
+
+machine mark_bodies(
+    tables: @mutable |facade|::AdmittedInputTables,
+    members: @[Member],
+    index: u64,
+    count: u64
+) -> bool8
+    requires index <= count
+    terminates by count - index
+{
+    let rows: @[|ir|::AdmittedFunctionInput] = |buffer|::as_slice::<|ir|::AdmittedFunctionInput>(@tables.ad_fns);
+    let ok: bool8 = match {
+        index == count -> true,
+        index >= rows.length || index >= members.length -> false,
+        !members[index].recursive -> true,
+        _ -> {
+            let row: |ir|::AdmittedFunctionInput = rows[index];
+            let blocks_view: @[|ir|::AdmittedBlockInput] = |buffer|::as_slice::<|ir|::AdmittedBlockInput>(@tables.ad_blks);
+            let operations: @[|ir|::AdmittedOpInput] = |buffer|::as_slice::<|ir|::AdmittedOpInput>(@tables.ad_ops);
+            let sites: @mutable [|facade|::TailBlock] = |buffer|::as_mut_slice::<|facade|::TailBlock>(@mutable tables.transfers);
+            let head: u64 = enqueue(blocks_view, sites, row, members[index], row.entry_block_id, EMPTY);
+            visit(blocks_view, operations, sites, members, row, members[index], head, row.blocks_len)
+        }
+    };
+    transition {
+        index == count || !ok -> ok,
+        _ -> mark_bodies(tables, members, index + 1u64, count)
+    }
+}
+
+machine enqueue(
+    rows: @[|ir|::AdmittedBlockInput],
+    sites: @mutable [|facade|::TailBlock],
+    row: |ir|::AdmittedFunctionInput,
+    member: Member,
+    target: u64,
+    head: u64
+) -> u64 {
+    let position: u64 = label(rows, row, member, target, 0u64);
+    let slot: u64 = row.blocks_start +| (position -| 1u64);
+    let result: u64 = match {
+        target == 0u64 || head == 0u64 -> head,
+        position == 0u64 || slot >= sites.length -> 0u64,
+        sites[slot].link != 0u64 -> head,
+        _ -> {
+            sites[slot].link = head;
+            slot + 1u64
+        }
+    };
+    result
+}
+
+machine visit(
+    rows: @[|ir|::AdmittedBlockInput],
+    operations: @[|ir|::AdmittedOpInput],
+    sites: @mutable [|facade|::TailBlock],
+    members: @[Member],
+    row: |ir|::AdmittedFunctionInput,
+    member: Member,
+    head: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let next: u64 = match {
+        head == EMPTY -> EMPTY,
+        head == 0u64 || head > sites.length || head > rows.length -> 0u64,
+        _ -> {
+            let site: |facade|::TailBlock = sites[head - 1u64];
+            let block: |ir|::AdmittedBlockInput = rows[head - 1u64];
+            let target: u64 = match site.call > 0u64 && site.call <= operations.length {
+                true -> operations[site.call - 1u64].call_target_id,
+                false -> 0u64
+            };
+            match target > 0u64 && target <= members.length && members[target -1u64].group == member.group {
+                true -> site.link,
+                false -> {
+                    let first: u64 = enqueue(rows, sites, row, member, block.true_target_block, site.link);
+                    enqueue(rows, sites, row, member, block.false_target_block, first)
+                }
+            }
+        }
+    };
+    transition {
+        head == EMPTY -> true,
+        next == 0u64 || remaining == 0u64 -> false,
+        _ -> visit(rows, operations, sites, members, row, member, next, remaining - 1u64)
+    }
+}
+
+machine functions(
+    source: @|facade|::AdmittedInputTables,
+    output: @mutable |facade|::AdmittedInputTables,
+    members: @mutable [Member],
+    index: u64,
+    count: u64
+) -> u8
+    requires index <= count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by count - index
+{
+    let rows: @[|ir|::AdmittedFunctionInput] = |buffer|::as_slice::<|ir|::AdmittedFunctionInput>(@source.ad_fns);
+    let status: u8 = match {
+        index == count -> |emit|::BRIDGE_OK,
+        index >= rows.length || index >= members.length -> |emit|::BRIDGE_ERR_INVALID_CFG,
+        _ -> {
+            mutable row: |ir|::AdmittedFunctionInput = rows[index];
+            let start: u64 = output.ad_blks.length;
+            let recursive: bool8 = members[index].recursive;
+            let prefix: u8 = match {
+                !recursive -> |emit|::BRIDGE_OK,
+                !layout(rows, members, index, index, row.parameter_types.count as u64, 1u64, count) -> |emit|::BRIDGE_ERR_SPAN_OVERFLOW,
+                _ -> {
+                    let entry: |ir|::AdmittedBlockInput = |ir|::AdmittedBlockInput { block_id: 1u64, .. };
+                    transfer(source, output, row, members[index], entry, |ir|::AdmittedOpInput { .. }, 0u64, false, true)
+                }
+            };
+            let copied: u8 = match prefix == |emit|::BRIDGE_OK {
+                false -> prefix,
+                true -> bodies(source, output, members, index, index, count)
+            };
+            row.blocks_start = start;
+            row.blocks_len = output.ad_blks.length -| start;
+            match copied == |emit|::BRIDGE_OK {
+                true -> |emit|::push_function(output, row),
+                false -> copied
+            }
+        }
+    };
+    transition {
+        index == count || status != |emit|::BRIDGE_OK -> status,
+        _ -> functions(source, output, members, index + 1u64, count)
+    }
+}
+
+machine layout(
+    rows: @[|ir|::AdmittedFunctionInput],
+    members: @mutable [Member],
+    root: u64,
+    index: u64,
+    base: u64,
+    labels: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let valid: bool8 = remaining > 0u64 && index < rows.length && index < members.length;
+    mutable next: u64 = root;
+    mutable limit: u64 = 0u64;
+    mutable end: u64 = 0u64;
+    match valid && index < rows.length && index < members.length {
+        true -> {
+            next = members[index].next;
+            limit = base +| members[index].registers;
+            end = labels +| rows[index].blocks_len;
+            members[index].base = base;
+            members[index].labels = labels;
+        },
+        false -> {}
+    };
+    transition {
+        !valid || remaining == 0u64 || limit > 65535u64 -> false,
+        next == root -> true,
+        _ -> layout(rows, members, root, next, limit, end, remaining - 1u64)
+    }
+}
+
+machine bodies(
+    source: @|facade|::AdmittedInputTables,
+    output: @mutable |facade|::AdmittedInputTables,
+    members: @[Member],
+    root: u64,
+    index: u64,
+    remaining: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining
+{
+    let rows: @[|ir|::AdmittedFunctionInput] = |buffer|::as_slice::<|ir|::AdmittedFunctionInput>(@source.ad_fns);
+    mutable next: u64 = root;
+    let status: u8 = match {
+        remaining == 0u64 || index >= rows.length || index >= members.length -> |emit|::BRIDGE_ERR_INVALID_CFG,
+        _ -> {
+            let row: |ir|::AdmittedFunctionInput = rows[index];
+            next = members[index].next;
+            blocks (source, output, members, root +| 1u64, row, members[index], 0u64)
+        }
+    };
+    transition {
+        remaining == 0u64 || status != |emit|::BRIDGE_OK || next == root -> status,
+        _ -> bodies(source, output, members, root, next, remaining - 1u64)
+    }
+}
+
+machine shifted(
+    value: u64,
+    base: u64
+) -> u64 {
+    transition value == 0u64 {
+        true -> 0u64,
+        false -> value +| base
+    }
+}
+
+// Synthetic trap and division blocks need not have consecutive labels.
+machine label(
+    rows: @[|ir|::AdmittedBlockInput],
+    row: |ir|::AdmittedFunctionInput,
+    member: Member,
+    original: u64,
+    offset: u64
+) -> u64
+    requires offset <= row.blocks_len
+    terminates by row.blocks_len - offset
+{
+    let index: u64 = row.blocks_start +| offset;
+    transition {
+        original == 0u64 || !member.recursive -> original,
+        index >= rows.length || offset == row.blocks_len -> 0u64,
+        rows[index].block_id == original -> member.labels +| offset +| 1u64,
+        _ -> label(rows, row, member, original, offset + 1u64)
+    }
+}
+
+machine blocks(
+    source: @|facade|::AdmittedInputTables,
+    output: @mutable |facade|::AdmittedInputTables,
+    members: @[Member],
+    owner: u64,
+    row: |ir|::AdmittedFunctionInput,
+    member: Member,
+    offset: u64
+) -> u8
+    requires offset <= row.blocks_len
+    reaches |virtual_memory|::OsPageMemory
+    terminates by row.blocks_len - offset
+{
+    let rows: @[|ir|::AdmittedBlockInput] = |buffer|::as_slice::<|ir|::AdmittedBlockInput>(@source.ad_blks);
+    let sites: @[|facade|::TailBlock] = |buffer|::as_slice::<|facade|::TailBlock>(@source.transfers);
+    let operations: @[|ir|::AdmittedOpInput] = |buffer|::as_slice::<|ir|::AdmittedOpInput>(@source.ad_ops);
+    let functions_view: @[|ir|::AdmittedFunctionInput] = |buffer|::as_slice::<|ir|::AdmittedFunctionInput>(@source.ad_fns);
+    let index: u64 = row.blocks_start +| offset;
+    let status: u8 = match {
+        offset == row.blocks_len -> |emit|::BRIDGE_OK,
+        index >= rows.length || index >= sites.length || output.ad_ops.length > 4294967295u64 -> |emit|::BRIDGE_ERR_INVALID_CFG,
+        member.recursive && sites[index].link == 0u64 -> |emit|::BRIDGE_OK,
+        _ -> {
+            mutable block: |ir|::AdmittedBlockInput = rows[index];
+            let site: |facade|::TailBlock = sites[index];
+            let call: |ir|::AdmittedOpInput = match member.recursive && site.call > 0u64 && site.call <= operations.length {
+                true -> operations[site.call - 1u64],
+                false -> |ir|::AdmittedOpInput { .. }
+            };
+            let target: u64 = call.call_target_id -| 1u64;
+            let internal: bool8 = call.call_target_id > 0u64 && target < members.length && members[target].group == member.group;
+            let first: u64 = block.operations_start as u64;
+            let limit: u64 = match internal {
+                true -> site.call -| 1u64,
+                false -> first +| (block.operations_len as u64)
+            };
+            let start: u64 = output.ad_ops.length;
+            let copied: u8 = match first <= limit && limit <= operations.length {
+                true -> copy_ops(source, output, owner, member.base, first, limit),
+                false -> |emit|::BRIDGE_ERR_INVALID_CFG
+            };
+            match member.recursive {
+                true -> {
+                    block.block_id = member.labels +| offset +| 1u64;
+                    match rows[index].block_id == row.entry_block_id {
+                        true -> {
+                            block.scalar_param_count = row.parameter_types.count as u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            block.operations_start = start as u32;
+            block.operations_len = match limit -| first <= 4294967295u64 {
+                true -> (limit -| first) as u32,
+                false -> 0u32
+            };
+            match {
+                copied != |emit|::BRIDGE_OK -> copied,
+                limit -| first > 4294967295u64 -> |emit|::BRIDGE_ERR_SPAN_OVERFLOW,
+                internal && target < members.length && target < functions_view.length ->
+                    transfer(source, output, functions_view[target], members[target], block, call, member.base, site.indirect_result, false),
+                internal -> |emit|::BRIDGE_ERR_INVALID_CFG,
+                _ -> {
+                    block.true_target_block = label(rows, row, member, block.true_target_block, 0u64);
+                    block.false_target_block = label(rows, row, member, block.false_target_block, 0u64);
+                    finish_block(source, output, block, member.base)
+                }
+            }
+        }
+    };
+    transition {
+        status != |emit|::BRIDGE_OK || offset == row.blocks_len -> status,
+        _ -> blocks (source, output, members, owner, row, member, offset + 1u64)
+    }
+}
+
+machine transfer(
+    source: @|facade|::AdmittedInputTables,
+    output: @mutable |facade|::AdmittedInputTables,
+    target: |ir|::AdmittedFunctionInput,
+    member: Member,
+    block: |ir|::AdmittedBlockInput,
+    call: |ir|::AdmittedOpInput,
+    base: u64,
+    indirect: bool8,
+    initial: bool8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = output.ad_bindings.length;
+    let count: u32 = target.parameter_types.count;
+    let status: u8 = match {
+        target.entry_block_id != 1u64 || (!initial && count != call.arguments.count) || start > 4294967295u64 -> |emit|::BRIDGE_ERR_INVALID_CFG,
+        _ -> bind(source, output, target, member.base, call.arguments, base, indirect, initial, 0u64, count as u64)
+    };
+    let edge: |ir|::ScalarEdge = match start <= 4294967295u64 {
+        true -> |ir|::ScalarEdge { start: start as u32, count: count },
+        false -> |ir|::ScalarEdge { .. }
+    };
+    let result: u8 = match status == |emit|::BRIDGE_OK {
+        false -> status,
+        true ->
+            |emit|::push_block(
+                output,
+                |ir|::AdmittedBlockInput {
+                    block_id: block.block_id,
+                    scalar_param_count: block.scalar_param_count,
+                    operations_start: block.operations_start,
+                    operations_len: block.operations_len,
+                    terminator_kind: |ir|::ADMIT_TERM_JUMP,
+                    true_target_block: member.labels +| 1u64,
+                    scalar_edges: |ir|::ScalarSuccessors { taken: edge, .. },
+                    ..
+                }
+            )
+    };
+    result
+}
+
+machine bind(
+    source: @|facade|::AdmittedInputTables,
+    output: @mutable |facade|::AdmittedInputTables,
+    target: |ir|::AdmittedFunctionInput,
+    destination: u64,
+    arguments: |ir|::CallArgumentSpan,
+    base: u64,
+    indirect: bool8,
+    initial: bool8,
+    index: u64,
+    count: u64
+) -> u8
+    requires index <= count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by count - index
+{
+    let types: @[u8] = |buffer|::as_slice::<u8>(@source.ad_types);
+    let values: @[u32] = |buffer|::as_slice::<u32>(@source.ad_args);
+    let kind: u64 = (target.parameter_types.start as u64) +| index;
+    let slot: u64 = (arguments.start as u64) +| index;
+    // An indirect return always writes to the original caller's result home.
+    let value: u64 = match {
+        initial -> index +| 1u64,
+        indirect && index == 0u64 -> base +| 1u64,
+        slot < values.length -> shifted(values[slot] as u64, base),
+        _ -> 0u64
+    };
+    let status: u8 = match {
+        index == count -> |emit|::BRIDGE_OK,
+        kind >= types.length -> |emit|::BRIDGE_ERR_INVALID_CFG,
+        _ -> |emit|::push_binding(output, value, destination +| index +| 1u64, types[kind])
+    };
+    transition {
+        status != |emit|::BRIDGE_OK || index == count -> status,
+        _ -> bind(source, output, target, destination, arguments, base, indirect, initial, index + 1u64, count)
+    }
+}
+
+machine copy_ops(
+    source: @|facade|::AdmittedInputTables,
+    output: @mutable |facade|::AdmittedInputTables,
+    owner: u64,
+    base: u64,
+    index: u64,
+    limit: u64
+) -> u8
+    requires index <= limit
+    reaches |virtual_memory|::OsPageMemory
+    terminates by limit - index
+{
+    let rows: @[|ir|::AdmittedOpInput] = |buffer|::as_slice::<|ir|::AdmittedOpInput>(@source.ad_ops);
+    let status: u8 = match {
+        index == limit -> |emit|::BRIDGE_OK,
+        index >= rows.length || output.ad_args.length > 4294967295u64 -> |emit|::BRIDGE_ERR_INVALID_CFG,
+        _ -> {
+            mutable operation: |ir|::AdmittedOpInput = rows[index];
+            let start: u64 = output.ad_args.length;
+            let args_status: u8 = arguments(source, output, base, operation.arguments, 0u64);
+            operation.arguments.start = start as u32;
+            operation.result_value_id = shifted(operation.result_value_id, base);
+            operation.left_value_id = shifted(operation.left_value_id, base);
+            operation.right_value_id = shifted(operation.right_value_id, base);
+            operation.third_value_id = shifted(operation.third_value_id, base);
+            let result_id: u64 = shifted(operation.psi_result_value as u64, base);
+            operation.psi_result_value = match result_id <= 4294967295u64 {
+                true -> result_id as u32,
+                false -> 0u32
+            };
+            match base != 0u64 {
+                true -> {
+                    operation.psi_operation = output.ad_ops.length +| 1u64;
+                },
+                false -> {}
+            };
+            match {
+                args_status != |emit|::BRIDGE_OK -> args_status,
+                result_id > 4294967295u64 -> |emit|::BRIDGE_ERR_SPAN_OVERFLOW,
+                operation.obligation != 0u64 -> |emit|::emit_checked_op(output, owner, operation),
+                _ -> |emit|::emit_op(output, operation)
+            }
+        }
+    };
+    transition {
+        index == limit || status != |emit|::BRIDGE_OK -> status,
+        _ -> copy_ops(source, output, owner, base, index + 1u64, limit)
+    }
+}
+
+machine arguments(
+    source: @|facade|::AdmittedInputTables,
+    output: @mutable |facade|::AdmittedInputTables,
+    base: u64,
+    span: |ir|::CallArgumentSpan,
+    index: u64
+) -> u8
+    requires index <= (span.count as u64)
+    reaches |virtual_memory|::OsPageMemory
+    terminates by ((span.count as u64) - index)
+{
+    let rows: @[u32] = |buffer|::as_slice::<u32>(@source.ad_args);
+    let slot: u64 = (span.start as u64) +| index;
+    let status: u8 = match {
+        index == (span.count as u64) -> |emit|::BRIDGE_OK,
+        slot >= rows.length -> |emit|::BRIDGE_ERR_INVALID_CFG,
+        _ -> |emit|::push_arg(output, shifted(rows[slot] as u64, base))
+    };
+    transition {
+        index == (span.count as u64) || status != |emit|::BRIDGE_OK -> status,
+        _ -> arguments(source, output, base, span, index + 1u64)
+    }
+}
+
+machine bindings(
+    source: @|facade|::AdmittedInputTables,
+    output: @mutable |facade|::AdmittedInputTables,
+    base: u64,
+    edge: |ir|::ScalarEdge,
+    index: u64
+) -> u8
+    requires index <= (edge.count as u64)
+    reaches |virtual_memory|::OsPageMemory
+    terminates by ((edge.count as u64) - index)
+{
+    let rows: @[|ir|::ScalarBinding] = |buffer|::as_slice::<|ir|::ScalarBinding>(@source.ad_bindings);
+    let slot: u64 = (edge.start as u64) +| index;
+    let status: u8 = match {
+        index == (edge.count as u64) -> |emit|::BRIDGE_OK,
+        slot >= rows.length -> |emit|::BRIDGE_ERR_INVALID_CFG,
+        _ -> |emit|::push_binding(output, shifted(rows[slot].argument as u64, base), shifted(rows[slot].parameter as u64, base), rows[slot].scalar_type)
+    };
+    transition {
+        index == (edge.count as u64) || status != |emit|::BRIDGE_OK -> status,
+        _ -> bindings(source, output, base, edge, index + 1u64)
+    }
+}
+
+machine finish_block(
+    source: @|facade|::AdmittedInputTables,
+    output: @mutable |facade|::AdmittedInputTables,
+    original: |ir|::AdmittedBlockInput,
+    base: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable block: |ir|::AdmittedBlockInput = original;
+    let returned: u64 = output.ad_args.length;
+    let fields: u8 = arguments(source, output, base, original.returned_fields, 0u64);
+    let taken: u64 = output.ad_bindings.length;
+    let first: u8 = bindings(source, output, base, original.scalar_edges.taken, 0u64);
+    let other: u64 = output.ad_bindings.length;
+    let second: u8 = bindings(source, output, base, original.scalar_edges.other, 0u64);
+    let value: u64 = shifted(block.terminator_value_id as u64, base);
+    let status: u8 = match {
+        fields != |emit|::BRIDGE_OK -> fields,
+        first != |emit|::BRIDGE_OK -> first,
+        second != |emit|::BRIDGE_OK -> second,
+        value > 4294967295u64 || returned > 4294967295u64 || other > 4294967295u64 || taken > 4294967295u64 -> |emit|::BRIDGE_ERR_SPAN_OVERFLOW,
+        _ -> {
+            block.returned_fields.start = returned as u32;
+            block.scalar_edges.taken.start = taken as u32;
+            block.scalar_edges.other.start = other as u32;
+            block.terminator_value_id = value as u32;
+            |emit|::push_block(output, block)
+        }
+    };
+    status
+}

@@ -935,10 +935,13 @@ machine lower_operation_entry(
                     let frame: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS;
                     let literal: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
                     let address: bool8 = frame || literal;
-                    let local_ok: bool8 = frame == (source_operation.local_storage_bytes != 0) && (!literal || (input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA
-                        && |literals|::valid(@input.literals, source_operation.literal))) && (!address || (source_operation.result_value_id != 0
-                        && source_operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64 && source_operation.register_class == |abstract_ir|::REG_CLASS_GPR64
-                        && !source_operation.has_immediate && source_operation.left_value_id == 0 && source_operation.right_value_id == 0));
+                    let literal_arch_ok: bool8 = input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA || input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64;
+                    let local_ok: bool8 = frame == (source_operation.local_storage_bytes != 0) && (!literal || (literal_arch_ok && |literals|::valid(
+                        @input.literals,
+                        source_operation.literal
+                    ))) && (!address || (source_operation.result_value_id != 0 && source_operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64
+                        && source_operation.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_operation.has_immediate && source_operation.left_value_id == 0
+                        && source_operation.right_value_id == 0));
                     let conversion: bool8 = |abstract_ir|::integer_conversion(operation_kind);
                     let is_extend: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_ZEXT || operation_kind == |abstract_ir|::ADMIT_OP_SEXT;
                     let is_minmax: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_MIN || operation_kind == |abstract_ir|::ADMIT_OP_MAX;

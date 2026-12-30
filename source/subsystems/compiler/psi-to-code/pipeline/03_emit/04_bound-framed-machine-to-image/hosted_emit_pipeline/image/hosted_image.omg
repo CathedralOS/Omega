@@ -26,6 +26,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {image_pe}/unwind/unwind.omg as pe_unwind;
 
 public machine emit_hosted_image(
+    literal_bytes: @[u8],
     storage: @mutable |pipeline|::HostedStorage,
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -65,6 +66,7 @@ public machine emit_hosted_image(
     reaches |virtual_memory|::OsPageMemory
 {
     emit_hosted_image_impl(
+        literal_bytes,
         storage,
         text_store,
         bound,
@@ -145,7 +147,9 @@ public machine emit_streamed_function_raw(
 {
     mutable dummy_sig: [u8; 1] = [0u8];
     mutable dummy_container: [u8; 1] = [0u8];
+    let empty_literals: [u8; 0] = [];
     emit_hosted_image_impl(
+        @empty_literals[..],
         storage,
         text_store,
         bound,
@@ -188,6 +192,7 @@ public machine emit_streamed_function_raw(
 }
 
 public machine link_streamed_hosted_image(
+    literal_bytes: @[u8],
     unwind: @mutable |pipeline|::HostedUnwindTables,
     text_store: @mutable [u8],
     text_length: u64,
@@ -264,30 +269,42 @@ public machine link_streamed_hosted_image(
                     match !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length || container_scratch.length < 8192u64
                             || signature_scratch.length < 1024u64 {
                         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
-                        false ->
-                            |container|::emit_container_with_unwind(
-                                @functions[..total_functions],
-                                @function_offsets[..total_functions],
-                                slot_calls,
-                                external_imports,
-                                import_entries,
-                                import_names,
+                        false -> {
+                            let final_text_length: u64 = |patches|::append_and_patch_literal_pool(
                                 text_store,
-                                selected_profile,
-                                native_target,
-                                encoded_count,
                                 entry.length,
-                                entry.offset,
-                                entry.reserve,
-                                workspace,
-                                |dynamic_buffer|::as_slice::<|pe_unwind|::PeFunctionUnwindSpan>(@unwind.spans),
-                                |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.prologues),
-                                |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.epilogues),
-                                |dynamic_buffer|::as_slice::<u32>(@unwind.offsets),
-                                signature_scratch,
-                                container_scratch,
-                                image_output
-                            )
+                                literal_bytes,
+                                |dynamic_buffer|::as_slice::<|patches|::LiteralAddressPatch>(@unwind.literal_patches)
+                            );
+                            match final_text_length == |text|::INVALID_OFFSET || final_text_length == 0u64 || final_text_length > text_store.length
+                                    || entry.offset >= final_text_length {
+                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, entry.length, selected_profile),
+                                false ->
+                                    |container|::emit_container_with_unwind(
+                                        @functions[..total_functions],
+                                        @function_offsets[..total_functions],
+                                        slot_calls,
+                                        external_imports,
+                                        import_entries,
+                                        import_names,
+                                        text_store,
+                                        selected_profile,
+                                        native_target,
+                                        encoded_count,
+                                        final_text_length,
+                                        entry.offset,
+                                        entry.reserve,
+                                        workspace,
+                                        |dynamic_buffer|::as_slice::<|pe_unwind|::PeFunctionUnwindSpan>(@unwind.spans),
+                                        |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.prologues),
+                                        |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.epilogues),
+                                        |dynamic_buffer|::as_slice::<u32>(@unwind.offsets),
+                                        signature_scratch,
+                                        container_scratch,
+                                        image_output
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -296,6 +313,8 @@ public machine link_streamed_hosted_image(
 }
 
 machine finish_hosted_image_batch(
+    literal_bytes: @[u8],
+    literal_patches: @[|patches|::LiteralAddressPatch],
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     import_entries: @[|publication|::ExternalImportEntry],
@@ -406,30 +425,42 @@ machine finish_hosted_image_batch(
                             match !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length
                                     || container_scratch.length < 8192u64 || signature_scratch.length < 1024u64 {
                                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
-                                false ->
-                                    |container|::emit_container_with_unwind(
-                                        @functions[..total],
-                                        @function_offsets[..total],
-                                        slot_calls,
-                                        @bound.external_imports,
-                                        import_entries,
-                                        import_names,
+                                false -> {
+                                    let final_text_length: u64 = |patches|::append_and_patch_literal_pool(
                                         text_store,
-                                        selected_profile,
-                                        native_target,
-                                        after_functions.encoded_count,
                                         entry.length,
-                                        entry.offset,
-                                        entry.reserve,
-                                        workspace,
-                                        unwind_spans,
-                                        unwind_steps,
-                                        epilogue_steps,
-                                        epilogue_offsets,
-                                        signature_scratch,
-                                        container_scratch,
-                                        image_output
-                                    )
+                                        literal_bytes,
+                                        literal_patches
+                                    );
+                                    match final_text_length == |text|::INVALID_OFFSET || final_text_length == 0u64 || final_text_length > text_store.length
+                                            || entry.offset >= final_text_length {
+                                        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, entry.length, selected_profile),
+                                        false ->
+                                            |container|::emit_container_with_unwind(
+                                                @functions[..total],
+                                                @function_offsets[..total],
+                                                slot_calls,
+                                                @bound.external_imports,
+                                                import_entries,
+                                                import_names,
+                                                text_store,
+                                                selected_profile,
+                                                native_target,
+                                                after_functions.encoded_count,
+                                                final_text_length,
+                                                entry.offset,
+                                                entry.reserve,
+                                                workspace,
+                                                unwind_spans,
+                                                unwind_steps,
+                                                epilogue_steps,
+                                                epilogue_offsets,
+                                                signature_scratch,
+                                                container_scratch,
+                                                image_output
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
@@ -439,6 +470,7 @@ machine finish_hosted_image_batch(
 }
 
 machine emit_hosted_image_impl(
+    literal_bytes: @[u8],
     storage: @mutable |pipeline|::HostedStorage,
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -508,6 +540,7 @@ machine emit_hosted_image_impl(
                             workspace.slot_call_count = 0u64;
                             workspace.pending_length = 0u64;
                             workspace.pending_encoded = 0u64;
+                            |dynamic_buffer|::clear::<|patches|::LiteralAddressPatch>(@mutable storage.literal_patches);
                         },
                         false -> {}
                     };
@@ -545,6 +578,7 @@ machine emit_hosted_image_impl(
                             let after_functions: |text|::EncodeCursor = encode_all_functions(
                                 @mutable storage.blocks,
                                 @mutable storage.cfg_live,
+                                @mutable storage.literal_patches,
                                 text_store,
                                 bound,
                                 import_entries,
@@ -586,6 +620,8 @@ machine emit_hosted_image_impl(
                                 append_unsorted
                             );
                             finish_hosted_image_batch(
+                                literal_bytes,
+                                |dynamic_buffer|::as_slice::<|patches|::LiteralAddressPatch>(@storage.literal_patches),
                                 text_store,
                                 bound,
                                 import_entries,
@@ -624,6 +660,7 @@ machine emit_hosted_image_impl(
     machine encode_all_functions(
         storage: @mutable |blocks|::BlockStorage,
         cfg_live: @mutable |blocks|::CfgLiveOutStorage,
+        literal_patches: @mutable |dynamic_buffer|::DynamicBuffer<|patches|::LiteralAddressPatch>,
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
         import_entries: @[|publication|::ExternalImportEntry],
@@ -827,6 +864,7 @@ machine emit_hosted_image_impl(
                                                 };
                                                 encode_function_blocks(
                                                     storage,
+                                                    literal_patches,
                                                     text_store,
                                                     prog,
                                                     import_entries,
@@ -871,6 +909,7 @@ machine emit_hosted_image_impl(
                                                 let empty_lo: [u16; 0] = [];
                                                 encode_function_blocks(
                                                     storage,
+                                                    literal_patches,
                                                     text_store,
                                                     prog,
                                                     import_entries,
@@ -991,6 +1030,7 @@ machine emit_hosted_image_impl(
                                                         encode_all_functions(
                                                             storage,
                                                             cfg_live,
+                                                            literal_patches,
                                                             text_store,
                                                             prog,
                                                             import_entries,
@@ -1047,6 +1087,7 @@ machine emit_hosted_image_impl(
 
     machine encode_function_blocks(
         storage: @mutable |blocks|::BlockStorage,
+        literal_patches: @mutable |dynamic_buffer|::DynamicBuffer<|patches|::LiteralAddressPatch>,
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
         import_entries: @[|publication|::ExternalImportEntry],
@@ -1149,6 +1190,7 @@ machine emit_hosted_image_impl(
                         };
                         let block_enc: |blocks|::BlockEncodeResult = |blocks|::encode_block_with_post_alloc_opt(
                             storage,
+                            literal_patches,
                             text_store,
                             @flag_events[..events_length],
                             dead,
@@ -1286,6 +1328,7 @@ machine emit_hosted_image_impl(
                                         );
                                         encode_function_blocks(
                                             storage,
+                                            literal_patches,
                                             text_store,
                                             prog,
                                             import_entries,

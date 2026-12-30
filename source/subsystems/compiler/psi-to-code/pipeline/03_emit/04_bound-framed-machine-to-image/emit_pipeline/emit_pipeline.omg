@@ -555,6 +555,7 @@ public machine emit_batch_with_storage(
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
         selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
             |hosted_image|::emit_hosted_image(
+                literal_bytes,
                 storage,
                 @mutable text_store[..hosted_capacity],
                 bound,
@@ -955,6 +956,7 @@ public machine emit_streamed_function_with_storage(
 // by `machine_id` in O(N log N), patches cross-function calls, verifies physical
 // stack demand, and emits the container with retained PE unwind tables.
 public machine link_streamed_image_with_storage(
+    literal_bytes: @[u8],
     unwind: @mutable |hosted_image|::HostedUnwindTables,
     text_store: @mutable [u8],
     text_len: u64,
@@ -992,6 +994,7 @@ public machine link_streamed_image_with_storage(
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
         _ ->
             |hosted_image|::link_streamed_hosted_image(
+                literal_bytes,
                 unwind,
                 @mutable text_store[..hosted_capacity],
                 text_len,

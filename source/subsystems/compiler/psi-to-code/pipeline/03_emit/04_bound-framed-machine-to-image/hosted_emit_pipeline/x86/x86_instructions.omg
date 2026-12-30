@@ -52,6 +52,37 @@ public machine emit_linux_syscall(
     outcome
 }
 
+// Encodes 7-byte x86-64 `lea dst, [rip + 0]` (`REX.W [REX.R] 0x8d ModRM disp32`).
+// The 4-byte RIP-relative displacement at `cursor.text_len + 3` is patched at link
+// time once the read-only literal pool is appended at the end of `.text`.
+public machine encode_x86_64_literal_address(
+    text_store: @mutable [u8],
+    destination: u8,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    let outcome: |text|::EncodeCursor = match destination >= 16u8 {
+        true -> |text|::EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        false -> {
+            let rex: u8 = 72u8 | (
+                match destination >= 8u8 {
+                    true -> 4u8,
+                    false -> 0u8
+                }
+            );
+            let modrm: u8 = ((destination & 7u8) << 3u8) | 5u8;
+            let bytes: [u8; 7] = [rex, 141u8, modrm, 0u8, 0u8, 0u8, 0u8];
+            |text|::finish_instruction(|text|::append_text_slice(@bytes[..], 7u64, cursor.text_len, text_store), cursor, site)
+        }
+    };
+    outcome
+}
+
 public machine encode_x86_64_instruction(
     imports: @|publication|::ExternalImportTable,
     import_entries: @[|publication|::ExternalImportEntry],

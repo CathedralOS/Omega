@@ -6,6 +6,7 @@ use {native_image}/imports_and_thunks.omg;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use hosted_emit_pipeline.omg as pipeline;
 use image/text_buffer.omg as text;
+use image/patches.omg;
 use lowering/frames.omg;
 use lowering/calls.omg;
 use x86/x86_instructions.omg as x86;
@@ -897,9 +898,9 @@ public machine block_has_extended_ops(
         false -> {
             let row: @|bound_ir|::BoundInstructionEntry = @instructions[start + offset];
             let is_three_gpr_float: bool8 = row.opcode == |machine_forms|::OP_SCALAR_FLOAT && |machine_forms|::float_op_is_ternary(row.auxiliary_kind);
-            let is_ext: bool8 = row.register_class == |machine_forms|::REG_CLASS_VEC128 || row.opcode == |machine_forms|::OP_CPU_SUPPORTS || |machine_forms|::is_atomic_opcode(row.opcode)
-                || |machine_forms|::is_packed_simd_opcode(row.opcode) || |bound_ir|::is_core_resident_memory_opcode(row.opcode) || is_three_gpr_float
-                || row.source_third_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
+            let is_ext: bool8 = row.register_class == |machine_forms|::REG_CLASS_VEC128 || row.opcode == |machine_forms|::OP_CPU_SUPPORTS || row.opcode == |machine_forms|::OP_LITERAL_ADDRESS
+                || |machine_forms|::is_atomic_opcode(row.opcode) || |machine_forms|::is_packed_simd_opcode(row.opcode) || |bound_ir|::is_core_resident_memory_opcode(row.opcode)
+                || is_three_gpr_float || row.source_third_spill_slot != |bound_ir|::SPILL_SLOT_NONE;
             match is_ext {
                 true -> true,
                 false -> block_has_extended_ops(instructions, start, offset + 1u64, count)
@@ -911,6 +912,7 @@ public machine block_has_extended_ops(
 
 public machine encode_block_with_post_alloc_opt(
     storage: @mutable BlockStorage,
+    literal_patches: @mutable |dynamic_buffer|::DynamicBuffer<|patches|::LiteralAddressPatch>,
     text_store: @mutable [u8],
     events: @[u8],
     flags_dead_at_end: bool8,
@@ -970,6 +972,7 @@ public machine encode_block_with_post_alloc_opt(
                     let carry_sl: @mutable [|x86_carry|::CarryRowLiveness] = |dynamic_buffer|::as_mut_slice::<|x86_carry|::CarryRowLiveness>(@mutable storage.carry);
                     let live_sl: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable storage.live);
                     let raw_after: |text|::EncodeCursor = encode_block_insts(
+                        literal_patches,
                         text_store,
                         events,
                         flags_dead_at_end,
@@ -1050,6 +1053,7 @@ public machine encode_block_with_post_alloc_opt(
                     let ends_sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.ends);
                     let rewritten_sl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage.inst_rewritten);
                     let raw_after: |text|::EncodeCursor = encode_block_insts(
+                        literal_patches,
                         text_store,
                         events,
                         flags_dead_at_end,
@@ -1110,6 +1114,7 @@ public machine encode_block_with_post_alloc_opt(
 // following instruction. Record only definite flag kills. A move or
 // an elided operation must never hide a later consumer of the compare.
 machine encode_block_insts(
+    literal_patches: @mutable |dynamic_buffer|::DynamicBuffer<|patches|::LiteralAddressPatch>,
     text_store: @mutable [u8],
     events: @[u8],
     flags_dead_at_end: bool8,
@@ -1143,6 +1148,7 @@ machine encode_block_insts(
         && istart <= bound_instructions.length
         && ilen <= bound_instructions.length - istart
     terminates by ilen - ioffset
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: |text|::EncodeCursor = match ioffset >= ilen {
         true -> |text|::EncodeCursor {
@@ -1444,6 +1450,7 @@ machine encode_block_insts(
                                         false -> low
                                     };
                                     encode_resolved(
+                                        literal_patches,
                                         text_store,
                                         profile,
                                         prog,
@@ -1469,6 +1476,7 @@ machine encode_block_insts(
                                 },
                                 _ ->
                                     encode_resolved(
+                                        literal_patches,
                                         text_store,
                                         profile,
                                         prog,
@@ -1557,6 +1565,7 @@ machine encode_block_insts(
                                             },
                                         false ->
                                             encode_block_insts(
+                                                literal_patches,
                                                 text_store,
                                                 events,
                                                 flags_dead_at_end,
@@ -1599,6 +1608,7 @@ machine encode_block_insts(
 // Every operand is in a register here. Spilled operands were reloaded
 // before the call and a spilled result is stored after it.
 machine encode_resolved(
+    literal_patches: @mutable |dynamic_buffer|::DynamicBuffer<|patches|::LiteralAddressPatch>,
     text_store: @mutable [u8],
     profile: u8,
     prog: @|bound_ir|::BoundFramedMachineProgram,
@@ -1620,8 +1630,44 @@ machine encode_resolved(
     slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
     call_patch_offsets: @mutable [u32],
     calls: @mutable [|physical|::PhysicalStackCall]
-) -> |text|::EncodeCursor {
+) -> |text|::EncodeCursor
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: |text|::EncodeCursor = match {
+        instruction.opcode == |machine_forms|::OP_LITERAL_ADDRESS ->
+            match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && cursor.text_len <= 4294967292u64 {
+                false ->
+                    |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
+                        site: islot,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                true -> {
+                    let patch_offset: u32 = (cursor.text_len + 3u64) as u32;
+                    let encoded: |text|::EncodeCursor = |x86|::encode_x86_64_literal_address(text_store, instruction.destination_preg, islot, cursor);
+                    match encoded.status != |pipeline|::EMIT_OK {
+                        true -> encoded,
+                        false ->
+                            match |dynamic_buffer|::push_in_place::<|patches|::LiteralAddressPatch>(
+                                    literal_patches,
+                                    |patches|::LiteralAddressPatch {
+                                        patch_offset: patch_offset,
+                                        literal_start: instruction.literal.start
+                                    }
+                                ) {
+                                true -> encoded,
+                                false ->
+                                    |text|::EncodeCursor {
+                                        status: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                        site: islot,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    }
+                            }
+                    }
+                }
+            },
         instruction.opcode == |machine_forms|::OP_BYTE_SEQUENCE_EQUAL -> {
             let first: u64 = instruction.call_arg_start as u64;
             match instruction.call_arg_count == 2u16 && |bound_ir|::contains_arguments(@prog.arguments, bf_argument_rows, first, 2u64) && first + 1u64 < bf_argument_rows.length {

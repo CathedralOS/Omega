@@ -215,37 +215,48 @@ public machine admitted_input_tables_create(
                             |facade|::AdmittedInputTablesCreateOutcome::Failed
                         },
                         |external_imports|::ExternalImportStorageOutcome::Ok { storage as imports } -> {
-                            let { ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows } = move part_a;
-                            let { ad_fns, ad_blks, ad_ops, literal_bytes, exit_patch_ops } = move part_b;
-                            mutable zero_program: |abstract_ir|::AdmittedNativeInputProgram = zero_value::<|abstract_ir|::AdmittedNativeInputProgram>();
-                            mutable zero_terminal: |function_identity|::TerminalPsiIdentity = zero_value::<|function_identity|::TerminalPsiIdentity>();
-                            mutable zero_fp: [u8; 32];
-                            |facade|::AdmittedInputTablesCreateOutcome::Ok {
-                                tables: |facade|::AdmittedInputTables {
-                                    program: zero_program,
-                                    ad_types: move ad_types,
-                                    ad_bindings: move ad_bindings,
-                                    ad_args: move ad_args,
-                                    ad_ev_idx: move ad_ev_idx,
-                                    ad_ev_rows: move ad_ev_rows,
-                                    ad_fns: move ad_fns,
-                                    ad_blks: move ad_blks,
-                                    ad_ops: move ad_ops,
-                                    literal_bytes: move literal_bytes,
-                                    imports: move imports,
-                                    exit_patch_ops: move exit_patch_ops,
-                                    next_obligation_id: 1u64,
-                                    uses_process_exit: false,
-                                    is_alpha_target: false,
-                                    selected_profile: 0u8,
-                                    target_arch: 255u8,
-                                    terminal: zero_terminal,
-                                    proof_bundle_fp: zero_fp,
-                                    entry_machine_id: 0u64,
-                                    emitted_entry_found: false,
-                                    expected_next_machine_slot: 0u32,
-                                    began: false,
-                                    finished: false
+                            match |dynamic_buffer|::allocate::<|facade|::TailBlock>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |external_imports|::release_external_import_storage(move imports);
+                                    release_part_b(move part_b);
+                                    release_part_a(move part_a);
+                                    |facade|::AdmittedInputTablesCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as transfers } -> {
+                                    let { ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows } = move part_a;
+                                    let { ad_fns, ad_blks, ad_ops, literal_bytes, exit_patch_ops } = move part_b;
+                                    mutable zero_program: |abstract_ir|::AdmittedNativeInputProgram = zero_value::<|abstract_ir|::AdmittedNativeInputProgram>();
+                                    mutable zero_terminal: |function_identity|::TerminalPsiIdentity = zero_value::<|function_identity|::TerminalPsiIdentity>();
+                                    mutable zero_fp: [u8; 32];
+                                    |facade|::AdmittedInputTablesCreateOutcome::Ok {
+                                        tables: |facade|::AdmittedInputTables {
+                                            program: zero_program,
+                                            ad_types: move ad_types,
+                                            ad_bindings: move ad_bindings,
+                                            ad_args: move ad_args,
+                                            ad_ev_idx: move ad_ev_idx,
+                                            ad_ev_rows: move ad_ev_rows,
+                                            ad_fns: move ad_fns,
+                                            ad_blks: move ad_blks,
+                                            ad_ops: move ad_ops,
+                                            literal_bytes: move literal_bytes,
+                                            imports: move imports,
+                                            exit_patch_ops: move exit_patch_ops,
+                                            transfers: move transfers,
+                                            next_obligation_id: 1u64,
+                                            uses_process_exit: false,
+                                            is_alpha_target: false,
+                                            selected_profile: 0u8,
+                                            target_arch: 255u8,
+                                            terminal: zero_terminal,
+                                            proof_bundle_fp: zero_fp,
+                                            entry_machine_id: 0u64,
+                                            emitted_entry_found: false,
+                                            expected_next_machine_slot: 0u32,
+                                            began: false,
+                                            finished: false
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -273,6 +284,7 @@ public machine admitted_input_tables_release(
         literal_bytes,
         imports,
         exit_patch_ops,
+        transfers,
         next_obligation_id as _,
         uses_process_exit as _,
         is_alpha_target as _,
@@ -286,6 +298,7 @@ public machine admitted_input_tables_release(
         began as _,
         finished as _
     } = move tables;
+    |dynamic_buffer|::release::<|facade|::TailBlock>(move transfers);
     |dynamic_buffer|::release::<u64>(move exit_patch_ops);
     |external_imports|::release_external_import_storage(move imports);
     |dynamic_buffer|::release::<u8>(move literal_bytes);
@@ -302,6 +315,7 @@ public machine admitted_input_tables_release(
 public machine admitted_input_tables_reset(
     tables: @mutable |facade|::AdmittedInputTables
 ) {
+    |dynamic_buffer|::clear::<|facade|::TailBlock>(@mutable tables.transfers);
     |dynamic_buffer|::clear::<u8>(@mutable tables.ad_types);
     |dynamic_buffer|::clear::<|abstract_ir|::ScalarBinding>(@mutable tables.ad_bindings);
     |dynamic_buffer|::clear::<u32>(@mutable tables.ad_args);
@@ -976,14 +990,15 @@ public machine pack_little_endian_word(
     }
 }
 
-// Materializes a literal byte slice into a frame address on hosted targets using
-// 8/4/2/1-byte LE `ADMIT_OP_CONST_INT` + `ADMIT_OP_STORE_FIELD` chunks, or emits
-// `ADMIT_OP_LITERAL_ADDRESS` on Alpha when `allow_alpha_literal` is true.
+// Emits `ADMIT_OP_LITERAL_ADDRESS` on Alpha and x86-64 when `allow_static_literal`
+// is true (read-only byte slices), or materializes a literal byte slice into a
+// local frame address using 8/4/2/1-byte LE `ADMIT_OP_CONST_INT` +
+// `ADMIT_OP_STORE_FIELD` chunks for mutable byte arrays or other targets.
 public machine emit_literal_bytes_address(
     tables: @mutable |facade|::AdmittedInputTables,
     literal_start: u64,
     literal_len: u64,
-    allow_alpha_literal: bool8,
+    allow_static_literal: bool8,
     next_reg_id: @mutable u64,
     next_psi_op_id: @mutable u64,
     out_ptr_reg: @mutable u64
@@ -991,10 +1006,11 @@ public machine emit_literal_bytes_address(
     reaches |virtual_memory|::OsPageMemory
 {
     let total_literals: u64 = tables.literal_bytes.length;
+    let use_static_literal: bool8 = allow_static_literal && (tables.is_alpha_target || tables.target_arch == |abstract_ir|::TARGET_ARCH_X86_64);
     let outcome: u8 = match literal_start > total_literals || literal_len > total_literals - literal_start || literal_start > U32_LIMIT || literal_len > U32_LIMIT {
         true -> BRIDGE_ERR_INVALID_OPERAND,
         false ->
-            match tables.is_alpha_target && allow_alpha_literal {
+            match use_static_literal {
                 true -> {
                     let ptr_reg: u64 = $next_reg_id;
                     let psi_op_id: u64 = $next_psi_op_id;
