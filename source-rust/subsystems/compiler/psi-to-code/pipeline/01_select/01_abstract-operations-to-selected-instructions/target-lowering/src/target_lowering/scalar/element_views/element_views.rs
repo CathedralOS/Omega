@@ -420,8 +420,9 @@ pub(crate) fn lower_element_observation_with_lengths(
                 element_byte_offset,
             }),
         },
-        ScalarType::BooleanBits(_) => KnownScalar::BooleanRuntime(
+        ScalarType::BooleanBits(width) => KnownScalar::BooleanRuntime(
             target_operations::TargetBooleanExpression::ElementViewRead {
+                width,
                 psi_operation,
                 source_value: result.value,
                 source: source.clone(),
