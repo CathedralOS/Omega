@@ -81,8 +81,13 @@ public machine test_reflect_callable_and_layout_storage_candidates()
     ];
     let states: [u32; 3] = [11u32, 21u32, 22u32];
     mutable targets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let t_count: u64 = |candidates_and_scopes|::collect_reflect_callable_targets(@machines[..], @states[..], @mutable targets[..]);
-    assert_eq_u64(t_count, 3u64);
+    let targets_result: |candidates_and_scopes|::ReflectTargetsOutcome = |candidates_and_scopes|::collect_reflect_callable_targets_checked(
+        @machines[..],
+        @states[..],
+        @mutable targets[..]
+    );
+    assert_true(targets_result.ok);
+    assert_eq_u64(targets_result.count, 3u64);
     assert_eq_u32(targets[0u64], 20u32);
     assert_eq_u32(targets[1u64], 21u32);
     assert_eq_u32(targets[2u64], 22u32);
@@ -113,8 +118,10 @@ public machine test_reflect_callable_and_layout_storage_candidates()
     ];
     mutable layout_symbols: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable instance_symbols: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let counts: |candidates_and_scopes|::CandidateCounts = |candidates_and_scopes|::build_layout_storage_candidates(
+    mutable symbol_flags: [bool8; 1000];
+    let counts: |candidates_and_scopes|::CandidateCounts = |candidates_and_scopes|::build_layout_storage_candidates_indexed(
         @definitions[..],
+        @mutable symbol_flags[..],
         @mutable layout_symbols[..],
         @mutable instance_symbols[..]
     );
@@ -250,13 +257,15 @@ public machine test_specialized_scope_entry_and_capture_propagation()
     let cap_insts: [u32; 3] = [11u32, 22u32, 33u32];
     mutable scope_entries: [u32; 8] = [10u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
-    let first_scope_propagation_outcome: |candidates_and_scopes|::ScopePropOutcome = |candidates_and_scopes|::propagate_specialized_scope_entries(
+    mutable symbol_flags: [bool8; 34];
+    let first_scope_propagation_outcome: |candidates_and_scopes|::ScopePropOutcome = |candidates_and_scopes|::propagate_specialized_scope_entries_indexed(
         @entries[..],
         @providers[..],
         @captures[..],
         @cap_insts[..],
         @mutable scope_entries[..],
-        1u64
+        1u64,
+        @mutable symbol_flags[..]
     );
     assert_eq_u8(first_scope_propagation_outcome.status, |candidates_and_scopes|::SCOPE_OK);
     // 10 (initial) + 11 (specialized) + 22 (captured; 11 deduplicated; 33 wrong encoding).
@@ -267,13 +276,14 @@ public machine test_specialized_scope_entry_and_capture_propagation()
 
     // Foreign entry refused.
     let foreign_entries: [|candidates_and_scopes|::SpecializedEntryDesc; 1] = [|candidates_and_scopes|::SpecializedEntryDesc { in_source: false, template_symbol: 10u32, closed_symbol: 12u32 }];
-    let second_scope_propagation_outcome: |candidates_and_scopes|::ScopePropOutcome = |candidates_and_scopes|::propagate_specialized_scope_entries(
+    let second_scope_propagation_outcome: |candidates_and_scopes|::ScopePropOutcome = |candidates_and_scopes|::propagate_specialized_scope_entries_indexed(
         @foreign_entries[..],
         @providers[..],
         @captures[..],
         @cap_insts[..],
         @mutable scope_entries[..],
-        1u64
+        1u64,
+        @mutable symbol_flags[..]
     );
     assert_eq_u8(second_scope_propagation_outcome.status, |candidates_and_scopes|::SCOPE_ERR_FOREIGN_ENTRY);
 }

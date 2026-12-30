@@ -15,22 +15,11 @@ public machine mark(
 ) {
     // A Build selector has static operands and a reflection query has one
     // value argument targeting field/parameter/case_of. Visit only the dense
-    // candidate list recorded while inserting `Call` nodes; fall back to a
-    // full scan only if the candidate list overflowed.
+    // candidate list recorded during insertion and match-arm rewriting.
     let candidate_count: u64 = table.mark_call_count as u64;
-    match (candidate_count == 0u64) {
-        true -> {},
-        false -> {
-            match (candidate_count <= |values|::MARK_CALL_CAPACITY && table.count <= table.nodes.length) {
-                true -> visit_candidates(source, table, rows, candidate_count),
-                false -> {
-                    match ((table.static_count > 0 || table.has_description_call) && table.count <= table.nodes.length) {
-                        true -> visit(source, table, rows, table.count),
-                        false -> {}
-                    }
-                }
-            }
-        }
+    match candidate_count <= table.mark_call_slots.length && table.count <= table.nodes.length {
+        true -> visit_candidates(source, table, rows, candidate_count),
+        false -> {}
     };
 
     machine visit_candidates(
@@ -39,7 +28,7 @@ public machine mark(
         rows: @mutable [|uses|::Occurrence],
         remaining: u64
     )
-        requires remaining <= |values|::MARK_CALL_CAPACITY && table.count <= table.nodes.length
+        requires remaining <= table.mark_call_slots.length && table.count <= table.nodes.length
         terminates by remaining
     {
         match remaining > 0u64 {
@@ -79,53 +68,6 @@ public machine mark(
                     false -> {}
                 };
                 visit_candidates(source, table, rows, remaining - 1u64)
-            },
-            false -> {}
-        };
-    }
-
-    machine visit(
-        source: @[u8],
-        table: @|values|::ExpressionTable,
-        rows: @mutable [|uses|::Occurrence],
-        remaining: u64
-    )
-        requires remaining <= table.nodes.length
-        terminates by remaining
-    {
-        match remaining > 0 {
-            true -> {
-                let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, remaining - 1);
-                match node {
-                    |values|::ExpressionNode::Call { slot } ->
-                        match (slot as u64) < table.call_expressions.length {
-                            true -> mark_call(source, table, |values|::expr_call_expressions_get(table, slot as u64), rows),
-                            false -> {}
-                        },
-                    |values|::ExpressionNode::ZeroValue -> {},
-                    |values|::ExpressionNode::TypeExpression -> {},
-                    |values|::ExpressionNode::Match -> {},
-                    |values|::ExpressionNode::SavedSubject -> {},
-                    |values|::ExpressionNode::Block -> {},
-                    |values|::ExpressionNode::Float -> {},
-                    |values|::ExpressionNode::UndeterminedNaN -> {},
-                    |values|::ExpressionNode::Integer -> {},
-                    |values|::ExpressionNode::String -> {},
-                    |values|::ExpressionNode::Name -> {},
-                    |values|::ExpressionNode::StructLiteral -> {},
-                    |values|::ExpressionNode::Member -> {},
-                    |values|::ExpressionNode::Boolean -> {},
-                    |values|::ExpressionNode::ArrayLiteral -> {},
-                    |values|::ExpressionNode::Indexed -> {},
-                    |values|::ExpressionNode::Range -> {},
-                    |values|::ExpressionNode::RequirementBinding -> {},
-                    |values|::ExpressionNode::Membership -> {},
-                    |values|::ExpressionNode::Cast -> {},
-                    |values|::ExpressionNode::Borrow -> {},
-                    |values|::ExpressionNode::Unary -> {},
-                    |values|::ExpressionNode::Binary -> {}
-                };
-                visit(source, table, rows, remaining - 1)
             },
             false -> {}
         };

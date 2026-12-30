@@ -146,6 +146,7 @@ machine check_frontier(
     mutable reflect_targets: [u32; 32] = zero_value::<[u32; 32]>();
     mutable layout_symbols: [u32; 16] = zero_value::<[u32; 16]>();
     mutable instance_symbols: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable symbol_flags: [bool8; 51];
     mutable scope_entries: [u32; 32] = zero_value::<[u32; 32]>();
     mutable value_nodes: [|domain_reflect_pkg|::ValueNode; 16] = zero_value::<[|domain_reflect_pkg|::ValueNode; 16]>();
     mutable field_slots: [|domain_reflect_pkg|::NamedFieldSlot; 16] = zero_value::<[|domain_reflect_pkg|::NamedFieldSlot; 16]>();
@@ -212,6 +213,7 @@ machine check_frontier(
         @mutable reflect_targets[..],
         @mutable layout_symbols[..],
         @mutable instance_symbols[..],
+        @mutable symbol_flags[..],
         @mutable scope_entries[..],
         @mutable value_nodes[..],
         @mutable field_slots[..]
@@ -529,6 +531,10 @@ machine check_constant(
     mutable reached_symbols: [|const_val_pkg|::SymbolKey; 16];
     mutable visited_symbols: [|const_val_pkg|::SymbolKey; 16];
     mutable call_symbols: [|const_val_pkg|::SymbolKey; 16];
+    mutable owner_links: [|const_val_pkg|::SymbolLinks; 20];
+    mutable conformance_links: [|const_val_pkg|::SymbolLinks; 12];
+    mutable edge_links: [|const_val_pkg|::SymbolLinks; 0];
+    mutable selection_slots: [u64; 64];
     |constants_stage|::orchestrate_constants_pipeline(
         @valid_carrier[..],
         @no_field_refs[..],
@@ -559,6 +565,9 @@ machine check_constant(
         @symbol_owners[..],
         @conformances[..],
         @no_edges[..],
+        @mutable owner_links[..],
+        @mutable conformance_links[..],
+        @mutable edge_links[..],
         @coords[..],
         @overrides[..],
         @no_defaults[..],
@@ -570,6 +579,7 @@ machine check_constant(
         @mutable provider_choices_scratch[..],
         @mutable resolved_selections[..],
         @mutable supplied_selections[..],
+        @mutable selection_slots[..],
         @mutable retained_symbols[..],
         @mutable ordered_scopes_scratch[..],
         @mutable last_has_scratch[..],
@@ -827,10 +837,12 @@ machine check_layout(
     mutable recast_visited: [u8; 32] = zero_value::<[u8; 32]>();
     mutable recast_pending: [u32; 32] = zero_value::<[u32; 32]>();
     mutable recast_storage: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable scope_slots: [u64; 4];
     |layouts_stage|::orchestrate_fixed_layouts(
         geometry_contract,
         constrained_nodes,
         @ok_scopes[..],
+        @mutable scope_slots[..],
         @existing_layouts[..],
         @installed_targets[..],
         @in_fields[..],
@@ -1653,6 +1665,7 @@ public machine test_demand_schedule_round_limit_and_cycle()
 
 data ShortFrontierBuffer [copy] {
     case None;
+    case ReflectTargets;
     case LayoutSymbols;
     case ScopeEntries;
 }
@@ -1753,10 +1766,15 @@ machine wide_frontier(
     mutable reflect_targets: [u32; 36] = zero_value::<[u32; 36]>();
     mutable layout_symbols: [u32; 20] = zero_value::<[u32; 20]>();
     mutable instance_symbols: [u32; 20] = zero_value::<[u32; 20]>();
+    mutable symbol_flags: [bool8; 1000];
     mutable scope_entries: [u32; 41] = zero_value::<[u32; 41]>();
     mutable value_nodes: [|domain_reflect_pkg|::ValueNode; 16] = zero_value::<[|domain_reflect_pkg|::ValueNode; 16]>();
     mutable field_slots: [|domain_reflect_pkg|::NamedFieldSlot; 16] = zero_value::<[|domain_reflect_pkg|::NamedFieldSlot; 16]>();
 
+    let target_count: u64 = match short in ShortFrontierBuffer::ReflectTargets {
+        true -> 35u64,
+        false -> reflect_targets.length
+    };
     let layout_symbols_count: u64 = match short in ShortFrontierBuffer::LayoutSymbols {
         true -> 19u64,
         false -> layout_symbols.length
@@ -1825,9 +1843,10 @@ machine wide_frontier(
         @mutable settle_round_items[..],
         @mutable frontier_unevaluated_scratch[..],
         @mutable frontier_constant_owned_scratch[..],
-        @mutable reflect_targets[..],
+        @mutable reflect_targets[..target_count],
         @mutable layout_symbols[..layout_symbols_count],
         @mutable instance_symbols[..],
+        @mutable symbol_flags[..],
         @mutable scope_entries[..scope_entries_count],
         @mutable value_nodes[..],
         @mutable field_slots[..]
@@ -1844,7 +1863,10 @@ public machine test_wide_frontier_and_insufficient_scratch()
     require_ok(ok_wide.reflect_target_count == 36u64 && ok_wide.layout_candidate_count == 20u64);
     require_ok(ok_wide.propagated_scope_entries == 41u64);
 
-    // Negative twins: undersized layout_symbols (19 < 20) and scope_entries (40 < 41) fail closed.
+    // Short output slices must refuse the round, including partial callable state lists.
+    let small_targets: |demand_stage|::DemandFrontierOutcome = wide_frontier(ShortFrontierBuffer::ReflectTargets);
+    require_ok(small_targets.refusal.code == |refusals|::CTI_ERR_CANDIDATES_CAPACITY);
+
     let small_layouts: |demand_stage|::DemandFrontierOutcome = wide_frontier(ShortFrontierBuffer::LayoutSymbols);
     require_ok(small_layouts.refusal.code == |refusals|::CTI_ERR_CANDIDATES_CAPACITY);
 
@@ -1978,10 +2000,12 @@ machine wide_layouts(
         true -> 39u64,
         false -> working_spans.length
     };
+    mutable scope_slots: [u64; 4];
     |layouts_stage|::orchestrate_fixed_layouts(
         ok_geom,
         @constrained[..],
         @ok_scopes[..],
+        @mutable scope_slots[..],
         @existing_layouts[..],
         @installed_targets[..],
         @in_fields[..],
@@ -2529,6 +2553,10 @@ machine wide_constants(
         true -> 11u64,
         false -> override_used.length
     };
+    mutable owner_links: [|const_val_pkg|::SymbolLinks; 20];
+    mutable conformance_links: [|const_val_pkg|::SymbolLinks; 12];
+    mutable edge_links: [|const_val_pkg|::SymbolLinks; 0];
+    mutable selection_slots: [u64; 64];
     |constants_stage|::orchestrate_constants_pipeline(
         @carrier_nodes[..],
         @no_field_refs[..],
@@ -2559,6 +2587,9 @@ machine wide_constants(
         @symbol_owners[..],
         @conformances[..],
         @no_edges[..],
+        @mutable owner_links[..],
+        @mutable conformance_links[..],
+        @mutable edge_links[..],
         @coords[..],
         @overrides[..],
         @no_defaults[..],
@@ -2570,6 +2601,7 @@ machine wide_constants(
         @mutable provider_choices_scratch[..],
         @mutable resolved_selections[..],
         @mutable supplied_selections[..],
+        @mutable selection_slots[..],
         @mutable retained_symbols[..],
         @mutable ordered_scopes_scratch[..],
         @mutable last_has_scratch[..],
