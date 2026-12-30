@@ -173,6 +173,17 @@ impl CompiledSideTableInvocation {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn checked_program(&self) -> &TerminalProgram<'static> {
+        &self
+            .runtime
+            .get()
+            .expect("prepared invocation")
+            .as_ref()
+            .expect("checked invocation")
+            .0
+    }
+
     pub fn execute(
         &self,
         scalar_arguments: &[TerminalScalarValue],
@@ -195,7 +206,11 @@ pub fn compile_side_table_invocation(
     entry_specialization: SpecId,
 ) -> Result<CompiledSideTableInvocation, Vec<Diagnostic>> {
     let elaboration = lower_side_table_invocation(context, entry_specialization)?;
-    CompiledSideTableInvocation::from_elaboration(elaboration)
+    let mut compiled = CompiledSideTableInvocation::from_elaboration(elaboration)?;
+    // Finish admission before sharing a policy with parallel callers. Surface
+    // refusals at execute, after the caller has checked the reflected schema.
+    compiled.runtime = std::sync::OnceLock::from(admit_invocation(&compiled.produced));
+    Ok(compiled)
 }
 
 /// Executes a pure compile-time entry specialization end-to-end through
@@ -351,7 +366,36 @@ fn admit_invocation(
             target_layouts: layout_target_pair.as_ref().map(|(_, layouts)| layouts),
         })
         .map_err(|error| invocation_err(format!("side-table invocation supplies: {error:?}")))?;
+    // Keep the checked requirements on the same layout-bound program that
+    // instantiate uses. The interpreter compares the full installation before
+    // reuse. Supplying a separate callable projection forces a fresh walk.
+    let program = program.with_execution_context(Some(&supplies), None);
+    program
+        .execution_requirements(
+            terminal_interpreter::TerminalExecutionRequirementsRequest::installed(&supplies),
+        )
+        .map_err(|reason| {
+            instantiation_error(
+                terminal_interpreter::TerminalArtifactInterpretError::Execution(reason),
+            )
+        })?;
     Ok((program, supplies))
+}
+
+fn instantiation_error(
+    error: terminal_interpreter::TerminalArtifactInterpretError,
+) -> Vec<Diagnostic> {
+    let reason = match error {
+        terminal_interpreter::TerminalArtifactInterpretError::Execution(
+            terminal_interpreter::TerminalInterpretError::UnsupportedCapability(
+                terminal_interpreter::TerminalUnsupportedCapability::NativeCodeLayout { .. },
+            ),
+        ) => LATE_CODE_LAYOUT_REASON.to_owned(),
+        other => format!("side-table invocation instantiation: {other:?}"),
+    };
+    vec![
+        Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+    ]
 }
 
 fn execute_produced(
@@ -467,14 +511,7 @@ fn execute_produced(
         ..Default::default()
     };
 
-    let mut instance = program.instantiate(request).map_err(|error| match error {
-        terminal_interpreter::TerminalArtifactInterpretError::Execution(
-            terminal_interpreter::TerminalInterpretError::UnsupportedCapability(
-                terminal_interpreter::TerminalUnsupportedCapability::NativeCodeLayout { .. },
-            ),
-        ) => invocation_err(LATE_CODE_LAYOUT_REASON.to_owned()),
-        other => invocation_err(format!("side-table invocation instantiation: {other:?}")),
-    })?;
+    let mut instance = program.instantiate(request).map_err(instantiation_error)?;
     let status = instance.invoke(&mut meter).map_err(|error| match error {
         terminal_interpreter::TerminalInstanceError::Execution(
             terminal_interpreter::TerminalInterpretError::UnsupportedCapability(
