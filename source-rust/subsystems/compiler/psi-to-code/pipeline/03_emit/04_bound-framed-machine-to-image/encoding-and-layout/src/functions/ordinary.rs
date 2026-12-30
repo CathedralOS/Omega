@@ -232,6 +232,7 @@ impl OrdinaryOrderScratch {
         encoded: &SelectedFormEncodedRowStore,
         branch_effects: &mut BranchEffectsInternTable,
         branch_reads: &mut BranchReadsInternTable,
+        recycled: Vec<ResolvedSelectedBlockLayout>,
     ) -> Result<(ResolvedSelectedFunctionLayout, bool), Error> {
         layout_selected_streamed_into(
             architecture,
@@ -242,6 +243,7 @@ impl OrdinaryOrderScratch {
             self,
             branch_effects,
             branch_reads,
+            recycled,
         )
     }
 }
@@ -868,7 +870,7 @@ fn validate_unresolved_field_id(
         .ok_or(Error::OffsetOverflow)?;
     let opcode = instruction_offset.checked_add(u64::from(opcode_row_offset));
     let reference = instruction_offset.checked_add(u64::from(reference_row_offset));
-    if opcode.is_none_or(|at| at >= row_end) || reference.is_none_or(|at| at > row_end) {
+    if !opcode.is_some_and(|at| at < row_end) || !reference.is_some_and(|at| at <= row_end) {
         return unexpected(instruction_id);
     }
     Ok(())
@@ -1436,6 +1438,7 @@ fn layout_selected_streamed_into(
     scratch: &mut OrdinaryOrderScratch,
     branch_effects: &mut BranchEffectsInternTable,
     branch_reads: &mut BranchReadsInternTable,
+    recycled: Vec<ResolvedSelectedBlockLayout>,
 ) -> Result<(ResolvedSelectedFunctionLayout, bool), Error> {
     use selected_instructions::{
         SelectedInstructionKind as Kind, SelectedTerminator as Term, terminator_instruction,
@@ -1554,6 +1557,30 @@ fn layout_selected_streamed_into(
 
     let mut has_deferred_control = false;
 
+    let mut out_blocks = recycled;
+    out_blocks.truncate(count);
+    out_blocks.reserve(count - out_blocks.len());
+    let prepare_block = |blocks: &mut Vec<ResolvedSelectedBlockLayout>,
+                         position,
+                         block,
+                         offset,
+                         byte_count,
+                         slots| {
+        if blocks.len() == position {
+            blocks.push(ResolvedSelectedBlockLayout {
+                block,
+                offset,
+                byte_count,
+                instructions: Vec::new(),
+            });
+        }
+        let output = &mut blocks[position];
+        output.block = block;
+        output.offset = offset;
+        output.byte_count = byte_count;
+        output.instructions.clear();
+        output.instructions.reserve(slots);
+    };
     // Single-block fast path: no block ordering, trampoline table, or branch
     // widening fixpoint is needed.
     if count == 1 {
@@ -1566,7 +1593,8 @@ fn layout_selected_streamed_into(
         let body_len = sel_block.instructions.len();
         let term = terminator_instruction(&sel_block.terminator);
         let mut instruction_offset = 0u64;
-        let mut instructions = Vec::with_capacity(body_len + 1);
+        prepare_block(&mut out_blocks, 0, sel_block.id, 0, 0, body_len + 1);
+        let instructions = &mut out_blocks[0].instructions;
         for (inst_idx, sel_inst) in sel_block
             .instructions
             .iter()
@@ -1618,16 +1646,12 @@ fn layout_selected_streamed_into(
                 .checked_add(byte_count)
                 .ok_or(Error::OffsetOverflow)?;
         }
+        out_blocks[0].byte_count = instruction_offset;
         return Ok((
             ResolvedSelectedFunctionLayout {
                 machine: selected.machine,
                 byte_count: instruction_offset,
-                blocks: vec![ResolvedSelectedBlockLayout {
-                    block: sel_block.id,
-                    offset: 0,
-                    byte_count: instruction_offset,
-                    instructions,
-                }],
+                blocks: out_blocks,
             },
             has_deferred_control,
         ));
@@ -2056,7 +2080,6 @@ fn layout_selected_streamed_into(
             Some(scratch.block_offsets[ord])
         };
 
-    let mut out_blocks = Vec::with_capacity(count);
     for ord_pos in 0..count {
         let orig_idx = scratch.order_indices[ord_pos] as usize;
         let sel_block = &selected.blocks[orig_idx];
@@ -2067,7 +2090,15 @@ fn layout_selected_streamed_into(
         let body_len = sel_block.instructions.len();
         let term = terminator_instruction(&sel_block.terminator);
         let mut instruction_offset = block_offset;
-        let mut instructions = Vec::with_capacity(body_len + 1);
+        prepare_block(
+            &mut out_blocks,
+            ord_pos,
+            sel_block.id,
+            block_offset,
+            block_byte_count,
+            body_len + 1,
+        );
+        let instructions = &mut out_blocks[ord_pos].instructions;
         for (inst_idx, sel_inst) in sel_block
             .instructions
             .iter()
@@ -2133,12 +2164,6 @@ fn layout_selected_streamed_into(
         {
             return Err(Error::OffsetOverflow);
         }
-        out_blocks.push(ResolvedSelectedBlockLayout {
-            block: sel_block.id,
-            offset: block_offset,
-            byte_count: block_byte_count,
-            instructions,
-        });
     }
 
     // Touch `Kind` import so zero-warning lints stay clean across configs.

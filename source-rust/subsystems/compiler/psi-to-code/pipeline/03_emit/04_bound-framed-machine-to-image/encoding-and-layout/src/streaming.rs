@@ -75,9 +75,9 @@ use crate::post_alloc_opt::{PlacementContext, PostAllocScratch};
 use crate::relative_branches::FunctionFrameBranchOrigins;
 use crate::text_placement::{
     MachineOffsetTable, RelocationFreeTextSectionPlacementError, X86_64_FUNCTION_ALIGNMENT,
-    append_x86_64_nop_padding, padded_function_byte_count, place_image_address,
-    pure_tail_call_trampoline_target, resolve, resolve_foreign, resolve_trampoline_target,
-    usize_to_u64, validate_alignment, validate_invocation_site,
+    padded_function_byte_count, place_image_address, pure_tail_call_trampoline_target, resolve,
+    resolve_foreign, resolve_trampoline_target, usize_to_u64, validate_alignment,
+    validate_invocation_site, write_x86_64_nop_padding,
 };
 use crate::x86_branch_relaxation::{
     RelaxationFunctionStats, charge_count, finalize_relaxation_budget, relax_one_function,
@@ -158,6 +158,9 @@ pub struct PreparedEmissionSession {
 
 pub use crate::post_alloc_opt::EmitScratch;
 
+type LayoutBlocks = Vec<machine_code::ResolvedSelectedBlockLayout>;
+type FragmentBlocks = Vec<machine_code::FunctionFragmentBlockSpan>;
+
 /// Recycled thread-local scratch owned by one streaming worker across functions.
 pub struct EmissionWorkerScratch {
     batch_encoder: WorkerBatchState,
@@ -171,9 +174,33 @@ pub struct EmissionWorkerScratch {
     post_alloc_scratch: PostAllocScratch,
     peephole_rewritten: Vec<bool>,
     pcc_scratch: PccWitnessScratch,
+    layout_blocks: LayoutBlocks,
+    fragment_blocks: FragmentBlocks,
 }
 impl EmissionWorkerScratch {
+    fn recycle_blocks(&mut self, limit: usize) {
+        fn bytes<T>(rows: &Vec<T>) -> usize {
+            rows.capacity() * size_of::<T>()
+        }
+        let mut retained = bytes(&self.layout_blocks);
+        for block in &mut self.layout_blocks {
+            retained += bytes(&block.instructions);
+            block.instructions.clear();
+        }
+        if retained > limit {
+            self.layout_blocks = Vec::new();
+        }
+        let mut retained = bytes(&self.fragment_blocks);
+        for block in &mut self.fragment_blocks {
+            retained += bytes(&block.instructions);
+            block.instructions.clear();
+        }
+        if retained > limit {
+            self.fragment_blocks = Vec::new();
+        }
+    }
     pub fn clear_function(&mut self, limit: usize) {
+        self.recycle_blocks(limit);
         fn clear_column<T>(column: &mut Vec<T>, limit: usize) {
             column.clear();
             if column.capacity() * size_of::<T>() > limit {
@@ -214,6 +241,8 @@ impl EmissionWorkerScratch {
             post_alloc_scratch: PostAllocScratch::default(),
             peephole_rewritten: Vec::new(),
             pcc_scratch: PccWitnessScratch::default(),
+            layout_blocks: Vec::new(),
+            fragment_blocks: Vec::new(),
         }
     }
 }
@@ -498,6 +527,7 @@ impl PreparedEmissionSession {
                 encoded,
                 &mut scratch.branch_effects,
                 &mut scratch.branch_reads,
+                std::mem::take(&mut scratch.layout_blocks),
             )
             .map_err(|error| {
                 Ok(StreamedEmissionError::Layout(
@@ -613,9 +643,13 @@ impl PreparedEmissionSession {
             &encoded_protocol.epilogue,
         )
         .map_err(|error| Ok(StreamedEmissionError::Layout(error.into())))?;
-        let (mut fragment, mut applied_frame) =
-            emit_function_from_selected(selected, &resolved, writer)
-                .map_err(|error| Ok(StreamedEmissionError::Layout(error)))?;
+        let (mut fragment, mut applied_frame) = emit_function_from_selected(
+            selected,
+            &resolved,
+            std::mem::take(&mut scratch.fragment_blocks),
+            writer,
+        )
+        .map_err(|error| Ok(StreamedEmissionError::Layout(error)))?;
 
         let mut resolved_controls = if self.run_pgo_layout && !is_checked_assembly {
             scratch
@@ -668,7 +702,7 @@ impl PreparedEmissionSession {
         let captured_branch_origins = self
             .check_installed_branches
             .then(|| branch_origins(&fragment, &resolved_controls));
-        patch_branches(
+        let patched = patch_branches(
             &mut fragment,
             &mut applied_frame.epilogues,
             self.target.architecture,
@@ -693,6 +727,38 @@ impl PreparedEmissionSession {
             );
         }
 
+        // --- Stage 08e: Extract compact placement fixups & call caller projection ---
+        let pure_tail_trampoline =
+            pure_tail_call_trampoline_target(self.target.architecture, &fragment);
+        let is_code_layout = self
+            .code_layout_machines
+            .binary_search(&selected.machine)
+            .is_ok();
+        let retain_full_blocks = self.retain_readback || is_code_layout || patched.foreign_calls;
+        let mut has_fixed_activation_fixup = false;
+        let mut internal_calls = Vec::new();
+        let mut foreign_calls = Vec::new();
+        let mut image_addresses = Vec::new();
+        let mut placed_blocks = Vec::new();
+        if fragment.bytes.len() as u64 != fragment.byte_count {
+            return Err(Ok(StreamedEmissionError::Layout(
+                FunctionTextLayoutError::Placement(
+                    RelocationFreeTextSectionPlacementError::SourceShapeMismatch,
+                ),
+            )));
+        }
+        let mut placement = PlacementCapture {
+            architecture: self.target.architecture,
+            function: &fragment,
+            next_machine,
+            retain_full_blocks,
+            has_fixed_activation_fixup: &mut has_fixed_activation_fixup,
+            internal_calls: &mut internal_calls,
+            foreign_calls: &mut foreign_calls,
+            image_addresses: &mut image_addresses,
+            placed_blocks: &mut placed_blocks,
+            monotonic: patched.monotonic,
+        };
         let pcc_witness = capture_function_witness_with_scratch(
             selected,
             &self.contracts,
@@ -706,42 +772,9 @@ impl PreparedEmissionSession {
             self.target.architecture,
             &scratch.peephole_rewritten,
             &mut scratch.pcc_scratch,
+            &mut placement,
         )
         .map_err(|error| Ok(StreamedEmissionError::Layout(error)))?;
-
-        // --- Stage 08e: Extract compact placement fixups & call caller projection ---
-        let pure_tail_trampoline =
-            pure_tail_call_trampoline_target(self.target.architecture, &fragment);
-        let is_code_layout = self
-            .code_layout_machines
-            .binary_search(&selected.machine)
-            .is_ok();
-        let has_foreign_calls = fragment.blocks.iter().any(|block| {
-            block.instructions.iter().any(|span| {
-                matches!(
-                    span.control,
-                    FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
-                )
-            })
-        });
-        let retain_full_placed_blocks = self.retain_readback || is_code_layout || has_foreign_calls;
-        let (
-            has_fixed_activation_fixup,
-            internal_calls,
-            foreign_calls,
-            image_addresses,
-            placed_blocks,
-        ) = extract_function_placement_facts(
-            self.target.architecture,
-            &fragment,
-            next_machine,
-            retain_full_placed_blocks,
-        )
-        .map_err(|error| {
-            Ok(StreamedEmissionError::Layout(
-                FunctionTextLayoutError::Placement(error),
-            ))
-        })?;
 
         let projection = project_fragment(&fragment, &applied_frame).map_err(Err)?;
 
@@ -776,7 +809,10 @@ impl PreparedEmissionSession {
                     .collect(),
             }))
         } else {
-            // Drop `fragment`, `resolved`, and `controls` right here!
+            // Release all row payloads before the next function. Only empty storage survives.
+            scratch.layout_blocks = resolved.blocks;
+            scratch.fragment_blocks = fragment.blocks;
+            scratch.recycle_blocks(4 * 1024 * 1024);
             None
         };
 
@@ -1343,231 +1379,232 @@ pub(crate) fn assemble_audit_encoding<'audit>(
     })
 }
 
-fn extract_function_placement_facts(
+pub(crate) struct PlacementCapture<'a> {
+    pub(crate) monotonic: bool,
     architecture: Architecture,
-    function: &FunctionFragment,
+    function: &'a FunctionFragment,
     next_machine: Option<MachineId>,
     retain_full_blocks: bool,
-) -> Result<
-    (
-        bool,
-        Vec<StreamedInternalCallSite>,
-        Vec<PlacedNormalizedForeignCallResolution>,
-        Vec<PlacedImageAddress>,
-        Vec<PlacedBlockSpan>,
-    ),
-    RelocationFreeTextSectionPlacementError,
-> {
-    if usize_to_u64(function.bytes.len())? != function.byte_count {
-        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
-    }
-    let mut has_fixed_activation_fixup = false;
-    let mut internal_calls = Vec::new();
-    let mut foreign_calls = Vec::new();
-    let mut image_addresses = Vec::new();
-    let mut placed_blocks = Vec::with_capacity(if retain_full_blocks {
-        function.blocks.len()
-    } else {
-        0
-    });
-
-    for block in &function.blocks {
+    has_fixed_activation_fixup: &'a mut bool,
+    internal_calls: &'a mut Vec<StreamedInternalCallSite>,
+    foreign_calls: &'a mut Vec<PlacedNormalizedForeignCallResolution>,
+    image_addresses: &'a mut Vec<PlacedImageAddress>,
+    placed_blocks: &'a mut Vec<PlacedBlockSpan>,
+}
+impl PlacementCapture<'_> {
+    pub(crate) fn begin_block(
+        &mut self,
+        block: &machine_code::FunctionFragmentBlockSpan,
+    ) -> Result<(), RelocationFreeTextSectionPlacementError> {
+        let architecture = self.architecture;
+        let function = self.function;
         validate_alignment(architecture, block.offset, block.byte_count)?;
         if block
             .offset
             .checked_add(block.byte_count)
-            .is_none_or(|end| end > function.byte_count)
+            .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?
+            > function.byte_count
         {
             return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
         }
-        let mut block_instructions = Vec::with_capacity(if retain_full_blocks {
-            block.instructions.len()
-        } else {
-            0
+        if self.retain_full_blocks {
+            self.keep_block(block, block.instructions.len());
+        }
+        Ok(())
+    }
+    fn keep_block(&mut self, block: &machine_code::FunctionFragmentBlockSpan, capacity: usize) {
+        self.placed_blocks.push(PlacedBlockSpan {
+            block: block.block,
+            function_offset: block.offset,
+            section_offset: block.offset,
+            byte_count: block.byte_count,
+            instructions: Vec::with_capacity(capacity),
         });
-        for instruction in &block.instructions {
-            if let Some(fixup) = instruction.internal_machine_fixup() {
-                let (callee, owner) = match instruction.control {
-                    FunctionFragmentControlProvenance::InternalCall {
-                        target: SelectedCallTarget::Machine(callee),
-                        owner,
-                    }
-                    | FunctionFragmentControlProvenance::TailCall {
-                        target: SelectedCallTarget::Machine(callee),
-                        owner,
-                        ..
-                    } => (callee, owner),
-                    FunctionFragmentControlProvenance::EliminateEmpty { .. }
-                    | FunctionFragmentControlProvenance::OperationTrap { .. }
-                    | FunctionFragmentControlProvenance::Crash { .. }
-                    | FunctionFragmentControlProvenance::PrivilegeExit { .. }
-                    | FunctionFragmentControlProvenance::HostedExitProcess { .. }
-                    | FunctionFragmentControlProvenance::None
-                    | FunctionFragmentControlProvenance::Jump { .. }
-                    | FunctionFragmentControlProvenance::InternalCall { .. }
-                    | FunctionFragmentControlProvenance::TailCall { .. }
-                    | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
-                    | FunctionFragmentControlProvenance::ConditionalBranch { .. }
-                    | FunctionFragmentControlProvenance::Return { .. } => {
-                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
-                    }
-                };
-                if callee != fixup.callee {
-                    return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
-                }
-                let is_elided_tail = instruction.bytes.is_empty();
-                if is_elided_tail
-                    && (!matches!(
-                        instruction.control,
-                        FunctionFragmentControlProvenance::TailCall { .. }
-                    ) || next_machine != Some(callee))
-                {
-                    return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
-                }
-                match owner {
-                    target_vocabulary::CallSiteOwner::Operation(operation)
-                        if instruction
-                            .provenance
-                            .operations_slice()
-                            .contains(&operation) => {}
-                    target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
-                        validate_invocation_site(
-                            semantic_vocabulary::InvocationSite::InvokeNoNormal(edge),
-                            instruction.provenance.operations_slice(),
-                            instruction.provenance.edges_slice(),
-                        )?;
-                    }
-                    target_vocabulary::CallSiteOwner::ExternalCompletion(edge) => {
-                        validate_invocation_site(
-                            semantic_vocabulary::InvocationSite::ExternalCompletion(edge),
-                            instruction.provenance.operations_slice(),
-                            instruction.provenance.edges_slice(),
-                        )?;
-                    }
-                    target_vocabulary::CallSiteOwner::Installation { operation, .. }
-                        if instruction
-                            .provenance
-                            .operations_slice()
-                            .contains(&operation) => {}
-                    target_vocabulary::CallSiteOwner::CleanupAction { edge, .. }
-                        if instruction.provenance.edges_slice().contains(&edge) => {}
-                    target_vocabulary::CallSiteOwner::Operation(_)
-                    | target_vocabulary::CallSiteOwner::CleanupAction { .. }
-                    | target_vocabulary::CallSiteOwner::Installation { .. } => {
-                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
-                    }
-                }
-                if instruction.bytes.len() > 5 {
-                    return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
-                }
-                let mut call_bytes = [0u8; 5];
-                call_bytes[..instruction.bytes.len()].copy_from_slice(&instruction.bytes);
-                internal_calls.push(StreamedInternalCallSite {
-                    block: block.block,
-                    instruction: instruction.instruction,
+    }
+    pub(crate) fn record(
+        &mut self,
+        block: &machine_code::FunctionFragmentBlockSpan,
+        instruction: &machine_code::FunctionFragmentInstructionSpan,
+    ) -> Result<(), RelocationFreeTextSectionPlacementError> {
+        let architecture = self.architecture;
+        let function = self.function;
+        let next_machine = self.next_machine;
+        let retain_full_blocks = self.retain_full_blocks;
+        if let Some(fixup) = instruction.internal_machine_fixup() {
+            let (callee, owner) = match instruction.control {
+                FunctionFragmentControlProvenance::InternalCall {
+                    target: SelectedCallTarget::Machine(callee),
                     owner,
-                    callee,
-                    instruction_offset: instruction.offset,
-                    instruction_bytes: call_bytes,
-                    instruction_byte_len: instruction.bytes.len() as u8,
-                    is_elided_tail,
-                    fixup,
-                });
-            }
-            if let Some(fixup) = instruction.normalized_foreign_call_fixup() {
-                if fixup.state
-                    == FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
-                {
-                    has_fixed_activation_fixup = true;
                 }
-                let FunctionFragmentControlProvenance::NormalizedForeignCall {
-                    invocation_site,
-                    boundary,
-                    ordinal,
-                } = instruction.control
-                else {
-                    return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
-                };
-                if boundary != fixup.boundary || ordinal != fixup.ordinal {
+                | FunctionFragmentControlProvenance::TailCall {
+                    target: SelectedCallTarget::Machine(callee),
+                    owner,
+                    ..
+                } => (callee, owner),
+                FunctionFragmentControlProvenance::EliminateEmpty { .. }
+                | FunctionFragmentControlProvenance::OperationTrap { .. }
+                | FunctionFragmentControlProvenance::Crash { .. }
+                | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+                | FunctionFragmentControlProvenance::HostedExitProcess { .. }
+                | FunctionFragmentControlProvenance::None
+                | FunctionFragmentControlProvenance::Jump { .. }
+                | FunctionFragmentControlProvenance::InternalCall { .. }
+                | FunctionFragmentControlProvenance::TailCall { .. }
+                | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+                | FunctionFragmentControlProvenance::ConditionalBranch { .. }
+                | FunctionFragmentControlProvenance::Return { .. } => {
                     return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
                 }
-                validate_invocation_site(
-                    invocation_site,
-                    instruction.provenance.operations_slice(),
-                    instruction.provenance.edges_slice(),
-                )?;
-                foreign_calls.push(resolve_foreign(
-                    architecture,
-                    function.machine,
-                    block.block,
-                    instruction.instruction,
-                    invocation_site,
-                    instruction.offset,
-                    &instruction.bytes,
-                    0,
-                    fixup,
-                    &function.bytes,
-                )?);
+            };
+            if callee != fixup.callee {
+                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
             }
-            if let Some(fixup) = instruction.image_address_fixup() {
-                image_addresses.push(place_image_address(
-                    function.machine,
-                    block.block,
-                    instruction,
-                    0,
-                    fixup,
-                    &function.bytes,
-                )?);
-            }
-            let byte_count = usize_to_u64(instruction.bytes.len())?;
-            validate_alignment(architecture, instruction.offset, byte_count)?;
-            if instruction
-                .offset
-                .checked_add(byte_count)
-                .is_none_or(|end| end > function.byte_count)
+            let is_elided_tail = instruction.bytes.is_empty();
+            if is_elided_tail
+                && (!matches!(
+                    instruction.control,
+                    FunctionFragmentControlProvenance::TailCall { .. }
+                ) || next_machine != Some(callee))
             {
                 return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
             }
-            let keep_span = retain_full_blocks
-                || instruction.alternative.family == MachineAlternativeFamily::CpuFeatureProbe
-                || matches!(
-                    instruction.control,
-                    FunctionFragmentControlProvenance::InternalCall {
-                        target: SelectedCallTarget::Callable { .. },
-                        ..
-                    } | FunctionFragmentControlProvenance::TailCall {
-                        target: SelectedCallTarget::Callable { .. },
-                        ..
-                    }
-                );
-            if keep_span {
-                block_instructions.push(PlacedInstructionSpan {
+            match owner {
+                target_vocabulary::CallSiteOwner::Operation(operation)
+                    if instruction
+                        .provenance
+                        .operations_slice()
+                        .contains(&operation) => {}
+                target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
+                    validate_invocation_site(
+                        semantic_vocabulary::InvocationSite::InvokeNoNormal(edge),
+                        instruction.provenance.operations_slice(),
+                        instruction.provenance.edges_slice(),
+                    )?;
+                }
+                target_vocabulary::CallSiteOwner::ExternalCompletion(edge) => {
+                    validate_invocation_site(
+                        semantic_vocabulary::InvocationSite::ExternalCompletion(edge),
+                        instruction.provenance.operations_slice(),
+                        instruction.provenance.edges_slice(),
+                    )?;
+                }
+                target_vocabulary::CallSiteOwner::Installation { operation, .. }
+                    if instruction
+                        .provenance
+                        .operations_slice()
+                        .contains(&operation) => {}
+                target_vocabulary::CallSiteOwner::CleanupAction { edge, .. }
+                    if instruction.provenance.edges_slice().contains(&edge) => {}
+                target_vocabulary::CallSiteOwner::Operation(_)
+                | target_vocabulary::CallSiteOwner::CleanupAction { .. }
+                | target_vocabulary::CallSiteOwner::Installation { .. } => {
+                    return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                }
+            }
+            if instruction.bytes.len() > 5 {
+                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+            }
+            let mut call_bytes = [0u8; 5];
+            call_bytes[..instruction.bytes.len()].copy_from_slice(&instruction.bytes);
+            self.internal_calls.push(StreamedInternalCallSite {
+                block: block.block,
+                instruction: instruction.instruction,
+                owner,
+                callee,
+                instruction_offset: instruction.offset,
+                instruction_bytes: call_bytes,
+                instruction_byte_len: instruction.bytes.len() as u8,
+                is_elided_tail,
+                fixup,
+            });
+        }
+        if let Some(fixup) = instruction.normalized_foreign_call_fixup() {
+            if fixup.state
+                == FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
+            {
+                *self.has_fixed_activation_fixup = true;
+            }
+            let FunctionFragmentControlProvenance::NormalizedForeignCall {
+                invocation_site,
+                boundary,
+                ordinal,
+            } = instruction.control
+            else {
+                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+            };
+            if boundary != fixup.boundary || ordinal != fixup.ordinal {
+                return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+            }
+            validate_invocation_site(
+                invocation_site,
+                instruction.provenance.operations_slice(),
+                instruction.provenance.edges_slice(),
+            )?;
+            self.foreign_calls.push(resolve_foreign(
+                architecture,
+                function.machine,
+                block.block,
+                instruction.instruction,
+                invocation_site,
+                instruction.offset,
+                &instruction.bytes,
+                0,
+                fixup,
+                &function.bytes,
+            )?);
+        }
+        if let Some(fixup) = instruction.image_address_fixup() {
+            self.image_addresses.push(place_image_address(
+                function.machine,
+                block.block,
+                instruction,
+                0,
+                fixup,
+                &function.bytes,
+            )?);
+        }
+        let byte_count = usize_to_u64(instruction.bytes.len())?;
+        validate_alignment(architecture, instruction.offset, byte_count)?;
+        if instruction
+            .offset
+            .checked_add(byte_count)
+            .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?
+            > function.byte_count
+        {
+            return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+        }
+        let keep_span = retain_full_blocks
+            || instruction.alternative.family == MachineAlternativeFamily::CpuFeatureProbe
+            || matches!(
+                instruction.control,
+                FunctionFragmentControlProvenance::InternalCall {
+                    target: SelectedCallTarget::Callable { .. },
+                    ..
+                } | FunctionFragmentControlProvenance::TailCall {
+                    target: SelectedCallTarget::Callable { .. },
+                    ..
+                }
+            );
+        if keep_span {
+            if !retain_full_blocks
+                && self.placed_blocks.last().map(|placed| placed.block) != Some(block.block)
+            {
+                self.keep_block(block, 1);
+            }
+            self.placed_blocks
+                .last_mut()
+                .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?
+                .instructions
+                .push(PlacedInstructionSpan {
                     instruction: instruction.instruction,
                     alternative: instruction.alternative,
                     function_offset: instruction.offset,
                     section_offset: instruction.offset,
                     byte_count,
                 });
-            }
         }
-        if retain_full_blocks || !block_instructions.is_empty() {
-            placed_blocks.push(PlacedBlockSpan {
-                block: block.block,
-                function_offset: block.offset,
-                section_offset: block.offset,
-                byte_count: block.byte_count,
-                instructions: block_instructions,
-            });
-        }
+        Ok(())
     }
-
-    Ok((
-        has_fixed_activation_fixup,
-        internal_calls,
-        foreign_calls,
-        image_addresses,
-        placed_blocks,
-    ))
 }
 
 fn resolve_streamed_trampolines(
@@ -1688,7 +1725,9 @@ fn place_streamed_fixed_frame(
     let mut internal_count = 0usize;
     let mut foreign_count = 0usize;
     let mut address_count = 0usize;
+    let mut starts = Vec::with_capacity(emissions.len() + 1);
     for emission in emissions {
+        starts.push(next_offset);
         if !offsets.insert(emission.machine, next_offset) {
             return Err(RelocationFreeTextSectionPlacementError::DuplicateFunction(
                 emission.machine,
@@ -1717,106 +1756,133 @@ fn place_streamed_fixed_frame(
     };
     let total_bytes = usize::try_from(next_offset)
         .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
-    let mut bytes = Vec::with_capacity(total_bytes);
+    starts.push(next_offset);
+    let mut bytes = vec![0; total_bytes];
     let mut functions = Vec::with_capacity(emissions.len());
     let mut resolved = Vec::with_capacity(internal_count);
     let mut unresolved_foreign = Vec::with_capacity(foreign_count);
     let mut unresolved_addresses = Vec::with_capacity(address_count);
 
-    for (source_function_index, emission) in emissions.iter().enumerate() {
-        let start = bytes.len();
-        let section_offset = usize_to_u64(start)?;
-        bytes.extend_from_slice(&emission.bytes);
-        let function_bytes = &mut bytes[start..];
-
-        for call in &emission.internal_calls {
-            let callee_section_offset = if trampolines.is_empty() || call.is_elided_tail {
-                offsets.get(call.callee).ok_or(
-                    RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
-                        call.callee,
-                    ),
-                )?
-            } else {
-                if !offsets.contains(call.callee) {
-                    return Err(
-                        RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
-                            call.callee,
-                        ),
-                    );
+    use worker_budget::prelude::*;
+    // One contiguous text range per job. Indexed collection preserves both
+    // metadata order and the first error in source order.
+    let job_count = worker_budget::current_workers().saturating_mul(4).max(1);
+    let chunk_size = emissions.len().div_ceil(job_count).max(1);
+    let mut remaining = bytes.as_mut_slice();
+    let mut jobs = Vec::new();
+    for first in (0..emissions.len()).step_by(chunk_size) {
+        let end = (first + chunk_size).min(emissions.len());
+        let (chunk, rest) = remaining.split_at_mut((starts[end] - starts[first]) as usize);
+        remaining = rest;
+        jobs.push((first..end, chunk));
+    }
+    let results: Vec<_> = jobs
+        .into_par_iter()
+        .map(|(range, chunk)| {
+            let mut functions = Vec::with_capacity(range.len());
+            let mut resolved = Vec::new();
+            let mut unresolved_foreign = Vec::new();
+            let mut unresolved_addresses = Vec::new();
+            let base = starts[range.start];
+            for source_function_index in range {
+                let emission = &emissions[source_function_index];
+                let section_offset = starts[source_function_index];
+                let padded_byte_count = starts[source_function_index + 1] - section_offset;
+                let start = (section_offset - base) as usize;
+                let (function_bytes, padding) = chunk[start..start + padded_byte_count as usize]
+                    .split_at_mut(emission.bytes.len());
+                function_bytes.copy_from_slice(&emission.bytes);
+                write_x86_64_nop_padding(padding);
+                for call in &emission.internal_calls {
+                    let callee_section_offset = if trampolines.is_empty() || call.is_elided_tail {
+                        offsets.get(call.callee).ok_or(
+                            RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
+                                call.callee,
+                            ),
+                        )?
+                    } else {
+                        if !offsets.contains(call.callee) {
+                            return Err(RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(call.callee));
+                        }
+                        let effective_callee = resolve_trampoline_target(&trampolines, call.callee);
+                        offsets.get(effective_callee).ok_or(
+                            RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
+                                effective_callee,
+                            ),
+                        )?
+                    };
+                    let call_bytes =
+                        &call.instruction_bytes[..usize::from(call.instruction_byte_len)];
+                    resolved.push(resolve(
+                        architecture,
+                        emission.machine,
+                        call.block,
+                        call.instruction,
+                        call.owner,
+                        call.instruction_offset,
+                        call_bytes,
+                        section_offset,
+                        callee_section_offset,
+                        call.fixup,
+                        function_bytes,
+                    )?);
                 }
-                let effective_callee = resolve_trampoline_target(&trampolines, call.callee);
-                offsets.get(effective_callee).ok_or(
-                    RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
-                        effective_callee,
-                    ),
-                )?
-            };
-            let call_bytes = &call.instruction_bytes[..usize::from(call.instruction_byte_len)];
-            resolved.push(resolve(
-                architecture,
-                emission.machine,
-                call.block,
-                call.instruction,
-                call.owner,
-                call.instruction_offset,
-                call_bytes,
-                section_offset,
-                callee_section_offset,
-                call.fixup,
-                function_bytes,
-            )?);
-        }
-        for foreign in &emission.foreign_calls {
-            unresolved_foreign.push(shift_foreign_call(foreign.clone(), section_offset)?);
-        }
-        for address in &emission.image_addresses {
-            unresolved_addresses.push(shift_image_address(*address, section_offset)?);
-        }
-        let mut blocks = Vec::with_capacity(emission.placed_blocks.len());
-        for block in &emission.placed_blocks {
-            let block_section_offset = section_offset
-                .checked_add(block.function_offset)
-                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
-            let mut instructions = Vec::with_capacity(block.instructions.len());
-            for span in &block.instructions {
-                instructions.push(PlacedInstructionSpan {
-                    instruction: span.instruction,
-                    alternative: span.alternative,
-                    function_offset: span.function_offset,
-                    section_offset: section_offset
-                        .checked_add(span.function_offset)
-                        .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?,
-                    byte_count: span.byte_count,
+                for foreign in &emission.foreign_calls {
+                    unresolved_foreign.push(shift_foreign_call(foreign.clone(), section_offset)?);
+                }
+                for address in &emission.image_addresses {
+                    unresolved_addresses.push(shift_image_address(*address, section_offset)?);
+                }
+                let mut blocks = Vec::with_capacity(emission.placed_blocks.len());
+                for block in &emission.placed_blocks {
+                    let block_section_offset = section_offset
+                        .checked_add(block.function_offset)
+                        .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+                    let mut instructions = Vec::with_capacity(block.instructions.len());
+                    for span in &block.instructions {
+                        instructions.push(PlacedInstructionSpan {
+                            instruction: span.instruction,
+                            alternative: span.alternative,
+                            function_offset: span.function_offset,
+                            section_offset: section_offset
+                                .checked_add(span.function_offset)
+                                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?,
+                            byte_count: span.byte_count,
+                        });
+                    }
+                    blocks.push(PlacedBlockSpan {
+                        block: block.block,
+                        function_offset: block.function_offset,
+                        section_offset: block_section_offset,
+                        byte_count: block.byte_count,
+                        instructions,
+                    });
+                }
+
+                functions.push(PlacedFunctionFragment {
+                    source_function_index: usize_to_u64(source_function_index)?,
+                    machine: emission.machine,
+                    section_offset,
+                    byte_count: padded_byte_count,
+                    blocks,
                 });
             }
-            blocks.push(PlacedBlockSpan {
-                block: block.block,
-                function_offset: block.function_offset,
-                section_offset: block_section_offset,
-                byte_count: block.byte_count,
-                instructions,
-            });
-        }
 
-        let padded_byte_count =
-            padded_function_byte_count(architecture, emission.occupied_byte_count)?;
-        let padding = (padded_byte_count - emission.occupied_byte_count) as usize;
-        if padding != 0 {
-            append_x86_64_nop_padding(&mut bytes, padding);
-        }
-        functions.push(PlacedFunctionFragment {
-            source_function_index: usize_to_u64(source_function_index)?,
-            machine: emission.machine,
-            section_offset,
-            byte_count: padded_byte_count,
-            blocks,
-        });
+            Ok::<_, RelocationFreeTextSectionPlacementError>((
+                functions,
+                resolved,
+                unresolved_foreign,
+                unresolved_addresses,
+            ))
+        })
+        .collect();
+    for result in results {
+        let (placed, calls, foreign, addresses) = result?;
+        functions.extend(placed);
+        resolved.extend(calls);
+        unresolved_foreign.extend(foreign);
+        unresolved_addresses.extend(addresses);
     }
-
-    if usize_to_u64(bytes.len())? != next_offset {
-        return Err(RelocationFreeTextSectionPlacementError::UnresolvedInternalMachineFixups);
-    }
-
     let relocation_requirements = if !unresolved_addresses.is_empty()
         || unresolved_foreign.iter().any(|call| {
             call.state
@@ -1875,6 +1941,7 @@ fn streamed_returns_match_direct_encoding_and_reject_misplaced_exits() {
         latency: MachineLatencyKnowledge::StableBaselineUnavailable,
         encoded: canonical_batch_effects(BatchEffectsTemplate::Return).clone(),
     });
+    let mut scratch = EmissionWorkerScratch::new();
     let mut worker = WorkerBatchState::new(2);
     for count in [1u32, 2, 1] {
         let function = SelectedFunction {
@@ -1993,6 +2060,7 @@ fn streamed_returns_match_direct_encoding_and_reject_misplaced_exits() {
                     worker.encoded(),
                     &mut Vec::new(),
                     &mut Vec::new(),
+                    std::mem::take(&mut scratch.layout_blocks),
                 )
                 .unwrap();
             let check = |layout: &ResolvedSelectedFunctionLayout| {
@@ -2010,6 +2078,23 @@ fn streamed_returns_match_direct_encoding_and_reject_misplaced_exits() {
                 )
             };
             check(&layout).unwrap();
+            let writer = FrameWriter::new(function.machine, layout.byte_count, &[], &[]).unwrap();
+            let (fragment, _) = emit_function_from_selected(
+                &function,
+                &layout,
+                std::mem::take(&mut scratch.fragment_blocks),
+                writer,
+            )
+            .unwrap();
+            assert_eq!(fragment.blocks.len(), count as usize);
+            assert_eq!(fragment.bytes, vec![0xc3; count as usize]);
+            assert!(
+                fragment
+                    .blocks
+                    .iter()
+                    .all(|block| block.instructions.len() == 1)
+            );
+            scratch.fragment_blocks = fragment.blocks;
             layout.blocks[0].byte_count += 1;
             assert_eq!(
                 check(&layout),
@@ -2017,6 +2102,130 @@ fn streamed_returns_match_direct_encoding_and_reject_misplaced_exits() {
                     SelectedInstructionId(0)
                 ))
             );
+            scratch.layout_blocks = layout.blocks;
+            scratch.clear_function(usize::MAX);
+            assert!(scratch.layout_blocks.iter().all(|block|block.instructions.is_empty() && block.instructions.capacity()>0));
+            assert!(scratch.fragment_blocks.iter().all(|block|block.instructions.is_empty() && block.instructions.capacity()>0));
         }
     }
+    scratch.clear_function(0);
+    assert_eq!(scratch.layout_blocks.capacity(), 0);
+    assert_eq!(scratch.fragment_blocks.capacity(), 0);
+}
+
+#[test]
+fn streamed_text_patches_cross_chunk_calls_in_source_order() {
+    use machine_code::{
+        FunctionFragmentInternalMachineFixupKind as Kind,
+        FunctionFragmentInternalMachineFixupState as State,
+    };
+    let plan = selected_instructions::test_support::placeholder_plan(1);
+    let target = NativeTarget::linux_x64();
+    let psi = terminal_psi::TerminalPsiIdentity {
+        vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+        program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([7; 32]),
+    };
+    let count = 131u64;
+    let mut expected = Vec::new();
+    let emissions: Vec<_> = (0..count)
+        .map(|index| {
+            let machine = MachineId::new(index + 1).unwrap();
+            let destination = count - 1 - index;
+            let callee = MachineId::new(destination + 1).unwrap();
+            let displacement = (destination as i32 - index as i32) * 16 - 5;
+            expected.push(0xe8);
+            expected.extend(displacement.to_le_bytes());
+            expected.push(0xc3);
+            crate::text_placement::append_x86_64_nop_padding(&mut expected, 10);
+            StreamedFunctionEmission {
+                machine,
+                occupied_byte_count: 6,
+                bytes: vec![0xe8, 0, 0, 0, 0, 0xc3],
+                applied_frame: FrameWriter::new(machine, 6, &[], &[]).unwrap().frame,
+                encoded_protocol: EncodedFunctionFrameProtocol {
+                    prologue: vec![],
+                    epilogue: vec![],
+                    prologue_steps: vec![],
+                    epilogue_steps: vec![],
+                },
+                encoding_counts: Default::default(),
+                policy_shape: FunctionPolicyShape {
+                    is_single_return: true,
+                    entry_is_cond_branch: false,
+                    entry_is_less_than_branch: false,
+                },
+                jt_usage: Default::default(),
+                relax_stats: Default::default(),
+                elide_usage: Default::default(),
+                pure_tail_trampoline: None,
+                has_fixed_activation_fixup: false,
+                internal_calls: vec![StreamedInternalCallSite {
+                    block: SelectedBlockId(0),
+                    instruction: SelectedInstructionId(0),
+                    owner: target_vocabulary::CallSiteOwner::Operation(
+                        semantic_vocabulary::OperationId::new(1).unwrap(),
+                    ),
+                    callee,
+                    instruction_offset: 0,
+                    instruction_bytes: [0xe8, 0, 0, 0, 0],
+                    instruction_byte_len: 5,
+                    is_elided_tail: false,
+                    fixup: FunctionFragmentInternalMachineFixup {
+                        kind: Kind::X86Relative32FromNextInstructionToInternalMachineV1,
+                        state: State::UnresolvedZeroFieldV1,
+                        callee,
+                        opcode_function_offset: 0,
+                        patch_function_offset: 1,
+                        reference_function_offset: 5,
+                        patch_byte_width: 4,
+                        addend: 0,
+                    },
+                }],
+                foreign_calls: vec![],
+                image_addresses: vec![],
+                placed_blocks: vec![],
+                branch_origins: None,
+                pcc_witness: StreamedFunctionWitness {
+                    machine,
+                    code_byte_count: 6,
+                    prologue_len: 0,
+                    epilogue_count: 0,
+                    committed_frame_bytes: 0,
+                    red_zone_bytes: 0,
+                    stack_probe_touches: 0,
+                    callee_saved_gpr_mask: 0,
+                    callee_saved_vec_mask: 0,
+                    function_flags: 0,
+                    op_spans: Arc::from([]),
+                    homes: Arc::from([]),
+                    obligations: Arc::from([]),
+                },
+                readback: None,
+                audit: None,
+            }
+        })
+        .collect();
+    let place = |workers| {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                place_streamed_fixed_frame(
+                    psi,
+                    semantic_vocabulary::WorkScheduleIdentity::new(1).unwrap(),
+                    selected_instructions::SelectedInstructionPlanHandle::of(&plan),
+                    target,
+                    emissions[0].machine,
+                    &emissions,
+                    true,
+                )
+                .unwrap()
+            })
+    };
+    let serial = place(1);
+    assert_eq!(serial.bytes, expected);
+    assert_eq!(
+        serial.resolved_internal_machine_calls.len(),
+        emissions.len()
+    );
+    assert_eq!(serial, place(16));
 }

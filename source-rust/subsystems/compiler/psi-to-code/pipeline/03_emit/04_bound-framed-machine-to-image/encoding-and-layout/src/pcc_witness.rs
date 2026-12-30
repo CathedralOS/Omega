@@ -15,13 +15,13 @@ use machine_code::{
 };
 use native_pcc_witness::{
     FUNCTION_FLAG_ADJACENT_TAIL_FALLTHROUGH, FUNCTION_FLAG_CHECKED_ASSEMBLY,
-    FUNCTION_FLAG_CONTAINS_CALL, FUNCTION_FLAG_VERBATIM_ASSEMBLY, FunctionWitnessDescriptor,
-    HOME_FLAG_BLOCK_PARAM, HOME_FLAG_ENTRY_PARAM, HOME_FLAG_OP_RESULT, HomeEntry, HomeKind,
+    FUNCTION_FLAG_CONTAINS_CALL, FUNCTION_FLAG_VERBATIM_ASSEMBLY, HOME_FLAG_BLOCK_PARAM,
+    HOME_FLAG_ENTRY_PARAM, HOME_FLAG_OP_RESULT, HomeEntry, HomeKind,
     OBLIGATION_FLAG_DOMINATING_BRANCH, OBLIGATION_FLAG_INLINED, OP_SPAN_FLAG_BODY_OP,
     OP_SPAN_FLAG_CALL, OP_SPAN_FLAG_CONTROL, OP_SPAN_FLAG_EPILOGUE, OP_SPAN_FLAG_EXTERNAL_FIXUP,
     OP_SPAN_FLAG_PROLOGUE, OP_SPAN_FLAG_RETURN, OP_SPAN_FLAG_SPILL_OR_COPY, OP_SPAN_FLAG_TAIL_CALL,
     OP_SPAN_FLAG_TRAP, ObligationEntry, ObligationKind, OpSpan, WitnessAbi, WitnessArchitecture,
-    WitnessBuilder, WitnessCodecError,
+    WitnessCodecError,
 };
 use post_allocation_machine::PostAllocationMachineFunction;
 use register_model::{RegisterOperandAccess, RegisterViewId, ValidatedPhysicalRegisterModel};
@@ -288,6 +288,7 @@ pub(crate) fn capture_function_witness(
         architecture,
         peephole_rewritten,
         &mut scratch,
+        None,
     )
 }
 
@@ -305,6 +306,7 @@ pub(crate) fn capture_function_witness_with_scratch(
     architecture: Architecture,
     peephole_rewritten: &[bool],
     scratch: &mut PccWitnessScratch,
+    placement: &mut crate::streaming::PlacementCapture<'_>,
 ) -> Result<StreamedFunctionWitness, crate::FunctionTextLayoutError> {
     capture_function_witness_impl(
         selected,
@@ -319,6 +321,7 @@ pub(crate) fn capture_function_witness_with_scratch(
         architecture,
         peephole_rewritten,
         scratch,
+        Some(placement),
     )
 }
 
@@ -336,6 +339,7 @@ fn capture_function_witness_impl(
     architecture: Architecture,
     peephole_rewritten: &[bool],
     scratch: &mut PccWitnessScratch,
+    mut placement: Option<&mut crate::streaming::PlacementCapture<'_>>,
 ) -> Result<StreamedFunctionWitness, crate::FunctionTextLayoutError> {
     let resolve_view = |view: RegisterViewId| match view_lut {
         Some(lut) => lut.lookup(architecture, physical, view),
@@ -559,21 +563,14 @@ fn capture_function_witness_impl(
             && sel_insn.provenance.values_slice().contains(&source_value)
     };
 
-    // Check if fragment span offsets are monotonic non-decreasing (100% of canonical
-    // framed fragments). When monotonic, stream maximal per-vreg home runs directly
-    // in O(1) per operand with zero `occurrences` Vec and zero O(N log N) sort!
-    let mut offsets_monotonic = true;
-    let mut prev_span_off = 0u32;
-    'mono: for block in &fragment.blocks {
-        for span in &block.instructions {
-            let off = span.offset as u32;
-            if off < prev_span_off {
-                offsets_monotonic = false;
-                break 'mono;
-            }
-            prev_span_off = off;
-        }
-    }
+    let offsets_monotonic = placement.as_ref().map_or_else(
+        || {
+            fragment
+                .instructions()
+                .is_sorted_by_key(|span| span.offset as u32)
+        },
+        |capture| capture.monotonic,
+    );
 
     let raw_spans = &mut scratch.raw_spans;
     raw_spans.clear();
@@ -602,9 +599,19 @@ fn capture_function_witness_impl(
     let mut obligations: Vec<ObligationEntry> = Vec::new();
 
     for block in &fragment.blocks {
+        if let Some(capture) = placement.as_deref_mut() {
+            capture
+                .begin_block(block)
+                .map_err(crate::FunctionTextLayoutError::Placement)?;
+        }
         let block_mb_idx = find_machine_block(block.block);
         let mut mi_cursor = 0usize;
         for span in &block.instructions {
+            if let Some(capture) = placement.as_deref_mut() {
+                capture
+                    .record(block, span)
+                    .map_err(crate::FunctionTextLayoutError::Placement)?;
+            }
             let span_offset = span.offset as u32;
             let span_len = u32::try_from(span.bytes.len()).unwrap_or(u32::MAX);
             let span_end = span_offset.saturating_add(span_len);
@@ -1296,27 +1303,18 @@ pub(crate) fn finalize_witness(
     placed_functions: &[PlacedFunctionFragment],
     streamed: &[StreamedFunctionWitness],
 ) -> Result<Arc<[u8]>, WitnessCodecError> {
-    witness_builder(psi, target, placed_functions, streamed)?
-        .finish_with(text_bytes, &WorkerBudgetExecutor)
-        .map(Arc::from)
-}
-fn witness_builder(
-    psi: TerminalPsiIdentity,
-    target: NativeTarget,
-    placed_functions: &[PlacedFunctionFragment],
-    streamed: &[StreamedFunctionWitness],
-) -> Result<WitnessBuilder, WitnessCodecError> {
+    use native_pcc_witness::*;
+    use worker_budget::prelude::*;
     let Some((arch, abi)) = target_witness_arch_and_abi(target) else {
         return Err(WitnessCodecError::UnknownArchitecture(0));
     };
-    let mut builder = WitnessBuilder::new(
-        arch,
-        abi,
-        psi.vocabulary_marker.get(),
-        *psi.program_fingerprint.as_bytes(),
-    )?;
-    builder.reserve_functions(placed_functions.len());
-
+    if !abi.matches_architecture(arch) {
+        return Err(WitnessCodecError::ArchitectureAbiMismatch);
+    }
+    let count = |value: usize| u32::try_from(value).map_err(|_| WitnessCodecError::CountOverflow);
+    let function_count = count(placed_functions.len())?;
+    let mut totals = [0u32; 3];
+    let mut functions = Vec::with_capacity(placed_functions.len());
     // Streamed witnesses are produced in the same order as placed_functions.
     // Match by index first in O(1), with linear fallback if reordered.
     for (index, placed) in placed_functions.iter().enumerate() {
@@ -1334,29 +1332,166 @@ fn witness_builder(
         if u64::from(witness.code_byte_count) > placed.byte_count {
             return Err(WitnessCodecError::TableRangeMismatch);
         }
-        let descriptor = FunctionWitnessDescriptor {
-            machine_id: placed.machine.get(),
-            section_offset: u32::try_from(placed.section_offset)
-                .map_err(|_| WitnessCodecError::CountOverflow)?,
-            code_byte_count: witness.code_byte_count,
-            prologue_len: witness.prologue_len,
-            epilogue_count: witness.epilogue_count,
-            committed_frame_bytes: witness.committed_frame_bytes,
-            red_zone_bytes: witness.red_zone_bytes,
-            stack_probe_touches: witness.stack_probe_touches,
-            callee_saved_gpr_mask: witness.callee_saved_gpr_mask,
-            callee_saved_vec_mask: witness.callee_saved_vec_mask,
-            function_flags: witness.function_flags,
-        };
-        builder.push_function(
-            descriptor,
-            &witness.op_spans,
-            &witness.homes,
-            &witness.obligations,
-        )?;
+        let offset =
+            u32::try_from(placed.section_offset).map_err(|_| WitnessCodecError::CountOverflow)?;
+        let lengths = [
+            count(witness.op_spans.len())?,
+            count(witness.homes.len())?,
+            count(witness.obligations.len())?,
+        ];
+        functions.push((witness, offset, totals, lengths));
+        for (total, length) in totals.iter_mut().zip(lengths) {
+            *total = total
+                .checked_add(length)
+                .ok_or(WitnessCodecError::CountOverflow)?;
+        }
     }
-
-    Ok(builder)
+    // The v1 tables are column groups. Assign each function its final slices
+    // before dispatch so workers never relocate rows or hash partial payloads.
+    let widths = [
+        FUNCTION_HEADER_BYTES,
+        OP_SPAN_BYTES,
+        HOME_ENTRY_BYTES,
+        OBLIGATION_ENTRY_BYTES,
+    ];
+    let counts = [function_count, totals[0], totals[1], totals[2]];
+    let mut sizes = [0usize; 4];
+    let mut length = HEADER_BYTES + COMMITMENT_BYTES;
+    for ((size, width), rows) in sizes.iter_mut().zip(widths).zip(counts) {
+        *size = width
+            .checked_mul(rows as usize)
+            .ok_or(WitnessCodecError::CountOverflow)?;
+        length = length
+            .checked_add(*size)
+            .ok_or(WitnessCodecError::CountOverflow)?;
+    }
+    let mut output = vec![0u8; length];
+    let (payload, commitment) = output.split_at_mut(length - COMMITMENT_BYTES);
+    let (header, tables) = payload.split_at_mut(HEADER_BYTES);
+    let digest = compute_text_digest_with(text_bytes, &WorkerBudgetExecutor);
+    let mut cursor = header;
+    for field in [
+        WITNESS_MAGIC.as_slice(),
+        &WITNESS_REVISION.to_le_bytes(),
+        &[arch.as_u8(), abi.as_u8(), 0, 0],
+        &psi.vocabulary_marker.get().to_le_bytes(),
+        &[0, 0],
+        psi.program_fingerprint.as_bytes(),
+        &digest,
+        &function_count.to_le_bytes(),
+        &totals[0].to_le_bytes(),
+        &totals[1].to_le_bytes(),
+        &totals[2].to_le_bytes(),
+    ] {
+        let (dest, rest) = cursor.split_at_mut(field.len());
+        dest.copy_from_slice(field);
+        cursor = rest;
+    }
+    let (headers, rest) = tables.split_at_mut(sizes[0]);
+    let (mut spans, rest) = rest.split_at_mut(sizes[1]);
+    let (mut homes, mut obligations) = rest.split_at_mut(sizes[2]);
+    let mut jobs = Vec::with_capacity(functions.len());
+    for (function, header) in functions.into_iter().zip(
+        headers
+            .as_chunks_mut::<FUNCTION_HEADER_BYTES>()
+            .0
+            .iter_mut(),
+    ) {
+        let lengths = function.3;
+        let (span_rows, rest) = spans.split_at_mut(lengths[0] as usize * OP_SPAN_BYTES);
+        spans = rest;
+        let (home_rows, rest) = homes.split_at_mut(lengths[1] as usize * HOME_ENTRY_BYTES);
+        homes = rest;
+        let (obligation_rows, rest) =
+            obligations.split_at_mut(lengths[2] as usize * OBLIGATION_ENTRY_BYTES);
+        obligations = rest;
+        jobs.push((function, header, span_rows, home_rows, obligation_rows));
+    }
+    jobs.into_par_iter().try_for_each(
+        |((witness, offset, starts, lengths), header, spans, homes, obligations)| {
+            if witness.function_flags & !FUNCTION_FLAG_KNOWN_MASK != 0 {
+                return Err(WitnessCodecError::UnknownFlagBits);
+            }
+            header[..8].copy_from_slice(&witness.machine.get().to_le_bytes());
+            for (row, field) in header[8..36].as_chunks_mut::<4>().0.iter_mut().zip([
+                offset,
+                witness.code_byte_count,
+                witness.prologue_len,
+                witness.committed_frame_bytes,
+                witness.stack_probe_touches,
+                witness.callee_saved_gpr_mask,
+                witness.callee_saved_vec_mask,
+            ]) {
+                row.copy_from_slice(&field.to_le_bytes());
+            }
+            header[36..38].copy_from_slice(&witness.epilogue_count.to_le_bytes());
+            header[38..40].copy_from_slice(&witness.red_zone_bytes.to_le_bytes());
+            header[40..42].copy_from_slice(&witness.function_flags.to_le_bytes());
+            for ((row, start), len) in header[44..]
+                .as_chunks_mut::<8>()
+                .0
+                .iter_mut()
+                .zip(starts)
+                .zip(lengths)
+            {
+                row[..4].copy_from_slice(&start.to_le_bytes());
+                row[4..].copy_from_slice(&len.to_le_bytes());
+            }
+            for (row, span) in spans
+                .as_chunks_mut::<OP_SPAN_BYTES>()
+                .0
+                .iter_mut()
+                .zip(witness.op_spans.iter())
+            {
+                if span.flags & !OP_SPAN_FLAG_KNOWN_MASK != 0 {
+                    return Err(WitnessCodecError::UnknownFlagBits);
+                }
+                row[0..4].copy_from_slice(&span.psi_op_id.to_le_bytes());
+                row[4..8].copy_from_slice(&span.code_offset.to_le_bytes());
+                row[8..12].copy_from_slice(&span.code_len.to_le_bytes());
+                row[12..14].copy_from_slice(&span.flags.to_le_bytes());
+            }
+            for (row, home) in homes
+                .as_chunks_mut::<HOME_ENTRY_BYTES>()
+                .0
+                .iter_mut()
+                .zip(witness.homes.iter())
+            {
+                if home.home_flags & !HOME_FLAG_KNOWN_MASK != 0 {
+                    return Err(WitnessCodecError::UnknownFlagBits);
+                }
+                row[0..4].copy_from_slice(&home.psi_value_id.to_le_bytes());
+                row[4] = home.home_kind.as_u8();
+                row[5] = home.home_flags;
+                row[6..8].copy_from_slice(&home.reg_or_slot.to_le_bytes());
+                row[8..12].copy_from_slice(&home.live_start.to_le_bytes());
+                row[12..16].copy_from_slice(&home.live_end.to_le_bytes());
+            }
+            for (row, obligation) in obligations
+                .as_chunks_mut::<OBLIGATION_ENTRY_BYTES>()
+                .0
+                .iter_mut()
+                .zip(witness.obligations.iter())
+            {
+                if obligation.flags & !OBLIGATION_FLAG_KNOWN_MASK != 0 {
+                    return Err(WitnessCodecError::UnknownFlagBits);
+                }
+                row[0..4].copy_from_slice(&obligation.obligation_id.to_le_bytes());
+                row[4] = obligation.kind.as_u8();
+                row[5] = obligation.flags;
+                row[6..8].copy_from_slice(&0u16.to_le_bytes());
+                row[8..12].copy_from_slice(&obligation.owner_machine_id.to_le_bytes());
+                row[12..16].copy_from_slice(&obligation.cert_or_trap_offset.to_le_bytes());
+                row[16..20].copy_from_slice(&obligation.psi_op_id.to_le_bytes());
+            }
+            Ok(())
+        },
+    )?;
+    commitment.copy_from_slice(&compute_witness_commitment_with(
+        payload,
+        &WorkerBudgetExecutor,
+    ));
+    Ok(output.into())
 }
 
 #[cfg(test)]
@@ -1456,41 +1591,89 @@ mod tests {
             program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([17; 32]),
         };
         let target = target::TargetProfile::LinuxX64.native_target();
-        let machine = MachineId::new(1).unwrap();
+        let mut placed = Vec::new();
+        let mut streamed = Vec::new();
         let text = vec![0x90; 262144];
-        let placed = [PlacedFunctionFragment {
-            source_function_index: 0,
-            machine,
-            section_offset: 0,
-            byte_count: text.len() as u64,
-            blocks: vec![],
-        }];
-        let streamed = [StreamedFunctionWitness {
-            machine,
-            code_byte_count: text.len() as u32,
-            prologue_len: 0,
-            epilogue_count: 0,
-            committed_frame_bytes: 0,
-            red_zone_bytes: 0,
-            stack_probe_touches: 0,
-            callee_saved_gpr_mask: 0,
-            callee_saved_vec_mask: 0,
-            function_flags: 0,
-            op_spans: (0..16384)
-                .map(|index| OpSpan {
-                    psi_op_id: index + 1,
-                    code_offset: index * 16,
-                    code_len: 16,
-                    flags: OP_SPAN_FLAG_BODY_OP,
-                })
-                .collect(),
-            homes: Arc::from([]),
-            obligations: Arc::from([]),
-        }];
-        let serial = witness_builder(psi, target, &placed, &streamed)
-            .unwrap()
-            .finish(&text)
-            .unwrap();
+        for ordinal in 0..64u32 {
+            let machine = MachineId::new(u64::from(ordinal) + 1).unwrap();
+            placed.push(PlacedFunctionFragment {
+                source_function_index: u64::from(ordinal),
+                machine,
+                section_offset: u64::from(ordinal) * 4096,
+                byte_count: 4096,
+                blocks: vec![],
+            });
+            streamed.push(StreamedFunctionWitness {
+                machine,
+                code_byte_count: 4096,
+                prologue_len: 0,
+                epilogue_count: 0,
+                committed_frame_bytes: 0,
+                red_zone_bytes: 0,
+                stack_probe_touches: 0,
+                callee_saved_gpr_mask: 0,
+                callee_saved_vec_mask: 0,
+                function_flags: 0,
+                op_spans: (0..256)
+                    .map(|index| OpSpan {
+                        psi_op_id: index + 1,
+                        code_offset: index * 16,
+                        code_len: 16,
+                        flags: OP_SPAN_FLAG_BODY_OP,
+                    })
+                    .collect(),
+                homes: Arc::from([HomeEntry {
+                    psi_value_id: ordinal + 1,
+                    home_kind: HomeKind::Gpr,
+                    home_flags: HOME_FLAG_OP_RESULT,
+                    reg_or_slot: 5,
+                    live_start: 16,
+                    live_end: 48,
+                }]),
+                obligations: Arc::from([ObligationEntry {
+                    obligation_id: ordinal + 2,
+                    kind: ObligationKind::HardwareTrap,
+                    flags: OBLIGATION_FLAG_DOMINATING_BRANCH,
+                    owner_machine_id: ordinal + 1,
+                    cert_or_trap_offset: 32,
+                    psi_op_id: 3,
+                }]),
+            });
+        }
+        use native_pcc_witness::{FunctionWitnessDescriptor, WitnessBuilder};
+        let (arch, abi) = target_witness_arch_and_abi(target).unwrap();
+        let mut builder = WitnessBuilder::new(
+            arch,
+            abi,
+            psi.vocabulary_marker.get(),
+            *psi.program_fingerprint.as_bytes(),
+        )
+        .unwrap();
+        for (placed, witness) in placed.iter().zip(&streamed) {
+            let descriptor = FunctionWitnessDescriptor {
+                machine_id: placed.machine.get(),
+                section_offset: u32::try_from(placed.section_offset).unwrap(),
+                code_byte_count: witness.code_byte_count,
+                prologue_len: witness.prologue_len,
+                epilogue_count: witness.epilogue_count,
+                committed_frame_bytes: witness.committed_frame_bytes,
+                red_zone_bytes: witness.red_zone_bytes,
+                stack_probe_touches: witness.stack_probe_touches,
+                callee_saved_gpr_mask: witness.callee_saved_gpr_mask,
+                callee_saved_vec_mask: witness.callee_saved_vec_mask,
+                function_flags: witness.function_flags,
+            };
+            builder
+                .push_function(
+                    descriptor,
+                    &witness.op_spans,
+                    &witness.homes,
+                    &witness.obligations,
+                )
+                .unwrap();
+        }
+
+        let serial = builder.finish(&text).unwrap();
         let digest = native_pcc_witness::compute_text_digest(&text);
         for workers in [1, 4, 16] {
             let result = worker_budget::ExecutionBudget::with_workers(workers)
