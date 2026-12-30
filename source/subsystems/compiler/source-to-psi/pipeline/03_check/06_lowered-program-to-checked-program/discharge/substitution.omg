@@ -1143,7 +1143,7 @@ machine scalar_term_type_row(
                             int_carrier: 0u8,
                             int_sign: 0u8,
                             float_format: 0u8,
-                            int_bits: 0u16,
+                            int_bits: 8u16,
                             callable_contract_id: 0u64
                         }
                     },
@@ -1155,7 +1155,7 @@ machine scalar_term_type_row(
                             int_carrier: 0u8,
                             int_sign: 0u8,
                             float_format: 0u8,
-                            int_bits: 0u16,
+                            int_bits: 8u16,
                             callable_contract_id: 0u64
                         }
                     },
@@ -1167,7 +1167,7 @@ machine scalar_term_type_row(
                             int_carrier: 0u8,
                             int_sign: 0u8,
                             float_format: 0u8,
-                            int_bits: 0u16,
+                            int_bits: 8u16,
                             callable_contract_id: 0u64
                         }
                     },
@@ -1179,7 +1179,7 @@ machine scalar_term_type_row(
                             int_carrier: 0u8,
                             int_sign: 0u8,
                             float_format: 0u8,
-                            int_bits: 0u16,
+                            int_bits: 8u16,
                             callable_contract_id: 0u64
                         }
                     },
@@ -1191,7 +1191,7 @@ machine scalar_term_type_row(
                             int_carrier: 0u8,
                             int_sign: 0u8,
                             float_format: 0u8,
-                            int_bits: 0u16,
+                            int_bits: 8u16,
                             callable_contract_id: 0u64
                         }
                     },
@@ -1203,7 +1203,7 @@ machine scalar_term_type_row(
                             int_carrier: 0u8,
                             int_sign: 0u8,
                             float_format: 0u8,
-                            int_bits: 0u16,
+                            int_bits: 8u16,
                             callable_contract_id: 0u64
                         }
                     },
@@ -1215,7 +1215,7 @@ machine scalar_term_type_row(
                             int_carrier: 0u8,
                             int_sign: 0u8,
                             float_format: 0u8,
-                            int_bits: 0u16,
+                            int_bits: 8u16,
                             callable_contract_id: 0u64
                         }
                     },
@@ -1227,7 +1227,7 @@ machine scalar_term_type_row(
                             int_carrier: 0u8,
                             int_sign: 0u8,
                             float_format: 0u8,
-                            int_bits: 0u16,
+                            int_bits: 8u16,
                             callable_contract_id: 0u64
                         }
                     },

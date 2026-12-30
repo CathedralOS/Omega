@@ -25,30 +25,13 @@ public machine test_store_opcodes()
     satisfies StorageOperationsTests::run
     crashes? Trap
 {
-    // StoreStructuralField opcode selection (Format 332: always canonical 78; Vacant+streaming rejected).
-    let s_vac: |storage_operations|::OpcodeSelection = |storage_operations|::select_store_structural_field_opcode(
-        |storage_operations|::DISPOSITION_VACANT,
-        false
-    );
-    assert_true(s_vac.code == |storage_operations|::OK && s_vac.opcode == 78u8);
-    let s_rep: |storage_operations|::OpcodeSelection = |storage_operations|::select_store_structural_field_opcode(
-        |storage_operations|::DISPOSITION_REPLACE_DISCARDABLE,
-        false
-    );
-    assert_true(s_rep.code == |storage_operations|::OK && s_rep.opcode == 78u8);
-    let s_str: |storage_operations|::OpcodeSelection = |storage_operations|::select_store_structural_field_opcode(
-        |storage_operations|::DISPOSITION_REPLACE_DISCARDABLE,
-        true
-    );
-    assert_true(s_str.code == |storage_operations|::OK && s_str.opcode == 78u8);
-    let s_bad: |storage_operations|::OpcodeSelection = |storage_operations|::select_store_structural_field_opcode(
-        |storage_operations|::DISPOSITION_VACANT,
-        true
-    );
-    assert_true(s_bad.code == |storage_operations|::ERR_STREAMING_REQUIRES_REPLACE);
-
-    let invalid: |storage_operations|::OpcodeSelection = |storage_operations|::select_store_structural_field_opcode(2u8, false);
-    assert_true(invalid.code == |storage_operations|::ERR_INVALID_DISPOSITION);
+    assert_true(|storage_operations|::OP_STORE_STRUCTURAL_FIELD == 78u8);
+    assert_true(|storage_operations|::validate_store_structural_field(|storage_operations|::DISPOSITION_VACANT, false) == |storage_operations|::OK);
+    assert_true(|storage_operations|::validate_store_structural_field(|storage_operations|::DISPOSITION_REPLACE_DISCARDABLE, false) == |storage_operations|::OK);
+    assert_true(|storage_operations|::validate_store_structural_field(|storage_operations|::DISPOSITION_REPLACE_DISCARDABLE, true) == |storage_operations|::OK);
+    assert_true(|storage_operations|::validate_store_structural_field(|storage_operations|::DISPOSITION_VACANT, true) == |storage_operations|::ERR_STREAMING_REQUIRES_REPLACE);
+    assert_true(|storage_operations|::validate_store_structural_field(2u8, false) == |storage_operations|::ERR_INVALID_DISPOSITION);
+    assert_true(|storage_operations|::validate_store_structural_field(2u8, true) == |storage_operations|::ERR_INVALID_DISPOSITION);
 }
 
 public machine test_primitive_store_uses_canonical_tag_and_rejects_retired_tags()

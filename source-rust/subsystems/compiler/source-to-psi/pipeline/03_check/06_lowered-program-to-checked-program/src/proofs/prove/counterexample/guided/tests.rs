@@ -608,13 +608,16 @@ fn guided_endpoint_models_witness_low_and_high_across_chained_disjunctions() {
         semantic_vocabulary::IntegerValue::Unsigned(20),
         semantic_vocabulary::IntegerValue::Unsigned(21),
     ];
-    let models = prover.validated_endpoint_values(
+    let models = prover.validated_endpoint_values_for_targets(
         out_id,
         &out,
         int,
-        semantic_vocabulary::IntegerValue::Unsigned(0),
-        semantic_vocabulary::IntegerValue::Unsigned(u64::MAX as u128),
+        (
+            semantic_vocabulary::IntegerValue::Unsigned(0),
+            semantic_vocabulary::IntegerValue::Unsigned(u64::MAX as u128),
+        ),
         &cands,
+        [cands.first().copied(), cands.last().copied()],
     );
     // Positive: concrete models witness both 10 and 20 through the two chained disjunctions.
     assert_eq!(

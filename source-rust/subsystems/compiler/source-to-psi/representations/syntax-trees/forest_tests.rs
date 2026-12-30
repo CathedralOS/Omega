@@ -3,7 +3,7 @@
 use crate::SyntaxEquivalent;
 use crate::SyntaxTrees;
 use crate::expression::{
-    ExpressionHandle, ExpressionNode, TableCallExpression, TableMemberExpression,
+    self, ExpressionHandle, ExpressionNode, TableCallExpression, TableMemberExpression,
 };
 use crate::identifier::Identifier;
 use crate::item::{
@@ -454,7 +454,7 @@ fn syntax_trees_adopt_page_preserves_statement_call_arguments() {
         .append_identifier_path_member(Identifier::generated("non_negative"));
     let expression = file
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
+        .insert(ExpressionNode::Call(expression::CallRow::new(
             TableCallExpression {
                 callee,
                 target_is_static: false,
@@ -554,7 +554,7 @@ fn syntax_trees_adopt_page_preserves_nested_expression_argument_spans() {
     );
     let nested_call = file
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
+        .insert(ExpressionNode::Call(expression::CallRow::new(
             TableCallExpression {
                 callee: nested_callee,
                 target_is_static: false,
@@ -584,7 +584,7 @@ fn syntax_trees_adopt_page_preserves_nested_expression_argument_spans() {
     });
     let max_call = file
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
+        .insert(ExpressionNode::Call(expression::CallRow::new(
             TableCallExpression {
                 callee: max_callee,
                 target_is_static: false,

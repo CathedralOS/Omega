@@ -469,7 +469,7 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
         let param0 = boundary.structural_parameters.first()?;
         let value_type = self.analysis.type_index().find(param0.structural_type)?;
         let ident = self.module.identities.text(value_type.declaration_identity);
-        (matches!(ident, Some("toolchain::Extent" | "toolchain::BackedRange"))
+        (matches!(ident, Some("toolchain::BackedRange"))
             || crate::references::resident_references::backing_range_region_field(
                 self.module,
                 param0.structural_type,

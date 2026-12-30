@@ -121,7 +121,7 @@ impl SideTableBuildInterval {
     }
 
     /// Rejoin a retained Build activation declaration directly against frozen
-    /// `SyntaxTrees` + `SourceMap` without touching legacy `TypedTrees`.
+    /// `SyntaxTrees` + `SourceMap`.
     pub fn rejoin_build_activation(
         &self,
         subject: Option<PackageKeyIdentity>,
@@ -191,7 +191,7 @@ impl SideTableBuildInterval {
     }
 
     /// Collect all rejoinable `const` declaration coordinates directly from
-    /// frozen `SyntaxTrees` + `SourceMap` without touching legacy `TypedTrees`.
+    /// frozen `SyntaxTrees` + `SourceMap`.
     pub fn rejoinable_const_declarations(&self) -> Vec<(source_admission::SourceFile, Span, u64)> {
         use syntax_trees::item::Item;
 
@@ -238,7 +238,7 @@ impl SideTableBuildInterval {
 
     /// Returns whether the user Build sources declare any boundary trait,
     /// conformance, or non-entry top-level machine directly from frozen
-    /// `SyntaxTrees` + `SourceMap` without touching legacy `TypedTrees`.
+    /// `SyntaxTrees` + `SourceMap`.
     pub fn requires_provisional_subject_check(
         &self,
         build_sources: &[SourceId],
@@ -353,7 +353,7 @@ impl SideTableBuildInterval {
 
     /// Select the Build entry and run Stages 04–07 with an explicit
     /// [`crate::ProofSession`] (used when emitting explicit shipped stdlib
-    /// Format 330 Build `.psi` artifacts).
+    /// Format 332 Build `.psi` artifacts).
     pub fn judge_and_publish_with_proof_session(
         self,
         entry: BuildEntry<'_>,
@@ -777,8 +777,7 @@ impl SideTableBuildInterval {
     }
 
     /// Check every user machine and conformance in this Build interval via
-    /// Stages `04 -> 05 -> 06` (`entry_specialization: None`) without
-    /// constructing legacy `TypedTrees`.
+    /// Stages `04 -> 05 -> 06` (`entry_specialization: None`).
     pub fn check_whole_subject_with_timings(
         self,
         timings: &mut CompileTimings,
@@ -1238,7 +1237,7 @@ fn resolve_build_provider_readiness_backings(
     Ok(resolved_backings)
 }
 
-/// Zero-`TypedTrees` checked Build invocation produced from a [`SideTableBuildInterval`]
+/// Checked Build invocation produced from a [`SideTableBuildInterval`]
 /// through Stages `04 -> 05 -> 06 -> 07`.
 pub struct SideTableBuildInvocation {
     pub accepted: Arc<crate::publication::AcceptedTerminalSummary>,
@@ -1303,7 +1302,7 @@ fn validate_side_table_build_receiver(
         .ok_or(invalid)
 }
 
-/// Complete zero-`TypedTrees` Build compilation judgment carrying the published
+/// Complete Build compilation judgment carrying the published
 /// invocation summary, executable Psi program, declaration usage, and stats.
 pub struct SideTableBuildJudgment {
     pub invocation: SideTableBuildInvocation,
@@ -1311,7 +1310,7 @@ pub struct SideTableBuildJudgment {
     pub stats: crate::driver::frontend_stats::FrontendStageStats,
 }
 
-/// Zero-`TypedTrees` Product declaration frontier backed by frozen
+/// Product declaration frontier backed by frozen
 /// [`syntax_trees::SyntaxTrees`] and Stage 02–03 additive side-tables.
 #[cfg(test)]
 pub(crate) struct SideTableProductDeclarations {
@@ -1321,7 +1320,7 @@ pub(crate) struct SideTableProductDeclarations {
 #[cfg(test)]
 impl SideTableProductDeclarations {
     /// Rejoin a Build query's authored locations to this admitted side-table
-    /// declaration frontier without touching legacy `TypedTrees`.
+    /// declaration frontier.
     pub(crate) fn rejoin_product_query_origin(
         &self,
         authored: &crate::source_inputs::SourceMap,
@@ -1836,7 +1835,7 @@ impl ProductDeclarationSource {
     }
 
     /// Resolve and type Product declarations directly over frozen `SyntaxTrees`
-    /// and Stage 02–03 additive side-tables without constructing `TypedTrees`.
+    /// and Stage 02–03 additive side-tables.
     #[cfg(test)]
     pub(crate) fn prepare_side_table(
         self,
@@ -1867,7 +1866,7 @@ impl BuildStageSource {
     }
 
     /// Resolve and type this Build stage directly over frozen `SyntaxTrees` and
-    /// Stage 02–03 additive side-tables without constructing legacy `TypedTrees`.
+    /// Stage 02–03 additive side-tables.
     pub fn prepare_side_table(
         self,
         providers: &crate::InterpretedProviderSelections,
@@ -2188,7 +2187,7 @@ mod tests {
                 )
             })
             .expect(
-                "Build stage should compile, judge, and publish Invocation Psi without TypedTrees",
+                "Build stage should compile, judge, and publish Invocation Psi via additive side-tables",
             );
         assert!(judged.invocation.accepted.is_invocation());
         assert!(judged.invocation.accepted.source_map().is_some());

@@ -347,6 +347,8 @@ public machine emit_alpha_image(
         !entry_ok || !has_realization -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
         bound.target_arch != |bound_ir|::BOUND_ARCH_ALPHA || bound.abi != |bound_ir|::BOUND_ABI_ALPHA || bound.frame_protocol_codec != |bound_ir|::BOUND_CODEC_ALPHA ->
             failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
+        bound.function_count > bf_functions.length || bound.parameter_move_count > bf_parameter_moves.length || bound.block_count > bf_blocks.length || bound.block_count > bf_terminators.length || bound.instruction_count > bf_instructions.length || bound.trapping.count > bf_trapping.length || bound.arguments.count > bf_arg_rows.length ->
+            failed_emit(EMIT_REFUSAL_INVALID_SPAN, 0u64, selected_profile),
         _ ->
             encode_alpha_tiered(
                 literal_bytes,

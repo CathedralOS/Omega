@@ -1,4 +1,4 @@
-//! Explicit Format 330 Build `.psi` encoding and zero-copy `mmap` decoding for
+//! Explicit Format 332 Build `.psi` encoding and zero-copy `mmap` decoding for
 //! bundled `omega::` stdlib packages (`stdlib/build/<pkg>.psi`).
 //!
 //! No source bytes are duplicated inside the companion: every `SourceFile` is
@@ -77,7 +77,7 @@ pub struct StdlibBuildCompanion {
     pub resolved_provider_backings: Vec<ResolvedBuildProviderBacking>,
 }
 
-/// Inputs for emitting one explicit shipped Format 330 stdlib Build `.psi`.
+/// Inputs for emitting one explicit shipped Format 332 stdlib Build `.psi`.
 pub struct StdlibBuildEmissionInputs<'a> {
     pub judgment: &'a SideTableBuildJudgment,
     pub ledger: terminal_codec::proof_ledger::ProofLedger,
@@ -227,7 +227,7 @@ fn collect_build_transfers_for_module(
     transfers
 }
 
-/// Encodes a fully checked stdlib Build invocation as an explicit Format 330
+/// Encodes a fully checked stdlib Build invocation as an explicit Format 332
 /// `PSIART\0\0` + Section 6 `PSIALN\0\0` rev 3 `.psi` byte stream.
 pub fn encode_stdlib_build_psi(inputs: StdlibBuildEmissionInputs<'_>) -> Result<Vec<u8>, String> {
     let StdlibBuildEmissionInputs {
@@ -413,7 +413,7 @@ pub fn encode_stdlib_build_psi(inputs: StdlibBuildEmissionInputs<'_>) -> Result<
     Ok(sealed.to_bytes())
 }
 
-/// Decodes a verified shipped Format 330 stdlib Build `.psi` directly from a
+/// Decodes a verified shipped Format 332 stdlib Build `.psi` directly from a
 /// memory-mapped byte slice and binds its reconstructed `SourceMap` to the
 /// caller's live captured source trees. Fails closed (`None`) on any mismatch.
 pub fn decode_stdlib_build_psi<F>(

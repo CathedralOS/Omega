@@ -11,7 +11,7 @@ and typing loop for deferred bodies.
 | --- | --- |
 | [Lex and parse one file](../driver/parse_source_batch/parse_source_batch.rs) | The [lexer](00_ingest/00_source-files-to-tokens/src/lexer.rs) emits tokens; the [parser](00_ingest/01_tokens-to-syntax-trees/src/parser.rs) consumes them and returns a syntax page before the worker reuses scratch memory. |
 | [Resolve names](00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/lib.rs) | Syntax pages receive an additive [resolved side-table](../representations/symbol-resolved-trees/side_table.rs). |
-| [Type declarations and bodies](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table.rs) | Resolved syntax receives an additive [typed side-table](../representations/typed-trees/side_table.rs). |
+| [Type declarations and bodies](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table/side_table.rs) | Resolved syntax receives an additive [typed side-table](../representations/typed-trees/side_table.rs). |
 | [Prepare source inputs](01_analyze/04_typed-trees-to-prepared-typed-trees/src/side_table_preparation.rs) | After [compile-time evaluation](../compile_time_invocations/compile_time_invocations.rs), ordered passes produce the [prepared side-table](../representations/prepared-source/side_table.rs) for stage 05. |
 | [Lower to Terminal](02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/side_table_lowering.rs) | Frozen syntax plus side-tables become the [complete checker input](../representations/lowered-program/lowered_program.rs), including demanded generic bodies and proof records. |
 | [Check the program](03_check/06_lowered-program-to-checked-program/src/verdict/verdict.rs) | The checker verifies the lowered input and produces its verdict and proof records. The [accepted-source factory](03_check/07_checked-program-to-psi/src/production/accepted.rs) binds that verdict to its source. |
@@ -571,7 +571,7 @@ leaves with exact constructor and field owners. Closed integer/Boolean machine
 calls also evaluate in these leaves, and scalar `f32`/`f64` constants also
 support nested helper calls and Boolean-selected results while keeping exact
 bits (still ineligible as generic/domain indices). The
-[initializer admission owner](../compile_time_invocations/constants/initializers.rs)
+[initializer admission owner](../compile_time_invocations/constants/side_table.rs)
 verifies crash freedom before execution and again on receiving replay. Closed
 type- and const-generic helper calls use ordinary checked specialization
 (including nested integer, Boolean and float calls); detached recipes keep the
@@ -660,16 +660,15 @@ The former corpus tested these rules under `pass/modules/`:
 `comparison_machine_indices`, `boolean_equality_indices` and
 `aggregate_machine_indices`.
 
-[Resolution](00_ingest/02_syntax-trees-to-symbol-resolved-trees/resolve.rs) owns
-declaration identity and lexical lookup—not type checking, borrow rules, proofs
-or runtime support. Its private
-[generic-data normalization](00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/generic_data.rs)
-closes eligible data applications before stamping names without introducing new
-public representations. Known-builtin anonymous remainder formation checks
-before reduction and declines if an authored operator name could apply. Each
-rewritten application keeps its original base/arguments at the use site, copies
-remap those origins rather than minting authored roots, cloned attached methods
-keep their template and closed owner, and missing or ambiguous templates fail.
+[Resolution](00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/lib.rs) owns
+declaration identity and lexical lookup over frozen syntax trees—not type
+checking, borrow rules, proofs or runtime support. Stage 02 records resolved
+bindings in its additive side-table without mutating or cloning `SyntaxTrees`.
+Known-builtin anonymous remainder formation checks before reduction and
+declines if an authored operator name could apply. Closed generic applications
+preserve their original base/arguments at the use site, copies remap those
+origins rather than minting authored roots, attached methods keep their
+template and closed owner, and missing or ambiguous templates fail.
 [Build-time evaluation](../compile_time_invocations/compile_time_invocations.rs)
 owns the single-use pre/post-typing continuation and its ordered
 const/layout/wire work; orchestration cannot recombine its rows or reuse its
@@ -702,14 +701,14 @@ contract; bodylessness, reach or catalog membership never synthesizes one.
 
 ## Typing and source custody
 
-[Typing](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table.rs) checks
+[Typing](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table/side_table.rs) checks
 type identity and compatibility and builds typed signatures and contracts so
 checking never reparses syntax. A typed reference is not an active loan, and a
 type's cleanup rule is not a drop schedule; proofs, flow invalidation and ABI
 layout run later.
 
 The typing coordinator orders declaration lowering and finalization.
-[Declarations](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table/declarations.rs)
+[Declarations](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table/declarations/declarations.rs)
 own header selection, lifetime arguments, implementation parameter binding,
 type parameters, callable signatures, and publication; proposition definitions
 live with declarations while proposition applications remain expressions.
@@ -722,7 +721,7 @@ Missing measure-body field selectors bind through the measure parameter's
 declared nominal type, leaving existing nonzero selectors intact without
 replacing conflicting IDs by spelling.
 
-[Call-result typing](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/expressions/call_and_product_selections.rs)
+[Call-result typing](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table/expressions/calls/calls.rs)
 picks computed-receiver methods from the producer's declared return type after
 lowering receiver children—never from its body or a returned-place proof—while
 keeping resolved pattern-bound call targets and root/member identity.

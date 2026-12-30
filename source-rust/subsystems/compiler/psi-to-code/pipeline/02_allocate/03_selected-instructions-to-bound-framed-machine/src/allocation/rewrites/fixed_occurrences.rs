@@ -98,7 +98,6 @@ pub fn materialize_selected_fixed_occurrences(
         FixedOccurrenceScratch::default,
         |scratch, index| {
             process_single_function_fixed_occurrences(
-                function_count,
                 &base_plan.functions[index],
                 index,
                 function_count,
@@ -139,7 +138,6 @@ pub(crate) fn materialize_single_function_fixed_occurrences(
     }
     let copy_rows = resolve_copy_rows(environment)?;
     process_single_function_fixed_occurrences(
-        1,
         function,
         function_index,
         function_count,
@@ -174,7 +172,6 @@ fn resolve_copy_rows(
 }
 
 fn process_single_function_fixed_occurrences(
-    roster_size: usize,
     function: &SelectedFunction,
     function_index: usize,
     function_count: usize,
@@ -281,7 +278,7 @@ fn process_single_function_fixed_occurrences(
         .ok_or(FixedOccurrencesError::IdentityOverflow)?;
     let required_budget =
         selected_instruction_analyses::rewriting::required_function_rewrite_budget(
-            roster_size,
+            function_count,
             function,
             budget,
         )

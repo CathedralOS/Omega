@@ -1,5 +1,5 @@
 // Entry point for `psi/artifact/wire/codecs/storage/storage_operations`
-// (opcode selection for `block_wire/storage_operations.rs`).
+// (structural store validation for `block_wire/storage_operations.rs`).
 // Directory map:
 // - `storage_operations.omg`: structural store validation
 // - `place_operations.omg`: place operation wire encoding and decoding
@@ -22,26 +22,15 @@ public const OP_STORE_STRUCTURAL_FIELD: u8 = 78u8;
 public const DISPOSITION_VACANT: u8 = 0u8;
 public const DISPOSITION_REPLACE_DISCARDABLE: u8 = 1u8;
 
-public data OpcodeSelection [copy] {
-    code: u32;
-    opcode: u8;
-}
-
-public machine select_store_structural_field_opcode(
+// All structural stores use tag 78. Only replacement may stream.
+public machine validate_store_structural_field(
     disposition: u8,
     streaming: bool8
-) -> OpcodeSelection {
-    let outcome: OpcodeSelection = match disposition == DISPOSITION_VACANT {
-        true ->
-            match streaming {
-                false -> OpcodeSelection { code: OK, opcode: OP_STORE_STRUCTURAL_FIELD },
-                true -> OpcodeSelection { code: ERR_STREAMING_REQUIRES_REPLACE, opcode: 0u8 }
-            },
-        false ->
-            match disposition == DISPOSITION_REPLACE_DISCARDABLE {
-                false -> OpcodeSelection { code: ERR_INVALID_DISPOSITION, opcode: 0u8 },
-                true -> OpcodeSelection { code: OK, opcode: OP_STORE_STRUCTURAL_FIELD }
-            }
-    };
-    outcome
+) -> u32 {
+    transition {
+        disposition == DISPOSITION_REPLACE_DISCARDABLE -> OK,
+        disposition == DISPOSITION_VACANT && !streaming -> OK,
+        disposition == DISPOSITION_VACANT -> ERR_STREAMING_REQUIRES_REPLACE,
+        _ -> ERR_INVALID_DISPOSITION
+    }
 }

@@ -7,8 +7,8 @@ use prepared_source::side_table::{PreparedSideTable, SpecId};
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::expression::{
-    BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression, TableCallExpression,
-    TableMemberExpression, TableMembershipExpression,
+    BinaryOperator, CallRow, ExpressionHandle, ExpressionNode, TableBinaryExpression,
+    TableCallExpression, TableMemberExpression, TableMembershipExpression,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
@@ -458,7 +458,7 @@ pub(super) fn make_call(
         .insert_expression_handles(arguments.iter().copied());
     syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+        .insert(ExpressionNode::Call(CallRow::new(bare_call(
             callee,
             make_identifier(callee_name, source_offset),
             argument_span,
@@ -594,7 +594,7 @@ pub(super) fn make_call_with_arguments(
         .insert_expression_handles(arguments.iter().copied());
     syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+        .insert(ExpressionNode::Call(CallRow::new(bare_call(
             callee,
             target,
             argument_span,

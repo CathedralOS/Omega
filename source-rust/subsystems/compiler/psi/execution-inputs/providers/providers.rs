@@ -664,7 +664,7 @@ mod termination_tests {
         );
         assert!(
             actual == expected,
-            "Format 330 bytes changed across machine waves"
+            "Canonical bytes changed across machine waves"
         );
     }
 

@@ -83,6 +83,18 @@ public machine test_symbolic_arena_and_wave_tables_reuse_adapters()
             );
             require_true(pl.ok && pl.next_scalar_count == 4u64 && pl.next_prop_count == 1u64 && pr_nodes[0u64].kind == |m|::PROP_LESS_OR_EQUAL);
 
+            let wide: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable wave.body_props,
+                |sa|::ScalarTypeRow { kind: |lp_val|::SCALAR_TYPE_BOOLEAN, int_bits: 13u16, .. }
+            );
+            let bool_type: |m|::ScalarTypeLookup = |adapter|::symbolic_map_scalar_type_to_reuse(@wave.body_props, wide);
+            require_true(bool_type.present && bool_type.scalar_type.kind == |m|::SCALAR_KIND_BOOLEAN_BITS && bool_type.scalar_type.fixed_bits == 13u64);
+            let invalid: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable wave.body_props,
+                |sa|::ScalarTypeRow { kind: |lp_val|::SCALAR_TYPE_BOOLEAN, int_bits: 0u16, .. }
+            );
+            require_true(!|adapter|::symbolic_map_scalar_type_to_reuse(@wave.body_props, invalid).present);
+
             // Negative twin: invalid prop handle fails closed!
             let pl_bad: |adapter|::ReusePropLowerResult = |adapter|::symbolic_lower_prop_to_reuse(
                 @wave.body_props,

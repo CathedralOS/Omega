@@ -118,16 +118,11 @@ public machine symbolic_map_scalar_type_to_reuse(
             },
         false ->
             match {
-                lk.row.kind == |lp_val|::SCALAR_TYPE_BOOLEAN -> {
-                    let bool_bits: u64 = match lk.row.int_bits > 0u16 {
-                        true -> lk.row.int_bits as u64,
-                        false -> |m|::BOOLEAN_BYTE_WIDTH
-                    };
+                lk.row.kind == |lp_val|::SCALAR_TYPE_BOOLEAN && lk.row.int_bits > 0u16 && (lk.row.int_bits as u64) <= |m|::MAXIMUM_FIXED_INTEGER_WIDTH ->
                     |m|::ScalarTypeLookup {
                         present: true,
-                        scalar_type: |te|::scalar_type_boolean_bits(bool_bits)
-                    }
-                },
+                        scalar_type: |te|::scalar_type_boolean_bits(lk.row.int_bits as u64)
+                    },
                 lk.row.kind == |lp_val|::SCALAR_TYPE_INTEGER -> map_int_row_to_reuse(lk.row.int_carrier, lk.row.int_sign, lk.row.int_bits),
                 lk.row.kind == |lp_val|::SCALAR_TYPE_IEEE_FLOAT ->
                     match {

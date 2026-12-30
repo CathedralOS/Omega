@@ -505,11 +505,8 @@ impl ExpressionTable {
     }
 
     #[inline]
-    pub fn insert(
-        &mut self,
-        expression: ExpressionNode<std::sync::Arc<TableCallExpression>>,
-    ) -> ExpressionHandle {
-        self.insert_spanned(expression.into_stored(), SourceSpan::default())
+    pub fn insert(&mut self, expression: ExpressionNode) -> ExpressionHandle {
+        self.insert_spanned(expression, SourceSpan::default())
     }
 
     #[inline]
@@ -885,7 +882,7 @@ impl Default for ExpressionTable {
     syntax_trees_derive::SyntaxRelocate,
     record_storage::Record,
 )]
-pub enum ExpressionNode<Call: crate::SyntaxRelocate + crate::SyntaxEquivalent = CallRow> {
+pub enum ExpressionNode {
     Match(TableMatchExpression),
     Block(TableBlockExpression),
     SavedSubject(TableSavedSubject),
@@ -894,7 +891,7 @@ pub enum ExpressionNode<Call: crate::SyntaxRelocate + crate::SyntaxEquivalent = 
     Binary(TableBinaryExpression),
     Boolean(bool),
     Cast(Handle<TableCastExpression>),
-    Call(Call),
+    Call(CallRow),
     Float(FloatSpelling),
     UndeterminedNaN(numeric_literals::FloatFormat),
     Indexed(TableIndexedExpression),

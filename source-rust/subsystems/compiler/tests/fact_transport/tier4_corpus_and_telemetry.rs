@@ -455,7 +455,7 @@ fn tier4_native_fact_transport_distinct_views() {
             .iter_mut()
             .flat_map(|block| &mut block.instructions)
             .filter(|instruction| {
-                !instruction.provenance.obligations.is_empty()
+                !instruction.provenance.obligations_slice().is_empty()
                     && instruction.vreg_uses().count() == 2
             });
         let first = differences.next().expect("first subtraction");
@@ -647,15 +647,15 @@ fn tier4_native_fact_transport_hoisted_lengths() {
     // Keep the recorded access and its type but load from the other base.
     let mut changed = 0;
     for function in selected.functions.iter_mut() {
-        let entry = function.block(function.entry_block).unwrap();
+        let entry_id = function.entry_block;
         let mut lengths = Vec::new();
         for access in &function.memory_accesses {
             if access.byte_offset == 8
                 && access.byte_count == 8
-                && let Some(load) = entry.instruction(access.instruction)
+                && let Some(load) = function.instruction_in_block(entry_id, access.instruction)
                 && load.vreg_uses().count() == 1
                 && load.vreg_defs().count() == 1
-                && load.provenance.operations.is_empty()
+                && load.provenance.operations_slice().is_empty()
             {
                 lengths.push((load.id, access.place, load.vreg_uses().next().unwrap()));
             }
@@ -666,16 +666,12 @@ fn tier4_native_fact_transport_hoisted_lengths() {
         if first_place == second_place || base == other {
             continue;
         }
-        let entry_id = function.entry_block;
-        let load = function
+        let block = function.block_index(entry_id).unwrap();
+        let row = function
             .blocks
-            .iter_mut()
-            .find(|block| block.id == entry_id)
-            .unwrap()
-            .instructions
-            .iter_mut()
-            .find(|row| row.id == *first)
+            .instruction_index_in_block(block, *first)
             .unwrap();
+        let load = &mut function.blocks[block].instructions[row];
         load.operands
             .iter_mut()
             .find(|operand| operand.access.reads())
@@ -752,7 +748,7 @@ fn tier4_native_fact_transport_widened_sum() {
             .iter_mut()
             .flat_map(|block| &mut block.instructions)
             .find(|instruction| {
-                !instruction.provenance.obligations.is_empty()
+                !instruction.provenance.obligations_slice().is_empty()
                     && instruction.vreg_uses().count() == 2
             })
             .expect("exact addition");

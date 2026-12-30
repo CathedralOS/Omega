@@ -1,6 +1,6 @@
 // Unit tests for dispatch proof-selector exposure and `TransitionTargetNode` record round-tripping.
 
-use crate::expression::{ExpressionNode, ExpressionTable, TableCallExpression};
+use crate::expression::{self, ExpressionNode, ExpressionTable, TableCallExpression};
 use crate::identifier::Identifier;
 use crate::statement::{
     StatementNode, StatementTable, TableTransition, TransitionGuardNode, TransitionTargetNode,
@@ -52,7 +52,7 @@ fn statement_table_stores_transition_payloads_as_handles() {
         ))
     });
     let arguments = expressions.insert_expression_handles(values);
-    let call = expressions.insert(ExpressionNode::Call(std::sync::Arc::new(
+    let call = expressions.insert(ExpressionNode::Call(expression::CallRow::new(
         TableCallExpression {
             callee: Default::default(),
             receiver: Default::default(),

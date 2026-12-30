@@ -1013,7 +1013,7 @@ impl<'a> Storage<'a> {
         .map(std::borrow::Cow::Owned)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn new(
         machine: MachineId,
         lowered: &'a TerminalMachine,

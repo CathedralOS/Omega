@@ -8,7 +8,7 @@ use source_text::{SourceId, SourceSpan, Span};
 use symbol_resolved_trees::side_table::{ResolvedSyntaxProgram, SymbolId};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
-    BinaryOperator, ExpressionNode, TableBinaryExpression, TableBorrowExpression,
+    self, BinaryOperator, ExpressionNode, TableBinaryExpression, TableBorrowExpression,
     TableCallExpression, TableMemberExpression,
 };
 use syntax_trees::identifier::Identifier;
@@ -691,7 +691,7 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
         .insert_expression_handles([argument_expression]);
     let call_expression = ast
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
+        .insert(ExpressionNode::Call(expression::CallRow::new(
             TableCallExpression {
                 callee: Default::default(),
                 receiver: Default::default(),
