@@ -1452,6 +1452,30 @@ fn extract_defined_value_id(proposition: &Proposition) -> Option<ValueId> {
     }
 }
 
+/// A folded comparison can replace the entire negation/comparison chain.
+/// Check the live definition against the goal before building a fresh
+/// one-step transport. The hint alone cannot justify missing equalities.
+fn live_comparison_proves_goal(
+    premise: &Proposition,
+    subject: ValueId,
+    definition: &Proposition,
+    goal: &Proposition,
+) -> bool {
+    use semantic_vocabulary::ScalarTerm;
+    if !matches!(GraftContext::extract_boolean_equality(premise),
+        Some((ScalarTerm::Value { id, .. }, true)) if *id == subject)
+    {
+        return false;
+    }
+    let Some((rhs, _)) = extract_value_definition(definition, subject) else {
+        return false;
+    };
+    matches!((rhs, goal),
+        (ScalarTerm::IntegerLessOrEqual { left, right, .. }, Proposition::LessOrEqual(goal_left, goal_right))
+        | (ScalarTerm::IntegerLessThan { left, right, .. }, Proposition::LessThan(goal_left, goal_right))
+        if left.as_ref() == goal_left && right.as_ref() == goal_right)
+}
+
 fn orient_value_definition_node(
     node: std::sync::Arc<terminal_psi::ProofNode>,
     subject_on_left: bool,
@@ -1484,8 +1508,8 @@ struct GraftContext<'a> {
     live_axioms: &'a [&'a Proposition],
     substitutions: &'a [(ValueId, ValueId)],
     elided_booleans: &'a [ElidedBooleanHint],
-    assumption_bucket: super::goals::HypothesisRows<'a, &'a Proposition>,
-    axiom_bucket: super::goals::HypothesisRows<'a, &'a Proposition>,
+    assumption_bucket: &'a super::goals::HypothesisRows<'a, &'a Proposition>,
+    axiom_bucket: &'a super::goals::HypothesisRows<'a, &'a Proposition>,
     used_assumptions: Vec<usize>,
     used_axioms: Vec<usize>,
     has_bound_assumptions: bool,
@@ -1899,6 +1923,7 @@ impl<'a> GraftContext<'a> {
             remap_proposition_with_subst(&premise.conclusion, self.substitutions)?;
         let maybe_direct_premise = self.graft_arc(premise);
         let start_boolean = Self::extract_boolean_equality(&remapped_premise_conclusion);
+        let premise_unwrapped = maybe_direct_premise.is_none();
         let mut live_premise = maybe_direct_premise;
         let mut unwrapped_subject_value: Option<ValueId> = start_boolean.and_then(|(term, _)| {
             if let ScalarTerm::Value { id, .. } = term {
@@ -1908,9 +1933,7 @@ impl<'a> GraftContext<'a> {
             }
         });
 
-        if live_premise.is_none()
-            && let Some((start_term, mut polarity)) = start_boolean
-        {
+        if premise_unwrapped && let Some((start_term, mut polarity)) = start_boolean {
             let mut current = start_term.clone();
             let find_eq_const =
                 |value_id: ValueId| -> Option<(bool, ())> {
@@ -1987,6 +2010,25 @@ impl<'a> GraftContext<'a> {
             }
         }
         let new_premise = live_premise?;
+        if !premise_unwrapped
+            && let Some(subject) = unwrapped_subject_value
+            && is_elided_boolean_hint(self.elided_booleans, subject)
+            && let Some(live_def_node) = self.find_live_definition_axiom_node(subject)
+            && live_comparison_proves_goal(
+                &new_premise.conclusion,
+                subject,
+                &live_def_node.conclusion,
+                conclusion,
+            )
+        {
+            return Some(ProofNode {
+                conclusion: conclusion.clone(),
+                rule: ProofRule::ValueEqualityTransport {
+                    premise: new_premise,
+                    equalities: vec![live_def_node],
+                },
+            });
+        }
         // Keep every equality in the original transport that still grafts
         // cleanly onto live Pass 2 premises; for dead definitions whose
         // subject is the active branch value or an elided Boolean value
@@ -1994,6 +2036,7 @@ impl<'a> GraftContext<'a> {
         // tautology constants), substitute Pass 2's live defining axiom.
         let mut live_equalities = Vec::with_capacity(equalities.len());
         let mut substituted_any_elision = false;
+        let mut dropped_unexplained_equality = false;
         let mut covered_subjects: Vec<ValueId> = Vec::new();
         for eq_node in equalities {
             if let Some(grafted_eq) = self.graft_arc(eq_node) {
@@ -2012,6 +2055,8 @@ impl<'a> GraftContext<'a> {
                 covered_subjects.push(subject);
                 live_equalities.push(live_def_node);
                 substituted_any_elision = true;
+            } else if !premise_unwrapped {
+                dropped_unexplained_equality = true;
             }
         }
         if let Some(active_subject) = unwrapped_subject_value
@@ -2021,6 +2066,15 @@ impl<'a> GraftContext<'a> {
         {
             live_equalities.push(live_def_node);
             substituted_any_elision = true;
+        }
+        // A live premise still needs the entire equality chain, including
+        // a replacement for every definition removed by elision.
+        if !premise_unwrapped
+            && (!substituted_any_elision
+                || dropped_unexplained_equality
+                || (live_equalities.is_empty() && new_premise.conclusion != *conclusion))
+        {
+            return None;
         }
         if live_equalities.is_empty() {
             if new_premise.conclusion == *conclusion {
@@ -2032,14 +2086,6 @@ impl<'a> GraftContext<'a> {
                     premise: new_premise,
                 },
             });
-        }
-        // Avoid infinite/no-op transport when neither premise nor any equality
-        // changed from the failed direct attempt.
-        if !substituted_any_elision
-            && new_premise.conclusion == *remapped_premise_conclusion
-            && live_equalities.len() == equalities.len()
-        {
-            return None;
         }
         Some(ProofNode {
             conclusion: conclusion.clone(),
@@ -2638,29 +2684,25 @@ pub(super) fn graft_live_subproofs_with_hints(
             return None;
         }
     }
+    let assumption_bucket = super::goals::HypothesisRows::new(
+        shared_knowledge,
+        &live.assumptions,
+        &live.assumption_rows,
+        true,
+    )?;
+    let axiom_bucket =
+        super::goals::HypothesisRows::new(shared_knowledge, &live.axioms, &live.axiom_rows, true)?;
     let run_pass = |active_substitutions: &[(ValueId, ValueId)],
                     bridge_goal_to_target: bool|
      -> Option<GraftedProof> {
-        let assumption_bucket = super::goals::HypothesisRows::new(
-            shared_knowledge,
-            &live.assumptions,
-            &live.assumption_rows,
-            true,
-        )?;
-        let axiom_bucket = super::goals::HypothesisRows::new(
-            shared_knowledge,
-            &live.axioms,
-            &live.axiom_rows,
-            true,
-        )?;
         let mut graft_context = GraftContext {
             old_assumptions,
             old_axioms,
             live_axioms: &live.axioms,
             substitutions: active_substitutions,
             elided_booleans,
-            assumption_bucket,
-            axiom_bucket,
+            assumption_bucket: &assumption_bucket,
+            axiom_bucket: &axiom_bucket,
             used_assumptions: Vec::new(),
             used_axioms: Vec::new(),
             has_bound_assumptions: false,
@@ -3217,7 +3259,9 @@ impl<'a> DirectGraftContext<'a> {
         else {
             return Ok(None);
         };
-        let mut live_premise = self.graft_arc(premise)?;
+        let maybe_direct_premise = self.graft_arc(premise)?;
+        let premise_unwrapped = maybe_direct_premise.is_none();
+        let mut live_premise = maybe_direct_premise;
         let start_boolean =
             GraftContext::extract_boolean_equality(remapped_premise_conclusion.as_ref());
         let mut unwrapped_subject_value: Option<ValueId> = start_boolean.and_then(|(term, _)| {
@@ -3228,9 +3272,7 @@ impl<'a> DirectGraftContext<'a> {
             }
         });
 
-        if live_premise.is_none()
-            && let Some((start_term, mut polarity)) = start_boolean
-        {
+        if premise_unwrapped && let Some((start_term, mut polarity)) = start_boolean {
             let mut current = start_term.clone();
             let mut matched_live: Option<(Proposition, u32)> = None;
             for _ in 0..16 {
@@ -3315,8 +3357,28 @@ impl<'a> DirectGraftContext<'a> {
         let Some(new_premise) = live_premise else {
             return Ok(None);
         };
+        if !premise_unwrapped
+            && let Some(subject) = unwrapped_subject_value
+            && is_elided_boolean_hint(self.elided_booleans, subject)
+            && let Some(live_def_node) = self.find_live_definition_axiom_node(subject)?
+            && live_comparison_proves_goal(
+                &new_premise.conclusion,
+                subject,
+                &live_def_node.conclusion,
+                conclusion,
+            )
+        {
+            return Ok(Some(ProofNode {
+                conclusion: conclusion.clone(),
+                rule: ProofRule::ValueEqualityTransport {
+                    premise: new_premise,
+                    equalities: vec![live_def_node],
+                },
+            }));
+        }
         let mut live_equalities = Vec::with_capacity(equalities.len());
         let mut substituted_any_elision = false;
+        let mut dropped_unexplained_equality = false;
         let mut covered_subjects: Vec<ValueId> = Vec::new();
         for eq_node in equalities {
             if let Some(grafted_eq) = self.graft_arc(eq_node)? {
@@ -3335,6 +3397,8 @@ impl<'a> DirectGraftContext<'a> {
                 covered_subjects.push(subject);
                 live_equalities.push(live_def_node);
                 substituted_any_elision = true;
+            } else if !premise_unwrapped {
+                dropped_unexplained_equality = true;
             }
         }
         if let Some(active_subject) = unwrapped_subject_value
@@ -3344,6 +3408,15 @@ impl<'a> DirectGraftContext<'a> {
         {
             live_equalities.push(live_def_node);
             substituted_any_elision = true;
+        }
+        // A live premise still needs the entire equality chain, including
+        // a replacement for every definition removed by elision.
+        if !premise_unwrapped
+            && (!substituted_any_elision
+                || dropped_unexplained_equality
+                || (live_equalities.is_empty() && new_premise.conclusion != *conclusion))
+        {
+            return Ok(None);
         }
         if live_equalities.is_empty() {
             if new_premise.conclusion == *conclusion {
@@ -3355,12 +3428,6 @@ impl<'a> DirectGraftContext<'a> {
                     premise: new_premise,
                 },
             }));
-        }
-        if !substituted_any_elision
-            && new_premise.conclusion == *remapped_premise_conclusion
-            && live_equalities.len() == equalities.len()
-        {
-            return Ok(None);
         }
         Ok(Some(ProofNode {
             conclusion: conclusion.clone(),
@@ -7020,6 +7087,222 @@ mod tests {
     use arena::NumericId;
     use std::sync::Arc;
     use terminal_psi::{ProofNode, ProofRule};
+
+    #[test]
+    fn polarity_transport_requires_complete_evidence_in_both_graft_paths() {
+        use semantic_vocabulary::{OperationId, ScalarTerm};
+        use terminal_check_tables::values::{Justification, KnowledgeRow};
+
+        let mut input = crate::test_pipeline::lower_entry_with_core(
+            "machine entry(left: u64, right: u64, operand: bool8, comparison: bool8, result: bool8) -> bool8 { result }",
+        );
+        let machine = input
+            .module
+            .machines
+            .iter()
+            .find(|machine| machine.parameters.len() == 5)
+            .unwrap();
+        let tables = input.tables.machines.get_mut(machine.id).unwrap();
+        let graph = Graph::new(machine.id, machine, tables).unwrap();
+        let block = machine.blocks.first().unwrap().id;
+        let point = ProgramPoint::BlockEntry(block);
+        let context = PropositionContext::from_value_types(
+            tables.values.iter().map(|(id, row)| (id, row.scalar_type)),
+        )
+        .unwrap();
+        let parameter = |position: usize| machine.parameters[position].id;
+        let term = |position: usize| {
+            ScalarTerm::value(
+                parameter(position),
+                machine.parameters[position].scalar_type,
+            )
+        };
+        let ScalarType::Integer(scalar_type) = machine.parameters[0].scalar_type else {
+            panic!("expected u64")
+        };
+        let branch = Proposition::Equal(term(4), ScalarTerm::Boolean(true));
+        let negate = |operand| ScalarTerm::BooleanNot {
+            operand: Box::new(operand),
+        };
+        let mut check = |goal: Proposition,
+                         old: &[Proposition],
+                         live: &[Proposition],
+                         hints: PassOneOptHints,
+                         expected: bool| {
+            let evidence = ProofEvidenceEnvelope {
+                identity: EvidenceIdentity::new(1).unwrap(),
+                proof_system_marker: ProofSystemMarker::CURRENT,
+                proof: ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::ValueEqualityTransport {
+                        premise: Arc::new(ProofNode {
+                            conclusion: branch.clone(),
+                            rule: ProofRule::Assumption { index: 0 },
+                        }),
+                        equalities: old
+                            .iter()
+                            .enumerate()
+                            .map(|(index, conclusion)| {
+                                Arc::new(ProofNode {
+                                    conclusion: conclusion.clone(),
+                                    rule: ProofRule::SemanticAxiom { index },
+                                })
+                            })
+                            .collect(),
+                    },
+                },
+            };
+            let assumptions = std::slice::from_ref(&branch);
+            proof_admission::verify_proof_evidence_borrowed(
+                &context,
+                &goal,
+                assumptions,
+                old,
+                evidence.as_ref(),
+            )
+            .expect("valid original transport");
+            tables.knowledge = Default::default();
+            let mut append = |fact, justification| {
+                tables.knowledge.push(KnowledgeRow {
+                    proposition: tables.propositions.intern_ref(fact),
+                    available_from: point,
+                    justification,
+                    premises: Vec::new(),
+                })
+            };
+            let hypotheses = Hypotheses {
+                assumption_rows: vec![append(&branch, Justification::BlockInvariant { block })],
+                assumptions: vec![&branch],
+                axiom_rows: live
+                    .iter()
+                    .enumerate()
+                    .map(|(position, fact)| {
+                        append(
+                            fact,
+                            Justification::OperationSemantics(
+                                OperationId::new(position as u64 + 1).unwrap(),
+                            ),
+                        )
+                    })
+                    .collect(),
+                axioms: live.iter().collect(),
+            };
+            let shared =
+                super::super::knowledge_index::SharedKnowledgeIndex::new(&graph, tables).unwrap();
+            let materialized = graft_live_subproofs_with_hints(
+                assumptions,
+                old,
+                &evidence,
+                &goal,
+                &hypotheses,
+                None,
+                true,
+                Some(&hints),
+                Some(&tables.values),
+            );
+            let direct = graft_live_subproofs_directly_with_hints(
+                &shared,
+                &graph,
+                tables,
+                point,
+                assumptions,
+                old,
+                &evidence,
+                &goal,
+                true,
+                Some(&hints),
+            )
+            .unwrap();
+            for (path, graft) in [("materialized", materialized), ("direct", direct)] {
+                assert_eq!(graft.is_some(), expected, "{path} with {live:?}");
+                if let Some(graft) = graft {
+                    proof_admission::verify_proof_evidence_borrowed(
+                        &context,
+                        &goal,
+                        &graft.assumptions,
+                        &graft.axioms,
+                        graft.proof_evidence.as_ref(),
+                    )
+                    .expect("valid graft");
+                }
+            }
+        };
+        let goal = Proposition::LessOrEqual(term(1), term(0));
+        let original = [
+            Proposition::Equal(term(4), negate(term(3))),
+            Proposition::Equal(
+                term(3),
+                ScalarTerm::IntegerLessThan {
+                    scalar_type,
+                    left: Box::new(term(0)),
+                    right: Box::new(term(1)),
+                },
+            ),
+        ];
+        for remaining in [1, 0] {
+            check(
+                goal.clone(),
+                &original,
+                &original[..remaining],
+                PassOneOptHints::default(),
+                false,
+            );
+        }
+        // Substitution breaks the intermediate comparison. Only the second
+        // pass can recover both original definitions from the same rows.
+        check(
+            goal.clone(),
+            &original,
+            &original,
+            PassOneOptHints {
+                value_substitutions: Box::from([(parameter(3), parameter(2))]),
+                ..Default::default()
+            },
+            true,
+        );
+        let elision = |kind| PassOneOptHints {
+            elided_booleans: Box::from([ElidedBooleanHint {
+                result: parameter(4),
+                kind,
+            }]),
+            ..Default::default()
+        };
+        for (left, right, expected) in [(1, 0, true), (0, 1, false)] {
+            check(
+                goal.clone(),
+                &original,
+                &[Proposition::Equal(
+                    term(4),
+                    ScalarTerm::IntegerLessOrEqual {
+                        scalar_type,
+                        left: Box::new(term(left)),
+                        right: Box::new(term(right)),
+                    },
+                )],
+                elision(ElidedBooleanKind::NegatedLessThan {
+                    negated_comparison: parameter(3),
+                    left: parameter(0),
+                    right: parameter(1),
+                }),
+                expected,
+            );
+        }
+        check(
+            Proposition::Equal(term(2), ScalarTerm::Boolean(false)),
+            &[Proposition::Equal(
+                term(4),
+                ScalarTerm::BooleanEqual {
+                    left: Box::new(term(2)),
+                    right: Box::new(ScalarTerm::Boolean(false)),
+                },
+            )],
+            &[Proposition::Equal(term(4), negate(term(2)))],
+            elision(ElidedBooleanKind::EqualFalseToNot {
+                operand: parameter(2),
+            }),
+            true,
+        );
+    }
 
     #[test]
     fn verification_checks_the_cited_premise_and_preserves_original_ordinals() {

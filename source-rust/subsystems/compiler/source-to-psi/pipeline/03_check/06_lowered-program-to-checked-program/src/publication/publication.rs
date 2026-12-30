@@ -204,7 +204,8 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
         // Reclaim Pass-1 tables, stripped diagnostic names, and worker-side
         // Format 330 fingerprint buffers from `PendingOptimization::new` before
         // `apply_closure` allocates optimization workspaces.
-        if closure.elaboration.module.machines.len() >= 256 {
+        let purge_large_module = closure.elaboration.module.machines.len() > 16_384;
+        if purge_large_module {
             worker_budget::purge_phase_memory();
         }
         let monitor = crate::reports::slow_check::ClosureMonitor::start(&closure.elaboration);
@@ -214,10 +215,12 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
             optimization::apply_closure(&mut closure.elaboration, &selections, monitor.handle())
                 .map_err(PublicationRejection::non_witness)?;
         closure.elaboration.module.pack_mutated_machine_waves(256);
-        if closure.elaboration.module.machines.len() >= 256 {
-            if !closure.elaboration.tables.is_packed_for_checking() {
-                closure.elaboration.tables.pack_for_checking();
-            }
+        if closure.elaboration.module.machines.len() >= 256
+            && !closure.elaboration.tables.is_packed_for_checking()
+        {
+            closure.elaboration.tables.pack_for_checking();
+        }
+        if purge_large_module {
             worker_budget::purge_phase_memory();
         }
         #[cfg(feature = "publication-profile")]
