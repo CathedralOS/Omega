@@ -97,6 +97,19 @@ pub fn lower_abstract_body_in<Workers: legalized_operations::function_ranges::Fu
     request: OptimizedTargetLoweringRequest<'_>,
     retain_original: bool,
 ) -> Result<TargetLoweringOutput, NativeBodyPlanningError> {
+    // Keep the catalog backing the borrowed tables alive across plan ownership transfers.
+    let mut catalog = input.plan().structural_types.clone();
+    if !selections.contains(optimization_core::Optimization::SelectedPackedVectorPromotion) {
+        catalog = catalog.with_disable_x86_64_internal_vector128(true);
+    }
+    let layouts = calling_conventions::terminal_layout::StructuralLayouts::with_storage_inputs(
+        catalog.iter(),
+        catalog.storage_inputs(),
+    )
+    .map(std::sync::Arc::new)
+    .map_err(|error| {
+        NativeBodyPlanningError::Target(LoweringError::NonDenseStructuralTypes(error))
+    })?;
     let (optimized, lowering_facts, modified_machines) =
         abstract_input::admit_abstract_body::<Workers>(
             input,
@@ -104,6 +117,7 @@ pub fn lower_abstract_body_in<Workers: legalized_operations::function_ranges::Fu
             selections,
             budget_per_pass,
             retain_original,
+            &layouts,
         )
         .map_err(NativeBodyPlanningError::AbstractInput)?;
     target_lowering::lower_native_body_admitted::<Workers>(
@@ -112,6 +126,7 @@ pub fn lower_abstract_body_in<Workers: legalized_operations::function_ranges::Fu
         request,
         retain_original,
         &modified_machines,
+        layouts,
     )
     .map_err(NativeBodyPlanningError::Target)
 }
@@ -125,7 +140,12 @@ fn operation_ranges<Workers: optimization_core::function_ranges::FunctionRanges>
         unit.functions
             .iter()
             .map(|function| function.operation_count().max(1)),
-        Workers::workers(),
+        // RegisterWorkers maps indexed jobs with work stealing. Its ordered
+        // collection keeps machine order even when a large caller runs last.
+        match Workers::workers() {
+            1 => 1,
+            workers => workers.saturating_mul(4),
+        },
     )
     .into_iter()
     .map(|(range, _)| range)

@@ -1,9 +1,7 @@
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg;
 use {psi_publication_records}/metadata_fixture_test.omg as metadata_fixture;
-// Pure (`reaches none`) compact backing storage for unit tests that build
-// `CanonicalPublishInput`, `CanonicalPublishScratch`, and `SurfaceScratch`
-// without pulling OS virtual memory into pure test packages.
+// Compact test backing with optional page-backed rows for large machine directories.
 
 use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
 use integer_evidence.omg as evidence;
@@ -569,9 +567,18 @@ public machine test_metadata(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let machines: u64 = TEST_MACHINES;
-    let edges: u64 = TEST_BEHAVIOR_EDGES;
-    let names: u64 = TEST_NAMES;
+    directory_metadata(TEST_MACHINES, TEST_BEHAVIOR_EDGES, TEST_NAMES)
+}
+
+machine directory_metadata(
+    machines: u64,
+    edges: u64,
+    names: u64
+) -> TestMetadata
+    requires machines < 18446744073709551615 && edges <= 9223372036854775807
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let declarations: u64 = TEST_CALLING_ITEMS;
     let machines_scratch: |dyn|::DynamicBuffer<|provenance|::MachineNameEntry> = |metadata_fixture|::table::<|provenance|::MachineNameEntry>(machines);
     let callers_scratch: |dyn|::DynamicBuffer<|provenance|::CallerEdge> = |metadata_fixture|::table::<|provenance|::CallerEdge>(edges);
@@ -864,6 +871,263 @@ public machine bind_test_scratch<'storage>(
         id_text_tmp_b: @mutable storage.id_text_tmp_b[..],
         id_text_tmp_c: @mutable storage.id_text_tmp_c[..],
         ..
+    }
+}
+
+// One block and one operation per machine, with at most one direct call.
+// Keep unrelated tables at the compact fixture sizes. Directory rows, traversal
+// storage and encoded bytes belong to the caller's requested program instead.
+public data TestDirectoryPublication {
+    valid: |canon|::CanonicalPublishResult;
+    overflow: |canon|::CanonicalPublishResult;
+}
+
+public machine publish_test_directory(
+    count: u64,
+    output: @mutable [u8]
+) -> TestDirectoryPublication
+    requires count > 0 && count <= |prefix|::PROGRAM_ROWS
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let names: u64 = count * 12;
+    // Declaration, machine, entry and callable per row, plus the shared u64.
+    let identities: u64 = count * 4 + 2;
+    let text_bytes: u64 = count * 768 + 1024;
+    mutable metadata: TestMetadata = directory_metadata(count, count, names);
+    mutable inputs: TestPublishInputStorage;
+    mutable workspace: TestPublishScratchStorage;
+    mutable rec_components: |dyn|::DynamicBuffer<|recursive_calls|::Component> = |metadata_fixture|::table::<|recursive_calls|::Component>(count);
+    mutable rec_members: |dyn|::DynamicBuffer<|recursive_calls|::Member> = |metadata_fixture|::table::<|recursive_calls|::Member>(count);
+    mutable rec_calls: |dyn|::DynamicBuffer<|recursive_calls|::Site> = |metadata_fixture|::table::<|recursive_calls|::Site>(count);
+    mutable block_rows: |dyn|::DynamicBuffer<|scalar|::ScalarBlock> = |metadata_fixture|::table::<|scalar|::ScalarBlock>(count);
+    mutable machines: |dyn|::DynamicBuffer<|canon|::PublishedMachineSpec> = |metadata_fixture|::table::<|canon|::PublishedMachineSpec>(count);
+    mutable ops: |dyn|::DynamicBuffer<|scalar|::ScalarOperation> = |metadata_fixture|::table::<|scalar|::ScalarOperation>(count);
+    mutable name_pool: |dyn|::DynamicBuffer<u8> = |metadata_fixture|::table::<u8>(names);
+    mutable column_pages: |dyn|::DynamicBuffer<u8> = |metadata_fixture|::table::<u8>(count * 128 + 65536);
+    mutable column_records: |dyn|::DynamicBuffer<u8> = |metadata_fixture|::table::<u8>(count * 512);
+    mutable column_header_starts: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count);
+    mutable column_ends: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count);
+    mutable origin_start: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count);
+    mutable origin_length: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count);
+    mutable origin_edges: |dyn|::DynamicBuffer<|machine_signatures|::OriginEdge> = |metadata_fixture|::table::<|machine_signatures|::OriginEdge>(count);
+    mutable origin_arguments: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count);
+    mutable empty_frame: |dyn|::DynamicBuffer<bool8> = |metadata_fixture|::table::<bool8>(count);
+    mutable local_terminates: |dyn|::DynamicBuffer<bool8> = |metadata_fixture|::table::<bool8>(count);
+    mutable call_sites: |dyn|::DynamicBuffer<|canon|::SummarySite> = |metadata_fixture|::table::<|canon|::SummarySite>(count);
+    mutable call_starts: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count + 1);
+    mutable progress_ordinals: |dyn|::DynamicBuffer<u32> = |metadata_fixture|::table::<u32>(count);
+    mutable behavior_edges: |dyn|::DynamicBuffer<|provenance|::BehaviorEdge> = |metadata_fixture|::table::<|provenance|::BehaviorEdge>(count);
+    mutable call_seen: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count);
+    mutable identity_slots: |dyn|::DynamicBuffer<|prefix|::IdentitySlot> = |metadata_fixture|::table::<|prefix|::IdentitySlot>(identities);
+    mutable identity_links: |dyn|::DynamicBuffer<|canon|::IdentityLink> = |metadata_fixture|::table::<|canon|::IdentityLink>(identities);
+    mutable identity_text: |dyn|::DynamicBuffer<u8> = |metadata_fixture|::table::<u8>(text_bytes);
+    mutable machine_id_idx: |dyn|::DynamicBuffer<u32> = |metadata_fixture|::table::<u32>(count);
+    mutable state_id_idx: |dyn|::DynamicBuffer<u32> = |metadata_fixture|::table::<u32>(count);
+    mutable semantic_decl_idx: |dyn|::DynamicBuffer<u32> = |metadata_fixture|::table::<u32>(count);
+    mutable callable_id_idx: |dyn|::DynamicBuffer<u32> = |metadata_fixture|::table::<u32>(count);
+    mutable result_type_idx: |dyn|::DynamicBuffer<u32> = |metadata_fixture|::table::<u32>(count);
+    mutable direct_call_count: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count);
+    mutable crash_count: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count);
+    mutable obligation_owners: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count);
+    mutable ext_exit_count: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count);
+    mutable decl_start: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count);
+    mutable decl_end: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count);
+    mutable ref_origin_cache: |dyn|::DynamicBuffer<|canon|::ReferenceOriginList> = |metadata_fixture|::table::<|canon|::ReferenceOriginList>(count);
+    mutable bfs_visited: |dyn|::DynamicBuffer<bool8> = |metadata_fixture|::table::<bool8>(count);
+    mutable bfs_queue: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(count);
+    mutable meta_bytes: |dyn|::DynamicBuffer<u8> = |metadata_fixture|::table::<u8>(count * 128);
+    mutable pub_bytes: |dyn|::DynamicBuffer<u8> = |metadata_fixture|::table::<u8>(count * 128 + TEST_EVIDENCE_BYTES + 8192);
+    // The full checked declaration list and all callable headers coexist here.
+    mutable encode_arena: |dyn|::DynamicBuffer<u8> = |metadata_fixture|::table::<u8>(count * 512 + 524288);
+    mutable identity_table_bytes: |dyn|::DynamicBuffer<u8> = |metadata_fixture|::table::<u8>(text_bytes);
+    mutable block_indegree: |dyn|::DynamicBuffer<u16> = |metadata_fixture|::table::<u16>(count);
+    mutable block_peeled: |dyn|::DynamicBuffer<bool8> = |metadata_fixture|::table::<bool8>(count);
+
+    mutable input: |canon|::CanonicalPublishInput = bind_test_input(@mutable inputs);
+    mutable scratch: |canon|::CanonicalPublishScratch = bind_test_scratch(@mutable metadata, @mutable workspace);
+    input.recursion.components = |dyn|::as_mut_slice::<|recursive_calls|::Component>(@mutable rec_components);
+    input.recursion.members = |dyn|::as_mut_slice::<|recursive_calls|::Member>(@mutable rec_members);
+    input.recursion.calls = |dyn|::as_mut_slice::<|recursive_calls|::Site>(@mutable rec_calls);
+    input.blocks.rows = |dyn|::as_mut_slice::<|scalar|::ScalarBlock>(@mutable block_rows);
+    input.machines = |dyn|::as_mut_slice::<|canon|::PublishedMachineSpec>(@mutable machines);
+    input.ops = |dyn|::as_mut_slice::<|scalar|::ScalarOperation>(@mutable ops);
+    input.name_pool = |dyn|::as_mut_slice::<u8>(@mutable name_pool);
+    scratch.columns.pages = |dyn|::as_mut_slice::<u8>(@mutable column_pages);
+    scratch.columns.records = |dyn|::as_mut_slice::<u8>(@mutable column_records);
+    scratch.columns.header_starts = |dyn|::as_mut_slice::<u64>(@mutable column_header_starts);
+    scratch.columns.ends = |dyn|::as_mut_slice::<u64>(@mutable column_ends);
+    scratch.origins.start = |dyn|::as_mut_slice::<u64>(@mutable origin_start);
+    scratch.origins.length = |dyn|::as_mut_slice::<u64>(@mutable origin_length);
+    scratch.origins.edges = |dyn|::as_mut_slice::<|machine_signatures|::OriginEdge>(@mutable origin_edges);
+    scratch.origins.arguments = |dyn|::as_mut_slice::<u64>(@mutable origin_arguments);
+    scratch.empty_frame = |dyn|::as_mut_slice::<bool8>(@mutable empty_frame);
+    scratch.local_terminates = |dyn|::as_mut_slice::<bool8>(@mutable local_terminates);
+    scratch.calls.sites = |dyn|::as_mut_slice::<|canon|::SummarySite>(@mutable call_sites);
+    scratch.calls.starts = |dyn|::as_mut_slice::<u64>(@mutable call_starts);
+    scratch.calls.progress.ordinals = |dyn|::as_mut_slice::<u32>(@mutable progress_ordinals);
+    scratch.calls.edges = |dyn|::as_mut_slice::<|provenance|::BehaviorEdge>(@mutable behavior_edges);
+    scratch.calls.seen = |dyn|::as_mut_slice::<u64>(@mutable call_seen);
+    scratch.identity_slots = |dyn|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slots);
+    scratch.identity_links = |dyn|::as_mut_slice::<|canon|::IdentityLink>(@mutable identity_links);
+    scratch.identity_text = |dyn|::as_mut_slice::<u8>(@mutable identity_text);
+    scratch.machine_id_idx = |dyn|::as_mut_slice::<u32>(@mutable machine_id_idx);
+    scratch.state_id_idx = |dyn|::as_mut_slice::<u32>(@mutable state_id_idx);
+    scratch.semantic_decl_idx = |dyn|::as_mut_slice::<u32>(@mutable semantic_decl_idx);
+    scratch.callable_id_idx = |dyn|::as_mut_slice::<u32>(@mutable callable_id_idx);
+    scratch.result_type_idx = |dyn|::as_mut_slice::<u32>(@mutable result_type_idx);
+    scratch.direct_call_count = |dyn|::as_mut_slice::<u64>(@mutable direct_call_count);
+    scratch.crash_count = |dyn|::as_mut_slice::<u64>(@mutable crash_count);
+    scratch.obligation_owners = |dyn|::as_mut_slice::<u64>(@mutable obligation_owners);
+    scratch.ext_exit_count = |dyn|::as_mut_slice::<u64>(@mutable ext_exit_count);
+    scratch.decl_start = |dyn|::as_mut_slice::<u64>(@mutable decl_start);
+    scratch.decl_end = |dyn|::as_mut_slice::<u64>(@mutable decl_end);
+    scratch.ref_origin_cache = |dyn|::as_mut_slice::<|canon|::ReferenceOriginList>(@mutable ref_origin_cache);
+    scratch.bfs_visited = |dyn|::as_mut_slice::<bool8>(@mutable bfs_visited);
+    scratch.bfs_queue = |dyn|::as_mut_slice::<u64>(@mutable bfs_queue);
+    scratch.meta_bytes = |dyn|::as_mut_slice::<u8>(@mutable meta_bytes);
+    scratch.pub_bytes = |dyn|::as_mut_slice::<u8>(@mutable pub_bytes);
+    scratch.encode_arena = |dyn|::as_mut_slice::<u8>(@mutable encode_arena);
+    scratch.identity_table_bytes = |dyn|::as_mut_slice::<u8>(@mutable identity_table_bytes);
+    scratch.block_indegree = |dyn|::as_mut_slice::<u16>(@mutable block_indegree);
+    scratch.block_peeled = |dyn|::as_mut_slice::<bool8>(@mutable block_peeled);
+    direct_call_chain(@mutable input, count);
+    let valid: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@input, @mutable scratch, output);
+    // A short output must not be the reason the one-past-end input is refused.
+    input.machine_count = count + 1;
+    let overflow: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@input, @mutable scratch, output);
+
+    |dyn|::release::<|recursive_calls|::Component>(move rec_components);
+    |dyn|::release::<|recursive_calls|::Member>(move rec_members);
+    |dyn|::release::<|recursive_calls|::Site>(move rec_calls);
+    |dyn|::release::<|scalar|::ScalarBlock>(move block_rows);
+    |dyn|::release::<|canon|::PublishedMachineSpec>(move machines);
+    |dyn|::release::<|scalar|::ScalarOperation>(move ops);
+    |dyn|::release::<u8>(move name_pool);
+    |dyn|::release::<u8>(move column_pages);
+    |dyn|::release::<u8>(move column_records);
+    |dyn|::release::<u64>(move column_header_starts);
+    |dyn|::release::<u64>(move column_ends);
+    |dyn|::release::<u64>(move origin_start);
+    |dyn|::release::<u64>(move origin_length);
+    |dyn|::release::<|machine_signatures|::OriginEdge>(move origin_edges);
+    |dyn|::release::<u64>(move origin_arguments);
+    |dyn|::release::<bool8>(move empty_frame);
+    |dyn|::release::<bool8>(move local_terminates);
+    |dyn|::release::<|canon|::SummarySite>(move call_sites);
+    |dyn|::release::<u64>(move call_starts);
+    |dyn|::release::<u32>(move progress_ordinals);
+    |dyn|::release::<|provenance|::BehaviorEdge>(move behavior_edges);
+    |dyn|::release::<u64>(move call_seen);
+    |dyn|::release::<|prefix|::IdentitySlot>(move identity_slots);
+    |dyn|::release::<|canon|::IdentityLink>(move identity_links);
+    |dyn|::release::<u8>(move identity_text);
+    |dyn|::release::<u32>(move machine_id_idx);
+    |dyn|::release::<u32>(move state_id_idx);
+    |dyn|::release::<u32>(move semantic_decl_idx);
+    |dyn|::release::<u32>(move callable_id_idx);
+    |dyn|::release::<u32>(move result_type_idx);
+    |dyn|::release::<u64>(move direct_call_count);
+    |dyn|::release::<u64>(move crash_count);
+    |dyn|::release::<u64>(move obligation_owners);
+    |dyn|::release::<u64>(move ext_exit_count);
+    |dyn|::release::<u64>(move decl_start);
+    |dyn|::release::<u64>(move decl_end);
+    |dyn|::release::<|canon|::ReferenceOriginList>(move ref_origin_cache);
+    |dyn|::release::<bool8>(move bfs_visited);
+    |dyn|::release::<u64>(move bfs_queue);
+    |dyn|::release::<u8>(move meta_bytes);
+    |dyn|::release::<u8>(move pub_bytes);
+    |dyn|::release::<u8>(move encode_arena);
+    |dyn|::release::<u8>(move identity_table_bytes);
+    |dyn|::release::<u16>(move block_indegree);
+    |dyn|::release::<bool8>(move block_peeled);
+    release_metadata(move metadata);
+    TestDirectoryPublication { valid: valid, overflow: overflow }
+}
+
+public machine direct_call_chain(
+    input: @mutable |canon|::CanonicalPublishInput,
+    count: u64
+)
+    requires count > 0 && count <= 99999
+    crashes? Trap
+{
+    |canon|::reset_publish_input(input);
+    input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    input.machine_count = count;
+    input.blocks.count = count;
+    input.op_count = count;
+    add_machines(input, count);
+
+    machine add_machines(
+        input: @mutable |canon|::CanonicalPublishInput,
+        remaining: u64
+    )
+        requires remaining <= 99999
+        terminates by remaining
+        crashes? Trap
+    {
+        match {
+            remaining == 0 -> {},
+            remaining > input.machines.length || remaining > input.blocks.rows.length || remaining > input.ops.length -> {
+                crash Trap;
+            },
+            _ -> {
+                let index: u64 = remaining - 1;
+                mutable name: [u8; 12] = "root::f00000";
+                name[7] = (48 + index / 10000) as u8;
+                name[8] = (48 + index / 1000 % 10) as u8;
+                name[9] = (48 + index / 100 % 10) as u8;
+                name[10] = (48 + index / 10 % 10) as u8;
+                name[11] = (48 + index % 10) as u8;
+                let start: u64 = |canon|::push_name_bytes(input, @name[..]);
+                let value: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::unsigned_type(64) };
+                mutable key: [u8; 32];
+                key[0] = 1;
+                input.machines[index] = |canon|::PublishedMachineSpec {
+                    package_key: key,
+                    promises: |canon|::ScalarPromises { termination: true, .. },
+                    id: index + 1,
+                    name_start: start,
+                    name_len: name.length,
+                    first_block: index,
+                    block_count: 1,
+                    entry_block: 1,
+                    result: value,
+                    ..
+                };
+                input.blocks.rows[index] = |scalar|::ScalarBlock {
+                    id: 1,
+                    first_op: index,
+                    op_count: 1,
+                    exit: |scalar|::ScalarExit::Return { edge: 1, value: 1 },
+                    ..
+                };
+                match remaining < input.machine_count {
+                    true -> {
+                        input.ops[index] = |scalar|::ScalarOperation {
+                            id: 1,
+                            result: value,
+                            kind: |scalar|::DIRECT_CALL,
+                            call_kind: |scalar|::CALL_SCALAR,
+                            callee: index + 2,
+                            ..
+                        };
+                    },
+                    false -> {
+                        input.ops[index] = |scalar|::ScalarOperation {
+                            id: 1,
+                            result: value,
+                            kind: |scalar|::INTEGER_CONSTANT,
+                            constant: 42,
+                            ..
+                        };
+                    }
+                };
+                add_machines(input, remaining - 1)
+            }
+        };
     }
 }
 

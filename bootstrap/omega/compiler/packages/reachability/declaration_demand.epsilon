@@ -1032,7 +1032,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         let unit: i32 = self.declaration_unit(OmegaDeclarationKind::Domain, index);
         transition self.select_construction_unit(source, unit) {
             1 -> domain_body(self.parser.domains[self.local_domain_row(unit, index)])
-            _ -> 0
+            _ -> demand_fail()
         }
     }
     machine domain_body(row: OmegaDomainSyntax) {
@@ -1046,8 +1046,18 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         transition row.requirement_count {
             0 -> drain_domain()
             1 -> predicate(row)
+            _ -> domain_req_fail(row.keyword_start)
+        }
+    }
+    machine domain_req_fail(start: i32) {
+        transition self.audit_mode {
+            1 -> domain_req_audit(start)
             _ -> 0
         }
+    }
+    machine domain_req_audit(start: i32) {
+        self.record_incomplete(4, start);
+        transition true { true -> demand_audit_continue() }
     }
     machine predicate(row: OmegaDomainSyntax) {
         self.demand_push_expr(self.parser.requirements[row.first_requirement].expression);
@@ -1059,11 +1069,38 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     }
     machine load_machine(index: i32) {
         self.demand.owner = index;
-        transition self.select_construction_unit_full(source, self.declaration_unit(OmegaDeclarationKind::Machine, index)) {
+        let unit: i32 = self.declaration_unit(OmegaDeclarationKind::Machine, index);
+        transition (self.audit_mode == 1) && (self.audit_failed_units[unit] == 1) {
+            true -> pop()
+            _ -> load_machine_unit(index, unit)
+        }
+    }
+    machine load_machine_unit(index: i32, unit: i32) {
+        transition self.select_construction_unit_full(source, unit) {
             1 -> machine_clauses(index, self.parser.machine_items[index].first_clause,
                 self.parser.machine_items[index].first_clause + self.parser.machine_items[index].clause_count)
+            _ -> machine_load_fail(unit)
+        }
+    }
+    machine machine_load_fail(unit: i32) {
+        transition self.audit_mode {
+            1 -> mark_failed_unit(unit)
             _ -> 0
         }
+    }
+    machine mark_failed_unit(unit: i32) {
+        self.audit_failed_units[unit] = 1;
+        transition true { true -> demand_audit_continue() }
+    }
+    machine demand_fail() {
+        transition self.audit_mode {
+            1 -> demand_audit_continue()
+            _ -> 0
+        }
+    }
+    machine demand_audit_continue() {
+        self.record_audit_current();
+        transition true { true -> pop() }
     }
     machine machine_clauses(index: i32, cursor: i32, limit: i32) {
         transition cursor < limit {
@@ -1167,7 +1204,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     machine load_data(index: i32) {
         transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Data, index)) {
             1 -> data_relevance(self.parser.data_items[index], index)
-            _ -> 0
+            _ -> demand_fail()
         }
     }
     // An erased template has no runtime layout. Follow its field types
@@ -1186,7 +1223,10 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
             _ -> unsupported_data(row.name.start)
         }
     }
-    machine unsupported_data(start: i32) { self.record_incomplete(4, start); return 0; }
+    machine unsupported_data(start: i32) {
+        self.record_incomplete(4, start);
+        transition true { true -> demand_fail() }
+    }
     machine data_fields(index: i32, row: OmegaDataSyntax, offset: i32) {
         transition offset < row.field_count {
             true -> data_field(index, row, offset)
@@ -1203,7 +1243,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     machine field_dependencies(index: i32, row: OmegaDataSyntax, offset: i32, item: OmegaDataFieldSyntax) {
         transition self.demand_field(source, row, item) {
             1 -> data_fields(index, row, offset + 1)
-            _ -> 0
+            _ -> demand_fail()
         }
     }
     machine data_cases(index: i32, row: OmegaDataSyntax, offset: i32) {
@@ -1221,7 +1261,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     machine data_case_payload(index: i32, row: OmegaDataSyntax, offset: i32, data_case: OmegaDataCaseSyntax, payload_index: i32) {
         transition self.demand_field(source, row, self.parser.data_payload_fields[data_case.first_payload_field + payload_index]) {
             1 -> data_case_payloads(index, row, offset, data_case, payload_index + 1)
-            _ -> 0
+            _ -> demand_fail()
         }
     }
     machine data_reqs(index: i32, row: OmegaDataSyntax, offset: i32) {
@@ -1238,7 +1278,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     machine load_const(index: i32) {
         transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Const, index)) {
             1 -> const_body(self.parser.consts[index])
-            _ -> 0
+            _ -> demand_fail()
         }
     }
     machine const_body(row: OmegaConstSyntax) {
@@ -1273,7 +1313,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     machine load_alias(index: i32) {
         transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Alias, index)) {
             1 -> alias_body(self.parser.type_aliases[index])
-            _ -> 0
+            _ -> demand_fail()
         }
     }
     machine alias_body(row: OmegaTypeAliasSyntax) {

@@ -803,24 +803,24 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
         self.parser.retain_unit_namespace(source, unit, self.parser.sources.units[unit].path);
         transition self.parser.status {
             OmegaParserStatus::Complete -> reparse_deferred_parse(headers)
-            OmegaParserStatus::Parsing -> {}
-            OmegaParserStatus::LexicalFailure -> {}
-            OmegaParserStatus::SyntaxFailure -> {}
-            OmegaParserStatus::Incomplete -> {}
-            OmegaParserStatus::ResourceFailure -> {}
-            OmegaParserStatus::InternalFailure -> {}
+            OmegaParserStatus::Parsing -> restore_failed(headers)
+            OmegaParserStatus::LexicalFailure -> restore_failed(headers)
+            OmegaParserStatus::SyntaxFailure -> restore_failed(headers)
+            OmegaParserStatus::Incomplete -> restore_failed(headers)
+            OmegaParserStatus::ResourceFailure -> restore_failed(headers)
+            OmegaParserStatus::InternalFailure -> restore_failed(headers)
         }
     }
     machine reparse_deferred_parse(headers: OmegaParser) {
         self.parse_construction_file_deferred(source, unit, OmegaUnitPreflight::DemandedUnitsAccepted);
         transition self.parser.status {
             OmegaParserStatus::Complete -> reparse_deferred_collect(headers)
-            OmegaParserStatus::Parsing -> {}
-            OmegaParserStatus::LexicalFailure -> {}
-            OmegaParserStatus::SyntaxFailure -> {}
-            OmegaParserStatus::Incomplete -> {}
-            OmegaParserStatus::ResourceFailure -> {}
-            OmegaParserStatus::InternalFailure -> {}
+            OmegaParserStatus::Parsing -> restore_failed(headers)
+            OmegaParserStatus::LexicalFailure -> restore_failed(headers)
+            OmegaParserStatus::SyntaxFailure -> restore_failed(headers)
+            OmegaParserStatus::Incomplete -> restore_failed(headers)
+            OmegaParserStatus::ResourceFailure -> restore_failed(headers)
+            OmegaParserStatus::InternalFailure -> restore_failed(headers)
         }
     }
     machine reparse_deferred_collect(headers: OmegaParser) {
@@ -847,15 +847,32 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
         self.parser.retain_unit_namespace(source, unit, self.parser.sources.units[unit].path);
         transition self.parser.status {
             OmegaParserStatus::Complete -> expand_parse(headers)
-            _ -> {}
+            _ -> restore_failed(headers)
         }
     }
     machine expand_parse(headers: OmegaParser) {
         self.parse_construction_file(source, unit, OmegaUnitPreflight::DemandedUnitsAccepted);
         transition self.parser.status {
             OmegaParserStatus::Complete -> expand_collect(headers)
-            _ -> {}
+            _ -> restore_failed(headers)
         }
+    }
+    // Preserve global declaration headers and counts when a unit parse fails
+    // so v3 audit mode can record the diagnostic and keep loading other units.
+    machine restore_failed(headers: OmegaParser) {
+        self.parser.restore_construction_headers(headers);
+        self.parser.machine_count = headers.machine_count;
+        self.parser.data_count = headers.data_count;
+        self.parser.data_field_count = headers.data_field_count;
+        self.parser.data_case_count = headers.data_case_count;
+        self.parser.data_payload_field_count = headers.data_payload_field_count;
+        self.parser.boundary_trait_count = headers.boundary_trait_count;
+        self.parser.type_alias_count = headers.type_alias_count;
+        self.parser.const_count = headers.const_count;
+        self.parser.boundary_machine_count = headers.boundary_machine_count;
+        self.parser.implementation_count = headers.implementation_count;
+        self.parser.machine_parameter_count = headers.machine_parameter_count;
+        self.parser.unit_index = -1;
     }
     machine expand_collect(headers: OmegaParser) {
         let first: OmegaConstructionUnit = self.construction.units[unit];

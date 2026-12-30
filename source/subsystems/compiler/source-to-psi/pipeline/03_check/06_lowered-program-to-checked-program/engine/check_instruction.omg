@@ -722,10 +722,120 @@ machine le_and_ne_proves_strict_upper(
                     _ -> 0u32
                 };
                 let check_passed: bool8 = bound != 0u32 && (|guards|::values_ordered_in_guards(program, facts, machine_idx, carrier, base, false, bound, false)
-                    || scan_le(program, facts, verdict, carrier, base, bound, branches, dominators, 0u64));
+                    || scan_le(program, facts, verdict, carrier, base, bound, branches, dominators, 0u64) || call_result_upper_le_bound(
+                    program,
+                    facts,
+                    verdict,
+                    carrier,
+                    base,
+                    bound
+                ));
                 match check_passed {
                     true -> true,
                     false -> scan_ne(program, facts, verdict, machine_idx, carrier, base, branches, dominators, slot + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine call_result_upper_le_bound(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        carrier: u32,
+        base: u32,
+        bound: u32
+    ) -> bool8 {
+        let call_id: u64 = |branch_bounds|::unique_immutable_init(program, base) as u64;
+        let outcome: bool8 = match call_id == 0u64 || call_id > program.insts.length {
+            true -> false,
+            false -> {
+                let call_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, call_id - 1u64);
+                let callee_id: u64 = match call_inst.op == |lowered_program|::OP_CALL && call_inst.type_id == carrier {
+                    true -> |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64,
+                    false -> 0u64
+                };
+                match callee_id == 0u64 || callee_id > program.machines.length || callee_id > program.machine_meta.length || |lowered_program|::residual_ensures_at(
+                        program,
+                        callee_id - 1u64
+                    ) {
+                    true -> false,
+                    false -> {
+                        let callee_slot: u64 = callee_id - 1u64;
+                        let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
+                        let limit: u64 = program.result_upper_bounds.length;
+                        callee.return_type == carrier && scan_call_upper(program, facts, verdict, callee, callee_slot, call_inst, bound, 0u64, limit)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine bound_matches_length_arg(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        actual_collection: u32,
+        bound: u32
+    ) -> bool8 {
+        let bound_init: u64 = |branch_bounds|::unique_immutable_init(program, bound) as u64;
+        let outcome: bool8 = match bound_init == 0u64 || bound_init > program.insts.length {
+            true -> false,
+            false -> {
+                let bound_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, bound_init - 1u64);
+                let actual_local: u32 = |branch_bounds|::stable_collection_local(program, facts, actual_collection);
+                bound_inst.op == |lowered_program|::OP_COLLECTION_LENGTH && (bound_inst.arg_a == actual_collection || (actual_local != 0u32 && actual_local == |branch_bounds|::stable_collection_local(
+                    program,
+                    facts,
+                    bound_inst.arg_a
+                )))
+            }
+        };
+        outcome
+    }
+
+    machine scan_call_upper(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        callee: |lowered_program|::LoweredMachine,
+        callee_slot: u64,
+        call_inst: |lowered_program|::LoweredInst,
+        bound: u32,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.result_upper_bounds.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index == limit {
+            true -> false,
+            false -> {
+                let row: |lowered_program|::ResultUpperBound = |lowered_program|::result_upper_bounds_at(program, index);
+                let param_slot: u64 = (row.param_local as u64) -| 1u64;
+                let param_start: u64 = callee.param_start as u64;
+                let param_offset: u64 = param_slot -| param_start;
+                let arg_pos: u64 = (call_inst.arg_b as u64) +| param_offset;
+                let row_ready: bool8 = row.owner == callee_slot && !row.has_sentinel && row.sub_param_local == 0u32 && row.field_offset == 0u32
+                    && row.field_offset_inner == 0u32 && row.offset == 0u64 && row.param_local > callee.param_start && param_offset < (callee.param_count as u64)
+                    && param_offset < call_inst.imm_u64 && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length && |lowered_program|::args_at(
+                    program,
+                    arg_pos
+                ) != 0u32;
+                let hit: bool8 = match row_ready {
+                    false -> false,
+                    true -> {
+                        let actual: u32 = |lowered_program|::args_at(program, arg_pos);
+                        match row.is_length {
+                            true -> bound_matches_length_arg(program, facts, actual, bound),
+                            false -> same_step_base(program, facts, verdict, actual, bound)
+                        }
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_call_upper(program, facts, verdict, callee, callee_slot, call_inst, bound, index + 1u64, limit)
                 }
             }
         };
@@ -7889,10 +7999,28 @@ machine check_instruction(
                                 },
                                 false -> {}
                             };
-                            let seed: |cverdict|::Interval = match constructor_value != |lowered_program|::VALUE_NONE && ((constructor_value - 1u32) as u64) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
-                                    && |cverdict|::range_known_at(verdict, (constructor_value - 1u32) as u64) {
-                                true -> |cverdict|::value_range_at(verdict, (constructor_value - 1u32) as u64),
-                                false -> |cverdict|::value_range_at(verdict, inst_slot)
+                            let existing_seed: |cverdict|::Interval = |cverdict|::value_range_at(verdict, inst_slot);
+                            let phi_ctor_seed: |cverdict|::Interval = match constructor_value == |lowered_program|::VALUE_NONE && instruction.imm_u64 == 0u64 {
+                                true ->
+                                    |field_bounds|::phi_ctor_field_range(
+                                        program,
+                                        facts,
+                                        machine_idx,
+                                        block_idx,
+                                        workspace,
+                                        verdict,
+                                        instruction.arg_a,
+                                        instruction.arg_b,
+                                        instruction.type_id as u32
+                                    ),
+                                false -> |cverdict|::Interval { .. }
+                            };
+                            let seed: |cverdict|::Interval = match {
+                                constructor_value != |lowered_program|::VALUE_NONE && ((constructor_value - 1u32) as u64) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && |cverdict|::range_known_at(verdict, (constructor_value - 1u32) as u64) ->
+                                    |cverdict|::value_range_at(verdict, (constructor_value - 1u32) as u64),
+                                phi_ctor_seed.known && existing_seed.known -> |scalar_facts|::intersect_intervals(existing_seed, phi_ctor_seed),
+                                phi_ctor_seed.known -> phi_ctor_seed,
+                                _ -> existing_seed
                             };
                             let field_bounded: |cverdict|::Interval = |field_bounds|::apply_field_bounds(
                                 program,

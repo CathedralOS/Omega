@@ -13,6 +13,8 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         transition true { true -> clear(index + 1) }
     }
     machine header(index: i32) {
+        self.audit_cursor = index;
+        self.audit_unit = 0;
         transition index < self.parser.type_alias_count {
             true -> header_demanded(index)
             _ -> expand(0)
@@ -28,7 +30,7 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         let unit: i32 = self.parser.sources.unit_at(name.start);
         transition (unit >= 0) && (self.select_construction_unit(source, unit) == 1) {
             true -> declaration(index, name, self.parser.type_aliases[index])
-            _ -> 0
+            _ -> alias_fail()
         }
     }
     machine declaration(index: i32, name: OmegaRelativeSpan, row: OmegaTypeAliasSyntax) {
@@ -276,6 +278,8 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         transition true { true -> header(index + 1) }
     }
     machine expand(index: i32) {
+        self.audit_cursor = index;
+        self.audit_unit = 1;
         transition index < self.parser.type_alias_count { true -> expand_demanded(index) _ -> ready() }
     }
     machine expand_demanded(index: i32) {
@@ -347,8 +351,31 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
     }
     machine ready() { self.aliases_ready = 1; return 1; }
     machine cycle(name: OmegaRelativeSpan) { transition true { true -> rejected(name.start) } }
-    machine rejected(where: i32) { self.record_reject(-1, 4, where); return 0; }
-    machine unsupported(where: i32) { self.record_incomplete(4, where); return 0; }
+    machine rejected(where: i32) {
+        self.record_reject(-1, 4, where);
+        transition true { true -> alias_fail() }
+    }
+    machine unsupported(where: i32) {
+        self.record_incomplete(4, where);
+        transition true { true -> alias_fail() }
+    }
+    machine alias_fail() {
+        transition self.audit_mode {
+            1 -> alias_audit_continue()
+            _ -> 0
+        }
+    }
+    machine alias_audit_continue() {
+        self.record_audit_current();
+        transition self.audit_unit {
+            0 -> header(self.audit_cursor + 1)
+            _ -> expand_audit_continue()
+        }
+    }
+    machine expand_audit_continue() {
+        self.aliases[self.audit_cursor] = OmegaAliasResolution::Unresolved;
+        transition true { true -> expand(self.audit_cursor + 1) }
+    }
 }
 machine OmegaScalarCompiler::array_template(@mutable self, index: i32) -> i32 {
     transition self.record_templates[index] {

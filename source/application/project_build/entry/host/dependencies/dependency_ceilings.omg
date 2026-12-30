@@ -111,6 +111,13 @@ public machine append_name_bytes(
     |dynamic_buffer|::extend_bytes_in_place(@mutable buffers.names, text)
 }
 
+public machine truncate_services(
+    buffers: @mutable TableBuffers,
+    len: u64
+) {
+    |dynamic_buffer|::truncate::<Service>(@mutable buffers.services, len);
+}
+
 public machine truncate_names(
     buffers: @mutable TableBuffers,
     len: u64
@@ -158,6 +165,31 @@ public machine capture(
 ) -> Capture
     reaches |virtual_memory|::OsPageMemory
 {
+    capture_with_owner(table, table_bufs, host, host_bufs, false)
+}
+
+// Validate provisional dependency ceilings for an active Build paused at a
+// Product declaration query. Post-return callers must use `capture`.
+public machine capture_active(
+    table: @mutable Table,
+    table_bufs: @mutable TableBuffers,
+    host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers
+) -> Capture
+    reaches |virtual_memory|::OsPageMemory
+{
+    capture_with_owner(table, table_bufs, host, host_bufs, true)
+}
+
+machine capture_with_owner(
+    table: @mutable Table,
+    table_bufs: @mutable TableBuffers,
+    host: @|requests|::Host,
+    host_bufs: @|requests|::HostBuffers,
+    allow_active: bool8
+) -> Capture
+    reaches |virtual_memory|::OsPageMemory
+{
     let count: u64 = host.registrations.count;
     let first: u64 = table.count;
     let used: u64 = table.used;
@@ -172,12 +204,15 @@ public machine capture(
             let deferred: u64 = last.deferred_start +| last.deferred_count;
             let length: u64 = declared +| deferred;
             let owner: |tickets|::Owner = host.roots.owner;
+            let owner_ok: bool8 = match allow_active {
+                true -> |tickets|::active_owner(@host.roots, owner),
+                false -> |tickets|::returned_to(@host.roots, owner)
+            };
             let needed_services: u64 = first +| length;
             match {
                 declared > host_service_ids.length || deferred > host_deferred.length || host.roots.service_bytes > host.roots.service_paths.length ->
                     Capture::Invalid,
-                length != 0 && (owner.invocation == 0 || owner.invocation != host.registrations.owner.activation_id || !|tickets|::returned_to(@host.roots, owner)) ->
-                    Capture::Invalid,
+                length != 0 && (owner.invocation == 0 || owner.invocation != host.registrations.owner.activation_id || !owner_ok) -> Capture::Invalid,
                 needed_services < first || needed_services - first != length -> Capture::Capacity,
                 !|dynamic_buffer|::ensure_len_zeroed_in_place::<Service>(@mutable table_bufs.services, needed_services) -> Capture::Capacity,
                 _ -> {

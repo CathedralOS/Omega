@@ -1797,3 +1797,65 @@ public machine test_providers_grow_beyond_legacy_512_cap_and_reject_invalid_or_d
         };
     }
 }
+
+public machine test_active_owner_tracks_live_activation_and_fails_closed()
+    satisfies BindingTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |tickets|::ActivationBuffers = allocate_buffers();
+
+    // Negative twin 1: zero-initialized / inactive host fails closed.
+    mutable inactive_host: |tickets|::Activation;
+    let zero_owner: |tickets|::Owner = |tickets|::Owner { .. };
+    let live_owner: |tickets|::Owner = |tickets|::Owner { invocation: 77u64, .. };
+    expect(!|tickets|::active_owner(@inactive_host, zero_owner));
+    expect(!|tickets|::active_owner(@inactive_host, live_owner));
+
+    // Positive twin 1: active host matches its owner before completion.
+    mutable context: ActivationContext = begin_context(@mutable buffers, 77u64, 9u8, 41u64, 12u64);
+    expect(|tickets|::active_owner(@context.host, context.owner));
+    expect(!|tickets|::returned_to(@context.host, context.owner));
+
+    // Positive twin 2: active host stays valid with an in-flight ticket (`consumed < issued`)
+    // as occurs when a Build pauses for a Product query before completing a call.
+    expect(install_unsafe(@mutable context, @mutable buffers, site(1u64, 1u64), site(2u64, 2u64), 1u32, |vocabulary|::UNSAFE_RAW_MEMORY_WRITE));
+    expect_ticket(@mutable context, @mutable buffers, site(1u64, 1u64), context.receiver);
+    expect(context.host.issued == 1u64 && context.host.consumed == 0u64);
+    expect(|tickets|::active_owner(@context.host, context.owner));
+    expect(!|tickets|::returned_to(@context.host, context.owner));
+
+    // Negative twin 2: wrong invocation, wrong fingerprint, or zero invocation fail closed.
+    mutable wrong_invocation: |tickets|::Owner = context.owner;
+    wrong_invocation.invocation = 78u64;
+    expect(!|tickets|::active_owner(@context.host, wrong_invocation));
+    mutable wrong_fingerprint: |tickets|::Owner = context.owner;
+    wrong_fingerprint.fingerprint[0u64] = wrong_fingerprint.fingerprint[0u64] ^ 1u8;
+    expect(!|tickets|::active_owner(@context.host, wrong_fingerprint));
+    expect(!|tickets|::active_owner(@context.host, zero_owner));
+
+    // Negative twin 3: corrupted ticket counters fail closed.
+    context.host.consumed = 2u64;
+    expect(!|tickets|::active_owner(@context.host, context.owner));
+    context.host.consumed = 0u64;
+    context.host.committed = 1u64;
+    expect(!|tickets|::active_owner(@context.host, context.owner));
+    context.host.committed = 0u64;
+    expect(|tickets|::active_owner(@context.host, context.owner));
+
+    // Negative twin 4: after `finish` completes, `returned_to` succeeds and `active_owner` refuses.
+    expect_unit(@mutable context, @mutable buffers, site(2u64, 2u64), |tickets|::Arguments::Unsigned { ticket: 0u64 });
+    expect_finish(@mutable context, @mutable buffers, true, true);
+    expect(|tickets|::returned_to(@context.host, context.owner));
+    expect(!|tickets|::active_owner(@context.host, context.owner));
+
+    // Negative twin 5: failed completion leaves both `active_owner` and `returned_to` false.
+    mutable next_owner: |tickets|::Owner = context.owner;
+    next_owner.invocation = 79u64;
+    reset_context(@mutable context, @mutable buffers, next_owner);
+    expect(|tickets|::active_owner(@context.host, context.owner));
+    expect_finish(@mutable context, @mutable buffers, false, false);
+    expect(!|tickets|::active_owner(@context.host, context.owner) && !|tickets|::returned_to(@context.host, context.owner));
+
+    |tickets|::release_activation_buffers(move buffers);
+}

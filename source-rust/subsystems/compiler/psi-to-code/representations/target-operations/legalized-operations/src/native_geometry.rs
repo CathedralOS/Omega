@@ -461,60 +461,130 @@ impl FrozenNativeGeometries {
         let layouts = catalogs
             .into_iter()
             .map(|(declarations, inputs)| {
-                let physical = PhysicalGeometry::with_storage_inputs(declarations, inputs)?;
-                let mut sums = Vec::new();
-                let mut fields = Vec::new();
-                let rows = arena::IdTable::from_rows(declarations.iter().enumerate().map(
-                    |(position, row)| {
-                        let id = row.id;
-                        let start = fields.len();
-                        fields.extend(
-                            row.shape
-                                .fields()
-                                .filter(|field| field.storage.is_some())
-                                .map(|field| FrozenField {
-                                    address: std::ptr::from_ref(field) as usize,
-                                    storage: physical.field_storage_shape(field, id),
-                                    placement: physical.field_placement(field, id, 0),
-                                }),
-                        );
-                        let sum = row.shape.sum_members().is_some().then(|| {
-                            sums.push(physical.sum_layout(id));
-                            sums.len() - 1
-                        });
-                        (
-                            id,
-                            FrozenRow {
-                                position,
-                                authored: start..fields.len(),
-                                shape: physical.shape(id),
-                                borrowed: physical.formal_storage_shape(
-                                    id,
-                                    terminal_psi::StructuralAccess::SharedBorrow,
-                                ),
-                                internal:
-                                    calling_conventions::terminal_layout::internal_borrow_shape(
-                                        id, &physical,
-                                    ),
-                                scalar: physical.scalar_storage_type(id),
-                                vector: physical.is_internal_vector128_type(id),
-                                sequence: physical.owned_sequence(id),
-                                sum,
-                            },
-                        )
-                    },
-                ))?;
-                Ok(FrozenLayout {
-                    key: NativeGeometries::key(declarations, inputs),
-                    rows,
-                    fields: fields.into_boxed_slice(),
-                    sums: sums.into_boxed_slice(),
-                })
+                let layouts =
+                    calling_conventions::terminal_layout::StructuralLayouts::with_storage_inputs(
+                        declarations,
+                        inputs,
+                    )?;
+                Self::freeze::<crate::function_ranges::SingleRange>(declarations, inputs, &layouts)
             })
             .collect::<Result<_, NonDenseIdentities>>()?;
         Ok(Self {
             layouts,
             carriers: runtime_abi::target_carrier_layout(target),
+        })
+    }
+
+    /// Freeze disjoint rows from the same materialized catalog used for signatures.
+    /// The caller keeps the declarations and storage inputs alive through lowering.
+    pub fn from_layouts<Workers: crate::function_ranges::FunctionRanges>(
+        declarations: &[StructuralTypeDeclaration],
+        inputs: StorageLayoutInputs<'_>,
+        target: NativeTarget,
+        layouts: &calling_conventions::terminal_layout::StructuralLayouts<'_>,
+    ) -> Result<Self, NonDenseIdentities> {
+        Ok(Self {
+            layouts: Box::new([Self::freeze::<Workers>(declarations, inputs, layouts)?]),
+            carriers: runtime_abi::target_carrier_layout(target),
+        })
+    }
+
+    fn freeze<Workers: crate::function_ranges::FunctionRanges>(
+        declarations: &[StructuralTypeDeclaration],
+        inputs: StorageLayoutInputs<'_>,
+        layouts: &calling_conventions::terminal_layout::StructuralLayouts<'_>,
+    ) -> Result<FrozenLayout, NonDenseIdentities> {
+        let (parts, authored) = Workers::join(
+            || {
+                crate::function_ranges::map_ranges::<Workers, _>(declarations.len(), |range| {
+                    range
+                        .map(|position| {
+                            let row = &declarations[position];
+                            let id = row.id;
+                            let scalar = layouts.scalar_storage_type(id);
+                            let shape = layouts.shape(id);
+                            // Match terminal_layout::internal_borrow_shape using the already
+                            // materialized referent instead of recursively resolving it again.
+                            let internal = if matches!(
+                                row.shape,
+                                terminal_psi::StructuralTypeShape::ElementView { access: None, .. }
+                            ) {
+                                Some(ValueShape::borrowed_reference(16, 8))
+                            } else if scalar.is_some() {
+                                Some(ValueShape::borrowed_scalar_reference())
+                            } else {
+                                shape.ok().map(|value| {
+                                    ValueShape::borrowed_reference(value.byte_size, value.alignment)
+                                })
+                            };
+                            let sum = row
+                                .shape
+                                .sum_members()
+                                .is_some()
+                                .then(|| layouts.sum_layout(id));
+                            (
+                                id,
+                                FrozenRow {
+                                    position,
+                                    shape,
+                                    internal,
+                                    scalar,
+                                    borrowed: layouts.formal_storage_shape(
+                                        id,
+                                        terminal_psi::StructuralAccess::SharedBorrow,
+                                    ),
+                                    vector: layouts.is_internal_vector128_type(id),
+                                    sequence: layouts.owned_sequence(id),
+                                    sum: None,
+                                    authored: 0..0,
+                                },
+                                sum,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+            },
+            || {
+                // Only authored fields need the physical placement resolver.
+                let mut physical = None;
+                let mut fields = Vec::new();
+                let mut offsets = Vec::with_capacity(declarations.len());
+                for row in declarations {
+                    let start = fields.len();
+                    for field in row.shape.fields().filter(|field| field.storage.is_some()) {
+                        if physical.is_none() {
+                            physical =
+                                Some(PhysicalGeometry::with_storage_inputs(declarations, inputs)?);
+                        }
+                        let resolver = physical.as_ref().expect("authored field resolver");
+                        fields.push(FrozenField {
+                            address: std::ptr::from_ref(field) as usize,
+                            storage: resolver.field_storage_shape(field, row.id),
+                            placement: resolver.field_placement(field, row.id, 0),
+                        });
+                    }
+                    offsets.push(start..fields.len());
+                }
+                Ok::<_, NonDenseIdentities>((fields, offsets))
+            },
+        );
+        let (fields, offsets) = authored?;
+        let mut sums = Vec::new();
+        let rows = arena::IdTable::from_rows(parts.into_iter().flatten().zip(offsets).map(
+            |((id, mut row, sum), range)| {
+                row.authored = range;
+                row.sum = sum.map(|layout| {
+                    sums.push(layout);
+                    sums.len() - 1
+                });
+                (id, row)
+            },
+        ))?;
+        Ok(FrozenLayout {
+            key: NativeGeometries::key(declarations, inputs),
+            rows,
+            fields: fields.into_boxed_slice(),
+            sums: sums.into_boxed_slice(),
         })
     }
 

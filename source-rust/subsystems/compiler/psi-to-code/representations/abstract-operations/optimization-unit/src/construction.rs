@@ -2138,6 +2138,17 @@ pub fn refresh_functions_after_abstract_inlining_taking<
     plan: &mut AbstractOperationPlan,
     modified_machines: &[MachineId],
 ) -> Result<(), OptimizationUnitBuildError> {
+    if rebuild_rows_taking::<Workers>(unit, plan, modified_machines)? {
+        refresh_inlined_identity(unit);
+    }
+    Ok(())
+}
+
+fn rebuild_rows_taking<Workers: crate::function_ranges::FunctionRanges>(
+    unit: &mut PsiOptimizationUnit,
+    plan: &mut AbstractOperationPlan,
+    modified_machines: &[MachineId],
+) -> Result<bool, OptimizationUnitBuildError> {
     let mut modified = vec![false; unit.functions.len()];
     for &machine in modified_machines {
         if let Some(index) = unit.function_index(machine) {
@@ -2188,10 +2199,7 @@ pub fn refresh_functions_after_abstract_inlining_taking<
     for part in parts {
         part?;
     }
-    if modified.contains(&true) {
-        refresh_inlined_identity(unit);
-    }
-    Ok(())
+    Ok(modified.contains(&true))
 }
 
 fn install_inlined_function(
@@ -2250,6 +2258,35 @@ pub fn refresh_functions_after_abstract_inlining(
     if modified_machines.is_empty() {
         return Ok(());
     }
+    rebuild_rows(unit, plan, modified_machines)?;
+    refresh_inlined_identity(unit);
+    Ok(())
+}
+
+impl PsiOptimizationUnit {
+    /// Finish a pending obligation attachment even if inlining changed no
+    /// bodies or pruning removed every changed machine.
+    pub fn finish_abstract_inlining<Workers: crate::function_ranges::FunctionRanges>(
+        &mut self,
+        source: OptimizationPlanSource<'_>,
+        modified_machines: &[MachineId],
+    ) -> Result<(), OptimizationUnitBuildError> {
+        match source {
+            OptimizationPlanSource::Taking(plan) => {
+                rebuild_rows_taking::<Workers>(self, plan, modified_machines)?;
+            }
+            OptimizationPlanSource::Borrowed(plan) => rebuild_rows(self, plan, modified_machines)?,
+        }
+        refresh_inlined_identity(self);
+        Ok(())
+    }
+}
+
+fn rebuild_rows(
+    unit: &mut PsiOptimizationUnit,
+    plan: &AbstractOperationPlan,
+    modified_machines: &[MachineId],
+) -> Result<(), OptimizationUnitBuildError> {
     let mut built = Vec::with_capacity(modified_machines.len());
     for &machine in modified_machines {
         let Some(abstract_function) = plan.function(machine) else {
@@ -2273,7 +2310,6 @@ pub fn refresh_functions_after_abstract_inlining(
         );
         unit.functions.row_digests[index] = digest;
     }
-    refresh_inlined_identity(unit);
     Ok(())
 }
 

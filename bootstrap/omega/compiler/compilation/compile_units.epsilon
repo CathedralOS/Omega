@@ -430,6 +430,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.audit_unit = 0;
     self.audit_count = 0;
     self.audit_overflow = 0;
+    self.clear_audit_failed_units();
     self.reset_monomorphization();
     self.tape.initialize();
     self.prepare_construction(source, entry);
@@ -521,18 +522,40 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine discover_demand() {
+        self.audit_phase = 9;
         transition self.discover_declaration_demand(source) {
-            1 -> templates(0)
+            1 -> discover_demand_done()
+            _ -> discover_demand_failed()
+        }
+    }
+    machine discover_demand_done() {
+        self.audit_phase = 0;
+        transition true { true -> templates(0) }
+    }
+    machine discover_demand_failed() {
+        transition self.audit_mode {
+            1 -> discover_demand_continue()
             _ -> {}
         }
+    }
+    machine discover_demand_continue() {
+        self.record_audit_current();
+        self.audit_phase = 0;
+        transition true { true -> templates(0) }
     }
     // An alias can precede its template. Inspect the binders while the
     // declaring file owns the syntax, before resolving any applications.
     machine templates(index: i32) {
+        self.audit_phase = 9;
+        self.audit_cursor = index;
         transition index < self.parser.data_count {
             true -> classify(index)
-            _ -> aliases()
+            _ -> templates_done()
         }
+    }
+    machine templates_done() {
+        self.audit_phase = 0;
+        transition true { true -> aliases() }
     }
     machine classify(index: i32) {
         self.record_templates[index] = OmegaRecordTemplate::None;
@@ -545,8 +568,18 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine load_template(index: i32) {
         transition self.select_construction_unit(source, self.construction.types[index].unit) {
             1 -> classify_loaded(index)
+            _ -> load_template_failed(index)
+        }
+    }
+    machine load_template_failed(index: i32) {
+        transition self.audit_mode {
+            1 -> load_template_continue(index)
             _ -> {}
         }
+    }
+    machine load_template_continue(index: i32) {
+        self.record_audit_current();
+        transition true { true -> templates(index + 1) }
     }
     machine classify_loaded(index: i32) {
         transition self.parser.data_items[index].is_erased {
@@ -573,16 +606,26 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition true { true -> templates(index + 1) }
     }
     machine aliases() {
+        self.audit_phase = 10;
         transition self.resolve_type_aliases(source) {
-            1 -> capture_generic_templates()
+            1 -> aliases_done()
             _ -> {}
         }
     }
+    machine aliases_done() {
+        self.audit_phase = 0;
+        transition true { true -> capture_generic_templates() }
+    }
     machine capture_generic_templates() {
+        self.audit_phase = 11;
         transition self.capture_all_generic_data_templates(source) == 1 {
-            true -> reset_storage(0)
+            true -> capture_generic_templates_done()
             false -> {}
         }
+    }
+    machine capture_generic_templates_done() {
+        self.audit_phase = 0;
+        transition true { true -> reset_storage(0) }
     }
     machine reset_storage(index: i32) {
         transition index < self.cell_count {
@@ -611,10 +654,15 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine case_names_empty() {
         self.case_name_count = 0;
+        self.audit_phase = 12;
         transition self.check_consts(source) {
-            1 -> reset_data(0)
+            1 -> consts_done()
             _ -> {}
         }
+    }
+    machine consts_done() {
+        self.audit_phase = 0;
+        transition true { true -> reset_data(0) }
     }
     machine reset_data(index: i32) {
         transition index < self.parser.data_count + self.application_count {
@@ -2032,7 +2080,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine start_unit_demanded(unit: i32) {
-        transition (self.parser.sources.unit_included(unit) == 1) && (self.unit_has_demanded_machines(unit) == 1) {
+        transition (self.parser.sources.unit_included(unit) == 1) && (self.unit_has_demanded_machines(unit) == 1) &&
+            ((self.audit_mode == 0) || (self.audit_failed_units[unit] == 0)) {
             true -> start_unit_bodies(unit)
             _ -> start_unit(unit + 1)
         }
@@ -2163,6 +2212,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine load_mono_staged(mono_id: i32, mono: OmegaMonoMachine) {
+        transition (self.audit_mode == 1) && (self.audit_failed_units[mono.unit] == 1) {
+            true -> finish_mono(mono_id)
+            _ -> load_mono_staged_parse(mono_id, mono)
+        }
+    }
+    machine load_mono_staged_parse(mono_id: i32, mono: OmegaMonoMachine) {
         self.load_construction_unit(source, mono.unit, 1);
         transition self.construction_parse_succeeded() == 1 {
             true -> prepare_mono_staged(mono_id, mono)

@@ -920,6 +920,9 @@ use crate::graph_scratch::Slab;
 /// Forward and reverse CSR indexed by dense block position.
 #[derive(Default)]
 pub(crate) struct GraphScratch {
+    // Reclaim the last consumed graph's outer allocation and each block's
+    // instruction storage. Retained graphs never enter this workspace.
+    blocks: Box<[TargetControlBlock]>,
     outgoing_offsets: Slab<u32>,
     outgoing_targets: Slab<u32>,
     target_stamps: Slab<u32>,
@@ -930,6 +933,10 @@ pub(crate) struct GraphScratch {
 }
 
 impl GraphScratch {
+    pub(super) fn reclaim(&mut self, graph: TargetControlGraph) {
+        self.blocks = graph.blocks;
+    }
+
     pub(super) fn reset(&mut self) {
         self.outgoing_targets.reset();
         self.dominator_tree.reset();
@@ -1547,9 +1554,14 @@ pub(crate) fn lower(
                 .operations()
                 .split_last()
                 .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-            let mut operations = PendingInstructions {
-                rows: Vec::with_capacity(body.len()),
-            };
+            let mut rows = scratch
+                .blocks
+                .get_mut(position)
+                .map(|block| std::mem::take(&mut block.operations).into_vec())
+                .unwrap_or_default();
+            rows.clear();
+            rows.reserve_exact(body.len());
+            let mut operations = PendingInstructions { rows };
             block_provenance[position] = row::ProvenanceBuilder::default();
             let provenance = &mut block_provenance[position];
             for (operation_index, operation) in body.iter().enumerate() {
@@ -1726,7 +1738,9 @@ pub(crate) fn lower(
             }
         }
     }
-    let mut blocks = Vec::with_capacity(lowered.len());
+    let mut blocks = std::mem::take(&mut scratch.blocks).into_vec();
+    blocks.clear();
+    blocks.reserve_exact(lowered.len());
     let contracts = super::function_contract::InstructionContracts::new(function.machine);
     for (block_position, pending) in lowered.into_iter().enumerate() {
         let mut pending =

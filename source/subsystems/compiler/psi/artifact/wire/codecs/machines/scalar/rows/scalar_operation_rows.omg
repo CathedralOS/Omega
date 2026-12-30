@@ -908,6 +908,17 @@ machine read_non_leaf_operands(
                         )) {
                         true -> false,
                         false -> {
+                            // Only the authenticated resident boundary above can bind a
+                            // byte view here. Retain its destination and runtime_count
+                            // (second operand), never the erased count witness (fifth).
+                            let count_slot: u64 = operation.argument_start +| 1;
+                            match home.byte_view && site.boundary != 0 && count_slot < arguments.length {
+                                true -> {
+                                    operation.left = place;
+                                    operation.right = arguments[count_slot];
+                                },
+                                false -> {}
+                            };
                             locals.ordered = locals.ordered || !entry;
                             // A linked return substitutes the callee's declared origins
                             // for this operation result. Keep its local ID until then.

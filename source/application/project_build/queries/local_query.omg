@@ -112,11 +112,14 @@ public machine check_dependencies(
     reaches |virtual_memory|::OsPageMemory
 {
     let length: u64 = session.query_length;
+    let saved_ceiling_count: u64 = pending.ceilings.count;
+    let saved_ceiling_bound: u64 = pending.ceilings.bound;
+    let saved_ceiling_used: u64 = pending.ceilings.used;
     let valid: bool8 = match {
         length == 0 || length > session.query_name.length || pending.requires_admission -> false,
         !(|children|::check(@session.host, host_buffers, candidates) in |children|::Result::Checked) -> false,
-        _ ->
-            match |ceilings|::capture(@mutable pending.ceilings, @mutable buffers.ceilings, @session.host, host_buffers) {
+        _ -> {
+            let checked: bool8 = match |ceilings|::capture_active(@mutable pending.ceilings, @mutable buffers.ceilings, @session.host, host_buffers) {
                 |ceilings|::Capture::Invalid -> false,
                 |ceilings|::Capture::Capacity -> false,
                 |ceilings|::Capture::Saved { batch } -> {
@@ -148,10 +151,25 @@ public machine check_dependencies(
                         },
                         ..
                     };
-                    pending.status in |packages|::Status::Pending && |packages|::validate(view, @($buffers), role) in |packages|::Status::Closed
-                        && |packages|::readable(@($view), @($buffers))
+                    let ok: bool8 = pending.status in |packages|::Status::Pending && |packages|::validate(view, @($buffers), role) in |packages|::Status::Closed
+                        && |packages|::readable(@($view), @($buffers));
+                    view.ceilings.count = saved_ceiling_count;
+                    view.ceilings.bound = saved_ceiling_bound;
+                    view.ceilings.used = saved_ceiling_used;
+                    ok
                 }
-            }
+            };
+            // Roll back the paused root's provisional ceiling rows so
+            // post-return `finish_checked_package` / `close` captures them
+            // once under `returned_to` without duplicating or stranding
+            // deferred service imports.
+            pending.ceilings.count = saved_ceiling_count;
+            pending.ceilings.bound = saved_ceiling_bound;
+            pending.ceilings.used = saved_ceiling_used;
+            |ceilings|::truncate_services(@mutable buffers.ceilings, saved_ceiling_count);
+            |ceilings|::truncate_names(@mutable buffers.ceilings, saved_ceiling_used);
+            checked
+        }
     };
     valid
 }

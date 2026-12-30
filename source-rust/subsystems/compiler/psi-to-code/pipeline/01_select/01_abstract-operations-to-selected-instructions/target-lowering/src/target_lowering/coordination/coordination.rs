@@ -25,6 +25,8 @@ mod settlement_roster;
 
 #[derive(Default)]
 pub(crate) struct TargetLoweringOptions<'a> {
+    pub(crate) layouts:
+        Option<std::sync::Arc<calling_conventions::terminal_layout::StructuralLayouts<'a>>>,
     pub(crate) settlement_bindings: &'a [BoundarySettlementBinding],
     pub(crate) installation: Option<&'a AdmittedProviderInstallation>,
     pub(crate) native_callbacks: &'a [crate::target_lowering::AdmittedNativeCallbackArgument],
@@ -55,78 +57,15 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
     LoweringError,
 > {
     let unit = input.as_ref();
-    // Both consumers read the same frozen roster. Finish the callable query
-    // and drop its descriptor graph before creating target instructions.
     let ranges = crate::operation_ranges::<Workers>(unit);
-    let (invocations, publication) = Workers::join(
-        move || callable_projection.solve::<Workers>(&unit.callables),
-        || crate::preparation::capture_source_publication_from_unit::<Workers>(plan, unit, &ranges),
-    );
-    let invocations = invocations.map_err(|reason| {
-        super::optimized::preparation_error(
-            crate::preparation::TargetOperationAuditError::CallableValueProvenance { reason },
-        )
-    })?;
     let TargetLoweringOptions {
+        layouts,
         settlement_bindings,
         installation,
         native_callbacks,
         verified_input,
         allow_scalar_cleanup,
     } = options;
-    let profile = verified_input
-        .and_then(|input| input.target_context())
-        .map(|selections| target::TargetProfile::from_canonical_target_name(selections.target()))
-        .transpose()
-        .map_err(|_| LoweringError::ForeignLoweringFacts("unknown selected deployment profile"))?;
-    if profile.is_some_and(|profile| profile.native_realization() != Some(target)) {
-        return Err(LoweringError::ForeignLoweringFacts(
-            "selected deployment profile has different native geometry",
-        ));
-    }
-    if !plan
-        .functions
-        .iter()
-        .any(|function| function.machine == plan.entry)
-    {
-        return Err(LoweringError::EntryFunctionMissing(plan.entry));
-    }
-    let functions_by_machine = plan
-        .functions
-        .iter()
-        .map(|function| (function.machine, function))
-        .collect::<DenseIdMap<_, _>>();
-    let scalar_abis = {
-        let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
-            plan.functions.len(),
-            |range| {
-                let mut entries = Vec::with_capacity(range.len());
-                for function in &plan.functions[range] {
-                    let selected = verified_input
-                        .and_then(|facts| facts.assembly_call_plan(function.machine))
-                        .map(|checked| &checked.call);
-                    if let Some(abi) = derive_fixed_scalar_function_abi(
-                        function,
-                        target,
-                        selected,
-                        verified_input.is_some_and(|facts| {
-                            facts.permits_extended_arguments(function.machine)
-                        }),
-                    )? {
-                        entries.push((function.machine, abi));
-                    }
-                }
-                Ok::<_, LoweringError>(entries)
-            },
-        );
-        let mut map = DenseIdMap::new();
-        for part in parts {
-            for (machine, abi) in part? {
-                map.insert(machine, abi);
-            }
-        }
-        map
-    };
     let borrowed_layouts = match verified_input {
         Some(facts) => facts.borrowed_storage_layouts(target),
         None => {
@@ -138,37 +77,146 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
         machine: plan.entry,
         reason,
     })?;
-    let structural_types = StructuralTypeLookup::new_without_projections(
-        &plan.structural_types,
-        target,
-        verified_input,
-        borrowed_layouts.layouts(),
-    )
-    .map_err(LoweringError::NonDenseStructuralTypes)?;
-    let signature_resolver = structural_types.signature_worker_factory();
-    let resolver = structural_types.worker_factory(target);
-    let mixed_by_function = {
-        let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
-            plan.functions.len(),
-            |range| {
-                let worker_structural = signature_resolver();
-                let mut entries = Vec::with_capacity(range.len());
-                for function in &plan.functions[range] {
-                    entries.push(derive_mixed_structural_scalar_function_abi(
-                        function,
-                        target,
-                        &worker_structural,
-                    )?);
-                }
-                Ok::<_, LoweringError>(entries)
-            },
-        );
-        let mut all = Vec::with_capacity(plan.functions.len());
-        for part in parts {
-            all.extend(part?);
+    // Prepare the immutable signature and storage tables while the solver
+    // and publication pass read the same post-inlining roster.
+    let prepare_tables = || {
+        let profile = verified_input
+            .and_then(|input| input.target_context())
+            .map(|selections| {
+                target::TargetProfile::from_canonical_target_name(selections.target())
+            })
+            .transpose()
+            .map_err(|_| {
+                LoweringError::ForeignLoweringFacts("unknown selected deployment profile")
+            })?;
+        if profile.is_some_and(|profile| profile.native_realization() != Some(target)) {
+            return Err(LoweringError::ForeignLoweringFacts(
+                "selected deployment profile has different native geometry",
+            ));
         }
-        all
+        if !plan
+            .functions
+            .iter()
+            .any(|function| function.machine == plan.entry)
+        {
+            return Err(LoweringError::EntryFunctionMissing(plan.entry));
+        }
+        let functions_by_machine = plan
+            .functions
+            .iter()
+            .map(|function| (function.machine, function))
+            .collect::<DenseIdMap<_, _>>();
+        let scalar_abis = {
+            let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+                plan.functions.len(),
+                |range| {
+                    let mut entries = Vec::with_capacity(range.len());
+                    for function in &plan.functions[range] {
+                        let selected = verified_input
+                            .and_then(|facts| facts.assembly_call_plan(function.machine))
+                            .map(|checked| &checked.call);
+                        if let Some(abi) = derive_fixed_scalar_function_abi(
+                            function,
+                            target,
+                            selected,
+                            verified_input.is_some_and(|facts| {
+                                facts.permits_extended_arguments(function.machine)
+                            }),
+                        )? {
+                            entries.push((function.machine, abi));
+                        }
+                    }
+                    Ok::<_, LoweringError>(entries)
+                },
+            );
+            let mut map = DenseIdMap::new();
+            for part in parts {
+                for (machine, abi) in part? {
+                    map.insert(machine, abi);
+                }
+            }
+            map
+        };
+        let structural_types = StructuralTypeLookup::build::<Workers>(
+            &plan.structural_types,
+            target,
+            verified_input,
+            borrowed_layouts.layouts(),
+            layouts,
+        )
+        .map_err(LoweringError::NonDenseStructuralTypes)?;
+        let signature_resolver = structural_types.signature_worker_factory();
+
+        let mixed_by_function = {
+            let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+                plan.functions.len(),
+                |range| {
+                    let worker_structural = signature_resolver();
+                    let mut entries = Vec::with_capacity(range.len());
+                    for function in &plan.functions[range] {
+                        entries.push(derive_mixed_structural_scalar_function_abi(
+                            function,
+                            target,
+                            &worker_structural,
+                        )?);
+                    }
+                    Ok::<_, LoweringError>(entries)
+                },
+            );
+            let mut all = Vec::with_capacity(plan.functions.len());
+            for part in parts {
+                all.extend(part?);
+            }
+            all
+        };
+        let borrowed_reference_sources = super::control_flow::references::borrowed_source_catalog::<
+            Workers,
+        >(&unit.functions, structural_types.layouts());
+        let frozen =
+            legalized_operations::native_geometry::FrozenNativeGeometries::from_layouts::<Workers>(
+                &plan.structural_types,
+                plan.structural_types.storage_inputs(),
+                target,
+                structural_types.layouts(),
+            )
+            .map_err(LoweringError::NonDenseStructuralTypes)?;
+        Ok::<_, LoweringError>((
+            profile,
+            functions_by_machine,
+            scalar_abis,
+            signature_resolver,
+            mixed_by_function,
+            borrowed_reference_sources,
+            frozen,
+        ))
     };
+    let (invocations, (publication, prepared)) = Workers::join(
+        move || callable_projection.solve::<Workers>(&unit.callables),
+        || {
+            Workers::join(
+                || {
+                    crate::preparation::capture_source_publication_from_unit::<Workers>(
+                        plan, unit, &ranges,
+                    )
+                },
+                prepare_tables,
+            )
+        },
+    );
+    let invocations = invocations.map_err(|reason| {
+        super::optimized::preparation_error(
+            crate::preparation::TargetOperationAuditError::CallableValueProvenance { reason },
+        )
+    })?;
+    let (
+        profile,
+        functions_by_machine,
+        scalar_abis,
+        resolver,
+        mixed_by_function,
+        borrowed_reference_sources,
+        frozen,
+    ) = prepared?;
     let boundary_machines = plan
         .boundary_machines
         .iter()
@@ -235,9 +283,6 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
             reason: "function metadata roster differs",
         });
     }
-    let borrowed_reference_sources = super::control_flow::references::borrowed_source_catalog::<
-        Workers,
-    >(&unit.functions, structural_types.layouts());
     let stored_reference_effects = verified_input
         .map(|facts| facts.reference_slots().clone())
         .unwrap_or_default();
@@ -363,7 +408,6 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
                 .collect::<Vec<_>>(),
         ),
     };
-    drop(structural_types);
     let optimization_unit = unit.identity;
     let work_schedule = unit.work_schedule;
     let retain_original = matches!(input, Cow::Borrowed(_));
@@ -412,7 +456,7 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
         chunk
     });
     let parts = optimization_core::function_ranges::ordered::<Workers, _, _>(chunks, |chunk| {
-        let types = resolver().map_err(LoweringError::NonDenseStructuralTypes)?;
+        let types = resolver().with_frozen_geometry(&frozen);
         let mut scratch = super::control_flow::GraphScratch::default();
         let mut projector = Ok(projection.range());
         let mut originals = Vec::new();
@@ -421,7 +465,7 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
                 FunctionInput::Retained(row) => *row,
                 FunctionInput::Owned(row) => &**row,
             };
-            let function = lower_one(
+            let mut function = lower_one(
                 &types,
                 &mut scratch,
                 mixed.take(),
@@ -435,8 +479,9 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
             // Lowering errors take precedence over projection errors, even
             // when the earlier projection failed in a different range.
             if let Ok(range) = &mut projector {
-                match range.push(types.projections(), function, retain_original) {
-                    Ok(original) => originals.extend(original),
+                match range.push(types.projections(), &mut function, retain_original) {
+                    Ok(()) if retain_original => originals.push(function),
+                    Ok(()) => scratch.reclaim(function.graph),
                     Err(error) => projector = Err(error),
                 }
             }
@@ -527,6 +572,206 @@ fn lower_fixture<Workers: legalized_operations::function_ranges::FunctionRanges>
     .map(|(target, prepared, _)| (target, prepared))
 }
 
+#[cfg(test)]
+struct Parallel<const COUNT: usize>;
+
+#[cfg(test)]
+impl<const COUNT: usize> legalized_operations::function_ranges::FunctionRanges for Parallel<COUNT> {
+    fn workers() -> usize {
+        COUNT
+    }
+
+    fn join<Left: Send, Right: Send>(
+        left: impl FnOnce() -> Left + Send,
+        right: impl FnOnce() -> Right + Send,
+    ) -> (Left, Right) {
+        std::thread::scope(|scope| {
+            let left = scope.spawn(left);
+            let right = right();
+            (left.join().unwrap(), right)
+        })
+    }
+
+    fn map<T: Send, R: Send>(jobs: Vec<T>, run: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
+        std::thread::scope(|scope| {
+            let run = &run;
+            let mut jobs = jobs.into_iter();
+            let width = jobs.len().div_ceil(COUNT).max(1);
+            let mut handles = Vec::new();
+            while jobs.len() != 0 {
+                let chunk = jobs.by_ref().take(width).collect::<Vec<_>>();
+                handles.push(scope.spawn(move || chunk.into_iter().map(run).collect::<Vec<_>>()));
+            }
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().unwrap())
+                .collect()
+        })
+    }
+}
+
+#[test]
+fn one_final_identity_matches_seed_attachment_and_inlining_hashes() {
+    use crate::test_support::*;
+    use optimization_core::function_ranges::SingleRange;
+    use optimization_unit::{AcceptedObligationFact, OptimizationPlanSource};
+    use semantic_vocabulary::{BooleanWidth, ObligationId, ScalarType, WorkScheduleIdentity};
+    let function = function_with_body(
+        Vec::new(),
+        vec![entry(
+            1,
+            vec![
+                abstract_operations::AbstractOperation::BooleanConstant {
+                    psi_operation: op(1),
+                    result: val(1),
+                    result_type: ScalarType::BooleanBits(BooleanWidth::BYTE),
+                    value: false,
+                },
+                abstract_operations::AbstractOperation::ReturnUnit {
+                    psi_edge: edge(1),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    let mut plan = plan(Default::default(), Vec::new(), function);
+    let seed = optimization_unit::reconstruct_psi_optimization_unit_seed(
+        &plan,
+        WorkScheduleIdentity::new(1).unwrap(),
+    )
+    .unwrap();
+    let facts = vec![AcceptedObligationFact::new(
+        plan.psi,
+        [1; 32],
+        plan.entry,
+        op(1),
+        ObligationId::new(1).unwrap(),
+        vec![1],
+    )];
+    let mut eager =
+        optimization_unit::attach_accepted_obligation_facts(seed.clone(), facts.clone()).unwrap();
+    let mut pending = seed.attach_obligations_before_refresh(facts).unwrap();
+    assert_ne!(pending.identity, eager.identity);
+    let attached = eager.identity;
+    let changed = [plan.entry];
+    let abstract_operations::AbstractOperation::BooleanConstant { value, .. } =
+        &mut plan.functions[0].blocks[0].operations[0]
+    else {
+        panic!("expected constant")
+    };
+    *value = true;
+    optimization_unit::refresh_functions_after_abstract_inlining(&mut eager, &plan, &changed)
+        .unwrap();
+    assert_ne!(attached, eager.identity);
+    pending
+        .finish_abstract_inlining::<SingleRange>(
+            OptimizationPlanSource::Taking(&mut plan),
+            &changed,
+        )
+        .unwrap();
+    assert_eq!(pending.identity, eager.identity);
+}
+
+#[test]
+fn parallel_frozen_geometry_matches_lazy_layouts() {
+    use crate::test_support::*;
+    use legalized_operations::native_geometry::{FrozenNativeGeometries, NativeGeometry};
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let field = scalar_field(1, names.intern("value"), u64_type());
+    let mut element = reference_type(3, names.intern("Element"), ty(1));
+    element.shape = terminal_psi::StructuralTypeShape::PrimitiveScalar(
+        semantic_vocabulary::ScalarType::Integer(u32_type()),
+    );
+    let mut sequence = reference_type(4, names.intern("Sequence"), ty(1));
+    sequence.shape = terminal_psi::StructuralTypeShape::ElementView {
+        element: ty(3),
+        access: None,
+    };
+    let mut placed = reference_type(5, names.intern("Placed"), ty(1));
+    let mut member = scalar_field(1, names.intern("member"), u32_type());
+    member.storage = Some(semantic_vocabulary::AuthoredFieldStorage::Direct { byte_offset: 4 });
+    placed.shape = terminal_psi::StructuralTypeShape::Record {
+        fields: vec![member],
+        storage: terminal_psi::StructuralRecordStorage::AccessView(
+            semantic_vocabulary::AuthoredRecordStorage {
+                byte_size: 8,
+                byte_alignment: 4,
+            },
+        ),
+    };
+    let declarations = [
+        sum_type(1, names.intern("Choice"), &mut names, &[field]),
+        reference_type(2, names.intern("Reference"), ty(1)),
+        element,
+        sequence,
+        placed,
+    ];
+    let inputs = calling_conventions::terminal_layout::StorageLayoutInputs {
+        owned_sequences: &[(ty(4), 3)],
+        ..Default::default()
+    };
+    let lazy = NativeGeometry::with_storage_inputs(&declarations, inputs, HOST()).unwrap();
+    let layouts = calling_conventions::terminal_layout::StructuralLayouts::with_storage_inputs(
+        &declarations,
+        inputs,
+    )
+    .unwrap();
+    let catalog = FrozenNativeGeometries::from_layouts::<Parallel<4>>(
+        &declarations,
+        inputs,
+        HOST(),
+        &layouts,
+    )
+    .unwrap();
+    let frozen = catalog.get(&declarations, inputs).unwrap();
+    assert_eq!(frozen.owned_sequence(ty(4)).unwrap().capacity, 3);
+    let member = declarations[4].shape.fields().next().unwrap();
+    assert_eq!(
+        frozen
+            .field_placement(member, ty(5), 0)
+            .unwrap()
+            .byte_offset,
+        4
+    );
+    for row in &declarations {
+        let id = row.id;
+        assert_eq!(lazy.shape(id), frozen.shape(id));
+        assert_eq!(lazy.sum_layout(id), frozen.sum_layout(id));
+        assert_eq!(lazy.owned_sequence(id), frozen.owned_sequence(id));
+        assert_eq!(
+            lazy.internal_borrow_shape(id),
+            frozen.internal_borrow_shape(id)
+        );
+        assert_eq!(lazy.scalar_storage_type(id), frozen.scalar_storage_type(id));
+        assert_eq!(
+            lazy.is_internal_vector128_type(id),
+            frozen.is_internal_vector128_type(id)
+        );
+        for access in [
+            terminal_psi::StructuralAccess::Owned,
+            terminal_psi::StructuralAccess::SharedBorrow,
+            terminal_psi::StructuralAccess::MutableBorrow,
+        ] {
+            assert_eq!(
+                lazy.formal_storage_shape(id, access),
+                frozen.formal_storage_shape(id, access)
+            );
+        }
+        for field in row.shape.fields() {
+            assert_eq!(
+                lazy.field_storage_shape(field, id),
+                frozen.field_storage_shape(field, id)
+            );
+            let placement = |geometry: &NativeGeometry<'_>| {
+                geometry
+                    .field_placement(field, id, 0)
+                    .map(|value| (value.shape, value.byte_offset, value.element_stride))
+            };
+            assert_eq!(placement(&lazy), placement(&frozen));
+        }
+    }
+}
+
 #[test]
 fn parallel_lowering_retains_each_machines_calling_contract() {
     use crate::test_support::*;
@@ -568,31 +813,18 @@ fn parallel_lowering_retains_each_machines_calling_contract() {
     second_machine_parameters.push(parameter(ty(1)));
     function.structural_parameters = second_machine_parameters.into();
     plan.functions.push(function);
+    for machine in 3..=81 {
+        let mut next = plan.functions[0].clone();
+        next.machine = MachineId::new(machine).unwrap();
+        plan.functions.push(next);
+    }
     let unit = optimization_unit::reconstruct_psi_optimization_unit_seed(
         &plan,
         WorkScheduleIdentity::new(1).unwrap(),
     )
     .unwrap();
-    struct TwoRanges;
-    impl legalized_operations::function_ranges::FunctionRanges for TwoRanges {
-        fn workers() -> usize {
-            2
-        }
-        fn map<T: Send, R: Send>(jobs: Vec<T>, run: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
-            assert_eq!(jobs.len(), 2);
-            std::thread::scope(|scope| {
-                let run = &run;
-                let handles: Vec<_> = jobs
-                    .into_iter()
-                    .map(|job| scope.spawn(move || run(job)))
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|handle| handle.join().unwrap())
-                    .collect()
-            })
-        }
-    }
+    assert_eq!(crate::operation_ranges::<Parallel<4>>(&unit).len(), 16);
+    assert_eq!(crate::operation_ranges::<Parallel<16>>(&unit).len(), 64);
     let serial = lower_fixture::<legalized_operations::function_ranges::SingleRange>(
         &plan,
         Cow::Borrowed(&unit),
@@ -605,9 +837,14 @@ fn parallel_lowering_retains_each_machines_calling_contract() {
     assert!(serial.0.functions[1].mixed_structural_scalar_abi.is_some());
     assert_eq!(
         serial,
-        lower_fixture::<TwoRanges>(&plan, Cow::Borrowed(&unit), HOST()).unwrap()
+        lower_fixture::<Parallel<4>>(&plan, Cow::Borrowed(&unit), HOST()).unwrap()
     );
-    let (consumed, streamed) = lower_fixture::<TwoRanges>(&plan, Cow::Owned(unit), HOST()).unwrap();
+    let (_, streamed_four) =
+        lower_fixture::<Parallel<4>>(&plan, Cow::Owned(unit.clone()), HOST()).unwrap();
+    assert_eq!(streamed_four.scalar_slabs(), serial.1.scalar_slabs());
+    let (consumed, streamed) =
+        lower_fixture::<Parallel<16>>(&plan, Cow::Owned(unit), HOST()).unwrap();
+    assert_eq!(streamed.scalar_slabs(), serial.1.scalar_slabs());
     assert_eq!(streamed, serial.1);
     assert!(consumed.functions.is_empty());
     assert!(

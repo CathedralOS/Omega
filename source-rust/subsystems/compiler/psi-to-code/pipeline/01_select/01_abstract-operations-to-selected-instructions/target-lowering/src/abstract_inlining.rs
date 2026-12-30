@@ -351,8 +351,8 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
     lowering_facts: &mut AdmittedLoweringFacts,
     target: target::NativeTarget,
     selections: &OptimizationSelections,
-    take_blocks: bool,
-) -> Result<Vec<MachineId>, optimization_unit::OptimizationUnitBuildError> {
+    layouts: &StructuralLayouts<'_>,
+) -> Vec<MachineId> {
     let mode = if selections.contains(Optimization::SelectedAcyclicCallInlining) {
         InlineMode::FullAcyclic
     } else if selections.contains(Optimization::SelectedPackedVectorPromotion) {
@@ -360,25 +360,9 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
     } else {
         InlineMode::Off
     };
-    // Register classification can leave aggregate sizes unset. Resolve storage
-    // from the plan once, including authored layouts, padding and array strides,
-    // and share the immutable table across all worker threads.
-    let layouts = (mode != InlineMode::Off && plan.functions.len() >= 2).then(|| {
-        StructuralLayouts::with_storage_inputs(
-            plan.structural_types.iter(),
-            plan.structural_types.storage_inputs(),
-        )
-    });
-    let Some(Ok(layouts)) = layouts else {
-        if take_blocks {
-            optimization_unit::refresh_functions_after_abstract_inlining_taking::<Workers>(
-                unit,
-                plan,
-                &[],
-            )?;
-        }
-        return Ok(Vec::new());
-    };
+    if mode == InlineMode::Off || plan.functions.len() < 2 {
+        return Vec::new();
+    }
 
     // Only the two sealed resident projections are pure descriptor formation.
     // Keep their boundary identity for settlement during target lowering.
@@ -649,11 +633,10 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
                 let function = slots[index]
                     .take()
                     .expect("each function exists in exactly one SCC");
-                let done = finish_one_function(index, function, &layouts, facts_ref);
+                let done = finish_one_function(index, function, layouts, facts_ref);
                 let _ = completed[index].set(done);
             }
         }
-        drop(layouts);
     } else {
         // Bottom-up function DAG scheduler: every caller waits only on its
         // distinct acyclic non-same-SCC callees, eliminating all 70+ serial
@@ -743,7 +726,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
 
         let heavy_workers = (worker_count / 2).clamp(1, 8);
         let facts_ref: &AdmittedLoweringFacts = lowering_facts;
-        let resolver = &layouts;
+        let resolver = layouts;
         let jobs: Vec<usize> = (0..worker_count).collect();
         Workers::map(jobs, |worker_id| {
             let prefer_critical = worker_id < heavy_workers;
@@ -854,14 +837,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
     }
 
     if modified_machines.is_empty() {
-        if take_blocks {
-            optimization_unit::refresh_functions_after_abstract_inlining_taking::<Workers>(
-                unit,
-                plan,
-                &[],
-            )?;
-        }
-        return Ok(Vec::new());
+        return Vec::new();
     }
 
     if modified_machines.len() > 1 && !modified_machines.is_sorted() {
@@ -869,7 +845,6 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
     }
     modified_machines.dedup();
     let keep = compute_reachable_machines(plan, lowering_facts, &excluded_machines);
-    let mut pruned_any = false;
     if let Some(keep) = keep
         && keep.iter().any(|&flag| !flag)
     {
@@ -879,30 +854,13 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
                 pruned_machines.push(function.machine);
             }
         }
-        pruned_any =
-            optimization_unit::prune_unreachable_functions_before_refresh(unit, plan, &keep);
+        optimization_unit::prune_unreachable_functions_before_refresh(unit, plan, &keep);
         if !pruned_machines.is_empty() {
             pruned_machines.sort_unstable();
             modified_machines.retain(|machine| pruned_machines.binary_search(machine).is_err());
         }
     }
-    if take_blocks {
-        optimization_unit::refresh_functions_after_abstract_inlining_taking::<Workers>(
-            unit,
-            plan,
-            &modified_machines,
-        )?;
-    } else {
-        optimization_unit::refresh_functions_after_abstract_inlining(
-            unit,
-            plan,
-            &modified_machines,
-        )?;
-    }
-    if pruned_any && modified_machines.is_empty() {
-        optimization_unit::refresh_inlined_identity(unit);
-    }
-    Ok(modified_machines)
+    modified_machines
 }
 
 fn compute_reachable_machines(
