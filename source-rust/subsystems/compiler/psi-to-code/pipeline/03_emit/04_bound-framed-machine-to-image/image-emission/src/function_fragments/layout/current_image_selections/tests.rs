@@ -163,7 +163,6 @@ fn placed_addresses_keep_exact_current_owners_references_and_types() {
     let mut no_origin = function;
     no_origin.blocks[0].instructions[0]
         .provenance
-        .operations
-        .clear();
+        .clear_operations();
     assert!(current(&[no_origin]).is_err());
 }
