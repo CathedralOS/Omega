@@ -532,6 +532,33 @@ crashes? Abort {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn connection_status_alone_joins_two_mutable_scalar_loans() {
+    // Keep the selected machine set small. The full loopback client also
+    // selects records that used to mask the out-of-table scalar lookup.
+    // Zero is not an encoded socket, so the guard must skip getsockopt.
+    let source = r#"use {system}/network/readiness.omg as poll;
+use {system}/network/network.omg as net;
+use {omega}/language/core/process/process_exit.omg as proc;
+
+machine main() {
+    let result: |net|::NetworkUnitOutcome = |poll|::PollHost::connection_status(0);
+    let code: i32 = match result {
+        |net|::NetworkUnitOutcome::Error { .. } -> 0,
+        _ -> 1
+    };
+    |proc|::ProcessExit::exit_process(code)
+}
+"#;
+    let directory = project::stage(
+        "poll-connection-status",
+        &[("build.omg", NET_BUILD), ("main.omg", source)],
+    );
+    let result = project::build_and_run(directory.path(), &["build.omg"]);
+    assert!(result.status.success(), "{result:?}");
+}
+
 #[test]
 fn socket_readiness_reports_only_the_ready_socket_and_clears_after_drain() {
     let build = include_str!("../../fixtures/network_readiness/run/loopback/build.omg");
